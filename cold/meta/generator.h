@@ -18,7 +18,8 @@ struct Module {
   Program &program;
   Class &cls;
   Module(Program &p, const string &key, const string &name, const string &port,
-         const string &type, bool clocked = true, bool top = false)
+         const string &type, bool clocked = true, bool top = false,
+         bool raw = false)
       : program(p), cls(p.classes.at(key)) {
     using namespace program_detail;
     cls.base = name;
@@ -29,7 +30,7 @@ struct Module {
                    parseType(top ? "U1" : "Reset", p.bundles).encoded;
     }
     cls.ports += field(port, true) + parseType(type, p.bundles).encoded;
-    if (!clocked) {
+    if (!clocked && !raw) {
       def("childClock", "Wire(Clock)");
       def("childReset", "Wire(Reset)");
       def("_childClock_T", "asClock(0.U(1.W))");
@@ -94,15 +95,17 @@ inline void require(bool cond, const string &why) {
     throw std::runtime_error(why);
 }
 struct Tree {
-  fs::path boom, rocket;
+  fs::path boom, rocket, hardfloat;
   explicit Tree(const fs::path &sources)
       : boom(sources / "boom/src/main/scala/v4"),
-        rocket(sources / "rocket-chip/src/main/scala") {}
+        rocket(sources / "rocket-chip/src/main/scala"),
+        hardfloat(sources / "hardfloat/hardfloat/src/main/scala") {}
 };
 
 void bufferClasses(std::set<string> &, const Boundary &);
 void buildBuffers(Program &, const Tree &, const Boundary &);
 void buildPredictor(Program &, const Tree &, const Value &core,
                     int addressWidth);
+void buildUnits(Program &, const Tree &, const Value &core);
 void buildTile(Program &, const Tree &, const Boundary &, const Value &params);
 } // namespace native::upstream

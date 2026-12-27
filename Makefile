@@ -89,11 +89,35 @@ build/meta/test-scala: tests/scala.cpp cold/native/scala.cpp cold/native/scala.h
 	mkdir -p build/meta
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror -I cold/native tests/scala.cpp cold/native/scala.cpp -o $@
 
-verify-meta: hybrid-tools build/meta/test-config build/meta/test-diplomacy build/meta/test-rocket build/meta/test-scala
+# Share compiled objects across generator unit tests.
+META_HEADERS := $(wildcard cold/meta/*.h cold/native/*.h)
+build/meta/%.o: cold/meta/%.cpp $(META_HEADERS)
+	mkdir -p build/meta
+	$(CXX) $(METAFLAGS) -c $< -o $@
+
+build/meta/scala.o: cold/native/scala.cpp cold/native/scala.h
+	mkdir -p build/meta
+	$(CXX) $(METAFLAGS) -c $< -o $@
+
+build/meta/test-network: build/meta/network.o build/meta/buffer.o build/meta/queue.o build/meta/diplomacy.o
+build/meta/test-library: build/meta/library.o build/meta/queue.o build/meta/diplomacy.o
+build/meta/test-regfile: build/meta/regfile.o build/meta/issue.o
+build/meta/test-branch: build/meta/branch.o
+build/meta/test-multiply: build/meta/multiply.o build/meta/branch.o
+build/meta/test-collapsing: build/meta/collapsing.o build/meta/regfile.o
+build/meta/test-arrays: build/meta/arrays.o build/meta/diplomacy.o
+
+GENERATOR_TESTS := $(addprefix build/meta/test-,network library regfile branch multiply collapsing arrays)
+$(GENERATOR_TESTS): build/meta/test-%: tests/%.cpp build/meta/config.o build/meta/scala.o
+	$(CXX) $(METAFLAGS) $^ -o $@
+
+verify-meta: hybrid-tools $(GENERATOR_TESTS) build/meta/test-config build/meta/test-diplomacy build/meta/test-rocket build/meta/test-scala
 	build/meta/test-config .tools/upstream
 	build/meta/test-diplomacy .tools/upstream
 	build/meta/test-rocket .tools/upstream
 	build/meta/test-scala .tools/upstream
+	for test in $(GENERATOR_TESTS); do $$test .tools/upstream || exit 1; done
+	python3 tests/arbiter.py --lean "$(LEAN)"
 	python3 tests/meta.py
 	python3 tests/modules.py
 
@@ -123,7 +147,7 @@ verify-hybrid-scala: hybrid-tools scala-tools
 	$(FC) cold --frontend hybrid --profile icarus --out build/hybrid-sim
 	python3 tests/native.py --oracle build/scala-sim/BoomCluster.sv --native build/hybrid-sim/BoomCluster.sv $(if $(filter 1,$(PROVE)),--prove)
 
-verify-direct: cold-tools scala-tools
+verify-direct: hybrid-tools scala-tools
 	python3 tests/direct.py
 
 bench-cold: cold-tools scala-tools

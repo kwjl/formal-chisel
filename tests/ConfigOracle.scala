@@ -9,7 +9,7 @@ import freechips.rocketchip.interrupts.IntSourceNode
 import org.chipsalliance.diplomacy.lazymodule.LazyModule
 import freechips.rocketchip.rocket._
 import freechips.rocketchip.subsystem._
-import freechips.rocketchip.tile.MaxHartIdBits
+import freechips.rocketchip.tile.{MaxHartIdBits, RocketTileParams, TileKey}
 import org.chipsalliance.cde.config.{Config, Parameters}
 
 object ConfigOracle {
@@ -72,6 +72,30 @@ object ConfigOracle {
     }
   }
 
+  private def alus(dir: java.nio.file.Path): Unit = {
+    for {
+      bits <- Seq(32, 64)
+      zbb <- Seq(false, true)
+      zbs <- Seq(false, true)
+      cz <- Seq(false, true)
+    } {
+      val parameters = RocketTileParams(core = RocketCoreParams(
+        xLen = bits,
+        pgLevels = if (bits == 32) 2 else 3,
+        useZbb = zbb,
+        useZbs = zbs,
+        useConditionalZero = cz
+      ))
+      implicit val p: Parameters = new Config((_, _, _) => {
+        case TileKey => parameters
+      }) ++ new BaseSubsystemConfig
+      val phase = new chisel3.stage.phases.Elaborate
+      val result = phase.transform(Seq(ChiselGeneratorAnnotation(() => new ALU())))
+      val circuit = result.collectFirst { case c: ChiselCircuitAnnotation => c.elaboratedCircuit }.get
+      DirectEvents.write(circuit, "[]", dir.resolve(s"alu-$bits-$zbb-$zbs-$cz.fcb"))
+    }
+  }
+
   def main(args: Array[String]): Unit = {
     val cases = Seq[(String, Parameters)](
       "new WithNLargeBooms(64)" -> new WithNLargeBooms(64),
@@ -117,5 +141,6 @@ object ConfigOracle {
     boomBoundary()
     rocketBoundary()
     amos(java.nio.file.Paths.get(args.head))
+    alus(java.nio.file.Paths.get(args.head))
   }
 }

@@ -17,27 +17,66 @@ SPEC = ROOT / "cold/meta/large.json"
 DESIGN = ROOT / "cold/src/main/scala/Elaborate.scala"
 DEFAULT = ROOT / ".tools/upstream"
 
-GENERATED = {
-    "BoomTile",
-    "ComposedBranchPredictorBank",
-    "IntXbar_i4_o1",
-    "BundleBridgeNexus_UInt10",
-    "BundleBridgeNexus_UInt32",
-    "BoomRAS",
-    "ForwardingAgeLogic",
-    "AMOALU",
-    "OptimizationBarrier_EntryData",
-    "OptimizationBarrier_PTE",
-    "OptimizationBarrier_TLBEntryData",
-    "OptimizationBarrier_UInt",
-    "plusarg_reader",
-    "TLBuffer_a32d128s4k4z4c_Variant2",
-    "TLBuffer_a32d128s4k4z4c",
-    "TLBuffer_a32d128s3k4z4c",
-    "TLBuffer_a32d128s1k4z4u",
-    *(f"Queue2_TLBundle{ch}_a32d128s{bits}k4z4c" for ch in "ABCDE" for bits in (3, 4)),
-    *(f"Queue2_TLBundle{ch}_a32d128s1k4z4u" for ch in "AD"),
+# Check entire generator families against the independent source manifest,
+# including every specialization of the queue payloads and branch pipelines.
+MANIFEST = {
+    line.split()[1].split("(")[0]
+    for line in (ROOT / "cold/boom/LargeBoom.nch").read_text().splitlines()
+    if line.startswith(("include ", "scala "))
 }
+FAMILIES = {
+    "AMOALU",
+    "BankedRF",
+    "BasicDispatcher",
+    "BoomDuplicatedDataArray",
+    "BoomRAS",
+    "BoomTile",
+    "BranchKillablePipeline",
+    "BranchKillableQueue",
+    "BranchMaskGenerationLogic",
+    "BreakpointUnit",
+    "CompareRecFN",
+    "ComposedBranchPredictorBank",
+    "DivUnit",
+    "FPUUnit",
+    "ForwardingAgeLogic",
+    "FullyPortedRF",
+    "HellaCacheArbiter",
+    "IssueSlot",
+    "IssueUnitBanked",
+    "IssueUnitCollapsing",
+    "L1MetadataArray",
+    "MaxPeriodFibonacciLFSR",
+    "NullLocalBranchPredictorBank",
+    "NullPrefetcher",
+    "PMAChecker",
+    "PartiallyPortedRF",
+    "PipelinedMulUnit",
+    "PipelinedMultiplier",
+    "RecFNToRecFN",
+    "RocketALU",
+    "TLWidthWidget16",
+    "plusarg_reader",
+}
+PREFIXES = (
+    "Arbiter",
+    "BundleBridgeNexus_",
+    "DivSqrtRecFMToRaw_small_",
+    "DivSqrtRecFM_small_",
+    "FPUFMAPipe_",
+    "INToRecFN_",
+    "IntXbar_",
+    "MulAddRecFNPipe_",
+    "OptimizationBarrier_",
+    "Queue1_",
+    "Queue2_",
+    "Queue4_",
+    "RecFNToIN_",
+    "RoundRawFNToRecFN_",
+    "TLBuffer_",
+    "TLXbar_",
+)
+GENERATED = {name for name in MANIFEST if name.split("_Variant")[0] in FAMILIES or name.startswith(PREFIXES)}
 
 
 def check(ok, why):
@@ -57,10 +96,12 @@ def edit(file, before, after):
 
 
 def test(path, work):
+    check(len(MANIFEST) == 192 and len(GENERATED) == 119, "Unexpected generator inventory")
     # Never edit the user's source tree, the pinned reference or the original port.
     src = work / "sources"
-    for component in ("boom", "rocket-chip"):
-        shutil.copytree(path / component / "src", src / component / "src")
+    for component in ("boom", "rocket-chip", "hardfloat"):
+        subdir = "hardfloat/src" if component == "hardfloat" else "src"
+        shutil.copytree(path / component / subdir, src / component / subdir)
     design = work / DESIGN.name
     shutil.copy2(DESIGN, design)
     mixins = src / "boom/src/main/scala/v4/common/config-mixins.scala"
@@ -109,10 +150,13 @@ def test(path, work):
             return None
         data = json.loads(report.read_text())
         check(
-            data["frontend"] == "hybrid" and set(data["generatedClasses"]) == GENERATED,
+            data["frontend"] == "hybrid" and sorted(data["generatedClasses"]) == sorted(GENERATED),
             "Incorrect source-generated class set",
         )
-        check(data["portedClassCount"] == 163, "Incorrect number of linked classes")
+        check(
+            data["portedClassCount"] == 73 and sorted(data["portedClasses"]) == sorted(MANIFEST - GENERATED),
+            "Incorrect set of linked classes",
+        )
         return hashlib.sha256(fcb.read_bytes()).digest(), data["design"]
 
     combo = json.loads(run("--config", src, "new WithNLargeBooms(2) ++ new WithNBigCores(3)"))
@@ -168,6 +212,34 @@ def test(path, work):
             "Predictor wiring edit did not reach the hardware",
         )
     rocket = src / "rocket-chip/src/main/scala"
+    with edit(
+        src / "boom/src/main/scala/v4/lsu/prefetcher.scala",
+        "io.prefetch.valid := false.B",
+        "io.prefetch.valid := true.B",
+    ):
+        check(hybrid()[0] != digest, "BOOM prefetcher assignment was ignored")
+    with edit(rocket / "rocket/ALU.scala", "def FN_ADD  = 0.U", "def FN_ADD  = 1.U"):
+        # FN_MUL aliases FN_ADD, so this would create a duplicate decode key.
+        hybrid(reject=True)
+    with edit(rocket / "rocket/ALU.scala", "io.in1 ^ in2_inv", "io.in1 & in2_inv"):
+        check(hybrid()[0] != digest, "Rocket integer ALU edit was ignored")
+    with edit(
+        src / "hardfloat/hardfloat/src/main/scala/CompareRecFN.scala",
+        "io.lt := ordered && ordered_lt",
+        "io.lt := ordered || ordered_lt",
+    ):
+        check(hybrid()[0] != digest, "HardFloat comparison edit was ignored")
+    hf = src / "hardfloat/hardfloat/src/main/scala"
+    with edit(
+        hf / "DivSqrtRecFN_small.scala",
+        "new DivSqrtRawFN_small(expWidth, sigWidth, options)",
+        "new DivSqrtRawFN_small(expWidth, sigWidth, 16)",
+    ):
+        hybrid(reject=True)
+    with edit(hf / "RecFNToIN.scala", "rawIn.isNaN || rawIn.isInf", "rawIn.isNaN && rawIn.isInf"):
+        check(hybrid()[0] != digest, "HardFloat integer conversion edit was ignored")
+    with edit(rocket / "tile/FPU.scala", "fma.io.b := in.in2", "fma.io.b := in.in1"):
+        check(hybrid()[0] != digest, "Floating-point multiply-add operand edit was ignored")
     with edit(rocket / "tilelink/Buffer.scala", "in.b.valid := false.B", "in.b.valid := true.B"):
         check(hybrid()[0] != digest, "Uncached tie-off changes did not reach the buffer")
     with edit(rocket / "tilelink/Bundles.scala", "val aWidth = 2", "val aWidth = 4"):
@@ -217,7 +289,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="fc-meta-") as tmp:
         test(args.sources.resolve(), Path(tmp))
     print(
-        "PASS: CDE, BOOM and Rocket negotiation, 29 generated classes, source mutations and rejected configurations"
+        f"PASS: CDE, BOOM and Rocket negotiation, {len(GENERATED)} generated classes, "
+        "source mutations and rejected configurations"
     )
 
 

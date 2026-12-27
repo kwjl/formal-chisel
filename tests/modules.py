@@ -37,6 +37,18 @@ def main():
             width(age, "io_matches", n)
         ras = run(work, "BoomRAS", [BOOM / "ifu/bpd/ras.scala"], nRasEntries=32, vaddrBitsExtended=40)
         width(ras, "io_read_addr", 40)
+        for bits in (32, 64):
+            alu = run(
+                work,
+                "RocketALU",
+                [ROCKET / "ALU.scala", ROCKET / "Consts.scala"],
+                xLen=bits,
+                useZbb=1,
+                useZbs=1,
+                usingConditionalZero=0,
+            )
+            width(alu, "io_in1", bits)
+            width(alu, "io_out", bits)
         for bits in [32, 64, 128]:
             alu = run(work, "AMOALU", [ROCKET / "AMOALU.scala", ROCKET / "Consts.scala"], operandBits=bits)
             width(alu, "io_lhs", bits)

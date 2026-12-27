@@ -1,5 +1,14 @@
 #include "../native/generic.h"
+#include "arrays.h"
+#include "branch.h"
+#include "collapsing.h"
+#include "fp.h"
 #include "generator.h"
+#include "issue.h"
+#include "library.h"
+#include "multiply.h"
+#include "network.h"
+#include "regfile.h"
 #include <fstream>
 #include <sstream>
 
@@ -104,6 +113,12 @@ struct Design {
 };
 
 const std::set<string> fixedClasses = {"BoomTile",
+                                       "HellaCacheArbiter",
+                                       "PipelinedMulUnit",
+                                       "FPUUnit",
+                                       "BreakpointUnit",
+                                       "NullPrefetcher",
+                                       "NullLocalBranchPredictorBank",
                                        "ComposedBranchPredictorBank",
                                        "IntXbar_i4_o1",
                                        "BundleBridgeNexus_UInt10",
@@ -111,6 +126,7 @@ const std::set<string> fixedClasses = {"BoomTile",
                                        "BoomRAS",
                                        "ForwardingAgeLogic",
                                        "AMOALU",
+                                       "RocketALU",
                                        "OptimizationBarrier_EntryData",
                                        "OptimizationBarrier_PTE",
                                        "OptimizationBarrier_TLBEntryData",
@@ -133,9 +149,24 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   d.checkPort(spec);
   auto generated = fixedClasses;
   bufferClasses(generated, d.boundary);
+  networkClasses(generated, d.boundary);
+  branchClasses(generated, d.boundary);
+  issueClasses(generated, d.boundary);
+  collapsingClasses(generated, d.boundary);
+  multiplyClasses(generated, d.boundary);
+  arraysClasses(generated, d.boundary);
+  libraryClasses(generated, d.boundary);
+  regfileClasses(generated, d.boundary);
+  fpClasses(generated, d.cfg.tiles.front().at("tileParams").at("core"));
   Program p(port, generated);
   require(p.top == "BoomTile", "hybrid source requires BoomTile");
   const size_t specialized = p.classes.size();
+  std::ostringstream linked;
+  for (const auto &[key, cls] : p.classes) {
+    if (linked.tellp())
+      linked << ',';
+    linked << '"' << key << '"';
+  }
   for (auto &key : generated) {
     Class cls;
     cls.name = cls.base = key;
@@ -144,7 +175,29 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   auto &tree = d.tree;
   const auto &tile = d.cfg.tiles.front().at("tileParams");
   const auto &core = tile.at("core");
-  const int xlen = 64;
+  // These members are inherited vals in BoomCoreParams, outside its
+  // case-class constructor. Resolve the same values as CoreModule.
+  Scala params(readSource(tree.boom / "common/parameters.scala"));
+  params.seek("case class BoomCoreParams(");
+  params.seek("val xLen =");
+  auto width = params.next();
+  require(width == "64", "the linked BOOM datapath requires RV64");
+  const int xlen = std::stoi(width);
+  const auto feature = [&](const string &field) {
+    auto decl = params;
+    decl.seek("val " + field + " =");
+    if (decl.take("true"))
+      return 1;
+    decl.expect("false");
+    return 0;
+  };
+  auto &alu = p.classes.at("RocketALU");
+  alu.scala = readSource(tree.rocket / "rocket/ALU.scala") + "\n" +
+              readSource(tree.rocket / "rocket/Consts.scala");
+  alu.params = {{"xLen", xlen},
+                {"useZbs", feature("useZbs")},
+                {"useZbb", feature("useZbb")},
+                {"usingConditionalZero", feature("useConditionalZero")}};
   const int addressWidth = 12 + 9 * core.at("pgLevels").asInt();
   const int extended = addressWidth + (addressWidth < xlen);
   auto &ras = p.classes.at("BoomRAS");
@@ -168,11 +221,21 @@ Program hybrid(const fs::path &sources, const fs::path &design,
                                 "resources/vsrc/plusarg_reader.v"));
   buildPredictor(p, tree, core, extended);
   buildBuffers(p, tree, d.boundary);
+  buildNetwork(p, tree, d.boundary, tile);
+  buildLibrary(p, tree, d.boundary, tile);
+  buildRegfile(p, tree, d.boundary, tile);
+  buildFP(p, tree, core);
+  buildIssue(p, tree, d.boundary, tile);
+  buildCollapsing(p, tree, d.boundary, tile);
+  buildMultiply(p, tree, d.boundary, tile);
+  buildArrays(p, tree, d.boundary, tile);
+  buildUnits(p, tree, core);
+  buildBranch(p, tree, d.boundary, tile);
   buildTile(p, tree, d.boundary, tile);
   std::ofstream out(report);
   out.exceptions(std::ios::badbit | std::ios::failbit);
   out << "{\"frontend\":\"hybrid\",\"portedClassCount\":" << specialized
-      << ",\"generatedClasses\":[";
+      << ",\"portedClasses\":[" << linked.str() << "],\"generatedClasses\":[";
   for (auto &key : generated) {
     auto &cls = p.classes.at(key);
     require(!cls.ports.empty() || !cls.scala.empty(),

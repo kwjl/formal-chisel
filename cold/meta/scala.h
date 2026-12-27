@@ -52,6 +52,9 @@ public:
     }
     pos += p.size();
   }
+  string_view peek() const {
+    return pos < tokens.size() ? string_view(tokens[pos]) : string_view();
+  }
   string next() {
     if (pos == tokens.size())
       fail("unexpected end");

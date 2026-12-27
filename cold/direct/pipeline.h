@@ -10,8 +10,38 @@
 #include "circt/Dialect/Verif/VerifPasses.h"
 #include "circt/Firtool/Firtool.h"
 #include "circt/Support/Passes.h"
+#include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Transforms/Passes.h"
+
+namespace direct {
+// Flattened single-entry queues have many independent fields connected to
+// one address. Early canonicalization repeatedly visits all of them while
+// their addresses and enables are still wires. Run it after propagation and
+// wire removal in these leaf modules. Keep the normal order everywhere else.
+class EarlyCanonicalize final
+    : public mlir::PassWrapper<EarlyCanonicalize,
+                               mlir::OperationPass<circt::firrtl::FModuleOp>> {
+public:
+  MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(EarlyCanonicalize)
+
+  void runOnOperation() override {
+    using namespace circt::firrtl;
+    auto mod = getOperation();
+    bool singleEntry = false;
+    for (auto mem : mod.getOps<MemOp>())
+      singleEntry |= mem.getDepth() == 1;
+    if (singleEntry && mod.getOps<InstanceOp>().empty()) {
+      markAllAnalysesPreserved();
+      return;
+    }
+    mlir::OpPassManager pipeline(FModuleOp::getOperationName());
+    pipeline.addPass(circt::createSimpleCanonicalizerPass());
+    if (mlir::failed(runPipeline(pipeline, mod)))
+      signalPassFailure();
+  }
+};
+} // namespace direct
 
 // The pinned generator uses no layers, classes, domains, probes or optional
 // instances. Its annotations only inline modules, preserve wires and embed the
@@ -50,9 +80,13 @@ inline void populateBoomPipeline(mlir::PassManager &pm,
   circuit.addPass(createInliner());
 
   auto &canonical = circuit.nest<FModuleOp>();
-  if (opt.isRandomEnabled(firtool::FirtoolOptions::RandomKind::Reg))
+  const bool sim = opt.isRandomEnabled(firtool::FirtoolOptions::RandomKind::Reg);
+  if (sim) {
     canonical.addPass(createRandomizeRegisterInit());
-  canonical.addPass(createSimpleCanonicalizerPass());
+    canonical.addPass(createSimpleCanonicalizerPass());
+  } else {
+    canonical.addPass(std::make_unique<direct::EarlyCanonicalize>());
+  }
   canonical.addPass(createInferReadWrite());
   circuit.addPass(createIMConstProp());
 
@@ -62,10 +96,15 @@ inline void populateBoomPipeline(mlir::PassManager &pm,
   cleanup.addPass(createRegisterOptimizer());
   // Register optimization exposes new constants between module boundaries.
   circuit.addPass(createIMConstProp());
-  circuit.nest<FModuleOp>().addPass(createSimpleCanonicalizerPass());
+  // In release builds the final canonicalizer can consume the remaining
+  // material from propagation after DCE. All aggregate connections have
+  // already been lowered. Preserve the reference simulation sequence.
+  if (sim)
+    circuit.nest<FModuleOp>().addPass(createSimpleCanonicalizerPass());
   circuit.addPass(createIMDeadCodeElim());
   auto &finish = circuit.nest<FModuleOp>();
-  finish.addPass(createMergeConnections());
+  if (sim)
+    finish.addPass(createMergeConnections());
   finish.addPass(createSimpleCanonicalizerPass());
   circuit.addPass(createBlackBoxReader());
 

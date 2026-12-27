@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <charconv>
 #include <cstdint>
 #include <limits>
@@ -91,13 +92,19 @@ std::vector<Token> lex(View source) {
       while (p < source.size() && (letter(source[p]) || digit(source[p])))
         ++p;
     } else if (digit(c)) {
-      while (p < source.size() && digit(source[p]))
-        ++p;
+      if (at("0x")) {
+        p += 2;
+        while (p < source.size() &&
+               std::isxdigit(static_cast<unsigned char>(source[p])))
+          ++p;
+      } else
+        while (p < source.size() && digit(source[p]))
+          ++p;
     } else if (at("===") || at("=/=")) {
       p += 3;
     } else if (at(":=") || at("<-") || at(">=") || at("<=") || at("&&") ||
                at("||") || at("=>") || at("==") || at("<<") || at("+:") ||
-               at("++")) {
+               at("++") || at("##") || at(">>") || at("->")) {
       p += 2;
     } else {
       ++p;
@@ -139,6 +146,7 @@ struct Value {
   // these as hardware unless a Chisel combinator consumes them.
   std::vector<Value> elements{};
   bool sequence = false;
+  bool option = false;
   bool isInt() const { return !sequence && bytes.empty(); }
   static Value list(std::vector<Value> xs) {
     Value v{{0}, {}};
@@ -181,6 +189,8 @@ class Parser {
   // For generators with explicit value bindings, Chisel assigns the outer
   // binding's name to the final primitive rather than an intermediate _T.
   void nameResult(Value &v, const string &name, size_t start) {
+    if (v.option && !v.elements.empty())
+      return nameResult(v.elements.front(), name, start);
     if (v.isInt() || v.sequence || finalNodeOffset < start ||
         v.bytes != reference(finalNodeName))
       return;
@@ -298,7 +308,7 @@ class Parser {
         fail("invalid literal width");
       bits = width;
     }
-    return {{bits, isBool}, tag(5) + word(bits) + text(std::to_string(n))};
+    return {{bits, isBool}, tag(5) + word(bits) + text(std::to_string(n)), n};
   }
   Value subscript(const Value &base, const Value &idx) {
     if (base.isInt())
@@ -446,8 +456,11 @@ class Parser {
       values[key] = arg;
     }
     pos = fn.start;
-    auto result = valueBlock();
-    checkType(fn.result, result);
+    auto result = fn.result.empty() ? expression() : valueBlock();
+    if (fn.result.empty())
+      separator();
+    else
+      checkType(fn.result, result);
     values = std::move(savedValues);
     pos = savedPos;
     --depth;
@@ -458,8 +471,10 @@ class Parser {
     expect("{");
     auto savedValues = values;
     auto savedFunctions = functions;
-    while (peek() == "val" || peek() == "def") {
-      if (take("val"))
+    while (peek() == "val" || peek() == "def" || peek() == "require") {
+      if (take("require"))
+        requirement();
+      else if (take("val"))
         bind(identifier());
       else {
         expect("def");
@@ -483,7 +498,11 @@ class Parser {
     if (yes) {
       auto result = expression();
       expect("else");
-      while (peek() != "}") {
+      if (peek() == "{") {
+        balanced("{", "}");
+        return result;
+      }
+      while (peek() != "}" && peek() != ")" && peek() != ",") {
         if (peek().empty() || peek() == ";" || peek() == "else")
           fail("unsupported conditional");
         if (peek() == "(")
@@ -568,6 +587,212 @@ class Parser {
     return it->second;
   }
 
+  // Chisel combinators expand at elaboration time. Keep the original order
+  // of operand evaluation and the balanced tree used for packing and counts.
+  using Wide = unsigned __int128;
+  Value wideLiteral(Wide n, int width) {
+    if (width <= 0 || width > 128)
+      fail("unsupported wide literal");
+    string digits;
+    do {
+      digits.push_back('0' + n % 10);
+      n /= 10;
+    } while (n);
+    std::reverse(digits.begin(), digits.end());
+    return {{width}, tag(5) + word(width) + text(digits)};
+  }
+  Value unary(View op, Type t, const Value &v) {
+    scalar(v);
+    return node(t, tag(8) + text(op) + word(1) + v.bytes + word(0));
+  }
+  Value slice(const Value &v, int hi, int lo) {
+    scalar(v);
+    if (lo < 0 || hi < lo || hi >= v.type.width)
+      fail("bit slice out of bounds");
+    return node({hi - lo + 1}, tag(8) + text("bits") + word(1) + v.bytes +
+                                   word(2) + word(hi) + word(lo));
+  }
+  Value reverseBits(Value v) {
+    scalar(v);
+    int width = v.type.width;
+    if (width < 8 || width > 64 || !std::has_single_bit(unsigned(width)))
+      fail("Reverse expects a power-of-two width in [8,64]");
+    auto mask = wideLiteral((Wide(1) << width) - 1, width);
+    for (int shift = width / 2; shift; shift /= 2) {
+      auto low = shift == width / 2 ? wideLiteral((Wide(1) << shift) - 1, shift)
+                                    : slice(mask, width - shift - 1, 0);
+      auto high = binary("<<", low, host(shift));
+      mask = binary("^", mask, high);
+      auto shifted = node({width - shift}, tag(8) + text("shr") + word(1) +
+                                               v.bytes + word(1) + word(shift));
+      auto right = binary("&", shifted, mask);
+      auto left = binary("<<", slice(v, width - shift - 1, 0), host(shift));
+      auto inv = unary("not", {width}, mask);
+      v = binary("|", right, binary("&", left, inv));
+    }
+    return v;
+  }
+  Value pop(const std::vector<Value> &xs, size_t start, unsigned size) {
+    if (size == 1)
+      return xs.at(start);
+    auto l = pop(xs, start, size / 2);
+    auto r = pop(xs, start + size / 2, size - size / 2);
+    auto sum = prim("add", {std::max(l.type.width, r.type.width) + 1}, l, r);
+    return slice(sum, std::bit_width(size) - 1, 0);
+  }
+  Value intrinsic(const string &id) {
+    expect("(");
+    auto x = expression();
+    if (id == "Fill") {
+      int n = integer(x);
+      expect(",");
+      auto bit = expression();
+      expect(")");
+      boolean(bit);
+      if (n < 1 || n > 127)
+        fail("unsupported Fill length");
+      return mux(bit, wideLiteral((Wide(1) << n) - 1, n), wideLiteral(0, n));
+    }
+    expect(")");
+    if (id == "VecInit") {
+      if (!x.sequence || x.elements.empty() || x.elements.size() > 4096)
+        fail("invalid VecInit length");
+      Type t = x.elements.front().type;
+      t.lanes = x.elements.size();
+      auto id = fresh("_" + prefix + "_WIRE");
+      body.append(tag(1) + text(id) + t.encode());
+      Value vec{t, reference(id)};
+      for (int i = 0; i < t.lanes; i++) {
+        scalar(x.elements[i]);
+        if (x.elements[i].type.width != t.width)
+          fail("heterogeneous VecInit");
+        body.append(tag(6) + subscript(vec, host(i)).bytes +
+                    x.elements[i].bytes);
+      }
+      return vec;
+    }
+    if (id == "Reverse")
+      return reverseBits(x);
+    scalar(x);
+    int width = x.type.width;
+    if (width < 1 || width > 128)
+      fail("unsupported bit reduction width");
+    std::vector<Value> xs;
+    for (int i = 0; i < width; i++)
+      xs.push_back(subscript(x, host(i)));
+    if (id == "PopCount")
+      return pop(xs, 0, width);
+    auto v = wideLiteral(0, width);
+    for (int i = width; i--;)
+      v = mux(xs[i], wideLiteral(Wide(1) << i, width), v);
+    return v;
+  }
+  Value asVec(Value x) {
+    expect("(");
+    auto t = type();
+    expect(")");
+    scalar(x);
+    if (!t.lanes || t.width * t.lanes != x.type.width)
+      fail("unsupported asTypeOf shape");
+    auto id = fresh(prefix.empty() ? "WIRE" : prefix);
+    auto normalized = fresh("_" + id + "_WIRE");
+    body.append(tag(1) + text(id) + t.encode());
+    body.append(tag(1) + text(normalized) + x.type.encode());
+    body.append(tag(6) + reference(normalized) + x.bytes);
+    Value v{t, reference(id)};
+    for (int i = 0; i < t.lanes; i++) {
+      auto bits = slice({x.type, reference(normalized)}, (i + 1) * t.width - 1,
+                        i * t.width);
+      body.append(tag(6) + subscript(v, host(i)).bytes + bits.bytes);
+    }
+    return v;
+  }
+  Value muxLookup() {
+    expect("(");
+    auto key = expression();
+    scalar(key);
+    expect(",");
+    auto result = expression();
+    expect(")");
+    expect("(");
+    auto pairs = expression();
+    expect(")");
+    if (!pairs.sequence)
+      fail("expected MuxLookup mapping");
+    std::set<int> keys;
+    bool literals = true;
+    for (auto &pair : pairs.elements) {
+      if (!pair.sequence || pair.elements.size() != 2)
+        fail("expected a MuxLookup pair");
+      const auto &k = pair.elements[0];
+      scalar(k);
+      if (k.bytes[0] != 5 || k.type.width > key.type.width)
+        literals = false;
+      else
+        keys.insert(k.constant);
+    }
+    // Chisel uses the first entry as its default on a total mapping.
+    bool total = literals && key.type.width >= 0 && key.type.width < 31 &&
+                 keys.size() == (1u << key.type.width);
+    for (auto &pair : pairs.elements) {
+      if (total)
+        result = pair.elements[1];
+      else
+        result =
+            mux(binary("===", pair.elements[0], key), pair.elements[1], result);
+      total = false;
+    }
+    return result;
+  }
+  Value matches(Value opt) {
+    if (!opt.option || opt.elements.size() > 1)
+      fail("expected Option");
+    expect("{");
+    expect("case");
+    expect("Some");
+    expect("(");
+    auto name = identifier();
+    expect(")");
+    expect("=>");
+    Value result{{0}, {}};
+    if (!opt.elements.empty()) {
+      if (!values.emplace(name, opt.elements.front()).second)
+        fail("shadowed match variable");
+      result = expression();
+      values.erase(name);
+    } else
+      skipArm("case");
+    expect("case");
+    expect("_");
+    expect("=>");
+    if (opt.elements.empty())
+      result = expression();
+    else
+      skipArm("}");
+    expect("}");
+    return result;
+  }
+  void skipArm(View until) {
+    while (peek() != until) {
+      if (peek().empty() || peek() == "}" || peek() == ";" || peek() == ")" ||
+          peek() == ",")
+        fail("unsupported conditional");
+      if (peek() == "(")
+        balanced("(", ")");
+      else if (peek() == "{")
+        balanced("{", "}");
+      else
+        ++pos;
+    }
+  }
+  void requirement() {
+    expect("(");
+    bool condition = integer(expression());
+    expect(")");
+    if (!condition)
+      fail("generator requirement failed");
+  }
+
   Value atom() {
     if (take("(")) {
       auto v = expression();
@@ -613,11 +838,19 @@ class Parser {
     if (digit(peek().front())) {
       auto s = tokens[pos++].text;
       int n = 0;
-      if (std::from_chars(s.data(), s.data() + s.size(), n).ec != std::errc())
+      int base = s.starts_with("0x") ? 16 : 10;
+      if (base == 16)
+        s.remove_prefix(2);
+      if (std::from_chars(s.data(), s.data() + s.size(), n, base).ec !=
+          std::errc())
         fail("invalid integer");
       return host(n);
     }
     auto id = identifier();
+    if (id == "coreParams") {
+      expect(".");
+      id = identifier();
+    }
     if (auto it = ints.find(id); it != ints.end())
       return host(it->second);
     if (id == "true" || id == "false") {
@@ -628,6 +861,43 @@ class Parser {
     if (auto fn = functions.find(id); fn != functions.end()) {
       auto def = fn->second;
       return invoke(def);
+    }
+    if (id == "Fill" || id == "Reverse" || id == "PopCount" ||
+        id == "PriorityEncoderOH" || id == "VecInit")
+      return intrinsic(id);
+    if (id == "MuxLookup")
+      return muxLookup();
+    if (id == "Option") {
+      expect(".");
+      expect("when");
+      expect("(");
+      auto cond = integer(expression());
+      expect(")");
+      if (!cond) {
+        balanced("(", ")");
+        auto none = Value::list({});
+        none.option = true;
+        return none;
+      }
+      expect("(");
+      auto result = Value::list({expression()});
+      result.option = true;
+      expect(")");
+      return result;
+    }
+    if (id == "Nil")
+      return Value::list({});
+    if (id == "Seq") {
+      expect("(");
+      std::vector<Value> items;
+      while (!take(")")) {
+        items.push_back(expression());
+        if (!take(",")) {
+          expect(")");
+          break;
+        }
+      }
+      return Value::list(std::move(items));
     }
     if (id == "FillInterleaved")
       return fillInterleaved();
@@ -714,12 +984,15 @@ class Parser {
       return 4;
     if (op == "===" || op == "=/=" || op == "==")
       return 5;
-    if (op == "<" || op == ">" || op == "<=" || op == ">=" || op == "<<")
+    if (op == "<" || op == ">" || op == "<=" || op == ">=" || op == "<<" ||
+        op == ">>")
       return 6;
     if (op == "+:")
       return 7;
-    if (op == "+" || op == "-")
+    if (op == "+" || op == "-" || op == "++" || op == "->")
       return 8;
+    if (op == "##")
+      return 10;
     if (op == "*" || op == "/" || op == "%")
       return 9;
     return 0;
@@ -742,6 +1015,27 @@ class Parser {
       seq.insert(seq.begin(), a);
       return Value::list(std::move(seq));
     }
+    if (op == "->")
+      return Value::list({a, b});
+    if (op == "++") {
+      if (!a.sequence || !b.sequence ||
+          a.elements.size() + b.elements.size() > 8192)
+        fail("invalid sequence concatenation");
+      auto result = a;
+      result.elements.insert(result.elements.end(), b.elements.begin(),
+                             b.elements.end());
+      return result;
+    }
+    if (op == "##") {
+      scalar(a);
+      scalar(b);
+      return prim("cat", {a.type.width + b.type.width}, a, b);
+    }
+    if (op == ">>") {
+      scalar(a);
+      scalar(b);
+      return prim("dshr", a.type, a, b);
+    }
     if (op == "<<") {
       int shift = integer(b);
       if (shift < 0 || shift > 65536)
@@ -759,6 +1053,14 @@ class Parser {
       int64_t x = integer(a), y = integer(b);
       if (op == "==")
         return host(x == y);
+      if (op == ">")
+        return host(x > y);
+      if (op == "<")
+        return host(x < y);
+      if (op == ">=")
+        return host(x >= y);
+      if (op == "<=")
+        return host(x <= y);
       if (op == "+")
         return host(x + y);
       if (op == "-")
@@ -811,7 +1113,34 @@ class Parser {
     while (true) {
       if (peek() == "." && tokens[pos + 1].text != "W") {
         expect(".");
-        if (take("U")) {
+        if (v.type.lanes && (peek() == "map" || peek() == "reverse")) {
+          std::vector<Value> xs;
+          for (int i = 0; i < v.type.lanes; i++)
+            xs.push_back(subscript(v, host(i)));
+          v = Value::list(std::move(xs));
+        }
+        if (take("B")) {
+          int x = integer(v);
+          if (x < 0 || x > 1)
+            fail("expected boolean");
+          v = literal(x, true);
+        } else if (take("isOneOf")) {
+          expect("(");
+          std::vector<Value> eq;
+          do {
+            eq.push_back(binary("===", v, expression()));
+          } while (take(","));
+          expect(")");
+          v = eq.at(0);
+          for (size_t i = 1; i < eq.size(); ++i)
+            v = binary("||", v, eq[i]);
+        } else if (take("orR"))
+          v = unary("orr", {1, true}, v);
+        else if (take("asSInt"))
+          v = unary("asSInt", v.type, v);
+        else if (take("asTypeOf"))
+          v = asVec(v);
+        else if (take("U")) {
           int width = 0;
           if (take("(")) {
             width = integer(expression());
@@ -847,6 +1176,8 @@ class Parser {
         } else
           v = subscript(v, idx);
         expect(")");
+      } else if (minPrecedence == 1 && take("match")) {
+        v = matches(v);
       } else if (precedence(peek()) >= minPrecedence) {
         auto op = tokens[pos++].text;
         auto rhs = expression(precedence(op) + (op != "+:"));
@@ -911,6 +1242,25 @@ class Parser {
   }
 
   void declare() {
+    if (take("(")) {
+      auto first = identifier();
+      expect(",");
+      auto second = identifier();
+      expect(")");
+      expect("=");
+      auto start = body.bytes.size();
+      auto pair = expression();
+      if (!pair.sequence || pair.elements.size() != 2)
+        fail("expected pair");
+      int i = 0;
+      for (const auto &name : {first, second}) {
+        auto &v = pair.elements[i++];
+        nameResult(v, name, start);
+        if (!values.emplace(name, v).second)
+          fail("duplicate tuple member");
+      }
+      return;
+    }
     auto name = identifier();
     if (peek() == "=" && tokens[pos + 1].text != "Reg" &&
         tokens[pos + 1].text != "Wire") {
@@ -987,7 +1337,7 @@ class Parser {
 
   void block(bool module) {
     expect("{");
-    if (module) {
+    if (module && bundle.empty()) {
       while (peek() == "val" && tokens[pos + 1].text != "io") {
         expect("val");
         bind(identifier());
@@ -1000,6 +1350,21 @@ class Parser {
       prefix.clear();
       if (module && take("val"))
         declare();
+      else if (take("override")) {
+        expect("def");
+        expect("desiredName");
+        expect("=");
+        expect("\"" + outputName + "\"");
+      } else if (take("if")) {
+        expect("(");
+        bool yes = integer(expression());
+        expect(")");
+        if (yes)
+          block(false);
+        else
+          balanced("{", "}");
+      } else if (take("require"))
+        requirement();
       else if (take("when"))
         branch();
       else if (take("for"))
@@ -1010,7 +1375,7 @@ class Parser {
     }
   }
 
-  string bundle;
+  string bundle, outputName;
 
 public:
   explicit Parser(View source) : tokens(lex(source)) {}
@@ -1018,8 +1383,15 @@ public:
   string compile(View name, const std::map<string, int> &params) {
     if (name.empty())
       fail("empty class name");
+    outputName = string(name);
+    // The Rocket integer ALU overrides desiredName and inherits its IO.
+    const bool alu = name == "RocketALU";
+    View className = alu ? "ALU" : name;
+    size_t baseClass = 0;
     for (size_t i = 0; i + 1 < tokens.size(); ++i) {
-      if (tokens[i].text != "class" || tokens[i + 1].text != name)
+      if (tokens[i].text == "class" && tokens[i + 1].text == "AbstractALU")
+        baseClass = i + 2;
+      if (tokens[i].text != "class" || tokens[i + 1].text != className)
         continue;
       if (pos)
         fail("ambiguous class " + string(name));
@@ -1031,8 +1403,11 @@ public:
     // Index nullary values in the Rocket constants trait. Evaluate only
     // definitions referenced by the selected class, directly from source.
     for (size_t i = 0; i + 2 < tokens.size(); ++i) {
-      if (tokens[i].text != "trait" ||
-          tokens[i + 1].text != "MemoryOpConstants")
+      bool companion =
+          alu && tokens[i].text == "object" && tokens[i + 1].text == className;
+      if (!companion && !(tokens[i].text == "trait" &&
+                          tokens[i + 1].text == (alu ? "ScalarOpConstants"
+                                                     : "MemoryOpConstants")))
         continue;
       auto save = pos;
       pos = i + 2;
@@ -1040,6 +1415,23 @@ public:
       pos = save;
       for (size_t j = i + 3; j + 3 < end; ++j) {
         auto kind = tokens[j].text;
+        if (companion && kind == "def" && tokens[j + 2].text == "(") {
+          auto cursor = pos;
+          pos = j + 1;
+          auto key = identifier();
+          Function f;
+          expect("(");
+          do {
+            auto id = identifier();
+            expect(":");
+            f.params.emplace_back(id, identifier());
+          } while (take(","));
+          expect(")");
+          expect("=");
+          f.start = pos;
+          functions.emplace(key, std::move(f));
+          pos = cursor;
+        }
         if ((kind == "val" || kind == "def") && tokens[j + 2].text == "=") {
           auto key = string(tokens[j + 1].text);
           if (!constants.emplace(key, j + 3).second)
@@ -1077,7 +1469,34 @@ public:
       expect(")");
     }
     expect("extends");
-    if (implicit) {
+    if (implicit && alu) {
+      expect("AbstractALU");
+      expect("(");
+      expect(")");
+      expect("(");
+      expect("p");
+      expect(")");
+      auto cursor = pos;
+      if (!baseClass)
+        fail("missing AbstractALU");
+      pos = baseClass;
+      for (auto token : {"(", "implicit", "p", ":", "Parameters", ")",
+                         "extends", "CoreModule", "(", ")", "(", "p", ")", "{"})
+        expect(token);
+      ints = params;
+      if (ints.size() != 4 || !ints.contains("useZbb") ||
+          !ints.contains("useZbs") || !ints.contains("usingConditionalZero") ||
+          !ints.contains("xLen"))
+        fail("expected xLen, useZbb, useZbs, usingConditionalZero");
+      if (ints.at("xLen") != 32 && ints.at("xLen") != 64)
+        fail("expected xLen=32 or 64");
+      for (auto flag : {"useZbb", "useZbs", "usingConditionalZero"})
+        if (ints.at(flag) != 0 && ints.at(flag) != 1)
+          fail("expected a boolean ALU feature flag");
+      bundle = ioBundle();
+      expect("}");
+      pos = cursor;
+    } else if (implicit) {
       expect("BoomModule");
       expect("(");
       expect(")");

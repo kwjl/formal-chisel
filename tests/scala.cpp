@@ -195,6 +195,24 @@ void rocket(const std::filesystem::path &sources) {
   reject(edit(source, "isLessUnsigned(x, y, n/2)", "isLessUnsigned(x, y, n)"),
          module, large, "recursion or expansion limit");
   std::cout << "PASS: Rocket AMOALU from Scala source at 32, 64 and 128 bits\n";
+
+  const string integer = read("ALU.scala") + "\n" + read("Consts.scala");
+  Params features{
+      {"xLen", 64}, {"useZbb", 1}, {"useZbs", 1}, {"usingConditionalZero", 0}};
+  baseline = compileScala(integer, "RocketALU", features);
+  changed = edit(integer, "io.in1 ^ in2_inv", "io.in1 & in2_inv");
+  check(compileScala(changed, "RocketALU", features) != baseline,
+        "ignored ALU operator change");
+  for (auto flag : {"useZbb", "useZbs", "usingConditionalZero"}) {
+    auto invalid = features;
+    invalid.at(flag) = 2;
+    reject(integer, "RocketALU", invalid, "boolean ALU feature flag");
+    invalid.erase(flag);
+    reject(integer, "RocketALU", invalid, "expected xLen");
+  }
+  features.at("xLen") = 48;
+  reject(integer, "RocketALU", features, "expected xLen=32 or 64");
+  std::cout << "PASS: Rocket integer ALU operators and feature diagnostics\n";
 }
 } // namespace
 

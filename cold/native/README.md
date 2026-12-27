@@ -1,6 +1,6 @@
 # Editing the native BOOM generator
 
-This guide describes the default specialized port. See [native metaprogramming and Diplomacy](../meta/README.md) for compiling selected original BOOM and Rocket classes, evaluating configurations and replacing 29 class definitions on the hybrid path.
+This guide describes the default specialized port. See [native metaprogramming and Diplomacy](../meta/README.md) for compiling selected original BOOM and Rocket classes, evaluating configurations and replacing 119 class definitions on the hybrid path.
 
 The [program](../boom/LargeBoom.nch) selects the top class, lists the native class files and gives constructor parameters for two upstream Scala classes. The compiler is C++20. It reads source on every invocation. There are no generated class files or compiled hardware inputs.
 

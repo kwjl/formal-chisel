@@ -113,6 +113,27 @@ void interrupts(Module &m, const Tree &tree, const Boundary &b,
   require(offset == b.interruptBits, "interrupt decoder and edge disagree");
 }
 
+// The pinned system has the PTW as its sole HellaCache client. The number
+// of requestors is computed from the ordered list in BoomTileModuleImp.
+void hellaArbiter(Program &p, const Tree &tree, size_t n) {
+  Scala s(readSource(tree.rocket / "rocket/HellaCacheArbiter.scala"));
+  s.seek(
+      "class HellaCacheArbiter(n:Int)(implicit p:Parameters) extends Module {"
+      "val io = IO(new Bundle {"
+      "val requestor = Flipped(Vec(n,new HellaCacheIO))"
+      "val mem = new HellaCacheIO }) if(n == 1) {");
+  require(n == 1, "multiple HellaCache clients require arbitration");
+  record(p, "NativeHellaCachePorts",
+         {"flip requestor: Vec(1, HellaCacheIO)", "mem: HellaCacheIO"});
+  Module a(p, "HellaCacheArbiter", "HellaCacheArbiter", "io",
+           "NativeHellaCachePorts");
+  auto dst = s.ref();
+  s.expect("<> io.requestor.head } else");
+  a.assign(dst, "io.requestor[0]");
+  s.skipBlock();
+  s.expect("}");
+}
+
 // Interpret the ordered constructor, list, connection and bulk assignment
 // statements in BoomTileModuleImp. RoCCs are absent in the pinned Config.
 // Reject other hardware statements instead of silently using ported wiring.
@@ -163,8 +184,10 @@ void implementation(Module &m, const Tree &tree, const Boundary &b) {
           if (type == "PTW")
             s.expect("outer.dcache.node.edges.out(0),");
           s.expect("outer.p)");
-          require(lists.at(list).size() == (type == "PTW" ? 3 : 1),
-                  "unsupported " + type + " port count");
+          if (type == "PTW")
+            require(lists.at(list).size() == 3, "unsupported PTW port count");
+          else
+            hellaArbiter(m.program, tree, lists.at(list).size());
         } else
           s.fail("unsupported tile module " + type);
         s.expect(")");

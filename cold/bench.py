@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import median
 
@@ -82,6 +83,12 @@ def versions():
     return result
 
 
+def compile_tool(folder):
+    begin = time.perf_counter()
+    subprocess.run([COLD / folder / "build.sh"], cwd=ROOT, stdout=sys.stderr, check=True)
+    return folder, time.perf_counter() - begin
+
+
 def invoke(case, out, from_source, rebuild_tools=False):
     frontend, ir, profile = case.split("_")
     cmd = [FC, "cold", "--frontend", frontend, "--ir", ir, "--profile", profile, "--out", out]
@@ -98,10 +105,10 @@ def invoke(case, out, from_source, rebuild_tools=False):
         setup_seconds["extract"] = time.perf_counter() - begin
         cmd.extend(["--upstream", root])
     if rebuild_tools and frontend != "jvm":
-        for folder in ("native", "direct"):
-            begin = time.perf_counter()
-            subprocess.run([COLD / folder / "build.sh"], cwd=ROOT, stdout=sys.stderr, check=True)
-            setup_seconds[folder] = time.perf_counter() - begin
+        # Match make -j hybrid-tools. The two builds have distinct scratch
+        # directories and binaries. Wait for both before launching fc.
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            setup_seconds.update(workers.map(compile_tool, ("native", "direct")))
     ready = time.perf_counter_ns()
     run = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=False)
     wall = (time.perf_counter_ns() - start) / 1_000_000
@@ -287,7 +294,7 @@ def main():
         "Downloads and independent SV and digest checks excluded. "
         + ("Clean Scala compilation included. " if args.from_source else "Precompiled JVM classes. ")
         + (
-            "Native C++ compilers rebuilt per sample."
+            "Native C++ compilers rebuilt concurrently per sample. Tool durations overlap."
             if args.rebuild_tools
             else "Native C++ compilers preinstalled."
         ),

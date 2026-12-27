@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import tempfile
+from itertools import product
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -40,20 +41,29 @@ def main():
         jvm = root / "jvm"
         build(jvm, "--frontend", "jvm", "--ir", "firrtl", "--profile", "release")
         oracle = build(root / "oracle", "--frontend", "jvm", "--ir", "direct", "--profile", "fast")
-        for profile in ("fast", "release"):
-            out = root / profile
-            metrics = build(out, "--profile", profile, env=env)
+        for frontend, profile in product(("native", "hybrid"), ("fast", "release")):
+            out = root / f"{frontend}-{profile}"
+            metrics = build(out, "--frontend", frontend, "--profile", profile, env=env)
             if (
-                metrics["frontend"] != "native"
+                metrics["frontend"] != frontend
                 or metrics["ir"] != "direct"
                 or metrics["direct"]["mlir_ms"] <= 0
             ):
-                raise SystemExit("Native build did not construct MLIR")
+                raise SystemExit(f"{out.name} did not construct MLIR")
             if any(oracle[key] != metrics[key] for key in ("input_bytes", "input_digest")):
-                raise SystemExit(f"Native {profile} differs from Scala Chisel before lowering")
+                raise SystemExit(f"{out.name} differs from Scala Chisel before lowering")
             for name in ("BoomCluster.sv", "HartId.lean"):
                 if (out / name).read_bytes() != (jvm / name).read_bytes():
-                    raise SystemExit(f"Direct {profile} changed {name}")
+                    raise SystemExit(f"{out.name} changed {name}")
+            if frontend == "hybrid":
+                if metrics.get("diplomacy_lean_ms", 0) <= 0:
+                    raise SystemExit(f"{out.name} skipped the crossbar proof")
+                for name in ("Diplomacy.lean", "negotiation.json"):
+                    content = (out / name).read_bytes()
+                    if not content:
+                        raise SystemExit(f"{out.name} produced an empty {name}")
+                    if profile == "release" and content != (root / "hybrid-fast" / name).read_bytes():
+                        raise SystemExit(f"{out.name} changed {name}")
 
         rejected = root / "rejected"
         checker = root / "reject-proof"

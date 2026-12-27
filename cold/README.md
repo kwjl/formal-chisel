@@ -1,6 +1,6 @@
 # JVM-free cold builds of 64 Large BOOM v4 harts
 
-`make check-hybrid` builds the [native metaprogramming and Diplomacy frontend](meta/README.md), compiles the 64-hart hybrid cluster and imports the result. It uses the original Scala sources for configuration and selected generators, implements selected Chisel library primitives in C++ and links 163 remaining specialized class definitions. It uses no JDK. A full unchanged upstream core still needs Scala Chisel.
+`make check-hybrid` builds the [native metaprogramming and Diplomacy frontend](meta/README.md), compiles the 64-hart hybrid cluster and imports the result. It uses the original Scala sources for configuration and selected generators, implements selected Chisel library primitives in C++ and links 73 remaining specialized class definitions. It uses no JDK. A full unchanged upstream core still needs Scala Chisel.
 
 `make cold` builds the Rust driver, native Chisel compiler and direct CIRCT backend as needed. It then compiles the [native generator sources](boom/LargeBoom.nch), checks the ID proof in Lean 4 and publishes `build/cold64/BoomCluster.sv`. Neither tool compilation nor design compilation on this path requires Java, Scala tooling, GraalVM or a cached hardware input.
 
@@ -8,28 +8,30 @@
 
 ## Hybrid measurements
 
-The [clean-source comparison](../benchmarks/meta-source.json) on an Apple M4 Pro measured **7.77×** end to end. Both sides extract sources into fresh trees and compile their generators for each sample. Installed compilers and downloaded archives are reused. OS file caches stay enabled. Neither path consumes earlier hardware outputs.
+The [clean-source comparison](../benchmarks/generators-source.json) on an Apple M4 Pro measured **9.11×** end to end. Both sides extract sources into fresh trees and compile their generators for each sample. Installed compilers and downloaded archives are reused. OS file caches stay enabled. Neither path consumes earlier hardware outputs.
 
 | Median of three runs | Scala Chisel release | Hybrid direct fast |
 | --- | ---: | ---: |
-| Fresh extraction and preparation, including Scala compilation on the JVM side | 23.183 s | 0.098 s |
-| Elaboration, including native generator compilation on the hybrid side | 3.708 s | 0.139 s |
-| CIRCT | 9.234 s | 4.394 s |
-| Lean checks, concurrent with CIRCT | 1.777 s | 0.298 s |
-| Linking | 0.009 s | 0.009 s |
-| End to end | **36.334 s** | **4.674 s** |
+| Fresh extraction and preparation, including Scala compilation on the JVM side | 22.912 s | 0.123 s |
+| Elaboration, including native generator compilation on the hybrid side | 3.696 s | 0.175 s |
+| CIRCT | 9.577 s | 3.591 s |
+| Lean checks, concurrent with CIRCT | 1.803 s | 0.304 s |
+| Linking | 0.019 s | 0.016 s |
+| End to end | **36.111 s** | **3.966 s** |
 
-The medians are independent. In the hybrid case, 244 ms went to MLIR construction and verification and 3.990 s to CIRCT passes and export. Meeting the 100× target requires a total of 363 ms, so frontend improvements alone cannot close the gap.
+The medians are independent. Hybrid MLIR construction and verification took 237 ms. Passes and export took 3.196 s. The [previous hybrid benchmark](../benchmarks/meta-source.json) measured 4.394 s in CIRCT and 4.674 s end to end. The new pass ordering reduced the observed CIRCT time by 18% while keeping identical SystemVerilog. The 100× goal allows 361 ms total. Even the current extraction, elaboration and MLIR construction times together exceed this budget.
 
-The [prepared-class comparison](../benchmarks/meta.json) separates compiler startup and pass selection from the cost of compiling Scala libraries.
+The [prepared-class comparison](../benchmarks/generators.json) separates compiler startup and pass selection from the cost of compiling Scala libraries.
 
 | Three-run median | Scala JVM | Hybrid |
 | --- | ---: | ---: |
-| Text FIRRTL, release | 13.170 s | — |
+| Text FIRRTL, release | 13.177 s | — |
 | Direct MLIR, stock | — | 5.289 s |
-| Direct MLIR, fast | 7.866 s | 4.506 s |
+| Direct MLIR, fast | 6.987 s | 3.745 s |
 
-Using the same direct fast backend, the hybrid build was **1.75× faster**. The specialized pass sequence improved hybrid wall time by a factor of 1.17 relative to stock. For a [single clean run also rebuilding both C++ tools](../benchmarks/meta-tools.json), hybrid took 12.159 s and Scala took 36.918 s, or **3.04×**. The native frontend compiler took 1.944 s to build and the direct CIRCT adapter took 5.384 s. This measurement still uses an installed Rust driver, Scala compiler, C++ toolchain, CIRCT SDK and Lean.
+Using the same direct fast backend, the hybrid build was **1.87× faster**. The specialized pass sequence improved hybrid wall time by a factor of 1.41 relative to stock. For a [single clean run also rebuilding both C++ tools](../benchmarks/generators-tools.json), hybrid took 10.700 s and Scala took 36.002 s, or **3.36×**. The native frontend compiler took 3.470 s to build and the direct CIRCT adapter took 6.582 s. The compiler builds overlap, so their durations cannot be added. This measurement still uses an installed Rust driver, Scala compiler, C++ toolchain, CIRCT SDK and Lean.
+
+The [serial control](../benchmarks/generators-tools-serial.json) built the two tools in sequence and took 13.037 s on the hybrid path. Compiling the expanded C++ frontend took 3.569 s in that run, up from 1.944 s in the [earlier 29-class benchmark](../benchmarks/meta-tools.json). The tool-rebuild figures are single samples.
 
 For the pinned configuration, both frontends produced identical 50,274,571-byte circuit events and byte-identical SystemVerilog and hart-ID proofs. The hybrid build additionally verified the crossbar ID ranges. This comparison checks one configuration and includes use of the remaining specialized datapath. It does not measure full unchanged Scala source compilation by the native frontend.
 
@@ -78,7 +80,7 @@ The recorded SystemVerilog SHA-256 is `37d1fddc64e3090dcae8eb72c78b6fadef25c5f1d
 | `firrtl` | `fast` | Previous text path with eight threads, source locations ignored and per-pass verification disabled |
 | Either | `icarus` | Simulation RTL with initialization macros and compatible lowering settings |
 
-The [specialized pass list](direct/pipeline.h) groups module-local transforms in parallel traversals. It leaves out work for unused constructs such as classes, domains, layers, optional instances and hierarchical metadata. It retains annotation lowering, width and reset inference, memory handling, deduplication, combinational-loop checking, canonicalization, intermodule constant propagation, dead code elimination and black-box emission. HW to SV lowering and Verilog export use the stock CIRCT APIs. The direct simulation profile uses this same specialized sequence with randomization enabled.
+The [specialized pass list](direct/pipeline.h) groups module-local transforms in parallel traversals. It leaves out work for unused constructs such as classes, domains, layers, optional instances and hierarchical metadata. It retains annotation lowering, width and reset inference, memory handling, deduplication, combinational-loop checking, canonicalization, intermodule constant propagation, dead code elimination and black-box emission. HW to SV lowering and Verilog export use the stock CIRCT APIs. In the fast hardware profile, leaf modules with single-entry memories defer early canonicalization until after constant propagation and wire removal. This avoids repeatedly traversing the many fields of one-entry fetch queues while their address and enable signals are still wires. The fast path also omits a redundant canonicalization just before dead code elimination and a connection merge after scalarization. The simulation profile retains the previous ordering and register randomization. Stock and release profiles use the standard CIRCT passes.
 
 This adapter is specific to the pinned generator. It supports its inline black boxes, inlining directives and preservation annotations. It omits unrelated Chisel metadata. Recheck the event encoding, annotation filter and pass list if the design changes. The encoder rejects unsupported AST nodes. Use the release profile when validating new pass sequences. The fast pipeline checks the initial MLIR and skips repeated verification after each pass. Lean is mandatory for every profile.
 
@@ -111,7 +113,7 @@ target/release/fc cold --circt-timing --out build/direct64 2>build/passes.log
 
 `make bootstrap` installs or locates the pinned CIRCT release and Lean. The [SDK installer](sdk.sh) checks the SHA-256 of the matching shared libraries and headers. `make cold-tools` builds `fc`, `.tools/cold/chisel` and `.tools/cold/direct`. The compiler tools can be reused across any number of generator source edits. Every invocation of `fc cold` reads and compiles all the generator sources again. Use `--source DIR` to select another copy of the program. Native builds require `--ir direct`, which is the default.
 
-[The isolation test](../tests/jvm_free.py) copies the port, BOOM and Rocket sources, Scala entry point, native compiler sources, Rust project, Makefile and formal files to a temporary workspace. It uses provisioned SDK and Lean installations and the local Cargo dependency cache, builds all three tools with an empty target directory and no compiled Scala classes or migration tools, blocks Java/Scala/Native Image/firtool launchers on PATH, and checks the 64-tile RTL. This is a dependency test. Timing the tool builds separately avoids counting the shared Rust driver against just one frontend.
+[The isolation test](../tests/jvm_free.py) copies the port, BOOM, Rocket and HardFloat sources, Scala entry point, native compiler sources, Rust project, Makefile and formal files to a temporary workspace. It uses provisioned SDK and Lean installations and the local Cargo dependency cache, builds all three tools with an empty target directory and no compiled Scala classes or migration tools, blocks Java/Scala/Native Image/firtool launchers on PATH, and checks the 64-tile RTL. This is a dependency test. Timing the tool builds separately avoids counting the shared Rust driver against just one frontend.
 
 ### Optional Scala reference and measurements
 
@@ -132,15 +134,15 @@ python3 cold/bench.py --rebuild-tools --runs 1 --json build/cold/tools.json
 ```
 
 * [The runner](bench.py) rotates execution order across rounds. Each sample starts fresh processes in an empty output directory. There are no warmups, hardware cache hits or earlier FIRRTL, event, MLIR or SystemVerilog inputs. OS file caches remain enabled.
-* `--from-source` includes fresh Scala source extraction and compilation into new class directories before JVM elaboration. The native compiler compiles its generator sources inside `fc cold`. Hybrid source runs also time fresh extraction of the pinned BOOM and Rocket sources in a separate directory. The prior migration, compiler installation, downloads, shared Rust driver compilation and independent comparisons are excluded. `--rebuild-tools` also charges compilation of the two C++ programs to the native path.
+* `--from-source` includes fresh Scala source extraction and compilation into new class directories before JVM elaboration. The native compiler compiles its generator sources inside `fc cold`. Hybrid source runs also time fresh extraction of the pinned BOOM, Rocket and HardFloat sources in a separate directory. The prior migration, compiler installation, downloads, shared Rust driver compilation and independent comparisons are excluded. `--rebuild-tools` also charges compilation of the two C++ programs to the native path. It builds them concurrently, as in `make -j3 hybrid-tools`.
 * The default comparison starts with prepared Scala classes and still compiles the native sources each time. The direct fast pair uses the same C++ backend and pass sequence. Stock uses the standard passes without repeated verification.
 * Wall time includes generator launch, elaboration, event or FIRRTL production, CIRCT, Lean, linking, fingerprinting, publication and cleanup. Lean overlaps CIRCT, so stage times are not additive. Each report requires identical SystemVerilog and hart-ID proof digests across all cases, matching direct event digests across frontends, and a successful independent SV import. The hybrid comparison also checks that the negotiation report and second Lean proof are stable across hybrid samples. In source mode the extra JVM direct run is outside the timed samples.
 
 ## Verification scope
 
-`make verify-config` compares the evaluator with the actual Scala generators on 14 configurations and checks both BOOM and Rocket boundary parameters against Scala Diplomacy. `make verify-meta` checks configuration edits, protocol constraints, unsupported constructs, and removal of the 29 replaced files. Hybrid runs also require a [Lean proof](../formal/Diplomacy.lean) that the crossbar's two negotiated client source-ID intervals cannot alias after translation to the negotiated port width. [The integration](../src/diplomacy.rs) checks the identity, direction, cardinality and bounds of those edges before generating the theorem. This verifies the ID arithmetic in the graph. It leaves the RTL implementation of routing unproved.
+`make verify-config` compares the evaluator with the actual Scala generators on 14 configurations and checks both BOOM and Rocket boundary parameters against Scala Diplomacy. It also checks three AMO widths and 16 integer ALU configurations against Scala Chisel. `make verify-meta` checks configuration edits, protocol constraints, unsupported constructs, and removal of the 119 replaced files. Hybrid runs also require a [Lean proof](../formal/Diplomacy.lean) that the crossbar's two negotiated client source-ID intervals cannot alias after translation to the negotiated port width. [The integration](../src/diplomacy.rs) checks the identity, direction, cardinality and bounds of those edges before generating the theorem. This verifies the ID arithmetic in the graph. It leaves the RTL implementation of routing unproved.
 
-[The integration test](../tests/direct.py) checks malformed event rejection, exact agreement with Scala before lowering, the release and fast RTL against standard firtool, and failure to publish if Lean rejects the proof. [Source tests](../tests/source.py) exercise edited and invalid programs. [The Scala tests](../tests/scala.cpp) vary parameters and operations.
+[The integration test](../tests/direct.py) checks malformed event rejection, exact agreement with Scala before lowering, the release and fast RTL from both JVM-free frontends against standard firtool, and failure to publish if Lean rejects the proof. [Source tests](../tests/source.py) exercise edited and invalid programs. [The Scala tests](../tests/scala.cpp) vary parameters and operations.
 
 `make verify-scala` and `make verify-hybrid-scala` compare the two BOOM classes compiled from Scala source against a fresh JVM build with the Icarus profile. [The testbench](../tests/native.sv) covers 23,360 forwarding and 3,200 RAS vectors. `PROVE=1` additionally requires Z3, `circt-opt` and `circt-translate` from a full CIRCT installation. [The equivalence test](../tests/native.py) cuts registers at their inputs and outputs, checks the state correspondence by name and width, and compares outputs and all 37 next-state values under arbitrary binary inputs and equal starting states. It excludes X/Z and power-up behavior.
 

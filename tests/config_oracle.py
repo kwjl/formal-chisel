@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare native CDE parameters to the actual pinned Scala generators."""
 
+import itertools
 import json
 import os
 import subprocess
@@ -83,6 +84,28 @@ def main():
             if events.read_bytes() != (Path(tmp) / f"scala-{bits}.fcb").read_bytes():
                 raise SystemExit(f"Rocket AMOALU({bits}) differs from Scala Chisel")
         print("PASS: 32, 64 and 128-bit Rocket AMOALU circuit events match Scala Chisel")
+        for width, zbb, zbs, cz in itertools.product((32, 64), (0, 1), (0, 1), (0, 1)):
+            events = Path(tmp) / "alu.fcb"
+            subprocess.run(
+                [
+                    ROOT / ".tools/cold/chisel",
+                    "--module",
+                    events,
+                    "RocketALU",
+                    rocket_src / "ALU.scala",
+                    rocket_src / "Consts.scala",
+                    f"xLen={width}",
+                    f"useZbb={zbb}",
+                    f"useZbs={zbs}",
+                    f"usingConditionalZero={cz}",
+                ],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+            flags = "-".join(str(bool(flag)).lower() for flag in (zbb, zbs, cz))
+            if events.read_bytes() != (Path(tmp) / f"alu-{width}-{flags}.fcb").read_bytes():
+                raise SystemExit(f"Rocket ALU RV{width} {flags} differs from Scala Chisel")
+        print("PASS: Rocket integer ALU matches Scala on 16 RV32 and RV64 configurations")
     total = 0
     for line in rows:
         case = json.loads(line)

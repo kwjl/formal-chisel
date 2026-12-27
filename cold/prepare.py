@@ -66,7 +66,7 @@ def inputs(fetch_only):
 def sources(destination, fetch_only=False, native=False):
     for line in (HERE / "sources.lock").read_text().splitlines():
         name, repo, rev, digest = line.split()
-        if native and name not in ("boom", "rocket-chip"):
+        if native and name not in ("boom", "rocket-chip", "hardfloat"):
             continue
         archive = fetch(
             ARCHIVES / f"{name}-{rev}.tgz", f"https://codeload.github.com/{repo}/tar.gz/{rev}", digest
@@ -114,7 +114,7 @@ def main():
     parser.add_argument(
         "--native-sources",
         action="store_true",
-        help="extract only pinned BOOM and Rocket source trees without Maven or Java",
+        help="extract pinned BOOM, Rocket and HardFloat sources without Maven or Java",
     )
     args = parser.parse_args()
     GEN.mkdir(parents=True, exist_ok=True)
