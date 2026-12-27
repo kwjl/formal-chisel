@@ -1,0 +1,102 @@
+===-------------------------------------------------------------------------===
+                         ... Execution time report ...
+===-------------------------------------------------------------------------===
+  Total Execution Time: 5.7896 seconds
+
+  ----User Time----  ----Wall Time----  ----Name----
+   10.5770 (100.0%)    5.7896 (100.0%)  root
+    8.2897 ( 78.4%)    4.1624 ( 71.9%)  Pipeline Collection : ['firrtl.circuit']
+    8.2895 ( 78.4%)    4.1623 ( 71.9%)  'firrtl.circuit' Pipeline
+    1.1612 ( 11.0%)    1.1612 ( 20.1%)  FIR Parser
+    5.0274 ( 47.5%)    1.0926 ( 18.9%)  Pipeline Collection : ['firrtl.module']
+    3.9348 ( 37.2%)    1.0915 ( 18.9%)  'firrtl.module' Pipeline
+    1.0415 (  9.8%)    1.0415 ( 18.0%)  Parse modules
+    3.3685 ( 31.8%)    1.0312 ( 17.8%)  CanonicalizerPass
+    0.6734 (  6.4%)    0.6734 ( 11.6%)  IMConstProp
+    0.5448 (  5.2%)    0.5448 (  9.4%)  LowerFIRRTLTypes
+    0.2797 (  2.6%)    0.2797 (  4.8%)  CheckCombLoops
+    0.2376 (  2.2%)    0.2376 (  4.1%)  Dedup
+    0.2188 (  2.1%)    0.2188 (  3.8%)  IMDeadCodeElim
+    0.8286 (  7.8%)    0.1709 (  3.0%)  Pipeline Collection : ['hw.module']
+    0.6577 (  6.2%)    0.1703 (  2.9%)  'hw.module' Pipeline
+    0.1666 (  1.6%)    0.1666 (  2.9%)  SymbolDCEPass
+    0.1518 (  1.4%)    0.1518 (  2.6%)  (A) circt::firrtl::InstanceInfo
+    0.1429 (  1.4%)    0.1429 (  2.5%)  InnerSymbolDCE
+    0.1324 (  1.3%)    0.1324 (  2.3%)  ExportSplitVerilog
+    0.1100 (  1.0%)    0.1100 (  1.9%)  InferWidths
+    0.1064 (  1.0%)    0.1064 (  1.8%)  LowerFIRRTLToHW
+    0.0996 (  0.9%)    0.0996 (  1.7%)  Inliner
+    0.0921 (  0.9%)    0.0921 (  1.6%)  Verify circuit
+    0.0864 (  0.8%)    0.0864 (  1.5%)  (A) circt::firrtl::InstanceGraph
+    0.0840 (  0.8%)    0.0840 (  1.5%)  ExtractInstances
+    0.0787 (  0.7%)    0.0787 (  1.4%)  LowerClasses
+    0.3221 (  3.0%)    0.0734 (  1.3%)  CSEPass
+    0.0596 (  0.6%)    0.0596 (  1.0%)  FullReset
+    0.0587 (  0.6%)    0.0587 (  1.0%)  LowerSeqToSV
+    0.2930 (  2.8%)    0.0504 (  0.9%)  ExpandWhens
+    0.0474 (  0.4%)    0.0474 (  0.8%)  InferResets
+    0.0446 (  0.4%)    0.0446 (  0.8%)  AddSeqMemPorts
+    0.2084 (  2.0%)    0.0347 (  0.6%)  'builtin.module' Pipeline
+    0.1737 (  1.6%)    0.0346 (  0.6%)  PrepareForEmission
+    0.0328 (  0.3%)    0.0328 (  0.6%)  SpecializeOption
+    0.1273 (  1.2%)    0.0320 (  0.6%)  EliminateWires
+    0.2218 (  2.1%)    0.0269 (  0.5%)  Pipeline Collection : ['any']
+    0.1949 (  1.8%)    0.0267 (  0.5%)  'any' Pipeline
+    0.0261 (  0.2%)    0.0261 (  0.5%)  LayerSink
+    0.0260 (  0.2%)    0.0260 (  0.4%)  ResolvePaths
+    0.0238 (  0.2%)    0.0238 (  0.4%)  CheckLayers
+    0.0231 (  0.2%)    0.0231 (  0.4%)  GrandCentral
+    0.0203 (  0.2%)    0.0203 (  0.4%)  (A) circt::hw::InnerSymbolTableCollection
+    0.0196 (  0.2%)    0.0196 (  0.3%)  LowerLayers
+    0.0164 (  0.2%)    0.0164 (  0.3%)  LowerSignatures
+    0.0657 (  0.6%)    0.0163 (  0.3%)  LayerMerge
+    0.0138 (  0.1%)    0.0138 (  0.2%)  Lint
+    0.0130 (  0.1%)    0.0130 (  0.2%)  LowerDomains
+    0.0126 (  0.1%)    0.0126 (  0.2%)  LowerXMR
+    0.0836 (  0.8%)    0.0126 (  0.2%)  SFCCompat
+    0.0100 (  0.1%)    0.0100 (  0.2%)  StripDomains
+    0.0714 (  0.7%)    0.0098 (  0.2%)  LowerIntrinsics
+    0.0079 (  0.1%)    0.0079 (  0.1%)  VerifyInnerRefNamespace
+    0.0231 (  0.2%)    0.0072 (  0.1%)  InferReadWrite
+    0.0059 (  0.1%)    0.0059 (  0.1%)  LowerOpenAggs
+    0.0055 (  0.1%)    0.0055 (  0.1%)  DropConst
+    0.0365 (  0.3%)    0.0053 (  0.1%)  PassiveWires
+    0.0053 (  0.1%)    0.0053 (  0.1%)  CheckRecursiveInstantiation
+    0.0355 (  0.3%)    0.0053 (  0.1%)  FlattenMemory
+    0.0052 (  0.0%)    0.0052 (  0.1%)  LowerIntmodules
+    0.0371 (  0.4%)    0.0049 (  0.1%)  LowerSizeOf
+    0.0049 (  0.0%)    0.0049 (  0.1%)  ResolveTraces
+    0.0339 (  0.3%)    0.0047 (  0.1%)  LowerCHIRRTLPass
+    0.0129 (  0.1%)    0.0047 (  0.1%)  LowerVerifToSV
+    0.0186 (  0.2%)    0.0043 (  0.1%)  MergeConnections
+    0.0095 (  0.1%)    0.0041 (  0.1%)  PrettifyVerilog
+    0.0269 (  0.3%)    0.0040 (  0.1%)  DropName
+    0.0037 (  0.0%)    0.0037 (  0.1%)  AssignOutputDirs
+    0.0035 (  0.0%)    0.0035 (  0.1%)  LowerSimToSV
+    0.0032 (  0.0%)    0.0032 (  0.1%)  PopulateInstanceChoiceSymbols
+    0.0031 (  0.0%)    0.0031 (  0.1%)  StripDebugInfoWithPred
+    0.0031 (  0.0%)    0.0031 (  0.1%)  ExternalizeClockGate
+    0.0154 (  0.1%)    0.0031 (  0.1%)  RegisterOptimizer
+    0.0208 (  0.2%)    0.0029 (  0.1%)  LowerMatches
+    0.0029 (  0.0%)    0.0029 (  0.0%)  LowerDPI
+    0.0023 (  0.0%)    0.0023 (  0.0%)  LowerSymbolicValuesPass
+    0.0020 (  0.0%)    0.0020 (  0.0%)  LowerFIRRTLAnnotations
+    0.0054 (  0.1%)    0.0017 (  0.0%)  VerifyClockedAssertLikePass
+    0.0021 (  0.0%)    0.0007 (  0.0%)  HWCleanup
+    0.0025 (  0.0%)    0.0006 (  0.0%)  StripContractsPass
+    0.0005 (  0.0%)    0.0005 (  0.0%)  HWMemSimImpl
+    0.0009 (  0.0%)    0.0004 (  0.0%)  HWLegalizeModules
+    0.0001 (  0.0%)    0.0001 (  0.0%)  (A) SymbolTable
+    0.0001 (  0.0%)    0.0001 (  0.0%)  Parse annotations
+    0.0001 (  0.0%)    0.0001 (  0.0%)  BlackBoxReader
+    0.0000 (  0.0%)    0.0000 (  0.0%)  (A) circt::firrtl::NLATable
+    0.0002 (  0.0%)    0.0000 (  0.0%)  (A) DominanceInfo
+    0.0000 (  0.0%)    0.0000 (  0.0%)  CreateSiFiveMetadata
+    0.0000 (  0.0%)    0.0000 (  0.0%)  LowerTestsPass
+    0.0000 (  0.0%)    0.0000 (  0.0%)  (A) circt::firrtl::InstanceChoiceMacroTable
+    0.0000 (  0.0%)    0.0000 (  0.0%)  InjectDUTHierarchy
+    0.0000 (  0.0%)    0.0000 (  0.0%)  SpecializeLayers
+   -0.0235 ( -0.2%)   -0.0235 ( -0.4%)  Rest
+   10.5770 (100.0%)    5.7896 (100.0%)  Total
+Lean checked tile ID uniqueness
+Chisel 3661.7 ms, CIRCT 5802.6 ms, link 8.5 ms, Lean 122.0 ms

@@ -31,6 +31,16 @@ fn failure(result: Output) -> String {
 }
 
 #[test]
+fn cold_build_rejects_snapshot_cache_and_proof_bypass() {
+    let tmp = tempfile::tempdir().unwrap();
+    for option in ["snapshot.fir", "--cache", "--no-verify", "--cores"] {
+        let error = failure(fc(tmp.path(), &["cold", option]));
+        assert!(error.contains("unexpected argument"), "{error}");
+    }
+    assert!(fs::read_dir(tmp.path()).unwrap().next().is_none());
+}
+
+#[test]
 #[ignore = "requires firtool"]
 fn build_reuses_one_core_per_configuration_and_rejects_damage() {
     let tmp = tempfile::tempdir().unwrap();

@@ -10,6 +10,10 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--sv", type=Path, default=Path("build/boom/BoomCluster.sv"))
 parser.add_argument("--cores", type=int, default=64)
 args = parser.parse_args()
+# A BOOM v4 matrix scheduler revision tied off the third dispatch lane of
+# all four issue queues. It elaborated successfully but stalled the boot test.
+if re.search(rb"\bassign\s+io_dis_uops_2_ready\s*=\s*1'[hb]0\s*;", args.sv.read_bytes()):
+    raise SystemExit("Large BOOM dispatch lane 2 is permanently disabled")
 local = Path(".tools/circt/bin/circt-verilog")
 compiler = os.environ.get("CIRCT_VERILOG", str(local) if local.is_file() else "circt-verilog")
 cmd = [compiler, "--import-only", "--top", "BoomCluster", "-DSYNTHESIS", str(args.sv)]

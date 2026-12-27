@@ -1,14 +1,37 @@
 # Formal Chisel
 
-Build SystemVerilog on a machine with no JVM. The Rust binary `fc` has three paths.
+Build RISC-V SystemVerilog through CIRCT. The Rust binary `fc` has four paths.
 
 | Command | Hardware | Configuration |
 | --- | --- | --- |
+| `fc cold` | Fresh elaboration of [Scala Chisel Large BOOM v4](cold/src/main/scala/Elaborate.scala) from a native executable or the JVM | Fixed 64-tile benchmark with mandatory Lean 4 verification |
 | `fc boom` | Berkeley Large BOOM v4 from a pinned Chisel FIRRTL snapshot | 1–1024 identical tiles, each with a distinct hart ID and its own TileLink port |
 | `fc build` | An original speculative RV64 integer core written in the [embedded Rust HDL](src/dsl/mod.rs) | 1–1024 harts, power-of-two ROB depth 4–256, issue width 1–8 bounded by depth |
 | `fc lower` | Existing self-contained FIRRTL, including the original Chipyard test harness | FIRRTL and optional annotation files supplied by the caller |
 
-The first two paths compile one hardware definition with CIRCT and reuse it across all harts. Changing the hart count rebuilds only the wrapper. **Both clusters require an external memory system.** Neither provides a shared coherent fabric, platform peripherals or a bootable operating system image.
+All three cluster paths compile one hardware definition and instantiate it across all harts. **The clusters require an external memory system.** They expose independent interfaces and omit a shared coherent fabric and platform peripherals. `fc boom` and `fc build` can reuse a compiled tile across count changes. `fc cold` always elaborates and lowers from scratch.
+
+## Cold builds of 64 Large BOOM tiles
+
+**The cold build missed the 100× target.** On an Apple M4 Pro, native Chisel with tuned CIRCT took **10.26 s**, a 1.44× speedup over Scala/JVM release and 1.095× over Scala/JVM with identical CIRCT flags. Each build included Lean. The 100× time budget was 147 ms. CIRCT alone took 6.38 s.
+
+| Measured wall time | Scala/JVM release | Scala/JVM fast | Native fast |
+| --- | ---: | ---: | ---: |
+| [Fresh hardware build](benchmarks/cold.json), median of three | 14.74 s | 11.24 s | 10.26 s |
+| [Including a clean generator build](benchmarks/cold-source.json), one sample | 46.87 s | 43.97 s | 119.10 s |
+
+`make cold-tools` compiles the pinned Scala sources and builds a standalone native generator. This preparation requires a JDK, which the script provisions. Subsequent native hardware builds run without Java. They take no FIRRTL or RTL input. Each invocation runs Chisel, CIRCT, the cluster linker and Lean in fresh processes or work directories.
+
+```sh
+make bootstrap                     # CIRCT and Lean
+make cold-tools                    # Chisel and BOOM sources to JVM classes and native executable
+make check-cold                    # native build and SV elaboration check for all 64 tiles
+make boot-cold                     # single-tile instruction tests in Icarus
+make bench-cold                    # three interleaved runs per case with compiled generators
+make bench-cold-source             # also time rebuilding each generator from source, one run per case
+```
+
+See [the benchmark protocol](cold/README.md) for the exact configuration, verification scope and differences between profiles. Native RTL is written to `build/cold64/BoomCluster.sv`.
 
 ## Build and check
 
@@ -25,7 +48,7 @@ make example                       # a small, independently editable proof examp
 
 [Bootstrap](scripts/bootstrap.sh) uses pinned release checksums on macOS arm64 and Linux x86-64. It reuses matching tools or installs under `.tools/`. Set `FIRTOOL`, `LEAN`, `CIRCT_VERILOG`, `IVERILOG` and `VVP` to override discovery. The BOOM elaboration check needs `circt-verilog` from the CIRCT release. On a fresh machine, Cargo also needs its locked dependencies. Run commands from this directory.
 
-The BOOM targets download the [pinned benchmark](https://github.com/opencompl/circt-sfc-experiments/tree/4a0d6d3b84346255214e856e8c8291d5389b11ce/chipyard_tars) on first use. For an offline archive, run `python3 scripts/prepare_boom.py --archive /path/to/LargeBoomV4Config.tar.gz`. The checksum must match. Downloaded and derived third-party files stay under ignored build directories. Review the benchmark, [upstream BOOM](https://github.com/riscv-boom/riscv-boom) and Chipyard component licenses before redistribution.
+The `boom` and `harness` snapshot targets download the [pinned benchmark](https://github.com/opencompl/circt-sfc-experiments/tree/4a0d6d3b84346255214e856e8c8291d5389b11ce/chipyard_tars) on first use. For an offline archive, run `python3 scripts/prepare_boom.py --archive /path/to/LargeBoomV4Config.tar.gz`. The checksum must match. Downloaded and derived third-party files stay under ignored build directories. Review the benchmark, [upstream BOOM](https://github.com/riscv-boom/riscv-boom) and Chipyard component licenses before redistribution.
 
 ## Use the binary directly
 
@@ -79,7 +102,7 @@ The [decoder](src/isa.rs) supports an [RV64I](https://docs.riscv.org/reference/i
 
 [The differential tests](tests/sim.py) compare retirements and memory effects against a sequential interpreter. They include delayed loads, younger independent issue, concurrent wakeup, register hazards, wrong-path stores, circular wrap, backpressure and fault handling.
 
-## Build performance
+## Incremental build performance
 
 Local wall-clock medians on an Apple M4 Pro using the release binary. The cold runs start with an empty compiler cache. Each column times a separate CLI invocation including process launch. Unchanged and count-change runs reuse a previously compiled core. Count changes alternate 64 and 32. The last column includes a fresh Lean run on a cache hit.
 
@@ -89,6 +112,6 @@ Local wall-clock medians on an Apple M4 Pro using the release binary. The cold r
 | [Original Large BOOM harness](benchmarks/harness.json) | 10.708 s | 31.85 ms | 336× | — | — |
 | [64 native harts, ROB 256, issue 8](benchmarks/native.json) | 2.521 s | 8.61 ms | 293× | 10.07 ms | 2.878 s |
 
-Reproduce with `make bench` and `make bench-boom`. [The benchmark](scripts/bench.py) uses three cold runs, seven unchanged runs, seven relinks where applicable and three proof reruns. It checks cache state and compares RTL bytes outside the timed subprocess. The three cold and seven warm measurements exclude proof execution, tool installation, Cargo compilation, snapshot preparation, upstream Chisel elaboration, simulation and synthesis. No Scala/JVM baseline was measured. **The 100× target was exceeded for incremental builds. Cold compilation speedup remains unestablished.**
+Reproduce with `make bench` and `make bench-boom`. [The incremental benchmark](scripts/bench.py) uses three cold runs, seven unchanged runs, seven relinks where applicable and three proof reruns. It checks cache state and compares RTL bytes outside the timed subprocess. The three cold and seven warm measurements exclude proof execution, tool installation, Cargo compilation, snapshot preparation, upstream Chisel elaboration, simulation and synthesis. **The 317× result compares a BOOM snapshot cache miss to a cache hit.** The [fresh Scala versus native comparison](cold/README.md) uses separate measurements.
 
 The cache fingerprints the compiler executable, flags, inputs and annotations, or the generator binary and native core parameters. It checks the BLAKE3 digest of every output on reuse. Unchanged files keep their modification times. Use `fc build --fresh` to bypass the native cache, `--cache` for a different cluster cache, or a new `--out` for an independent `fc lower` run. Avoid modifying inputs during a build and use separate output directories for concurrent configurations.

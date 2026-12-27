@@ -37,6 +37,23 @@ boom: compiler build/inputs/LargeBoomTile.fir
 check-boom: boom
 	python3 tests/boom.py --cores $(CORES)
 
+# The fixed 64-tile source benchmark never depends on the snapshot targets.
+.PHONY: cold-tools cold check-cold boot-cold bench-cold bench-cold-source
+cold-tools: compiler
+	python3 cold/prepare.py
+
+cold: compiler
+	$(FC) cold
+
+check-cold: cold
+	python3 tests/boom.py --cores 64 --sv build/cold64/BoomCluster.sv
+
+bench-cold: compiler
+	python3 cold/bench.py
+
+bench-cold-source: compiler
+	python3 cold/bench.py --from-source --runs 1 --json build/cold/source.json
+
 harness: compiler build/inputs/LargeBoomV4Config.fir
 	$(FC) lower build/inputs/LargeBoomV4Config.fir --chipyard
 
@@ -54,10 +71,18 @@ bench-boom: compiler build/inputs/LargeBoomTile.fir
 
 IVERILOG ?= iverilog
 VVP ?= vvp
+define run_boot
+	$(IVERILOG) -g2012 -s boot -DRANDOMIZE_REG_INIT -DRANDOMIZE_MEM_INIT "-DRANDOM=32'h0" -o $(1)/boot $(1)/BoomCluster.sv tests/boot.sv
+	$(VVP) $(1)/boot +id=0
+	$(VVP) $(1)/boot +id=63
+	$(VVP) $(1)/boot +id=1023
+endef
+
 .PHONY: boot-boom
 boot-boom: compiler build/inputs/LargeBoomTile.fir
 	$(FC) boom --cores $(CORES) --icarus --out build/boom-sim
-	$(IVERILOG) -g2012 -s boot -DRANDOMIZE_REG_INIT -DRANDOMIZE_MEM_INIT "-DRANDOM=32'h0" -o build/boom-sim/boot build/boom-sim/BoomCluster.sv tests/boot.sv
-	$(VVP) build/boom-sim/boot +id=0
-	$(VVP) build/boom-sim/boot +id=63
-	$(VVP) build/boom-sim/boot +id=1023
+	$(call run_boot,build/boom-sim)
+
+boot-cold: compiler
+	$(FC) cold --profile icarus --out build/cold-sim
+	$(call run_boot,build/cold-sim)

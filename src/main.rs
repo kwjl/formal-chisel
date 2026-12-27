@@ -1,5 +1,6 @@
 mod boom;
 mod cache;
+mod cold;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use formal_chisel::{cluster, core, dsl::Port};
@@ -22,6 +23,20 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Freshly elaborate 64 Large BOOM v4 harts, lower through CIRCT and check Lean.
+    Cold {
+        /// Run the standalone generator or the same Scala main on the JVM.
+        #[arg(long, value_enum, default_value_t = cold::Frontend::Native)]
+        frontend: cold::Frontend,
+        /// Fast skips per-pass IR verification. All profiles check the Lean proof.
+        #[arg(long, value_enum, default_value_t = cold::Profile::Fast)]
+        profile: cold::Profile,
+        /// Print the CIRCT pass timing report to stderr.
+        #[arg(long)]
+        circt_timing: bool,
+        #[arg(long, default_value = "build/cold64")]
+        out: PathBuf,
+    },
     /// Elaborate a speculative integer cluster. All harts share one core definition.
     Build {
         #[arg(long, default_value_t = 2)]
@@ -132,6 +147,21 @@ impl Compiler {
         })
     }
 
+    fn boom_simulator() -> Result<Self> {
+        Ok(Self {
+            binary: tool("firtool", "circt")?,
+            flags: vec![
+                "-O=release",
+                "--strip-debug-info",
+                concat!(
+                    "--lowering-options=disallowLocalVariables,disallowPackedArrays,",
+                    "svVarDeclStyle=reg,disallowPortDeclSharing,noAlwaysComb"
+                ),
+                "--verification-flavor=if-else-fatal",
+            ],
+        })
+    }
+
     fn key(&self) -> Result<cache::Key> {
         let mut key = cache::Key::default();
         key.bytes(b"fc-v1");
@@ -238,6 +268,12 @@ fn lower(
 fn main() -> Result<()> {
     let start = Instant::now();
     let (entry, output) = match Cli::parse().action {
+        Action::Cold {
+            frontend,
+            profile,
+            circt_timing,
+            out,
+        } => return cold::run(frontend, profile, circt_timing, &out),
         Action::Build {
             cores,
             rob,
@@ -265,15 +301,7 @@ fn main() -> Result<()> {
         } => {
             ensure!((1..=1024).contains(&cores), "cores must be in 1..=1024");
             let compiler = if icarus {
-                Compiler {
-                    binary: tool("firtool", "circt")?,
-                    flags: vec![
-                        "-O=release",
-                        "--strip-debug-info",
-                        "--lowering-options=disallowLocalVariables,disallowPackedArrays,svVarDeclStyle=reg,disallowPortDeclSharing,noAlwaysComb",
-                        "--verification-flavor=if-else-fatal",
-                    ],
-                }
+                Compiler::boom_simulator()?
             } else {
                 Compiler::new(&["--lowering-options=disallowPortDeclSharing"])?
             };

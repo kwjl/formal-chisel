@@ -7,6 +7,7 @@ use std::fmt::Write;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 fn port(decl: &str) -> Result<Port> {
     let mut parts = decl.split_whitespace();
@@ -82,7 +83,7 @@ fn wrapper(header: &str, n: usize) -> Result<(String, String)> {
     Ok((sv, proof))
 }
 
-pub fn link(dir: &Path, out: &Path, cores: usize, verify: bool) -> Result<()> {
+pub fn link(dir: &Path, out: &Path, cores: usize, verify: bool) -> Result<Duration> {
     let tile =
         fs::read_to_string(dir.join("BoomTile.sv")).context("expected a public BoomTile.sv")?;
     let (_, tail) = tile
@@ -92,7 +93,9 @@ pub fn link(dir: &Path, out: &Path, cores: usize, verify: bool) -> Result<()> {
         .split_once(");")
         .context("missing BoomTile port list")?;
     let (wrapper, proof) = wrapper(header, cores)?;
+    let mut lean_time = Duration::ZERO;
     if verify {
+        let start = Instant::now();
         let work = tempfile::tempdir()?;
         let input = work.path().join("HartId.lean");
         fs::write(&input, &proof)?;
@@ -101,6 +104,7 @@ pub fn link(dir: &Path, out: &Path, cores: usize, verify: bool) -> Result<()> {
                 .arg("-DwarningAsError=true")
                 .arg(input),
         )?;
+        lean_time = start.elapsed();
         eprintln!("Lean checked tile ID uniqueness");
     }
     let mut sv = Vec::new();
@@ -119,7 +123,8 @@ pub fn link(dir: &Path, out: &Path, cores: usize, verify: bool) -> Result<()> {
     sv.extend_from_slice(wrapper.as_bytes());
     fs::create_dir_all(out)?;
     cache::publish(&out.join("HartId.lean"), proof.as_bytes())?;
-    cache::publish(&out.join("BoomCluster.sv"), &sv)
+    cache::publish(&out.join("BoomCluster.sv"), &sv)?;
+    Ok(lean_time)
 }
 
 #[cfg(test)]
