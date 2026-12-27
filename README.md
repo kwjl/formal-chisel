@@ -13,25 +13,32 @@ All three cluster paths compile one hardware definition and instantiate it acros
 
 ## Cold builds of 64 Large BOOM tiles
 
-**The cold build missed the 100× target.** On an Apple M4 Pro, native Chisel with tuned CIRCT took **10.26 s**, a 1.44× speedup over Scala/JVM release and 1.095× over Scala/JVM with identical CIRCT flags. Each build included Lean. The 100× time budget was 147 ms. CIRCT alone took 6.38 s.
+**Fresh native builds took 7.75 s**, a 1.93× speedup over Scala/JVM release and 1.36× over the earlier JVM-free path. The 100× target would require 149 ms. Constructing and verifying MLIR alone took 240 ms, followed by 4.01 s for CIRCT passes and export.
 
-| Measured wall time | Scala/JVM release | Scala/JVM fast | Native fast |
-| --- | ---: | ---: | ---: |
-| [Fresh hardware build](benchmarks/cold.json), median of three | 14.74 s | 11.24 s | 10.26 s |
-| [Including a clean generator build](benchmarks/cold-source.json), one sample | 46.87 s | 43.97 s | 119.10 s |
+[The 18-run comparison](benchmarks/direct.json) used the same 64-tile configuration on an Apple M4 Pro. Each measurement included Lean 4. All six variants matched on SystemVerilog and Lean proof bytes.
 
-`make cold-tools` compiles the pinned Scala sources and builds a standalone native generator. This preparation requires a JDK, which the script provisions. Subsequent native hardware builds run without Java. They take no FIRRTL or RTL input. Each invocation runs Chisel, CIRCT, the cluster linker and Lean in fresh processes or work directories.
+| Median of three fresh builds | Scala/JVM | Native |
+| --- | ---: | ---: |
+| Text FIRRTL, release settings | 14.94 s | — |
+| Text FIRRTL, tuned settings | 11.46 s | 10.56 s |
+| Direct MLIR, stock passes | — | 8.60 s |
+| Direct MLIR, specialized passes | 8.85 s | **7.75 s** |
+
+[Rebuilding the generators from source](benchmarks/direct-source.json) took **117.86 s** through SystemVerilog and Lean on the native path, compared with **48.02 s** for Scala release. These are single runs with provisioned dependencies. Native Image accounted for 68.58 s of the native build.
+
+`make cold-tools` uses a JDK to compile the pinned Scala sources into a standalone native generator. It also builds a C++20 compiler against the matching CIRCT SDK. Subsequent native hardware builds run without Java or the `firtool` executable. Chisel emits typed binary events into a private temporary directory, and [the native builder](cold/direct/ir.h) constructs MLIR in memory. The [specialized pipeline](cold/direct/pipeline.h) emits SystemVerilog. No textual FIRRTL or MLIR assembly is produced on this path.
 
 ```sh
 make bootstrap                     # CIRCT and Lean
-make cold-tools                    # Chisel and BOOM sources to JVM classes and native executable
+make cold-tools                    # provision the JDK and CIRCT SDK, compile both generators and the C++ builder
 make check-cold                    # native build and SV elaboration check for all 64 tiles
+make verify-direct                 # compare with Scala, check bad inputs and rejection of failing proofs
 make boot-cold                     # single-tile instruction tests in Icarus
-make bench-cold                    # three interleaved runs per case with compiled generators
-make bench-cold-source             # also time rebuilding each generator from source, one run per case
+make bench-cold                    # compare six configurations over three rounds
+make bench-cold-source             # clean generator builds, Scala release and direct native
 ```
 
-See [the benchmark protocol](cold/README.md) for the exact configuration, verification scope and differences between profiles. Native RTL is written to `build/cold64/BoomCluster.sv`.
+Native RTL is written to `build/cold64/BoomCluster.sv`. Use `target/release/fc cold --ir firrtl` for the earlier text path and `--circt-timing` to profile the passes. The [benchmark protocol](cold/README.md) documents the exact workload, verification scope, source revisions and pipeline choices.
 
 ## Build and check
 

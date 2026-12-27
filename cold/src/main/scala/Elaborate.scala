@@ -80,7 +80,8 @@ object Elaborate {
   }
 
   def main(args: Array[String]): Unit = {
-    require(args.length == 1, "usage: cold.Elaborate output.fir")
+    require(args.length == 1 || (args.length == 2 && args(1) == "--direct"),
+      "usage: cold.Elaborate output [--direct]")
     val phase = new chisel3.stage.phases.Elaborate
     val result = phase.transform(Seq(ChiselGeneratorAnnotation(() => design())))
     val circuit = result.collectFirst { case c: ChiselCircuitAnnotation => c.elaboratedCircuit }.get
@@ -96,6 +97,10 @@ object Elaborate {
         "class" -> "firrtl.passes.InlineAnnotation", "target" -> a.target.serialize)
       case a: DontTouchAnnotation => ujson.Obj(
         "class" -> "firrtl.transforms.DontTouchAnnotation", "target" -> a.target.serialize)
+    }
+    if (args.length == 2) {
+      DirectEvents.write(circuit, ujson.write(ujson.Arr.from(annos)), Paths.get(args(0)))
+      return
     }
     val chunks = circuit.lazilySerialize(Nil).iterator
     val header = chunks.next()

@@ -28,6 +28,9 @@ enum Action {
         /// Run the standalone generator or the same Scala main on the JVM.
         #[arg(long, value_enum, default_value_t = cold::Frontend::Native)]
         frontend: cold::Frontend,
+        /// Native defaults to direct MLIR. JVM defaults to textual FIRRTL.
+        #[arg(long, value_enum)]
+        ir: Option<cold::Ir>,
         /// Fast skips per-pass IR verification. All profiles check the Lean proof.
         #[arg(long, value_enum, default_value_t = cold::Profile::Fast)]
         profile: cold::Profile,
@@ -270,10 +273,11 @@ fn main() -> Result<()> {
     let (entry, output) = match Cli::parse().action {
         Action::Cold {
             frontend,
+            ir,
             profile,
             circt_timing,
             out,
-        } => return cold::run(frontend, profile, circt_timing, &out),
+        } => return cold::run(frontend, ir, profile, circt_timing, &out),
         Action::Build {
             cores,
             rob,

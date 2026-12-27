@@ -6,7 +6,7 @@ use clap::ValueEnum;
 use serde::Serialize;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 const HARTS: usize = 64;
@@ -20,9 +20,20 @@ pub enum Frontend {
 
 #[derive(Clone, Copy, Debug, ValueEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
+pub enum Ir {
+    Direct,
+    Firrtl,
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Profile {
+    /// Full CIRCT pipeline with per-pass verification.
     Release,
+    /// Reduced BOOM pipeline for direct MLIR. Tuned firtool for textual FIRRTL.
     Fast,
+    /// Full CIRCT pipeline without per-pass verification for direct MLIR.
+    Stock,
     Icarus,
 }
 
@@ -64,34 +75,81 @@ impl Profile {
                 "--strip-fir-debug-info=false",
                 "--num-threads=8",
             ]),
+            Self::Stock => anyhow::bail!("stock requires --ir direct"),
             Self::Icarus => Compiler::boom_simulator(),
         }
     }
 }
 
-pub fn run(frontend: Frontend, profile: Profile, circt_timing: bool, out: &Path) -> Result<()> {
+pub fn run(
+    frontend: Frontend,
+    ir: Option<Ir>,
+    profile: Profile,
+    circt_timing: bool,
+    out: &Path,
+) -> Result<()> {
     let tools = Path::new(env!("CARGO_MANIFEST_DIR")).join(".tools/cold");
     let workspace = tempfile::tempdir()?;
     let dir = workspace.path().canonicalize()?;
-    let fir = dir.join("BoomTile.fir");
     let rtl = dir.join("rtl");
     fs::create_dir(&rtl)?;
+    let ir = ir.unwrap_or(match frontend {
+        Frontend::Native => Ir::Direct,
+        Frontend::Jvm => Ir::Firrtl,
+    });
     let mut gen = frontend.command(&tools)?;
-    let mut compiler = profile.compiler()?;
-    if circt_timing {
-        compiler
-            .flags
-            .extend(["--mlir-timing", "--mlir-timing-display=list"]);
-    }
-    let t = Instant::now();
     let gc_args: Vec<_> = gen
         .get_args()
         .take_while(|a| a.to_string_lossy().starts_with("-X"))
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    let mut lower;
+    let input;
+    let flags;
+    match ir {
+        Ir::Direct => {
+            // No lookup of firtool, text serialization or MLIR assembly parser.
+            let binary = tools.join("direct");
+            ensure!(
+                binary.is_file(),
+                "missing CIRCT builder. Run make direct-tools"
+            );
+            input = dir.join("BoomTile.fcb");
+            gen.arg(&input).arg("--direct");
+            lower = Command::new(binary);
+            let mode = match profile {
+                Profile::Release => "release",
+                Profile::Stock => "stock",
+                Profile::Fast => "fast",
+                Profile::Icarus => "icarus",
+            };
+            lower.current_dir(&rtl).arg(&input).arg(mode);
+            flags = if circt_timing {
+                vec![mode, "--timing"]
+            } else {
+                vec![mode]
+            };
+            if circt_timing {
+                lower.arg("--timing");
+            }
+        }
+        Ir::Firrtl => {
+            input = dir.join("BoomTile.fir");
+            gen.arg(&input);
+            let mut compiler = profile.compiler()?;
+            if circt_timing {
+                compiler
+                    .flags
+                    .extend(["--mlir-timing", "--mlir-timing-display=list"]);
+            }
+            lower = compiler.command(&rtl);
+            lower.arg(&input).args(["--split-verilog", "-o", "."]);
+            flags = compiler.flags;
+        }
+    }
+    let t = Instant::now();
     let output = gen
         .current_dir(&dir)
-        .arg(&fir)
         .output()
         .context("launching Chisel generator")?;
     let elaborate = t.elapsed();
@@ -103,31 +161,49 @@ pub fn run(frontend: Frontend, profile: Profile, circt_timing: bool, out: &Path)
         output.status,
         String::from_utf8_lossy(&log)
     );
-    let bytes = fs::metadata(&fir)
-        .context("generator did not emit FIRRTL")?
+    let bytes = fs::metadata(&input)
+        .context("generator produced no input")?
         .len();
-    ensure!(bytes > 0, "empty FIRRTL");
+    ensure!(bytes > 0, "empty generator output");
     let t = Instant::now();
-    checked(
-        compiler
-            .command(&rtl)
-            .arg(&fir)
-            .args(["--split-verilog", "-o", "."]),
-    )?;
+    let detail = match ir {
+        Ir::Direct => {
+            let result = lower
+                .stderr(Stdio::inherit())
+                .output()
+                .context("launching direct CIRCT builder")?;
+            ensure!(
+                result.status.success(),
+                "direct CIRCT builder failed ({})",
+                result.status
+            );
+            let timings: serde_json::Value =
+                serde_json::from_slice(&result.stdout).context("missing direct CIRCT metrics")?;
+            for key in ["mlir_ms", "passes_ms"] {
+                ensure!(
+                    timings[key].as_f64().is_some_and(|v| v > 0.),
+                    "invalid {key}"
+                );
+            }
+            timings
+        }
+        Ir::Firrtl => {
+            checked(&mut lower)?;
+            serde_json::Value::Null
+        }
+    };
     let circt = t.elapsed();
     let t = Instant::now();
     let lean = boom::link(&rtl, out, HARTS, true)?;
     let link = t.elapsed().saturating_sub(lean);
-    // Compare the elaborator outputs as well as the final RTL. Include this
-    // work in the timed CLI invocation, outside individual tool timings.
-    let digest = blake3::Hasher::new().update_mmap_rayon(&fir)?.finalize();
+    let digest = blake3::Hasher::new().update_mmap_rayon(&input)?.finalize();
     let to_ms = |d: std::time::Duration| d.as_secs_f64() * 1000.;
     let metrics = serde_json::json!({
-        "frontend":frontend, "profile":profile, "cores":HARTS,
+        "frontend":frontend, "profile":profile, "ir":ir, "cores":HARTS,
         "elaborate_ms":to_ms(elaborate), "circt_ms":to_ms(circt),
-        "link_ms":to_ms(link), "lean_ms":to_ms(lean),
-        "fir_bytes":bytes, "fir_digest":digest.to_hex().as_str(),
-        "flags":compiler.flags, "heap_args":gc_args,
+        "link_ms":to_ms(link), "lean_ms":to_ms(lean), "direct":detail,
+        "input_bytes":bytes, "input_digest":digest.to_hex().as_str(),
+        "flags":flags, "heap_args":gc_args,
     });
     cache::publish(&out.join("elaboration.log"), &log)?;
     cache::publish(

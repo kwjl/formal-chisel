@@ -38,20 +38,29 @@ check-boom: boom
 	python3 tests/boom.py --cores $(CORES)
 
 # The fixed 64-tile source benchmark never depends on the snapshot targets.
-.PHONY: cold-tools cold check-cold boot-cold bench-cold bench-cold-source
-cold-tools: compiler
+.PHONY: direct-tools cold-tools cold check-cold verify-direct boot-cold bench-cold bench-cold-source
+direct-tools: .tools/cold/direct
+
+.tools/cold/direct: cold/direct/main.cpp cold/direct/ir.h cold/direct/pipeline.h cold/direct/build.sh cold/sdk.sh
+	cold/sdk.sh
+	cold/direct/build.sh
+
+cold-tools: compiler direct-tools
 	python3 cold/prepare.py
 
-cold: compiler
+cold: compiler direct-tools
 	$(FC) cold
 
 check-cold: cold
 	python3 tests/boom.py --cores 64 --sv build/cold64/BoomCluster.sv
 
-bench-cold: compiler
+verify-direct: compiler direct-tools
+	python3 tests/direct.py
+
+bench-cold: compiler direct-tools
 	python3 cold/bench.py
 
-bench-cold-source: compiler
+bench-cold-source: compiler direct-tools
 	python3 cold/bench.py --from-source --runs 1 --json build/cold/source.json
 
 harness: compiler build/inputs/LargeBoomV4Config.fir
@@ -83,6 +92,6 @@ boot-boom: compiler build/inputs/LargeBoomTile.fir
 	$(FC) boom --cores $(CORES) --icarus --out build/boom-sim
 	$(call run_boot,build/boom-sim)
 
-boot-cold: compiler
+boot-cold: compiler direct-tools
 	$(FC) cold --profile icarus --out build/cold-sim
 	$(call run_boot,build/cold-sim)

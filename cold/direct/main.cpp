@@ -1,0 +1,85 @@
+#include "ir.h"
+#include "pipeline.h"
+#include "circt/Firtool/Firtool.h"
+#include "circt/Dialect/HW/HWDialect.h"
+#include "circt/Dialect/Seq/SeqDialect.h"
+#include "circt/Dialect/Comb/CombDialect.h"
+#include "circt/Dialect/Emit/EmitDialect.h"
+#include "circt/Dialect/SV/SVDialect.h"
+#include "circt/Dialect/LTL/LTLDialect.h"
+#include "circt/Dialect/Debug/DebugDialect.h"
+#include "circt/Dialect/OM/OMDialect.h"
+#include "circt/Dialect/Sim/SimDialect.h"
+#include "circt/Dialect/Verif/VerifDialect.h"
+#include "circt/Support/LoweringOptions.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Parallel.h"
+#include "llvm/Support/ThreadPool.h"
+#include "mlir/Support/Timing.h"
+#include <chrono>
+
+using namespace circt;
+using namespace circt::firtool;
+
+int main(int argc, char **argv) {
+  if (argc < 3) direct::fail("usage: direct events profile [--timing]");
+  StringRef profile(argv[2]);
+  bool sim = profile == "icarus";
+  bool timing = argc == 4 && StringRef(argv[3]) == "--timing";
+  if (argc > 3 && !timing) direct::fail("unexpected argument");
+  if (!sim && profile != "fast" && profile != "stock" && profile != "release")
+    direct::fail("unknown pipeline");
+  auto strategy = llvm::hardware_concurrency(8);
+  llvm::parallel::strategy = strategy;
+  llvm::DefaultThreadPool pool(strategy);
+  mlir::MLIRContext ctx(mlir::MLIRContext::Threading::DISABLED);
+  ctx.setThreadPool(pool);
+  ctx.loadDialect<chirrtl::CHIRRTLDialect, emit::EmitDialect,
+      firrtl::FIRRTLDialect, hw::HWDialect, comb::CombDialect,
+      seq::SeqDialect, om::OMDialect, sv::SVDialect, verif::VerifDialect,
+      ltl::LTLDialect, debug::DebugDialect, sim::SimDialect>();
+
+  using Clock = std::chrono::steady_clock;
+  auto start = Clock::now();
+  auto buf = llvm::MemoryBuffer::getFile(argv[1], false, false);
+  if (!buf) direct::fail(buf.getError().message());
+  auto mod = direct::construct(ctx, (*buf)->getBuffer());
+  auto built = Clock::now();
+  FirtoolOptions opts;
+  opts.setOutputFilename(".").setBuildMode(FirtoolOptions::BuildModeRelease)
+      .setStripDebugInfo(true).setStripFirDebugInfo(false);
+  LoweringOptions lowering;
+  lowering.disallowPortDeclSharing = true;
+  if (sim) {
+    opts.setVerificationFlavor(firrtl::VerificationFlavor::IfElseFatal);
+    lowering.parse("disallowLocalVariables,disallowPackedArrays,svVarDeclStyle=reg,noAlwaysComb",
+                   [](auto error) { direct::fail(error); });
+  } else {
+    opts.mergeDisableRandom(FirtoolOptions::RandomKind::All);
+  }
+  lowering.setAsAttribute(mod);
+  mlir::PassManager pm(&ctx);
+  pm.enableVerifier(profile == "release");
+  mlir::DefaultTimingManager tm;
+  tm.setEnabled(timing);
+  auto scope = tm.getRootScope();
+  if (timing) pm.enableTiming(scope);
+  if (profile == "fast" || sim)
+    populateBoomPipeline(pm, opts);
+  else if (failed(populatePreprocessTransforms(pm, opts)) ||
+      failed(populateCHIRRTLToLowFIRRTL(pm, opts)) ||
+      failed(populateLowFIRRTLToHW(pm, opts, "BoomTile")))
+    direct::fail("invalid FIRRTL pipeline");
+  if (failed(populateHWToSV(pm, opts)) ||
+      failed(populateExportSplitVerilog(pm, opts, ".")) ||
+      failed(pm.run(mod)))
+    direct::fail("lowering failed");
+  auto done = Clock::now();
+  if (timing) { scope.stop(); tm.print(); }
+  auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
+  llvm::outs() << "{\"mlir_ms\":" << ms(built - start)
+               << ",\"passes_ms\":" << ms(done - built) << "}\n";
+  llvm::outs().flush();
+  // This single-shot compiler can reclaim the entire context at process exit.
+  std::exit(0);
+}

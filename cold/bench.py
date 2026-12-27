@@ -18,7 +18,10 @@ import prepare
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / ".tools"
 FC = ROOT / "target/release/fc"
-CASES = ("jvm_release", "jvm_fast", "native_fast")
+BASE = "jvm_firrtl_release"
+NATIVE = "native_direct_fast"
+CASES = (BASE, "jvm_firrtl_fast", "native_firrtl_fast", "native_direct_stock",
+         "jvm_direct_fast", NATIVE)
 STAGES = ("elaborate_ms", "circt_ms", "link_ms", "lean_ms")
 
 
@@ -30,6 +33,8 @@ def versions():
     java = Path((TOOLS / "cold/java").read_text().strip())
     result = {"java": version(java), "native_image": version(java.with_name("native-image")),
               "fc": version(FC)}
+    result["direct_sdk_sha256"] = (TOOLS / "direct/.sdk-sha256").read_text().strip()
+    result["cxx"] = version(os.environ.get("CXX", "c++")).splitlines()[0]
     for package, tool in [("circt", "firtool"), ("circt", "circt-verilog"), ("lean", "lean")]:
         local = TOOLS / package / "bin" / tool
         var = tool.upper().replace("-", "_")
@@ -42,13 +47,17 @@ def versions():
 
 
 def invoke(case, out, from_source):
-    frontend, profile = case.split("_")
-    cmd = [FC, "cold", "--frontend", frontend, "--profile", profile, "--out", out]
+    frontend, ir, profile = case.split("_")
+    cmd = [FC, "cold", "--frontend", frontend, "--ir", ir, "--profile", profile, "--out", out]
     start = time.perf_counter_ns()
     if from_source:
         setup = [sys.executable, ROOT / "cold/prepare.py"]
         if frontend == "jvm":
             setup.append("--jvm-only")
+        if ir == "direct":
+            begin = time.perf_counter()
+            subprocess.run([ROOT / "cold/direct/build.sh"], cwd=ROOT, stdout=sys.stderr, check=True)
+            compile_seconds = time.perf_counter() - begin
         subprocess.run(setup, cwd=ROOT, stdout=sys.stderr, check=True)
     ready = time.perf_counter_ns()
     run = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True)
@@ -58,24 +67,29 @@ def invoke(case, out, from_source):
 
     # Reading metrics and comparing the artifacts are outside the timed subprocess.
     data = json.loads((out / "metrics.json").read_text())
-    if (data["frontend"], data["profile"], data["cores"]) != (frontend, profile, 64):
+    if (data["frontend"], data["ir"], data["profile"], data["cores"]) != (frontend, ir, profile, 64):
         raise SystemExit(f"Unexpected build configuration for {case}")
     if any(not math.isfinite(data[k]) or data[k] <= 0 for k in STAGES):
         raise SystemExit(f"Missing or invalid stage times for {case}")
-    if not data["fir_digest"] or data["fir_bytes"] <= 0:
-        raise SystemExit(f"Missing elaborated FIRRTL fingerprint for {case}")
-    identity = {k: data[k] for k in ("fir_digest", "fir_bytes")}
+    if not data["input_digest"] or data["input_bytes"] <= 0:
+        raise SystemExit(f"Missing elaborated circuit fingerprint for {case}")
+    source = {k: data[k] for k in ("input_digest", "input_bytes")}
+    identity = {}
     for name in ("BoomCluster.sv", "HartId.lean"):
         content = (out / name).read_bytes()
         if not content:
             raise SystemExit(f"Empty {name} for {case}")
         identity[name + "_sha256"] = hashlib.sha256(content).hexdigest()
     sample = {"case": case, "heap_args": data["heap_args"], "wall_ms": wall, **{k: data[k] for k in STAGES}}
+    if ir == "direct":
+        sample.update(data["direct"])
     if from_source:
         report = "setup-jvm.json" if frontend == "jvm" else "setup.json"
         sample["prepare_ms"] = (ready - start) / 1_000_000
         sample["setup_seconds"] = json.loads((TOOLS / "cold" / report).read_text())
-    return sample, identity, data["flags"]
+        if ir == "direct":
+            sample["setup_seconds"]["cpp_builder"] = compile_seconds
+    return sample, identity, source, data["flags"]
 
 
 def main():
@@ -89,32 +103,42 @@ def main():
         parser.error("--runs must be positive")
 
     fingerprint = prepare.input_digest()
+    cases = (BASE, NATIVE) if args.from_source else CASES
     if args.from_source:
+        subprocess.run([ROOT / "cold/sdk.sh"], cwd=ROOT, check=True)
         subprocess.run([sys.executable, ROOT / "cold/prepare.py", "--fetch-only"], cwd=ROOT, check=True)
     else:
+        builder = TOOLS / "cold/direct"
+        dependencies = [ROOT / "cold/sdk.sh", *(ROOT / "cold/direct").glob("*")]
+        if not builder.is_file() or any(f.stat().st_mtime_ns > builder.stat().st_mtime_ns
+                                        for f in dependencies):
+            raise SystemExit("Direct builder is missing or stale. Run make direct-tools.")
         for frontend in ("native", "jvm"):
             stamp = TOOLS / "cold" / f"{frontend}.inputs"
             if not stamp.is_file() or stamp.read_text() != fingerprint:
                 raise SystemExit("Generator inputs changed or missing. Run make cold-tools.")
 
-    samples, profiles, reference = [], {}, None
+    samples, profiles, inputs, reference = [], {}, {}, None
     with tempfile.TemporaryDirectory(prefix="fc-cold-") as tmp:
         sv = Path(tmp) / "BoomCluster.sv"
         for i in range(args.runs):
-            # Rotate the first position to balance order effects over three rounds.
-            offset = i % len(CASES)
-            for case in CASES[offset:] + CASES[:offset]:
+            # Rotate by a pair when comparing six cases across three rounds.
+            offset = i * max(1, len(cases) // 3) % len(cases)
+            for case in cases[offset:] + cases[:offset]:
                 print(f"Round {i+1}/{args.runs}  {case}", file=sys.stderr, flush=True)
                 with tempfile.TemporaryDirectory(dir=tmp) as work:
                     out = Path(work) / "out"
-                    sample, identity, flags = invoke(case, out, args.from_source)
+                    sample, identity, source, flags = invoke(case, out, args.from_source)
+                    _, ir, profile = case.split("_")
+                    if inputs.setdefault(ir, source) != source:
+                        raise SystemExit(f"Input changed within {ir} in round {i+1}")
                     if reference is None:
                         reference = identity
                         (out / sv.name).replace(sv)
                     if identity != reference:
                         diff = [k for k in identity if identity[k] != reference[k]]
                         raise SystemExit(f"Unmatched outputs for {case} in round {i+1}: {diff}")
-                    profile = case.split("_")[1]
+                    profile = f"{ir}_{profile}"
                     if profiles.setdefault(profile, flags) != flags:
                         raise SystemExit(f"CIRCT flags changed within profile {profile}")
                     samples.append(sample)
@@ -125,12 +149,18 @@ def main():
     if fingerprint != prepare.input_digest():
         raise SystemExit("Generator inputs changed during the benchmark")
     stages = ("prepare_ms", *STAGES) if args.from_source else STAGES
-    medians = {
-        case: {key: median(s[key] for s in samples if s["case"] == case)
-               for key in ("wall_ms", *stages)}
-        for case in CASES
-    }
-    baseline, matched, native = (medians[case] for case in CASES)
+    medians = {}
+    for case in cases:
+        keys = (*stages, "mlir_ms", "passes_ms") if "_direct_" in case else stages
+        medians[case] = {key: median(s[key] for s in samples if s["case"] == case)
+                         for key in ("wall_ms", *keys)}
+    baseline = medians[BASE]["wall_ms"]
+    native = medians[NATIVE]["wall_ms"]
+    speedup = {case + "_over_native_direct_fast": medians[case]["wall_ms"] / native
+               for case in cases if case != NATIVE}
+    if not args.from_source:
+        speedup["direct_stock_over_fast_passes_only"] = (
+            medians["native_direct_stock"]["passes_ms"] / medians[NATIVE]["passes_ms"])
     report = {
         "design": "Large BOOM v4", "cores": 64, "machine": platform.platform(),
         "tools": versions(), "runs_per_case": args.runs,
@@ -141,16 +171,10 @@ def main():
         "generator_inputs_sha256": fingerprint,
         "sources": {name: rev for name, _, rev, _ in
                     (line.split() for line in (ROOT / "cold/sources.lock").read_text().splitlines())},
-        "circt_profiles": profiles, "identical_outputs": reference, "sv_elaboration_check": "passed",
+        "circt_profiles": profiles, "inputs_by_ir": inputs, "identical_outputs": reference, "sv_elaboration_check": "passed",
         "samples": samples, "medians": medians,
-        "speedup": {
-            "jvm_release_over_native_fast": baseline["wall_ms"] / native["wall_ms"],
-            "jvm_release_over_jvm_fast": baseline["wall_ms"] / matched["wall_ms"],
-            "jvm_fast_over_native_fast": matched["wall_ms"] / native["wall_ms"],
-            "elaboration_only_jvm_fast_over_native_fast": matched["elaborate_ms"] / native["elaborate_ms"],
-        },
-        "target_100x": {"max_native_wall_ms": baseline["wall_ms"] / 100,
-                        "met": native["wall_ms"] <= baseline["wall_ms"] / 100},
+        "speedup": speedup,
+        "target_100x": {"max_native_wall_ms": baseline / 100, "met": native <= baseline / 100},
     }
     if not args.from_source:
         report["setup_seconds"] = json.loads((TOOLS / "cold/setup.json").read_text())
