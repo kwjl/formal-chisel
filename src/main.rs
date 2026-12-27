@@ -1,6 +1,7 @@
 mod boom;
 mod cache;
 mod cold;
+mod diplomacy;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use formal_chisel::{cluster, core, dsl::Port};
@@ -23,15 +24,37 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Evaluate upstream CDE configuration or a complete tile boundary without the JVM.
+    Config {
+        /// Scala Config expression. Omit to evaluate the selected design and negotiate edges.
+        #[arg(long, conflicts_with = "design")]
+        expression: Option<String>,
+        #[command(flatten)]
+        upstream: cold::Upstream,
+    },
+    /// Compile one supported upstream Scala Chisel class directly to SystemVerilog.
+    Module {
+        #[arg(long)]
+        class: String,
+        /// Constructor argument or inherited integer member, for example operandBits=64.
+        #[arg(long = "param", value_name = "NAME=VALUE")]
+        params: Vec<String>,
+        #[arg(long, default_value = "build/modules")]
+        out: PathBuf,
+        #[arg(required = true, value_name = "FILE.scala")]
+        files: Vec<PathBuf>,
+    },
     /// Freshly elaborate 64 Large BOOM v4 harts, lower through CIRCT and check Lean.
     Cold {
-        /// Compile the native Chisel port or run the Scala reference on the JVM.
+        /// Choose the native port, hybrid Scala/port frontend, or JVM reference.
         #[arg(long, value_enum, default_value_t = cold::Frontend::Native)]
         frontend: cold::Frontend,
         /// Native Chisel source directory, defaulting to cold/boom.
         #[arg(long, value_name = "DIR")]
         source: Option<PathBuf>,
-        /// Native requires direct MLIR. JVM defaults to textual FIRRTL.
+        #[command(flatten)]
+        upstream: cold::Upstream,
+        /// Native and hybrid require direct MLIR. JVM defaults to textual FIRRTL.
         #[arg(long, value_enum)]
         ir: Option<cold::Ir>,
         /// Fast skips per-pass IR verification. All profiles check the Lean proof.
@@ -40,7 +63,12 @@ enum Action {
         /// Print the CIRCT pass timing report to stderr.
         #[arg(long)]
         circt_timing: bool,
-        #[arg(long, default_value = "build/cold64")]
+        /// Output directory. Hybrid builds default to build/hybrid64.
+        #[arg(
+            long,
+            default_value = "build/cold64",
+            default_value_if("frontend", "hybrid", "build/hybrid64")
+        )]
         out: PathBuf,
     },
     /// Elaborate a speculative integer cluster. All harts share one core definition.
@@ -274,14 +302,35 @@ fn lower(
 fn main() -> Result<()> {
     let start = Instant::now();
     let (entry, output) = match Cli::parse().action {
+        Action::Config {
+            expression,
+            upstream,
+        } => return cold::configure(expression.as_deref(), &upstream),
+        Action::Module {
+            class,
+            params,
+            out,
+            files,
+        } => return cold::module(&class, &files, &params, &out),
         Action::Cold {
             frontend,
+            upstream,
             source,
             ir,
             profile,
             circt_timing,
             out,
-        } => return cold::run(frontend, ir, profile, circt_timing, source.as_deref(), &out),
+        } => {
+            return cold::run(
+                frontend,
+                ir,
+                profile,
+                circt_timing,
+                source.as_deref(),
+                &upstream,
+                &out,
+            )
+        }
         Action::Build {
             cores,
             rob,

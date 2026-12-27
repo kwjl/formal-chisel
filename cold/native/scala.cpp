@@ -82,6 +82,11 @@ std::vector<Token> lex(View source) {
         advance();
       }
       p += quote.size();
+      // A Scala multiline literal can end with additional literal quotes
+      // immediately before the delimiter (as in Rocket's address mappings).
+      if (quote.size() == 3)
+        while (p < source.size() && source[p] == '"')
+          ++p;
     } else if (letter(c)) {
       while (p < source.size() && (letter(source[p]) || digit(source[p])))
         ++p;
@@ -91,7 +96,8 @@ std::vector<Token> lex(View source) {
     } else if (at("===") || at("=/=")) {
       p += 3;
     } else if (at(":=") || at("<-") || at(">=") || at("<=") || at("&&") ||
-               at("||")) {
+               at("||") || at("=>") || at("==") || at("<<") || at("+:") ||
+               at("++")) {
       p += 2;
     } else {
       ++p;
@@ -129,7 +135,17 @@ struct Value {
   string bytes;
   int constant = 0;
   bool writable = false;
-  bool isInt() const { return bytes.empty(); }
+  // Sequence elements and tuples are elaboration-time values. Never encode
+  // these as hardware unless a Chisel combinator consumes them.
+  std::vector<Value> elements{};
+  bool sequence = false;
+  bool isInt() const { return !sequence && bytes.empty(); }
+  static Value list(std::vector<Value> xs) {
+    Value v{{0}, {}};
+    v.sequence = true;
+    v.elements = std::move(xs);
+    return v;
+  }
 };
 
 struct Statements {
@@ -150,6 +166,34 @@ class Parser {
   std::map<string, int> nextSuffix;
   Statements body;
   string prefix;
+  struct Function {
+    std::vector<std::pair<string, string>> params;
+    string result;
+    size_t start;
+  };
+  std::map<string, Function> functions;
+  std::map<string, size_t> constants;
+  std::vector<Value> placeholders;
+  size_t nextPlaceholder = 0;
+  size_t depth = 0, calls = 0;
+  size_t finalNodeOffset = 0;
+  string finalNodeName, finalNodeBase;
+  // For generators with explicit value bindings, Chisel assigns the outer
+  // binding's name to the final primitive rather than an intermediate _T.
+  void nameResult(Value &v, const string &name, size_t start) {
+    if (v.isInt() || v.sequence || finalNodeOffset < start ||
+        v.bytes != reference(finalNodeName))
+      return;
+    // A visible val replaces this transient node. Reuse the suffix in
+    // subsequent expansions of the same local function.
+    --nextSuffix.at(finalNodeBase);
+    names.erase(finalNodeName);
+    auto bound = fresh(name);
+    body.bytes.replace(finalNodeOffset, text(finalNodeName).size(),
+                       text(bound));
+    v.bytes = reference(bound);
+    finalNodeName.clear();
+  }
 
   View peek() const { return tokens[pos].text; }
   [[noreturn]] void fail(const string &what) const {
@@ -193,7 +237,7 @@ class Parser {
     return {{0}, {}, static_cast<int>(n)};
   }
   void scalar(const Value &v) {
-    if (v.isInt() || v.type.lanes)
+    if (v.isInt() || v.sequence || v.type.lanes)
       fail("expected a scalar signal");
   }
   void boolean(const Value &v) {
@@ -231,8 +275,11 @@ class Parser {
   }
 
   Value node(Type type, const string &rhs, const string &hint = {}) {
-    auto id = fresh(hint.empty() ? (prefix.empty() ? "_T" : "_" + prefix + "_T")
-                                 : hint);
+    finalNodeBase =
+        hint.empty() ? (prefix.empty() ? "_T" : "_" + prefix + "_T") : hint;
+    auto id = fresh(finalNodeBase);
+    finalNodeOffset = body.bytes.size() + 1;
+    finalNodeName = id;
     body.append(tag(5) + text(id) + rhs);
     return {type, reference(id)};
   }
@@ -242,10 +289,15 @@ class Parser {
                 tag(8) + text(op) + word(2) + a.bytes + b.bytes + word(0),
                 hint);
   }
-  Value literal(int n, bool isBool) {
+  Value literal(int n, bool isBool, int width = 0) {
     if (n < 0)
       fail("negative UInt literal");
     int bits = std::max(1, int(std::bit_width(unsigned(n))));
+    if (width) {
+      if (width < bits || width > 65536)
+        fail("invalid literal width");
+      bits = width;
+    }
     return {{bits, isBool}, tag(5) + word(bits) + text(std::to_string(n))};
   }
   Value subscript(const Value &base, const Value &idx) {
@@ -283,6 +335,228 @@ class Parser {
                 path.empty() ? string() : prefix + path);
   }
 
+  Value mux(const Value &sel, const Value &a, const Value &b) {
+    boolean(sel);
+    scalar(a);
+    scalar(b);
+    return node({std::max(a.type.width, b.type.width),
+                 a.type.boolean && b.type.boolean},
+                tag(7) + sel.bytes + a.bytes + b.bytes);
+  }
+
+  Value concat(const std::vector<Value> &xs, size_t first, size_t n,
+               const string &path) {
+    if (n == 1)
+      return xs[first];
+    auto lo = concat(xs, first, n / 2, path + "_lo");
+    auto hi = concat(xs, first + n / 2, n - n / 2, path + "_hi");
+    return prim("cat", {lo.type.width + hi.type.width}, hi, lo,
+                path.empty() ? string() : prefix + path);
+  }
+
+  Value fillInterleaved() {
+    expect("(");
+    int n = integer(expression());
+    expect(",");
+    auto x = expression();
+    expect(")");
+    scalar(x);
+    if (n <= 0 || n > 30 || x.type.width < 1 || x.type.width > 4096)
+      fail("unsupported FillInterleaved dimensions");
+    std::vector<Value> bits;
+    for (int i = 0; i < x.type.width; ++i)
+      bits.push_back(subscript(x, host(i)));
+    auto ones = literal((1 << n) - 1, false, n), zeros = literal(0, false, n);
+    for (auto &v : bits)
+      v = mux(v, ones, zeros);
+    return concat(bits, 0, bits.size(), "");
+  }
+
+  // Skip an unevaluated block while retaining source tokens. This is used
+  // for both lazy Scala function bodies and unselected compile-time branches.
+  size_t balanced(View open, View close) {
+    expect(open);
+    size_t level = 1;
+    while (level) {
+      if (peek().empty())
+        fail("unclosed " + string(open));
+      if (take(open))
+        ++level;
+      else if (take(close))
+        --level;
+      else
+        ++pos;
+    }
+    return pos;
+  }
+
+  void checkType(const string &type, const Value &arg) {
+    if (type == "Int")
+      integer(arg);
+    else if (type == "Bool")
+      boolean(arg);
+    else if (type == "UInt")
+      scalar(arg);
+    else
+      fail("unsupported function type " + type);
+  }
+
+  void define() {
+    auto name = identifier();
+    Function f;
+    expect("(");
+    std::set<string> seen;
+    if (!take(")")) {
+      do {
+        auto id = identifier();
+        if (!seen.insert(id).second)
+          fail("duplicate function parameter " + id);
+        expect(":");
+        f.params.emplace_back(id, identifier());
+      } while (take(","));
+      expect(")");
+    }
+    expect(":");
+    f.result = identifier();
+    expect("=");
+    f.start = pos;
+    balanced("{", "}");
+    if (!functions.emplace(name, std::move(f)).second)
+      fail("duplicate function " + name);
+  }
+
+  Value invoke(const Function &fn) {
+    expect("(");
+    std::map<string, Value> args;
+    for (const auto &[id, t] : fn.params) {
+      if (!args.empty())
+        expect(",");
+      auto arg = expression();
+      checkType(t, arg);
+      args.emplace(id, std::move(arg));
+    }
+    expect(")");
+    if (++depth > 64 || ++calls > 65536)
+      fail("generator recursion or expansion limit");
+    auto savedPos = pos;
+    auto savedValues = values;
+    for (const auto &[key, arg] : args) {
+      if (ints.contains(key))
+        fail("shadowed constructor parameter " + key);
+      values[key] = arg;
+    }
+    pos = fn.start;
+    auto result = valueBlock();
+    checkType(fn.result, result);
+    values = std::move(savedValues);
+    pos = savedPos;
+    --depth;
+    return result;
+  }
+
+  Value valueBlock() {
+    expect("{");
+    auto savedValues = values;
+    auto savedFunctions = functions;
+    while (peek() == "val" || peek() == "def") {
+      if (take("val"))
+        bind(identifier());
+      else {
+        expect("def");
+        define();
+      }
+      separator();
+    }
+    auto result = expression();
+    expect("}");
+    values = std::move(savedValues);
+    functions = std::move(savedFunctions);
+    return result;
+  }
+
+  Value conditional() {
+    expect("(");
+    auto yes = integer(expression());
+    expect(")");
+    // Single expressions on either side of else. The selected arm alone
+    // runs. Recursion stops at its Scala base case before hardware lowering.
+    if (yes) {
+      auto result = expression();
+      expect("else");
+      while (peek() != "}") {
+        if (peek().empty() || peek() == ";" || peek() == "else")
+          fail("unsupported conditional");
+        if (peek() == "(")
+          balanced("(", ")");
+        else if (peek() == "{")
+          balanced("{", "}");
+        else
+          ++pos;
+      }
+      return result;
+    }
+    while (!take("else")) {
+      if (peek().empty() || peek() == "}" || peek() == "if")
+        fail("missing else");
+      if (peek() == "(")
+        balanced("(", ")");
+      else if (peek() == "{")
+        balanced("{", "}");
+      else
+        ++pos;
+    }
+    return expression();
+  }
+
+  // Interpret a Scala collection callback against each concrete generator
+  // value. Arguments may be named or supplied by placeholder syntax (_).
+  Value collection(Value seq, bool reduce) {
+    if (!seq.sequence)
+      fail("expected Scala collection");
+    size_t start = pos + 1;
+    size_t end = balanced("(", ")");
+    auto resume = pos;
+    auto savedPlaceholders = std::move(placeholders);
+    auto savedNext = nextPlaceholder;
+    auto eval = [&](std::vector<Value> args) {
+      if (++calls > 65536)
+        fail("generator expansion limit");
+      pos = start;
+      auto savedValues = values;
+      placeholders.clear();
+      nextPlaceholder = 0;
+      if (tokens[pos + 1].text == "=>") {
+        auto id = identifier();
+        expect("=>");
+        if (args.size() != 1 || ints.contains(id))
+          fail("invalid lambda parameters");
+        values[id] = args[0];
+      } else
+        placeholders = std::move(args);
+      auto result = expression();
+      if (pos + 1 != end || nextPlaceholder != placeholders.size())
+        fail("invalid generator callback");
+      values = std::move(savedValues);
+      return result;
+    };
+    Value result{{0}, {}};
+    if (reduce) {
+      if (seq.elements.empty())
+        fail("empty reduction");
+      result = seq.elements.front();
+      for (size_t i = 1; i < seq.elements.size(); ++i)
+        result = eval({result, seq.elements[i]});
+    } else {
+      for (auto &x : seq.elements)
+        x = eval({x});
+      result = std::move(seq);
+    }
+    placeholders = std::move(savedPlaceholders);
+    nextPlaceholder = savedNext;
+    pos = resume;
+    return result;
+  }
+
   Value lookup(string name) {
     if (name == "io") {
       expect(".");
@@ -297,8 +571,42 @@ class Parser {
   Value atom() {
     if (take("(")) {
       auto v = expression();
+      if (take(","))
+        v = Value::list({v, expression()});
       expect(")");
       return v;
+    }
+    if (peek() == "{")
+      return valueBlock();
+    if (take("if"))
+      return conditional();
+    if (take("_")) {
+      if (nextPlaceholder >= placeholders.size())
+        fail("unbound placeholder");
+      return placeholders[nextPlaceholder++];
+    }
+    if (peek().starts_with("\"b") && peek().ends_with("\"")) {
+      auto raw = tokens[pos++].text;
+      auto digits = raw.substr(2, raw.size() - 3);
+      int n = 0;
+      auto res =
+          std::from_chars(digits.data(), digits.data() + digits.size(), n, 2);
+      if (res.ec != std::errc() || res.ptr != digits.data() + digits.size())
+        fail("invalid binary literal");
+      return host(n);
+    }
+    if (peek() == "~" || peek() == "!") {
+      bool logical = take("!");
+      if (!logical)
+        expect("~");
+      auto arg = expression(11);
+      scalar(arg);
+      if (logical) {
+        boolean(arg);
+        return prim("eq", {1, true}, arg, literal(0, true));
+      }
+      return node(arg.type,
+                  tag(8) + text("not") + word(1) + arg.bytes + word(0));
     }
     if (peek().empty())
       fail("unexpected end of expression");
@@ -316,6 +624,31 @@ class Parser {
       expect(".");
       expect("B");
       return literal(id == "true", true);
+    }
+    if (auto fn = functions.find(id); fn != functions.end()) {
+      auto def = fn->second;
+      return invoke(def);
+    }
+    if (id == "FillInterleaved")
+      return fillInterleaved();
+    if (id == "PriorityMux") {
+      expect("(");
+      auto pairs = expression();
+      expect(")");
+      if (!pairs.sequence || pairs.elements.empty())
+        fail("empty PriorityMux");
+      Value result{{0}, {}};
+      for (auto it = pairs.elements.rbegin(); it != pairs.elements.rend();
+           ++it) {
+        if (!it->sequence || it->elements.size() != 2)
+          fail("expected selector and value pair");
+        boolean(it->elements[0]);
+        scalar(it->elements[1]);
+        result = it == pairs.elements.rbegin()
+                     ? it->elements[1]
+                     : mux(it->elements[0], it->elements[1], result);
+      }
+      return result;
     }
     if (id == "log2Ceil") {
       expect("(");
@@ -353,34 +686,79 @@ class Parser {
       expect(",");
       auto c = expression();
       expect(")");
-      boolean(a);
-      scalar(c);
-      return node({std::max(b.type.width, c.type.width),
-                   b.type.boolean && c.type.boolean},
-                  tag(7) + a.bytes + b.bytes + c.bytes);
+      return mux(a, b, c);
+    }
+    if (auto it = constants.find(id);
+        it != constants.end() && !values.contains(id)) {
+      if (++depth > 64)
+        fail("recursive constant");
+      auto saved = pos;
+      pos = it->second;
+      auto v = expression();
+      separator();
+      pos = saved;
+      --depth;
+      return v;
     }
     return lookup(id);
   }
 
   static int precedence(View op) {
-    if (op == "|" || op == "||")
+    if (op == "to" || op == "until")
       return 1;
-    if (op == "&" || op == "&&")
+    if (op == "|" || op == "||")
       return 2;
-    if (op == "===" || op == "=/=")
+    if (op == "^")
       return 3;
-    if (op == "<" || op == ">" || op == "<=" || op == ">=")
+    if (op == "&" || op == "&&")
       return 4;
-    if (op == "+" || op == "-")
+    if (op == "===" || op == "=/=" || op == "==")
       return 5;
-    if (op == "*" || op == "/" || op == "%")
+    if (op == "<" || op == ">" || op == "<=" || op == ">=" || op == "<<")
       return 6;
+    if (op == "+:")
+      return 7;
+    if (op == "+" || op == "-")
+      return 8;
+    if (op == "*" || op == "/" || op == "%")
+      return 9;
     return 0;
   }
 
   Value binary(View op, const Value &a, const Value &b) {
+    if (op == "to" || op == "until") {
+      int64_t first = integer(a), end = int64_t(integer(b)) + (op == "to");
+      if (end - first > 8192)
+        fail("unsupported generator range");
+      std::vector<Value> seq;
+      for (auto i = first; i < end; ++i)
+        seq.push_back(host(i));
+      return Value::list(std::move(seq));
+    }
+    if (op == "+:") {
+      if (!b.sequence)
+        fail("expected Scala collection");
+      auto seq = b.elements;
+      seq.insert(seq.begin(), a);
+      return Value::list(std::move(seq));
+    }
+    if (op == "<<") {
+      int shift = integer(b);
+      if (shift < 0 || shift > 65536)
+        fail("invalid shift amount");
+      if (a.isInt()) {
+        if (shift > 30)
+          fail("unsupported integer shift");
+        return host(int64_t(integer(a)) * (int64_t(1) << shift));
+      }
+      scalar(a);
+      return node({a.type.width + shift}, tag(8) + text("shl") + word(1) +
+                                              a.bytes + word(1) + word(shift));
+    }
     if (a.isInt() || b.isInt()) {
       int64_t x = integer(a), y = integer(b);
+      if (op == "==")
+        return host(x == y);
       if (op == "+")
         return host(x + y);
       if (op == "-")
@@ -397,6 +775,17 @@ class Parser {
     }
     scalar(a);
     scalar(b);
+    if (op == "^")
+      return prim("xor",
+                  {std::max(a.type.width, b.type.width),
+                   a.type.boolean && b.type.boolean},
+                  a, b);
+    if (op == "+" || op == "-") {
+      auto width = std::max(a.type.width, b.type.width);
+      auto sum = prim(op == "+" ? "add" : "sub", {width + 1}, a, b);
+      return node({width}, tag(8) + text("tail") + word(1) + sum.bytes +
+                               word(1) + word(1));
+    }
     if (op == "&&" || op == "||") {
       boolean(a);
       boolean(b);
@@ -422,19 +811,45 @@ class Parser {
     while (true) {
       if (peek() == "." && tokens[pos + 1].text != "W") {
         expect(".");
-        if (take("U"))
-          v = literal(integer(v), false);
-        else if (take("asUInt") && v.type.lanes)
+        if (take("U")) {
+          int width = 0;
+          if (take("(")) {
+            width = integer(expression());
+            expect(".");
+            expect("W");
+            expect(")");
+            if (width <= 0)
+              fail("invalid literal width");
+          }
+          v = literal(integer(v), false, width);
+        } else if (v.sequence && take("init")) {
+          if (v.elements.empty())
+            fail("empty collection");
+          v.elements.pop_back();
+        } else if (v.sequence && take("reverse")) {
+          std::reverse(v.elements.begin(), v.elements.end());
+        } else if (v.sequence && (peek() == "map" || peek() == "reduce")) {
+          bool reduce = tokens[pos++].text == "reduce";
+          v = collection(std::move(v), reduce);
+        } else if (take("asUInt") && v.type.lanes)
           v = pack(v, 0, v.type.lanes, "");
         else
           fail("unsupported signal conversion");
-      } else if (take("(")) {
+      } else if (tokens[pos].line == tokens[pos - 1].line && take("(")) {
         auto idx = expression();
+        if (take(",")) {
+          int hi = integer(idx), lo = integer(expression());
+          scalar(v);
+          if (lo < 0 || hi < lo || hi >= v.type.width)
+            fail("bit slice out of bounds");
+          v = node({hi - lo + 1}, tag(8) + text("bits") + word(1) + v.bytes +
+                                      word(2) + word(hi) + word(lo));
+        } else
+          v = subscript(v, idx);
         expect(")");
-        v = subscript(v, idx);
       } else if (precedence(peek()) >= minPrecedence) {
         auto op = tokens[pos++].text;
-        auto rhs = expression(precedence(op) + 1);
+        auto rhs = expression(precedence(op) + (op != "+:"));
         v = binary(op, v, rhs);
       } else
         return v;
@@ -482,8 +897,26 @@ class Parser {
     return tag(6) + word(count) + fields;
   }
 
+  void bind(string name) {
+    if (ints.contains(name) || values.contains(name) || names.contains(name))
+      fail("duplicate declaration " + name);
+    expect("=");
+    auto old = prefix;
+    prefix = old.empty() ? name : old + "_" + name;
+    size_t start = body.bytes.size();
+    auto value = expression();
+    nameResult(value, prefix, start);
+    values.emplace(name, std::move(value));
+    prefix = old;
+  }
+
   void declare() {
     auto name = identifier();
+    if (peek() == "=" && tokens[pos + 1].text != "Reg" &&
+        tokens[pos + 1].text != "Wire") {
+      bind(name);
+      return;
+    }
     if (ints.contains(name) || !names.insert(name).second)
       fail("duplicate declaration " + name);
     expect("=");
@@ -535,7 +968,7 @@ class Parser {
     expect("(");
     auto var = identifier();
     expect("<-");
-    auto first = integer(expression());
+    auto first = integer(expression(2));
     expect("until");
     auto limit = integer(expression());
     expect(")");
@@ -555,6 +988,11 @@ class Parser {
   void block(bool module) {
     expect("{");
     if (module) {
+      while (peek() == "val" && tokens[pos + 1].text != "io") {
+        expect("val");
+        bind(identifier());
+        separator();
+      }
       bundle = ioBundle();
       separator();
     }
@@ -590,6 +1028,25 @@ public:
     if (!pos)
       fail("missing class " + string(name));
 
+    // Index nullary values in the Rocket constants trait. Evaluate only
+    // definitions referenced by the selected class, directly from source.
+    for (size_t i = 0; i + 2 < tokens.size(); ++i) {
+      if (tokens[i].text != "trait" ||
+          tokens[i + 1].text != "MemoryOpConstants")
+        continue;
+      auto save = pos;
+      pos = i + 2;
+      auto end = balanced("{", "}");
+      pos = save;
+      for (size_t j = i + 3; j + 3 < end; ++j) {
+        auto kind = tokens[j].text;
+        if ((kind == "val" || kind == "def") && tokens[j + 2].text == "=") {
+          auto key = string(tokens[j + 1].text);
+          if (!constants.emplace(key, j + 3).second)
+            fail("duplicate constant " + key);
+        }
+      }
+    }
     // The host provides the elaboration context, never a port or signal graph.
     bool implicit = false;
     if (take("(")) {
@@ -610,6 +1067,13 @@ public:
             fail("duplicate parameter " + id);
         } while (take(","));
       }
+      expect(")");
+    }
+    if (!implicit && take("(")) {
+      expect("implicit");
+      expect("p");
+      expect(":");
+      expect("Parameters");
       expect(")");
     }
     expect("extends");
@@ -639,6 +1103,16 @@ public:
   }
 };
 } // namespace
+
+std::vector<std::string> scalaTokens(std::string_view source) {
+  auto tokens = lex(source);
+  tokens.pop_back();
+  std::vector<std::string> result;
+  result.reserve(tokens.size());
+  for (const auto &t : tokens)
+    result.emplace_back(t.text);
+  return result;
+}
 
 std::string compileScala(std::string_view source, std::string_view moduleName,
                          const std::map<std::string, int> &params) {

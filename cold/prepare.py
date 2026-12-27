@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Prepare the optional Scala Chisel reference for the hardware comparison."""
+"""Provision upstream sources alone or prepare the optional Scala/JVM reference."""
+
 import argparse
-from concurrent.futures import ThreadPoolExecutor
-from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -31,7 +32,7 @@ def input_digest():
 
 
 def install_directory(new, dst):
-    # Both paths are under GEN. Retire the old files with the temporary directory.
+    # Retire old generated files with the temporary directory on the same filesystem.
     if dst.exists():
         dst.rename(new.parent / "previous")
     new.rename(dst)
@@ -58,18 +59,26 @@ def artifact(line):
 def inputs(fetch_only):
     with ThreadPoolExecutor(max_workers=6) as pool:
         jars = list(pool.map(artifact, (HERE / "maven.lock").read_text().splitlines()))
+    sources(SOURCE_DIR, fetch_only)
+    return jars
+
+
+def sources(destination, fetch_only=False, native=False):
     for line in (HERE / "sources.lock").read_text().splitlines():
         name, repo, rev, digest = line.split()
-        archive = fetch(ARCHIVES / f"{name}-{rev}.tgz", f"https://codeload.github.com/{repo}/tar.gz/{rev}", digest)
-        target = SOURCE_DIR / name
+        if native and name not in ("boom", "rocket-chip"):
+            continue
+        archive = fetch(
+            ARCHIVES / f"{name}-{rev}.tgz", f"https://codeload.github.com/{repo}/tar.gz/{rev}", digest
+        )
+        target = destination / name
         if not fetch_only:
             target.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=GEN) as tmp:
+            with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
                 unpacked = Path(tmp) / "unpacked"
                 unpacked.mkdir()
                 subprocess.run(["tar", "-xzf", archive, "-C", unpacked, "--strip-components=1"], check=True)
                 install_directory(unpacked, target)
-    return jars
 
 
 def classpath(paths):
@@ -84,8 +93,9 @@ def reference_java():
     if not requested:
         raise SystemExit("Set JAVA_HOME to an OpenJDK installation for the Scala reference")
     try:
-        settings = subprocess.check_output([requested, "-XshowSettings:properties", "-version"],
-                                           text=True, stderr=subprocess.STDOUT)
+        settings = subprocess.check_output(
+            [requested, "-XshowSettings:properties", "-version"], text=True, stderr=subprocess.STDOUT
+        )
     except (OSError, subprocess.CalledProcessError) as exc:
         raise SystemExit(f"Cannot run {requested}. Set JAVA_HOME to an OpenJDK installation.") from exc
     for line in settings.splitlines():
@@ -101,8 +111,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--force", action="store_true", help="recompile the reference into fresh directories")
     parser.add_argument("--fetch-only", action="store_true", help="provision and verify downloads")
+    parser.add_argument(
+        "--native-sources",
+        action="store_true",
+        help="extract only pinned BOOM and Rocket source trees without Maven or Java",
+    )
     args = parser.parse_args()
     GEN.mkdir(parents=True, exist_ok=True)
+    if args.native_sources:
+        # Separate from the reference, whose --force compilation replaces its inputs.
+        target = TOOLS / "upstream"
+        sources(target, native=True)
+        (target / ".inputs").write_bytes((HERE / "sources.lock").read_bytes())
+        return
     if args.fetch_only:
         inputs(True)
         return
@@ -110,11 +131,17 @@ def main():
     fingerprint = input_digest()
     report = GEN / "setup-jvm.json"
     marker = GEN / "jvm.inputs"
-    if (not args.force and report.is_file() and marker.is_file() and marker.read_text() == fingerprint
-            and (GEN / "java").is_file() and (GEN / "java").read_text() == str(java)
-            and (GEN / "classpath").is_file()
-            and all(Path(p).exists() for p in (GEN / "classpath").read_text().split(os.pathsep))
-            and (GEN / "driver/cold/Elaborate.class").is_file()):
+    if (
+        not args.force
+        and report.is_file()
+        and marker.is_file()
+        and marker.read_text() == fingerprint
+        and (GEN / "java").is_file()
+        and (GEN / "java").read_text() == str(java)
+        and (GEN / "classpath").is_file()
+        and all(Path(p).exists() for p in (GEN / "classpath").read_text().split(os.pathsep))
+        and (GEN / "driver/cold/Elaborate.class").is_file()
+    ):
         print("Scala reference is current")
         return
     marker.write_text("")
@@ -144,15 +171,43 @@ def main():
         with tempfile.TemporaryDirectory(dir=GEN) as tmp:
             classes = Path(tmp) / "new"
             classes.mkdir()
-            run(dst.name, [java, "-Xmx10g", "-cp", classpath(jars), "scala.tools.nsc.Main",
-                           "-classpath", classpath(deps), *options, "-Ybackend-parallelism", "8",
-                           "-language:reflectiveCalls", "-language:experimental.macros",
-                           "-language:implicitConversions", "-d", classes, *sources])
+            run(
+                dst.name,
+                [
+                    java,
+                    "-Xmx10g",
+                    "-cp",
+                    classpath(jars),
+                    "scala.tools.nsc.Main",
+                    "-classpath",
+                    classpath(deps),
+                    *options,
+                    "-Ybackend-parallelism",
+                    "8",
+                    "-language:reflectiveCalls",
+                    "-language:experimental.macros",
+                    "-language:implicitConversions",
+                    "-d",
+                    classes,
+                    *sources,
+                ],
+            )
             install_directory(classes, dst)
 
     compile_scala(macros, [src / "rocket-chip/macros/src/main/scala"])
-    compile_scala(libs, [src / p for p in ("cde/cde/src", "hardfloat/hardfloat/src/main/scala",
-        "diplomacy/diplomacy/src", "rocket-chip/src/main/scala", "boom/src/main/scala/v4")])
+    compile_scala(
+        libs,
+        [
+            src / p
+            for p in (
+                "cde/cde/src",
+                "hardfloat/hardfloat/src/main/scala",
+                "diplomacy/diplomacy/src",
+                "rocket-chip/src/main/scala",
+                "boom/src/main/scala/v4",
+            )
+        ],
+    )
     compile_scala(driver, [HERE / "src/main/scala"])
     (GEN / "java").write_text(str(java))
     (GEN / "classpath").write_text(cp)

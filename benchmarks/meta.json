@@ -1,0 +1,281 @@
+{
+  "jvm_free_frontend": "hybrid",
+  "design": "Large BOOM v4",
+  "cores": 64,
+  "machine": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "tools": {
+    "java": "openjdk 27.0.1.0.3 2026-10-24\nOpenJDK Runtime Environment Homebrew (build 27.0.1.0.3)\nOpenJDK 64-Bit Server VM Homebrew (build 27.0.1.0.3, mixed mode, sharing)",
+    "fc": "fc 0.1.0",
+    "direct_sdk_sha256": "2583aae320ffa75929862d6ff4065611848a214ea5393a40b1443ca32799da0c",
+    "cxx": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "firtool": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1",
+    "circt-verilog": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1\nslang version 11.0.0+0",
+    "lean": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "scala-compiler": "2.13.16",
+    "chisel_2.13": "6.7.0"
+  },
+  "runs_per_case": 3,
+  "method": "Fresh process and output directory per run, no warmups, OS caches retained. Wall time includes native source compilation within fc, elaboration, CIRCT, linking and Lean. Lean overlaps CIRCT on both paths. Downloads and independent SV and digest checks excluded. Precompiled JVM classes. Native C++ compilers preinstalled.",
+  "workload": "One homogeneous Large BOOM tile definition, 64 independent TileLink instances. Native builds use the specialized source port in cold/boom. The reference uses the upstream general-purpose Scala Chisel generator. One-time migration of the port is excluded. Hybrid runs compile supported upstream sources and negotiate the boundary with the remaining ported datapath. They also verify TileLink ID separation in Lean.",
+  "generator_inputs_sha256": {
+    "jvm": "84182285fed261034a0d1a1f11cb1cec4b816d0657c2145d1bf39836ae840c8d",
+    "native": "f85b59fdeb8f9a12bfd833e8d4f55a6af442da726ffd962fc132736e2c6cc5c4"
+  },
+  "sources": {
+    "boom": "cf8e6d7ac36bd252ccc2a41767588634228da73b",
+    "rocket-chip": "8f1e33b253e3bce741861c0a2e3ba8b7ff85b292",
+    "diplomacy": "6590276fa4dac315ae7c7c01371b954c5687a473",
+    "hardfloat": "4225367ed282aadd70f4cbd131f6959f4d00c502",
+    "cde": "2bcaeae2b9914bd25497ce3c6fa62dc5ca80e09f"
+  },
+  "circt_profiles": {
+    "firrtl_release": [
+      "-O=release",
+      "--strip-debug-info",
+      "--disable-all-randomization",
+      "--lowering-options=disallowPortDeclSharing"
+    ],
+    "direct_fast": [
+      "fast"
+    ],
+    "direct_stock": [
+      "stock"
+    ]
+  },
+  "inputs_by_ir": {
+    "firrtl": {
+      "input_digest": "f68cdd71abb568b87bef50179ad4a3ce76e1c7a7a801aeac0999e43d5a9eb69c",
+      "input_bytes": 88423457
+    },
+    "direct": {
+      "input_digest": "ceed6432930bafc41823f6e2e645516d24b9329a432a0ebd50058be0725bfd90",
+      "input_bytes": 50274571
+    }
+  },
+  "identical_outputs": {
+    "BoomCluster.sv_sha256": "37d1fddc64e3090dcae8eb72c78b6fadef25c5f1d95b935d52b9633a127a4d55",
+    "HartId.lean_sha256": "9a220ee168e9aa431c2273da9e44dc28d6460b73ce3c6789154654cd900f98b6"
+  },
+  "sv_elaboration_check": "passed",
+  "samples": [
+    {
+      "case": "jvm_firrtl_release",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 13170.08075,
+      "elaborate_ms": 3666.6160840000002,
+      "circt_ms": 9430.556665999999,
+      "link_ms": 6.035167,
+      "lean_ms": 123.29404099999999
+    },
+    {
+      "case": "jvm_direct_fast",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 7673.222042,
+      "elaborate_ms": 3426.265125,
+      "circt_ms": 4203.997542,
+      "link_ms": 7.972541,
+      "lean_ms": 129.061416,
+      "mlir_ms": 239.6966,
+      "passes_ms": 3896.898
+    },
+    {
+      "case": "hybrid_direct_stock",
+      "heap_args": [],
+      "wall_ms": 5289.313125,
+      "elaborate_ms": 103.036291,
+      "circt_ms": 5138.876042,
+      "link_ms": 7.6035829999999995,
+      "lean_ms": 301.712417,
+      "diplomacy_lean_ms": 172.07625,
+      "Diplomacy.lean_sha256": "6ddf477811e95d4030038f7a0e2561942cf006f27e27ebcac92a6c49bf1f8cc8",
+      "negotiation_sha256": "7414494579babac5d3c8ac8ab75457cfdd74e5828d0e3ef92f25bd422671e975",
+      "generated_classes": 29,
+      "ported_classes": 163,
+      "mlir_ms": 250.8387,
+      "passes_ms": 4817.713
+    },
+    {
+      "case": "hybrid_direct_fast",
+      "heap_args": [],
+      "wall_ms": 4505.68075,
+      "elaborate_ms": 107.443166,
+      "circt_ms": 4346.154666,
+      "link_ms": 7.974958000000001,
+      "lean_ms": 321.68570800000003,
+      "diplomacy_lean_ms": 181.893958,
+      "Diplomacy.lean_sha256": "6ddf477811e95d4030038f7a0e2561942cf006f27e27ebcac92a6c49bf1f8cc8",
+      "negotiation_sha256": "7414494579babac5d3c8ac8ab75457cfdd74e5828d0e3ef92f25bd422671e975",
+      "generated_classes": 29,
+      "ported_classes": 163,
+      "mlir_ms": 314.6796,
+      "passes_ms": 3959.513
+    },
+    {
+      "case": "jvm_direct_fast",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 7866.333083,
+      "elaborate_ms": 3427.745042,
+      "circt_ms": 4377.736625,
+      "link_ms": 12.854209,
+      "lean_ms": 132.884708,
+      "mlir_ms": 247.1951,
+      "passes_ms": 4063.201
+    },
+    {
+      "case": "hybrid_direct_stock",
+      "heap_args": [],
+      "wall_ms": 5320.569416,
+      "elaborate_ms": 101.393334,
+      "circt_ms": 5153.931291,
+      "link_ms": 7.436375,
+      "lean_ms": 303.162875,
+      "diplomacy_lean_ms": 173.37508300000002,
+      "Diplomacy.lean_sha256": "6ddf477811e95d4030038f7a0e2561942cf006f27e27ebcac92a6c49bf1f8cc8",
+      "negotiation_sha256": "7414494579babac5d3c8ac8ab75457cfdd74e5828d0e3ef92f25bd422671e975",
+      "generated_classes": 29,
+      "ported_classes": 163,
+      "mlir_ms": 253.2764,
+      "passes_ms": 4833.466
+    },
+    {
+      "case": "hybrid_direct_fast",
+      "heap_args": [],
+      "wall_ms": 4455.833167,
+      "elaborate_ms": 100.4785,
+      "circt_ms": 4306.476874999999,
+      "link_ms": 12.386042,
+      "lean_ms": 299.881083,
+      "diplomacy_lean_ms": 170.32370799999998,
+      "Diplomacy.lean_sha256": "6ddf477811e95d4030038f7a0e2561942cf006f27e27ebcac92a6c49bf1f8cc8",
+      "negotiation_sha256": "7414494579babac5d3c8ac8ab75457cfdd74e5828d0e3ef92f25bd422671e975",
+      "generated_classes": 29,
+      "ported_classes": 163,
+      "mlir_ms": 244.7177,
+      "passes_ms": 3992.722
+    },
+    {
+      "case": "jvm_firrtl_release",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 13007.306916,
+      "elaborate_ms": 3704.109625,
+      "circt_ms": 9231.645833,
+      "link_ms": 10.271416,
+      "lean_ms": 120.14825
+    },
+    {
+      "case": "hybrid_direct_stock",
+      "heap_args": [],
+      "wall_ms": 5252.972375,
+      "elaborate_ms": 109.047666,
+      "circt_ms": 5093.287708,
+      "link_ms": 7.957666000000001,
+      "lean_ms": 301.719832,
+      "diplomacy_lean_ms": 173.102041,
+      "Diplomacy.lean_sha256": "6ddf477811e95d4030038f7a0e2561942cf006f27e27ebcac92a6c49bf1f8cc8",
+      "negotiation_sha256": "7414494579babac5d3c8ac8ab75457cfdd74e5828d0e3ef92f25bd422671e975",
+      "generated_classes": 29,
+      "ported_classes": 163,
+      "mlir_ms": 243.902,
+      "passes_ms": 4781.351
+    },
+    {
+      "case": "hybrid_direct_fast",
+      "heap_args": [],
+      "wall_ms": 4544.235791,
+      "elaborate_ms": 100.845542,
+      "circt_ms": 4400.967291999999,
+      "link_ms": 7.479833,
+      "lean_ms": 303.524833,
+      "diplomacy_lean_ms": 171.9975,
+      "Diplomacy.lean_sha256": "6ddf477811e95d4030038f7a0e2561942cf006f27e27ebcac92a6c49bf1f8cc8",
+      "negotiation_sha256": "7414494579babac5d3c8ac8ab75457cfdd74e5828d0e3ef92f25bd422671e975",
+      "generated_classes": 29,
+      "ported_classes": 163,
+      "mlir_ms": 252.981,
+      "passes_ms": 4080.054
+    },
+    {
+      "case": "jvm_firrtl_release",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 13756.464958,
+      "elaborate_ms": 3647.857,
+      "circt_ms": 10029.033667,
+      "link_ms": 8.829041,
+      "lean_ms": 120.31670799999999
+    },
+    {
+      "case": "jvm_direct_fast",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 7883.966375,
+      "elaborate_ms": 3403.084458,
+      "circt_ms": 4422.22675,
+      "link_ms": 9.488792,
+      "lean_ms": 129.073833,
+      "mlir_ms": 239.6526,
+      "passes_ms": 4114.678
+    }
+  ],
+  "medians": {
+    "jvm_firrtl_release": {
+      "wall_ms": 13170.08075,
+      "elaborate_ms": 3666.6160840000002,
+      "circt_ms": 9430.556665999999,
+      "link_ms": 8.829041,
+      "lean_ms": 120.31670799999999
+    },
+    "jvm_direct_fast": {
+      "wall_ms": 7866.333083,
+      "elaborate_ms": 3426.265125,
+      "circt_ms": 4377.736625,
+      "link_ms": 9.488792,
+      "lean_ms": 129.073833,
+      "mlir_ms": 239.6966,
+      "passes_ms": 4063.201
+    },
+    "hybrid_direct_stock": {
+      "wall_ms": 5289.313125,
+      "elaborate_ms": 103.036291,
+      "circt_ms": 5138.876042,
+      "link_ms": 7.6035829999999995,
+      "lean_ms": 301.719832,
+      "mlir_ms": 250.8387,
+      "passes_ms": 4817.713
+    },
+    "hybrid_direct_fast": {
+      "wall_ms": 4505.68075,
+      "elaborate_ms": 100.845542,
+      "circt_ms": 4346.154666,
+      "link_ms": 7.974958000000001,
+      "lean_ms": 303.524833,
+      "mlir_ms": 252.981,
+      "passes_ms": 3992.722
+    }
+  },
+  "speedup": {
+    "jvm_firrtl_release_over_hybrid_direct_fast": 2.922994655136185,
+    "jvm_direct_fast_over_hybrid_direct_fast": 1.7458700514899996,
+    "hybrid_direct_stock_over_hybrid_direct_fast": 1.1739209718753374,
+    "direct_stock_over_fast_passes_only": 1.2066237018254713
+  },
+  "target_100x": {
+    "max_native_wall_ms": 131.7008075,
+    "met": false
+  },
+  "setup_seconds": {
+    "macros": 1.1004042499698699,
+    "classes": 19.798598124994896,
+    "driver": 1.7260087500326335
+  }
+}

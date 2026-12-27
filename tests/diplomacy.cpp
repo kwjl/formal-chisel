@@ -1,0 +1,228 @@
+#include "diplomacy.h"
+
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <numeric>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+
+namespace {
+using namespace native::diplomacy;
+using std::string;
+using std::filesystem::path;
+
+void check(bool ok, const string &msg) {
+  if (!ok)
+    throw std::runtime_error(msg);
+}
+string load(const path &name) {
+  std::ifstream f(name);
+  check(bool(f), "missing " + name.string());
+  std::ostringstream s;
+  s << f.rdbuf();
+  return s.str();
+}
+string edit(string s, const string &src, const string &dest) {
+  auto i = s.find(src);
+  check(i != string::npos, "no match " + src);
+  return s.replace(i, src.size(), dest);
+}
+void rejected(auto fn, const string &why) {
+  try {
+    fn();
+  } catch (const std::runtime_error &e) {
+    check(string(e.what()).find(why) != string::npos,
+          "unexpected message: " + string(e.what()));
+    return;
+  }
+  throw std::runtime_error("accepted invalid graph, expected " + why);
+}
+void graphs() {
+  const Transfer ram{1, 64};
+  const Region low{0, 0xfff, "UNCACHED", false, {}, {}, ram, ram, ram, 0};
+  const Manager m{{low}, 16, 0, 1};
+  Graph pass;
+  pass.client("in", {{3}, {8}});
+  pass.adapter("widget", 8);
+  pass.manager("out", {m, m});
+  // Connect before querying either endpoint. Two ports must travel through
+  // the same adapter, with a different beat size on each side.
+  pass.bind("out", ":*=", "widget");
+  pass.bind("widget", ":=*", "in");
+  auto edges = pass.resolve();
+  check(edges.size() == 4 && edges[0].dataBits == 128 &&
+            edges[2].dataBits == 64 && edges[1].sourceBits == 3 &&
+            edges[0].sourceBits == 2 && edges[1].sinkPort == 1 &&
+            edges[3].sourcePort == 1,
+        "adapter port expansion");
+  Graph x;
+  x.client("a", {{3}});
+  x.client("b", {{5}});
+  x.crossbar("x");
+  x.manager("m", {m});
+  x.bind("x", ":=", "a");
+  x.bind("x", ":=", "b");
+  x.bind("m", ":=", "x");
+  auto merged = x.resolve();
+  check(merged[0].sourceOffset == 8 && merged[1].sourceOffset == 0 &&
+            merged[2].endSourceId == 11 && merged[2].sourceBits == 4,
+        "source remapping");
+  Graph cycle;
+  cycle.adapter("a");
+  cycle.adapter("b");
+  cycle.bind("a", ":=", "b");
+  cycle.bind("b", ":=", "a");
+  rejected([&] { cycle.resolve(); }, "cycle");
+  Graph stars;
+  stars.adapter("p");
+  stars.adapter("q");
+  stars.bind("p", ":=*", "q");
+  stars.bind("q", ":=*", "p");
+  rejected([&] { stars.resolve(); }, "cyclic star");
+  rejected([&] { pass.bind("in", ":=", "out"); }, "reversed node");
+  rejected([&] { pass.bind("widget", ":=", "missing"); }, "unknown node");
+  rejected([&] { pass.adapter("bad", 3); }, "invalid adapter width");
+  Graph mismatched;
+  mismatched.client("src", {{1}, {1}});
+  mismatched.manager("dst", {m});
+  mismatched.bind("dst", ":=", "src");
+  rejected([&] { mismatched.resolve(); }, "port count mismatch");
+  Graph bad;
+  bad.client("src", {{1}, {1}});
+  bad.manager("dst", {m, m});
+  bad.bind("dst", ":=*", "src");
+  bad.bind("dst", ":=*", "src");
+  rejected([&] { bad.resolve(); }, "ambiguous star");
+}
+
+void test(const path &root) {
+  auto boom = root / "boom/src/main/scala/v4";
+  string tile = load(boom / "common/tile.scala"),
+         i = load(boom / "ifu/icache.scala"),
+         d = load(boom / "lsu/dcache.scala");
+  auto scala = load("cold/src/main/scala/Elaborate.scala");
+  Parameters p;
+  p.tileIds.resize(64);
+  std::iota(p.tileIds.begin(), p.tileIds.end(), 0);
+  p.tileScala = tile;
+  p.icacheScala = i;
+  p.dcacheScala = d;
+  auto b = negotiate(scala, p);
+  check(b.shortName() == "a32d128s4k4z4c",
+        "wrong external width " + b.shortName());
+  check(b.hartIdBits == 10 && b.resetVectorBits == 32 && b.interruptBits == 5 &&
+            b.interrupts == std::vector<unsigned>{1, 2, 1, 1},
+        "bridge ports");
+  check(b.endSourceId == 9 && b.endSinkId == 16 && b.maxTransfer == 4096,
+        "TL parameters");
+  check(b.from("dcache.node").shortName() == "a32d128s3k4z4c", "dcache");
+  check(b.from("frontend.masterNode").shortName() == "a32d128s1k4z4u",
+        "icache");
+  check(b.from("buffer").shortName() == b.shortName() &&
+            b.from("buffer_3").shortName() == b.shortName(),
+        "buffers");
+  check(b.from("buffer_1").shortName() == b.from("dcache.node").shortName() &&
+            b.from("buffer_2").shortName() ==
+                b.from("frontend.masterNode").shortName(),
+        "buffer wiring");
+  check(b.from("buffer_2").sourceOffset == 8 &&
+            b.from("dCacheTap").sourceOffset == 0,
+        "TLXbar remap");
+  check(b.from("widget").minLatency == 5 && b.minLatency == 1,
+        "adapter latency");
+  check(b.json().find("\"shortName\":\"a32d128s4k4z4c\"") != string::npos,
+        "JSON");
+  b.requireLargeBoom();
+  auto variant = negotiate(edit(scala, "endSinkId = 16", "endSinkId = 32"), p);
+  check(variant.sinkBits == 5 && variant.from("dcache.node").sinkBits == 5,
+        "reverse sink propagation");
+  auto latency = negotiate(edit(scala, "minLatency = 1", "minLatency = 2"), p);
+  check(latency.shortName() == b.shortName(), "latency should preserve widths");
+  rejected([&] { latency.requireLargeBoom(); }, "manager incompatible");
+  auto irqs = negotiate(edit(scala, "num = 2", "num = 3"), p);
+  check(irqs.interruptBits == 6, "interrupt width propagation");
+  rejected([&] { irqs.requireLargeBoom(); }, "interrupt or bundle");
+  auto bridge = negotiate(edit(scala, "UInt(32.W)", "UInt(40.W)"), p);
+  check(bridge.resetVectorBits == 40, "BundleBridge width propagation");
+  auto narrow = edit(scala, "1, 4096", "1, 64");
+  check(negotiate(narrow, p).sizeBits == 3, "TL size width");
+  rejected([&] { negotiate(edit(scala, "0x80000000L", "0L"), p); },
+           "overlapping manager");
+  rejected([&] { negotiate(edit(scala, "1, 4096", "1, 4095"), p); },
+           "invalid TransferSizes");
+  rejected(
+      [&] { negotiate(edit(scala, "endSinkId = 16", "endSinkId = 0"), p); },
+      "sink IDs");
+  rejected(
+      [&] { negotiate(edit(scala, "tile.intInwardNode := debug", ""), p); },
+      "interrupt");
+  rejected(
+      [&] {
+        negotiate(edit(scala, "manager := boundary", "manager := absent"), p);
+      },
+      "unknown TL");
+  rejected(
+      [&] {
+        negotiate(edit(scala, "override lazy",
+                       "val surprise = unknown() override lazy"),
+                  p);
+      },
+      "unsupported boundary");
+  auto mutation = p;
+  mutation.tileIds.back() = 0;
+  rejected([&] { negotiate(scala, mutation); }, "tile ID order");
+  mutation = p;
+  mutation.hartIdBits = 5;
+  rejected([&] { negotiate(scala, mutation); }, "hart ID truncation");
+  mutation = p;
+  mutation.fetchBytes = 8;
+  rejected([&] { negotiate(scala, mutation); }, "rowBits");
+  mutation.dcacheRowBits = 64;
+  auto halved = negotiate(scala, mutation);
+  check(halved.dataBits == 128 && halved.from("dcache.node").dataBits == 64 &&
+            halved.from("frontend.masterNode").dataBits == 64,
+        "width adaptation");
+  string changed = edit(i, "1 + icacheParams.prefetch.toInt",
+                        "3 + icacheParams.prefetch.toInt");
+  mutation = p;
+  mutation.icacheScala = changed;
+  auto ic = negotiate(scala, mutation);
+  check(ic.endSourceId == 11 && ic.from("frontend.masterNode").sourceBits == 2,
+        "mutated ICache IdRange");
+  mutation = p;
+  mutation.nMSHRs = 8;
+  check(negotiate(scala, mutation).sourceBits == 5, "DCache client count");
+  auto rocket = root / "rocket-chip/src/main/scala";
+  string rt = load(rocket / "tile/RocketTile.scala"),
+         ri = load(rocket / "rocket/ICache.scala"),
+         rd = load(rocket / "rocket/HellaCache.scala"),
+         rf = load(rocket / "rocket/Frontend.scala");
+  p.nMSHRs = 0;
+  p.tileScala = rt;
+  p.icacheScala = ri;
+  p.dcacheScala = rd;
+  p.frontendScala = rf;
+  p.rocket = true;
+  const auto entry =
+      edit(scala, "BoomTileAttachParams => b", "RocketTileAttachParams => b");
+  auto rb = negotiate(edit(entry, "first.lookup",
+                           "PriorityMuxHartIdFromSeq(Seq(first.tileParams))"),
+                      p);
+  check(rb.endSourceId == 3 && rb.shortName() == "a32d128s2k4z4c",
+        "Rocket widths");
+}
+} // namespace
+int main(int argc, char **argv) {
+  try {
+    check(argc == 2, "usage: test-diplomacy .tools/cold/sources/<revision>");
+    graphs();
+    test(argv[1]);
+    std::cout << "PASS: native Diplomacy and upstream BOOM and Rocket TileLink "
+                 "bindings\n";
+  } catch (const std::exception &e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+  }
+}

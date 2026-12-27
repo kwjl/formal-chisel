@@ -1,0 +1,99 @@
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace native::diplomacy {
+
+// Byte ranges are inclusive, source and sink IDs are half-open.
+struct Transfer {
+  unsigned min = 0, max = 0;
+  bool contains(Transfer other) const;
+  bool operator==(const Transfer &) const = default;
+};
+struct Region {
+  uint64_t base = 0, mask = 0;
+  std::string kind;
+  bool executable = false;
+  Transfer acquireT, acquireB, get, putFull, putPartial;
+  int fifoId = -1;
+  bool operator==(const Region &) const = default;
+};
+struct Client {
+  unsigned endSourceId, probeBytes = 0, minLatency = 0;
+};
+struct Manager {
+  std::vector<Region> regions;
+  unsigned beatBytes, endSinkId = 0, minLatency = 0;
+};
+struct Bundle {
+  unsigned beatBytes = 0, addressBits = 0, dataBits = 0, sourceBits = 0;
+  unsigned sinkBits = 0, sizeBits = 0, endSourceId = 0, endSinkId = 0;
+  unsigned maxTransfer = 0, minLatency = 0;
+  bool hasBCE = false;
+  std::string shortName() const;
+};
+struct Edge : Bundle {
+  std::string source, sink;
+  unsigned sourcePort = 0, sinkPort = 0, clientLatency = 0, probeBytes = 0;
+  unsigned sourceOffset = 0, sinkOffset = 0; // remapping at an adjacent xbar
+};
+
+// First bind the graph. Only after every connection exists can we solve port
+// cardinalities, propagate parameters both ways and materialize typed edges.
+class Graph {
+public:
+  void client(std::string name, std::vector<Client> ports);
+  void manager(std::string name, std::vector<Manager> ports);
+  void adapter(std::string name, unsigned innerBeatBytes = 0,
+               unsigned latency = 0);
+  void crossbar(std::string name);
+  void bind(std::string sink, std::string_view op, std::string source);
+  std::vector<Edge> resolve() const;
+
+private:
+  enum class Kind { Client, Manager, Adapter, Crossbar };
+  struct Node {
+    Kind kind;
+    std::vector<Client> clients;
+    std::vector<Manager> managers;
+    unsigned width = 0, latency = 0;
+    std::vector<size_t> inputs, outputs;
+    explicit Node(Kind k) : kind(k) {}
+  };
+  struct Binding {
+    std::string source, sink;
+    enum { Once, SourceStar, SinkStar } mode;
+  };
+  std::map<std::string, Node> nodes;
+  std::vector<Binding> bindings;
+  void add(std::string name, Node node);
+};
+
+struct Parameters {
+  std::vector<unsigned> tileIds;
+  unsigned hartIdBits = 10, beatBytes = 16, blockBytes = 64, nMSHRs = 4,
+           nMMIOs = 1;
+  bool prefetch = false, rocket = false;
+  unsigned dcacheRowBits = 128, fetchBytes = 16;
+  std::string_view icacheScala, dcacheScala, tileScala;
+  std::string_view
+      frontendScala; // Rocket separates front-end bindings into its own trait
+  unsigned icacheRowBits = 128;
+};
+struct Boundary : Bundle {
+  unsigned hartIdBits = 0, resetVectorBits = 0, interruptBits = 0;
+  std::vector<unsigned> interrupts;
+  std::vector<Region> regions;
+  std::vector<Edge> edges;
+  const Edge &from(std::string_view source) const;
+  std::string json() const;
+  // Check compatibility before connecting to the fixed, ported downstream RTL.
+  void requireLargeBoom() const;
+};
+
+Boundary negotiate(std::string_view scala, const Parameters &params);
+} // namespace native::diplomacy

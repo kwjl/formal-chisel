@@ -14,10 +14,16 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     with tempfile.TemporaryDirectory(prefix="fc-isolated-") as temp:
         work = Path(temp)
-        for name in ("Makefile", "Cargo.toml", "Cargo.lock", "cold/sdk.sh"):
+        for name in (
+            "Makefile",
+            "Cargo.toml",
+            "Cargo.lock",
+            "cold/sdk.sh",
+            "cold/src/main/scala/Elaborate.scala",
+        ):
             (work / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, work / name)
-        for name in ("src", "formal", "cold/native", "cold/direct", "cold/boom"):
+        for name in ("src", "formal", "cold/native", "cold/direct", "cold/boom", "cold/meta"):
             shutil.copytree(ROOT / name, work / name)
         # Only the pinned binary dependencies are provisioned. In particular
         # there is no Scala reference, prepared generator, build/ or cache.
@@ -26,6 +32,10 @@ def main():
             path = ROOT / ".tools" / package
             if path.is_dir():
                 (work / ".tools" / package).symlink_to(path)
+        # This tree contains only source archives extracted without Maven.
+        for name in ("rocket-chip", "boom"):
+            src = Path(".tools/upstream") / name / "src"
+            shutil.copytree(ROOT / src, work / src)
         deny = work / "denied"
         deny.mkdir()
         for name in ("java", "javac", "scalac", "scala", "native-image", "sbt", "firtool"):
@@ -45,6 +55,26 @@ def main():
             CARGO_NET_OFFLINE="true",
         )
         subprocess.run(["make", "-j3", "cold"], cwd=work, env=env, check=True)
+        subprocess.run(
+            [work / "target/release/fc", "cold", "--frontend", "hybrid"],
+            cwd=work,
+            env=env,
+            check=True,
+        )
+        for name in ("BoomCluster.sv", "HartId.lean"):
+            if (work / "build/hybrid64" / name).read_bytes() != (work / "build/cold64" / name).read_bytes():
+                raise SystemExit(f"Hybrid input changed {name}")
+        if not (work / "build/hybrid64/Diplomacy.lean").is_file():
+            raise SystemExit("Missing negotiated ID proof")
+        reuse = subprocess.run(
+            [work / "target/release/fc", "cold", "--out", "build/hybrid64"],
+            cwd=work,
+            env=env,
+            capture_output=True,
+            check=False,
+        )
+        if not reuse.returncode or b"hybrid verification files" not in reuse.stderr:
+            raise SystemExit("Allowed a stale proof alongside unrelated RTL")
         if log.exists():
             raise SystemExit("Unexpected tool invocation " + log.read_text())
         out = work / "build/cold64"

@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Compare fresh 64-tile BOOM elaboration, CIRCT, linking and Lean in new processes."""
+
 import argparse
 import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import platform
-from statistics import median
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
+from statistics import median
 
 import prepare
 
@@ -19,9 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / ".tools"
 FC = ROOT / "target/release/fc"
 BASE = "jvm_firrtl_release"
-NATIVE = "native_direct_fast"
 JVM_DIRECT = "jvm_direct_fast"
-CASES = (BASE, JVM_DIRECT, "native_direct_stock", NATIVE)
 STAGES = ("elaborate_ms", "circt_ms", "link_ms", "lean_ms")
 COLD = ROOT / "cold"
 BOOTSTRAP = COLD / "prepare.py"
@@ -30,12 +29,20 @@ BOOTSTRAP = COLD / "prepare.py"
 def native_digest():
     """Include the editable port as well as the two native compilers."""
     files = [COLD / "sdk.sh"]
-    for folder in ("native", "direct", "boom"):
-        files.extend(sorted(path for path in (COLD / folder).rglob("*")
-                            if path.suffix in (".nch", ".scala", ".json", ".cpp", ".h", ".sh")))
+    for folder in ("native", "direct", "boom", "meta"):
+        files.extend(
+            sorted(
+                path
+                for path in (COLD / folder).rglob("*")
+                if path.suffix in (".nch", ".scala", ".json", ".cpp", ".h", ".sh")
+            )
+        )
+    files.extend(
+        [COLD / "sources.lock", COLD / "src/main/scala/Elaborate.scala", ROOT / "formal/Diplomacy.lean"]
+    )
     digest = hashlib.sha256()
     for path in files:
-        digest.update(str(path.relative_to(COLD)).encode() + b"\0")
+        digest.update(str(path.relative_to(ROOT)).encode() + b"\0")
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
 
@@ -44,17 +51,21 @@ def check_tools():
     for tool, folder in (("chisel", "native"), ("direct", "direct")):
         binary = TOOLS / "cold" / tool
         sources = [p for p in (COLD / folder).glob("*") if p.suffix in (".cpp", ".h", ".sh")]
+        if folder == "native":
+            sources.extend(p for p in (COLD / "meta").glob("*") if p.suffix in (".h", ".cpp"))
         if folder == "direct":
             sources.append(COLD / "sdk.sh")
-        if not binary.is_file() or any(source.stat().st_mtime_ns > binary.stat().st_mtime_ns
-                                       for source in sources if source.is_file()):
+        if not binary.is_file() or any(
+            source.stat().st_mtime_ns > binary.stat().st_mtime_ns for source in sources if source.is_file()
+        ):
             raise SystemExit(f"{tool} is missing or stale. Run make cold-tools.")
 
 
 def versions():
     def version(cmd):
-        return subprocess.check_output([cmd, "--version"], cwd=ROOT, text=True,
-                                       stderr=subprocess.STDOUT).strip()
+        return subprocess.check_output(
+            [cmd, "--version"], cwd=ROOT, text=True, stderr=subprocess.STDOUT
+        ).strip()
 
     java = Path((TOOLS / "cold/java").read_text().strip())
     result = {"java": version(java), "fc": version(FC)}
@@ -78,13 +89,21 @@ def invoke(case, out, from_source, rebuild_tools=False):
     start = time.perf_counter_ns()
     if from_source and frontend == "jvm":
         subprocess.run([sys.executable, BOOTSTRAP, "--force"], cwd=ROOT, stdout=sys.stderr, check=True)
-    if rebuild_tools and frontend == "native":
+    if from_source and frontend == "hybrid":
+        # Unpack independently in a fresh location. The native side must not
+        # access any source directory installed by the reference compiler.
+        root = out.parent / "sources"
+        begin = time.perf_counter()
+        prepare.sources(root, native=True)
+        setup_seconds["extract"] = time.perf_counter() - begin
+        cmd.extend(["--upstream", root])
+    if rebuild_tools and frontend != "jvm":
         for folder in ("native", "direct"):
             begin = time.perf_counter()
             subprocess.run([COLD / folder / "build.sh"], cwd=ROOT, stdout=sys.stderr, check=True)
             setup_seconds[folder] = time.perf_counter() - begin
     ready = time.perf_counter_ns()
-    run = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True)
+    run = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=False)
     wall = (time.perf_counter_ns() - start) / 1_000_000
     if run.returncode or "cache hit" in (run.stdout + run.stderr).lower():
         raise SystemExit(f"Invalid cold build for {case}\n{run.stdout}\n{run.stderr}")
@@ -106,10 +125,35 @@ def invoke(case, out, from_source, rebuild_tools=False):
         identity[name + "_sha256"] = hashlib.sha256(content).hexdigest()
     if not data.get("lean_parallel"):
         raise SystemExit("Expected concurrent Lean verification. Rebuild fc.")
-    if frontend == "native" and data.get("heap_args"):
+    if frontend != "jvm" and data.get("heap_args"):
         raise SystemExit("Unexpected VM options in the native source build. Rebuild fc.")
-    sample = {"case": case, "heap_args": data.get("heap_args", []), "wall_ms": wall,
-              **{k: data[k] for k in STAGES}}
+    sample = {
+        "case": case,
+        "heap_args": data.get("heap_args", []),
+        "wall_ms": wall,
+        **{k: data[k] for k in STAGES},
+    }
+    if frontend == "hybrid":
+        proof = (out / "Diplomacy.lean").read_bytes()
+        negotiation = (out / "negotiation.json").read_bytes()
+        report = json.loads(negotiation)
+        if (
+            data.get("diplomacy_lean_ms", 0) <= 0
+            or not proof
+            or report["design"]["config"]["numTiles"] != 64
+            or report.get("frontend") != "hybrid"
+            or not report["generatedClasses"]
+        ):
+            raise SystemExit("Missing source negotiation or proof")
+        sample.update(
+            {
+                "diplomacy_lean_ms": data["diplomacy_lean_ms"],
+                "Diplomacy.lean_sha256": hashlib.sha256(proof).hexdigest(),
+                "negotiation_sha256": hashlib.sha256(negotiation).hexdigest(),
+                "generated_classes": len(report["generatedClasses"]),
+                "ported_classes": report["portedClassCount"],
+            }
+        )
     if ir == "direct":
         for key in ("mlir_ms", "passes_ms"):
             value = data["direct"][key]
@@ -128,10 +172,21 @@ def invoke(case, out, from_source, rebuild_tools=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=3, help="samples per case (default 3)")
-    parser.add_argument("--from-source", action="store_true",
-                        help="also compile the Scala reference from scratch on each sample")
-    parser.add_argument("--rebuild-tools", action="store_true",
-                        help="imply --from-source and also rebuild both native C++ tools per sample")
+    parser.add_argument(
+        "--hybrid",
+        action="store_true",
+        help="evaluate upstream CDE, negotiate the graph and compile supported upstream modules with the port",
+    )
+    parser.add_argument(
+        "--from-source",
+        action="store_true",
+        help="also compile the Scala reference from scratch on each sample",
+    )
+    parser.add_argument(
+        "--rebuild-tools",
+        action="store_true",
+        help="imply --from-source and also rebuild both native C++ tools per sample",
+    )
     parser.add_argument("--json", type=Path, default=Path("build/cold/timings.json"))
     args = parser.parse_args()
     if args.runs < 1:
@@ -140,7 +195,15 @@ def main():
     if args.rebuild_tools:
         args.from_source = True
     fingerprint = {"jvm": prepare.input_digest(), "native": native_digest()}
-    cases = (BASE, NATIVE) if args.from_source else CASES
+    engine = "hybrid" if args.hybrid else "native"
+    fastest = f"{engine}_direct_fast"
+    stock = f"{engine}_direct_stock"
+    cases = (BASE, fastest) if args.from_source else (BASE, JVM_DIRECT, stock, fastest)
+    if args.hybrid and not args.from_source:
+        subprocess.run(
+            [sys.executable, BOOTSTRAP, "--native-sources"], cwd=ROOT, check=True, stdout=sys.stderr
+        )
+    proofs = {}
     if args.rebuild_tools:
         subprocess.run([COLD / "sdk.sh"], cwd=ROOT, stdout=sys.stderr, check=True)
     else:
@@ -158,22 +221,26 @@ def main():
         for i in range(args.runs):
             offset = i % len(cases)
             for case in cases[offset:] + cases[:offset]:
-                print(f"Round {i+1}/{args.runs}  {case}", file=sys.stderr, flush=True)
+                print(f"Round {i + 1}/{args.runs}  {case}", file=sys.stderr, flush=True)
                 with tempfile.TemporaryDirectory(dir=tmp) as work:
                     out = Path(work) / "out"
                     sample, identity, source, flags = invoke(case, out, args.from_source, args.rebuild_tools)
                     _, ir, profile = case.split("_")
                     if inputs.setdefault(ir, source) != source:
-                        raise SystemExit(f"Input changed within {ir} in round {i+1}")
+                        raise SystemExit(f"Input changed within {ir} in round {i + 1}")
                     if reference is None:
                         reference = identity
                         (out / sv.name).replace(sv)
                     if identity != reference:
                         diff = [k for k in identity if identity[k] != reference[k]]
-                        raise SystemExit(f"Unmatched outputs for {case} in round {i+1}: {diff}")
+                        raise SystemExit(f"Unmatched outputs for {case} in round {i + 1}: {diff}")
                     profile = f"{ir}_{profile}"
                     if profiles.setdefault(profile, flags) != flags:
                         raise SystemExit(f"CIRCT flags changed within profile {profile}")
+                    if case.startswith("hybrid_"):
+                        for key in ["Diplomacy.lean_sha256", "negotiation_sha256"]:
+                            if proofs.setdefault(key, sample[key]) != sample[key]:
+                                raise SystemExit(f"Unstable {key}")
                     samples.append(sample)
                     print(f"  {sample['wall_ms']:.1f} ms", file=sys.stderr)
         if args.from_source:
@@ -183,8 +250,12 @@ def main():
             _, identity, source, _ = invoke(JVM_DIRECT, Path(tmp) / "jvm-direct", False)
             if identity != reference or source != inputs["direct"]:
                 raise SystemExit("Scala and native direct events, RTL or Lean proofs differ")
-        subprocess.run([sys.executable, ROOT / "tests/boom.py", "--cores", "64", "--sv", sv],
-                       cwd=ROOT, stdout=sys.stderr, check=True)
+        subprocess.run(
+            [sys.executable, ROOT / "tests/boom.py", "--cores", "64", "--sv", sv],
+            cwd=ROOT,
+            stdout=sys.stderr,
+            check=True,
+        )
 
     if fingerprint != {"jvm": prepare.input_digest(), "native": native_digest()}:
         raise SystemExit("Generator inputs changed during the benchmark")
@@ -192,33 +263,57 @@ def main():
     medians = {}
     for case in cases:
         keys = (*stages, "mlir_ms", "passes_ms") if "_direct_" in case else stages
-        medians[case] = {key: median(s[key] for s in samples if s["case"] == case)
-                         for key in ("wall_ms", *keys)}
+        medians[case] = {
+            key: median(s[key] for s in samples if s["case"] == case) for key in ("wall_ms", *keys)
+        }
     baseline = medians[BASE]["wall_ms"]
-    native = medians[NATIVE]["wall_ms"]
-    speedup = {case + "_over_native_direct_fast": medians[case]["wall_ms"] / native
-               for case in cases if case != NATIVE}
+    native = medians[fastest]["wall_ms"]
+    speedup = {
+        case + "_over_" + fastest: medians[case]["wall_ms"] / native for case in cases if case != fastest
+    }
     if not args.from_source:
         speedup["direct_stock_over_fast_passes_only"] = (
-            medians["native_direct_stock"]["passes_ms"] / medians[NATIVE]["passes_ms"])
+            medians[stock]["passes_ms"] / medians[fastest]["passes_ms"]
+        )
     report = {
-        "design": "Large BOOM v4", "cores": 64, "machine": platform.platform(),
-        "tools": versions(), "runs_per_case": args.runs,
+        "jvm_free_frontend": engine,
+        "design": "Large BOOM v4",
+        "cores": 64,
+        "machine": platform.platform(),
+        "tools": versions(),
+        "runs_per_case": args.runs,
         "method": "Fresh process and output directory per run, no warmups, OS caches retained. "
-                  "Wall time includes native source compilation within fc, elaboration, CIRCT, linking and Lean. Lean overlaps CIRCT on both paths. "
-                  "Downloads and independent SV and digest checks excluded. "
-                  + ("Clean Scala compilation included. " if args.from_source else "Precompiled JVM classes. ")
-                  + ("Native C++ compilers rebuilt per sample." if args.rebuild_tools
-                     else "Native C++ compilers preinstalled."),
+        "Wall time includes native source compilation within fc, elaboration, CIRCT, linking and Lean. Lean overlaps CIRCT on both paths. "
+        "Downloads and independent SV and digest checks excluded. "
+        + ("Clean Scala compilation included. " if args.from_source else "Precompiled JVM classes. ")
+        + (
+            "Native C++ compilers rebuilt per sample."
+            if args.rebuild_tools
+            else "Native C++ compilers preinstalled."
+        ),
         "workload": "One homogeneous Large BOOM tile definition, 64 independent TileLink instances. "
-                    "Native builds use the specialized source port in cold/boom. "
-                    "The reference uses the upstream general-purpose Scala Chisel generator. "
-                    "One-time migration of the port is excluded.",
+        "Native builds use the specialized source port in cold/boom. "
+        "The reference uses the upstream general-purpose Scala Chisel generator. "
+        "One-time migration of the port is excluded."
+        + (
+            " Hybrid runs compile supported upstream sources and negotiate the boundary with the remaining ported datapath."
+            " They also verify TileLink ID separation in Lean."
+            if args.hybrid
+            else ""
+        ),
         "generator_inputs_sha256": fingerprint,
-        "sources": {name: rev for name, _, rev, _ in
-                    (line.split() for line in (ROOT / "cold/sources.lock").read_text().splitlines())},
-        "circt_profiles": profiles, "inputs_by_ir": inputs, "identical_outputs": reference, "sv_elaboration_check": "passed",
-        "samples": samples, "medians": medians,
+        "sources": {
+            name: rev
+            for name, _, rev, _ in (
+                line.split() for line in (ROOT / "cold/sources.lock").read_text().splitlines()
+            )
+        },
+        "circt_profiles": profiles,
+        "inputs_by_ir": inputs,
+        "identical_outputs": reference,
+        "sv_elaboration_check": "passed",
+        "samples": samples,
+        "medians": medians,
         "speedup": speedup,
         "target_100x": {"max_native_wall_ms": baseline / 100, "met": native <= baseline / 100},
     }

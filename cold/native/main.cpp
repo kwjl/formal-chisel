@@ -1,5 +1,6 @@
 // Native Chisel compiler. Parse a class once, then instantiate its children
 // in declaration order. Only the resulting per-build events cross into CIRCT.
+#include "../meta/api.h"
 #include "program.h"
 #include "scala.h"
 #include <algorithm>
@@ -432,6 +433,15 @@ struct Compiler {
         // The Scala subset produces a complete module. Strip its header so
         // another instance can be assigned a fresh name by the same allocator.
         out.data = record.substr(5 + cls.name.size());
+        if (cls.name == program.top) {
+          // A standalone Chisel top must have a concrete synchronous reset.
+          using namespace native::program_detail;
+          auto header =
+              word(3) + field("clock", false) + char(3) + field("reset", false);
+          if (!out.data.starts_with(header + char(4)))
+            error("expected abstract module reset");
+          out.data.replace(header.size(), 1, string(1, char(1)) + word(1));
+        }
       } else if (cls.body.size() == 1 && cls.body[0].starts_with("blackbox ")) {
         Cursor in{cls.body[0]};
         out.external = true;
@@ -556,12 +566,60 @@ struct Design {
 
 int main(int argc, char **argv) {
   try {
-    if (argc != 3)
-      error("usage: chisel source-directory output.fcb");
-    Program program(argv[1]);
+    if (argc < 2)
+      error("missing source directory or command");
+    string_view mode = argv[1];
+    Program program;
+    string output;
+    if (mode == "--config" || mode == "--inspect") {
+      if (argc != 4)
+        error("usage: chisel --config sources expression | --inspect sources "
+              "design.scala");
+      cout << (mode == "--config"
+                   ? native::upstream::configure(argv[2], argv[3])
+                   : native::upstream::inspect(argv[2], argv[3]))
+           << "\n";
+      return 0;
+    } else if (mode == "--hybrid") {
+      if (argc != 8)
+        error("usage: chisel --hybrid sources design.scala port spec report "
+              "output.fcb");
+      program =
+          native::upstream::hybrid(argv[2], argv[3], argv[4], argv[5], argv[6]);
+      output = argv[7];
+    } else if (mode == "--module") {
+      if (argc < 5)
+        error("usage: chisel --module output.fcb class file.scala... "
+              "[param=integer ...]");
+      output = argv[2];
+      program.top = native::program_detail::name(argv[3]);
+      program.annotations = "[]";
+      auto &cls = program.classes[program.top];
+      cls.base = cls.name = program.top;
+      for (int i = 4; i < argc; ++i) {
+        string_view arg = argv[i];
+        if (arg.ends_with(".scala"))
+          cls.scala += native::program_detail::read(argv[i]) + "\n";
+        else {
+          auto [key, value] = native::program_detail::split(arg, "=");
+          if (!cls.params
+                   .emplace(native::program_detail::name(key),
+                            native::program_detail::integer(value))
+                   .second)
+            error("duplicate parameter " + string(key));
+        }
+      }
+      if (cls.scala.empty())
+        error("expected at least one .scala file");
+    } else {
+      if (argc != 3)
+        error("usage: chisel source-directory output.fcb");
+      program = Program(argv[1]);
+      output = argv[2];
+    }
     Design design(program);
     design.compile();
-    ofstream f(argv[2], ios::binary);
+    ofstream f(output, ios::binary);
     f.exceptions(ios::badbit | ios::failbit);
     f.write(design.stream.data.data(), design.stream.data.size());
     f.close();

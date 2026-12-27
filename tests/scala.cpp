@@ -2,6 +2,7 @@
 // pre-elaborated circuit is involved in these parser and encoding checks.
 #include "scala.h"
 
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -117,12 +118,94 @@ void ras() {
   reject(edit(source, "io.read_addr :=", "io.unknown :="), name, large,
          "unknown signal io.unknown");
 }
+void callbacks() {
+  const string source = R"SCALA(
+class Flags(width: Int)(implicit p: Parameters) extends Module {
+  val lanes = (0 until width).map(_ * 2)
+  val io = IO(new Bundle {
+    val data = Input(UInt((2 * width).W))
+    val parity = Output(Bool())
+  })
+  val parity = {
+    def bit(x: UInt, i: Int): Bool = {
+      if (i == 0) x(0)
+      else x(i) && bit(x, i - 2)
+    }
+    lanes.reverse.map(i => bit(io.data, i)).reduce(_ ^ _)
+  }
+  io.parity := parity
+})SCALA";
+  for (int n : {1, 2, 3, 6}) {
+    auto compiled = compileScala(source, "Flags", {{"width", n}});
+    check(primitives(compiled, "bits") == size_t(n * (n + 1) / 2),
+          "wrong recursion depth");
+    check(primitives(compiled, "and") == size_t(n * (n - 1) / 2),
+          "skipped recursive level");
+    check(primitives(compiled, "xor") == size_t(n - 1), "wrong reduction size");
+  }
+  const Params args{{"width", 3}};
+  reject(edit(source, "i - 2", "i"), "Flags", args,
+         "recursion or expansion limit");
+  reject(edit(source, "_ ^ _", "_ ^ _ ^ _"), "Flags", args,
+         "unbound placeholder");
+  reject(edit(source, "0 until width", "0 until 0"), "Flags", args,
+         "empty reduction");
+  reject(edit(source, "i: Int", "i: Bool"), "Flags", args, "expected a scalar");
+  reject(edit(source, "_ * 2", "_ * 4"), "Flags", args,
+         "bit index out of bounds");
+  check(native::scalaTokens("/* discard */ n => n << 1 // trailer") ==
+            std::vector<string>{"n", "=>", "n", "<<", "1"},
+        "missing generator tokens");
+}
+
+void rocket(const std::filesystem::path &sources) {
+  auto read = [&](const string &file) {
+    auto path = sources / "rocket-chip/src/main/scala/rocket" / file;
+    std::ifstream f(path);
+    check(f.good(), "cannot open " + path.string());
+    std::ostringstream contents;
+    contents << f.rdbuf();
+    return contents.str();
+  };
+  const string alu = read("AMOALU.scala");
+  const string source = alu + "\n" + read("Consts.scala");
+  const string module = "AMOALU";
+  const Params large{{"operandBits", 64}};
+  auto baseline = compileScala(source, module, large);
+  for (unsigned levels = 1; levels <= 3; ++levels) {
+    auto result =
+        compileScala(source, module, {{"operandBits", 32 << (levels - 1)}});
+    check(primitives(result, "lt") == levels * (levels + 1) / 2,
+          "wrong recursive comparison count");
+    check(primitives(result, "shl") == levels - 1, "incorrect carry partition");
+    check(primitives(result, "cat") == ((4u << (levels - 1)) - 1),
+          "byte-mask tree width mismatch");
+  }
+  auto changed = edit(source, "M_XA_MIN ^ M_XA_MINU", "M_XA_MIN | M_XA_MINU");
+  check(compileScala(changed, module, large) != baseline,
+        "ignored local calculation");
+  changed = edit(source, "M_XA_MAX  = \"b01101\"", "M_XA_MAX  = \"b01100\"");
+  check(compileScala(changed, module, large) != baseline,
+        "ignored source constant");
+  reject(alu, module, large, "unknown signal M_SZ");
+  reject(edit(source, "widths.reverse", "widths.missing"), module, large,
+         "unsupported signal conversion");
+  reject(edit(source, "!io.mask(w/8-1)", "!io.mask(w/8+10)"), module, large,
+         "bit index out of bounds");
+  reject(edit(source, "isLessUnsigned(x, y, n/2)", "isLessUnsigned(x, y, n)"),
+         module, large, "recursion or expansion limit");
+  std::cout << "PASS: Rocket AMOALU from Scala source at 32, 64 and 128 bits\n";
+}
 } // namespace
 
-int main() {
+int main(int argc, char **argv) {
   try {
     forwarding();
     ras();
+    callbacks();
+    check(argc <= 2, "usage: test-scala [source-root]");
+    if (argc == 2)
+      rocket(argv[1]);
     std::cout << "PASS: native Scala parameters, loop expansion, source edits "
                  "and diagnostics\n";
   } catch (const std::exception &error) {

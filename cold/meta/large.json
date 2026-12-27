@@ -1,0 +1,238 @@
+[
+  {
+    "type": "BoomTileAttachParams",
+    "crossingParams": {
+      "type": "RocketCrossingParams",
+      "crossingType": {
+        "type": "SynchronousCrossing"
+      },
+      "forceSeparateClockReset": false,
+      "master": {
+        "type": "HierarchicalElementMasterPortParams"
+      },
+      "mmioBaseAddressPrefixWhere": {
+        "type": "CBUS"
+      },
+      "resetCrossingType": {
+        "type": "NoResetCrossing"
+      },
+      "slave": {
+        "type": "HierarchicalElementSlavePortParams"
+      }
+    },
+    "tileParams": {
+      "type": "BoomTileParams",
+      "btb": {
+        "type": "BTBParams"
+      },
+      "core": {
+        "type": "BoomCoreParams",
+        "bootFreqHz": 0,
+        "bpdMaxMetaLength": 120,
+        "clockGate": false,
+        "dcacheSinglePorted": false,
+        "decodeWidth": 3,
+        "enableALUSingleWideDispatch": false,
+        "enableAgenStage": false,
+        "enableBPDHPMs": false,
+        "enableBTBFastRepair": true,
+        "enableBankedFPFreelist": false,
+        "enableBranchPrediction": true,
+        "enableBranchPrintf": false,
+        "enableColumnALUIssue": true,
+        "enableCommitLogPrintf": false,
+        "enableCompactingLSUDuringDispatch": true,
+        "enableConservativeSNI": false,
+        "enableFastLoadUse": false,
+        "enableFastPNR": false,
+        "enableGHistStallRepair": true,
+        "enableICacheDelay": false,
+        "enableLoadToStoreForwarding": true,
+        "enableMemtracePrintf": false,
+        "enablePrefetching": false,
+        "enableRasTopRepair": true,
+        "enableSFBOpt": true,
+        "enableSlowBTBRedirect": false,
+        "enableStLdForwarding": false,
+        "enableSuperscalarSnapshots": true,
+        "fetchWidth": 8,
+        "fpu": {
+          "type": "FPUParams",
+          "dfmaLatency": 4,
+          "divSqrt": true,
+          "fLen": 64,
+          "fpmuLatency": 2,
+          "ifpuLatency": 2,
+          "minFLen": 32,
+          "sfmaLatency": 4
+        },
+        "ftq": {
+          "type": "FtqParameters",
+          "nEntries": 32
+        },
+        "globalHistoryLength": 64,
+        "haveBasicCounters": true,
+        "haveCFlush": false,
+        "icacheSinglePorted": true,
+        "imulLatency": 3,
+        "instBits": 16,
+        "intToFpLatency": 2,
+        "issueParams": [
+          {
+            "type": "IssueParams",
+            "dispatchWidth": 3,
+            "iqType": 0,
+            "issueWidth": 2,
+            "numEntries": 16,
+            "numSlowEntries": 0,
+            "useFullIssueSel": true,
+            "useMatrixIssue": false
+          },
+          {
+            "type": "IssueParams",
+            "dispatchWidth": 3,
+            "iqType": 1,
+            "issueWidth": 1,
+            "numEntries": 16,
+            "numSlowEntries": 8,
+            "useFullIssueSel": true,
+            "useMatrixIssue": false
+          },
+          {
+            "type": "IssueParams",
+            "dispatchWidth": 3,
+            "iqType": 2,
+            "issueWidth": 3,
+            "numEntries": 16,
+            "numSlowEntries": 8,
+            "useFullIssueSel": true,
+            "useMatrixIssue": false
+          },
+          {
+            "type": "IssueParams",
+            "dispatchWidth": 3,
+            "iqType": 3,
+            "issueWidth": 1,
+            "numEntries": 24,
+            "numSlowEntries": 12,
+            "useFullIssueSel": true,
+            "useMatrixIssue": false
+          }
+        ],
+        "localHistoryLength": 1,
+        "localHistoryNSets": 0,
+        "lsuWidth": 1,
+        "maxBrCount": 16,
+        "mcontextWidth": 0,
+        "misaWritable": false,
+        "mtvecInit": 0,
+        "mtvecWritable": true,
+        "mulDiv": {
+          "type": "MulDivParams",
+          "divEarlyOut": true,
+          "divEarlyOutGranularity": 1,
+          "divUnroll": 1,
+          "mulEarlyOut": false,
+          "mulUnroll": 1
+        },
+        "nBreakpoints": 0,
+        "nL2TLBEntries": 512,
+        "nL2TLBWays": 1,
+        "nLocalInterrupts": 0,
+        "nPMPs": 8,
+        "nPerfCounters": 2,
+        "numDCacheBanks": 1,
+        "numFetchBufferEntries": 24,
+        "numFpPhysRegisters": 96,
+        "numFrfBanks": 1,
+        "numFrfReadPorts": 3,
+        "numImmPhysRegisters": 32,
+        "numIntPhysRegisters": 100,
+        "numIrfBanks": 2,
+        "numIrfReadPorts": 6,
+        "numLdqEntries": 24,
+        "numRCQEntries": 8,
+        "numRXQEntries": 4,
+        "numRasEntries": 32,
+        "numRobEntries": 96,
+        "numStqEntries": 24,
+        "pgLevels": 3,
+        "retireWidth": 3,
+        "scontextWidth": 0,
+        "trace": false,
+        "useAtomics": true,
+        "useAtomicsOnlyForIO": false,
+        "useBPWatch": false,
+        "useCompressed": true,
+        "useDebug": true,
+        "useFetchMonitor": true,
+        "useNMI": false,
+        "useRVE": false,
+        "useSCIE": false,
+        "useSupervisor": false,
+        "useUser": true,
+        "useVM": true,
+        "usingFPU": true,
+        "xLen": 64
+      },
+      "dcache": {
+        "type": "DCacheParams",
+        "acquireBeforeRelease": false,
+        "blockBytes": 64,
+        "clockGate": false,
+        "dataECC": {
+          "type": "None"
+        },
+        "dataECCBytes": 1,
+        "nMMIOs": 1,
+        "nMSHRs": 4,
+        "nRPQ": 16,
+        "nSDQ": 17,
+        "nSets": 64,
+        "nTLBBasePageSectors": 4,
+        "nTLBSets": 1,
+        "nTLBSuperpages": 4,
+        "nTLBWays": 16,
+        "nWays": 8,
+        "pipelineWayMux": false,
+        "replacementPolicy": "random",
+        "rowBits": 128,
+        "scratch": {
+          "type": "None"
+        },
+        "separateUncachedResp": false,
+        "subWordBits": {
+          "type": "None"
+        },
+        "tagECC": {
+          "type": "None"
+        }
+      },
+      "icache": {
+        "type": "ICacheParams",
+        "blockBytes": 64,
+        "cacheIdBits": 0,
+        "dataECC": {
+          "type": "None"
+        },
+        "fetchBytes": 16,
+        "itimAddr": {
+          "type": "None"
+        },
+        "latency": 2,
+        "nSets": 64,
+        "nTLBBasePageSectors": 4,
+        "nTLBSets": 1,
+        "nTLBSuperpages": 4,
+        "nTLBWays": 32,
+        "nWays": 8,
+        "prefetch": false,
+        "rowBits": 128,
+        "tagECC": {
+          "type": "None"
+        }
+      },
+      "name": "boom_tile"
+    }
+  }
+]

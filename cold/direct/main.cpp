@@ -43,7 +43,8 @@ int main(int argc, char **argv) {
   auto start = Clock::now();
   auto buf = llvm::MemoryBuffer::getFile(argv[1], false, false);
   if (!buf) direct::fail(buf.getError().message());
-  auto mod = direct::construct(ctx, (*buf)->getBuffer());
+  StringRef top;
+  auto mod = direct::construct(ctx, (*buf)->getBuffer(), top);
   auto built = Clock::now();
   FirtoolOptions opts;
   opts.setOutputFilename(".").setBuildMode(FirtoolOptions::BuildModeRelease)
@@ -68,7 +69,7 @@ int main(int argc, char **argv) {
     populateBoomPipeline(pm, opts);
   else if (failed(populatePreprocessTransforms(pm, opts)) ||
       failed(populateCHIRRTLToLowFIRRTL(pm, opts)) ||
-      failed(populateLowFIRRTLToHW(pm, opts, "BoomTile")))
+      failed(populateLowFIRRTLToHW(pm, opts, top)))
     direct::fail("invalid FIRRTL pipeline");
   if (failed(populateHWToSV(pm, opts)) ||
       failed(populateExportSplitVerilog(pm, opts, ".")) ||

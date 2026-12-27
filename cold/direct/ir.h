@@ -421,15 +421,20 @@ public:
   }
 };
 
-inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input) {
+inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input, StringRef &topName) {
   Reader r{input};
-  if (r.take(4) != "FCB1" || r.str() != "BoomTile")
-    fail("expected FCB1 BoomTile");
+  if (r.take(4) != "FCB1") fail("expected FCB1");
+  topName = r.str();
+  if (topName.empty() || !llvm::all_of(topName, [](char c) {
+          return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                 (c >= '0' && c <= '9') || c == '_';
+        }))
+    fail("invalid top name");
   OpBuilder b(&ctx);
   auto loc = b.getUnknownLoc();
   auto root = mlir::ModuleOp::create(loc);
   b.setInsertionPointToStart(root.getBody());
-  auto circuit = CircuitOp::create(b, loc, b.getStringAttr("BoomTile"));
+  auto circuit = CircuitOp::create(b, loc, b.getStringAttr(topName));
   auto json = llvm::json::parse(r.str());
   if (!json) fail(llvm::toString(json.takeError()));
   SmallVector<Attribute> annotations;
@@ -484,7 +489,7 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input) {
     if (!top) mlir::SymbolTable::setSymbolVisibility(proto.op,
                                           mlir::SymbolTable::Visibility::Private);
   }
-  if (!r.bytes.empty() || !symbols.contains("BoomTile"))
+  if (!r.bytes.empty() || !symbols.contains(topName))
     fail("missing top or trailing bytes");
   // Build largest modules first to minimize the single-worker tail.
   llvm::sort(bodies, [](auto &a, auto &b) { return a.second.size() > b.second.size(); });

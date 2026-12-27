@@ -20,6 +20,8 @@ namespace native {
 
 struct Type {
   std::string encoded;
+  // Width for Scala .asUInt.getWidth metaprogramming. -1 means inferred.
+  int64_t width = 0;
   std::vector<std::pair<std::string, bool>> leaves;
 };
 
@@ -34,7 +36,9 @@ struct Program {
   std::string top, annotations;
   std::map<std::string, Class> classes;
   std::map<std::string, Type> bundles;
-  explicit Program(const std::filesystem::path &dir);
+  Program() = default;
+  explicit Program(const std::filesystem::path &dir,
+                   const std::set<std::string> &external = {});
 };
 
 namespace program_detail {
@@ -151,7 +155,10 @@ inline Type type(View s, const std::map<string, Type> &bundles,
     auto item = type(inner, bundles, depth + 1);
     if (n < 0 || n > 65536 || (n && item.leaves.size() > maxLeaves / n))
       bad("invalid vector length", length);
-    Type result{"\x07" + word(n) + item.encoded, {}};
+    Type result{"\x07" + word(n) + item.encoded, 0, {}};
+    if (item.width > INT32_MAX || item.width * n > INT32_MAX)
+      bad("excessive Vec width", length);
+    result.width = item.width < 0 ? -1 : item.width * n;
     result.leaves.reserve(n * item.leaves.size());
     for (int i = 0; i < n; ++i)
       for (auto &[path, flip] : item.leaves)
@@ -160,7 +167,7 @@ inline Type type(View s, const std::map<string, Type> &bundles,
   }
   if (auto it = bundles.find(string(s)); it != bundles.end())
     return it->second;
-  Type scalar{{}, {{"", false}}};
+  Type scalar{{}, 1, {{"", false}}};
   if (s == "Clock")
     scalar.encoded = "\x03";
   else if (s == "Reset")
@@ -171,6 +178,7 @@ inline Type type(View s, const std::map<string, Type> &bundles,
     int width = s.size() == 1 ? -1 : integer(s.substr(1));
     if (s.size() > 1 && width < 0)
       bad("negative width", s);
+    scalar.width = width;
     scalar.encoded = (s.front() == 'U' ? "\x01" : "\x02") + word(width);
   } else
     bad("unknown type", s);
@@ -200,12 +208,16 @@ inline void loadBundles(const Lines &src, std::map<string, Type> &bundles) {
     }
     if (i == src.size())
       bad("unclosed bundle", id);
-    Type bundle{"\x06" + word(fields.size()) + encoded, {}};
+    Type bundle{"\x06" + word(fields.size()) + encoded, 0, {}};
     // Bulk connects visit fields in reverse declaration order, leaving
     // the order of each nested field (in particular Vec indices) intact.
     for (auto it = members.rbegin(); it != members.rend(); ++it) {
       if (bundle.leaves.size() + it->leaves.size() > maxLeaves)
         bad("too many bundle elements", id);
+      bundle.width =
+          it->width < 0 || bundle.width < 0 ? -1 : bundle.width + it->width;
+      if (bundle.width > INT32_MAX)
+        bad("excessive bundle width", id);
       for (auto &leaf : it->leaves)
         bundle.leaves.push_back(std::move(leaf));
     }
@@ -331,7 +343,8 @@ inline void loadClass(const Lines &src, Class &cls,
   expandPLA(cls.body);
 }
 
-inline void loadProgram(Program &program, const std::filesystem::path &dir) {
+inline void loadProgram(Program &program, const std::filesystem::path &dir,
+                        const std::set<string> &external) {
   program.annotations = compact(read(dir / "annotations.json"));
   loadBundles(lines(read(dir / "Bundles.nch")), program.bundles);
   auto manifest = read(dir / "LargeBoom.nch");
@@ -346,10 +359,14 @@ inline void loadProgram(Program &program, const std::filesystem::path &dir) {
     Class cls;
     if (kind == "include") {
       cls.name = name(arg);
+      if (external.contains(cls.name))
+        continue;
       loadClass(lines(read(dir / (cls.name + ".nch"))), cls, program.bundles);
     } else if (kind == "scala") {
       auto [id, args] = split(arg, "(");
       cls.name = cls.base = name(id);
+      if (external.contains(cls.name))
+        continue;
       args = inside(args, "", ')');
       while (!args.empty()) {
         auto comma = args.find(',');
@@ -370,7 +387,7 @@ inline void loadProgram(Program &program, const std::filesystem::path &dir) {
     if (!program.classes.try_emplace(cls.name, std::move(cls)).second)
       bad("duplicate class", line);
   }
-  if (!program.classes.contains(program.top))
+  if (!external.contains(program.top) && !program.classes.contains(program.top))
     bad("missing top class", program.top);
 }
 } // namespace program_detail
@@ -380,7 +397,8 @@ inline Type parseType(std::string_view text,
   return program_detail::type(text, bundles, 0);
 }
 
-inline Program::Program(const std::filesystem::path &dir) {
-  program_detail::loadProgram(*this, dir);
+inline Program::Program(const std::filesystem::path &dir,
+                        const std::set<std::string> &external) {
+  program_detail::loadProgram(*this, dir, external);
 }
 } // namespace native

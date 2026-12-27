@@ -1,11 +1,11 @@
 //! Compile the native BOOM sources or run the reference Scala elaborator.
 //! Each invocation creates new input for CIRCT and checks the Lean proof.
-use crate::{boom, cache, checked, Compiler};
+use crate::{boom, cache, checked, diplomacy, Compiler};
 use anyhow::{ensure, Context, Result};
 use clap::ValueEnum;
 use serde::Serialize;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
 
@@ -15,6 +15,8 @@ const HARTS: usize = 64;
 #[serde(rename_all = "lowercase")]
 pub enum Frontend {
     Native,
+    /// Unmodified upstream Scala configuration and selected modules plus the ported datapath.
+    Hybrid,
     Jvm,
 }
 
@@ -37,10 +39,107 @@ pub enum Profile {
     Icarus,
 }
 
+#[derive(clap::Args)]
+pub struct Upstream {
+    /// Directory containing the boom and rocket-chip source trees.
+    #[arg(long, value_name = "DIR")]
+    upstream: Option<PathBuf>,
+    /// Scala entry point with the Config expression and Boundary definition.
+    #[arg(long, value_name = "FILE.scala")]
+    design: Option<PathBuf>,
+}
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+impl Upstream {
+    fn sources(&self) -> Result<PathBuf> {
+        self.upstream
+            .clone()
+            .unwrap_or_else(|| root().join(".tools/upstream"))
+            .canonicalize()
+            .context("missing BOOM and Rocket sources. Run make upstream-sources")
+    }
+    fn entry(&self) -> Result<PathBuf> {
+        self.design
+            .clone()
+            .unwrap_or_else(|| root().join("cold/src/main/scala/Elaborate.scala"))
+            .canonicalize()
+            .context("missing Scala design entry point")
+    }
+}
+
+pub fn configure(expr: Option<&str>, src: &Upstream) -> Result<()> {
+    let mut cmd = Command::new(root().join(".tools/cold/chisel"));
+    let sources = src.sources()?;
+    match expr {
+        Some(expr) => cmd.arg("--config").arg(sources).arg(expr),
+        None => cmd.arg("--inspect").arg(sources).arg(src.entry()?),
+    };
+    checked(&mut cmd)
+}
+
+pub fn module(class: &str, files: &[PathBuf], params: &[String], out: &Path) -> Result<()> {
+    ensure!(
+        !class.is_empty()
+            && class
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "invalid class name"
+    );
+    let tools = root().join(".tools/cold");
+    let work = tempfile::tempdir()?;
+    let dir = work.path().canonicalize()?;
+    let events = dir.join("module.fcb");
+    let mut cmd = Command::new(tools.join("chisel"));
+    cmd.arg("--module").arg(&events).arg(class);
+    for file in files {
+        ensure!(
+            file.extension().is_some_and(|ext| ext == "scala"),
+            "expected a .scala file"
+        );
+        cmd.arg(file.canonicalize()?);
+    }
+    for param in params {
+        ensure!(
+            param
+                .split_once('=')
+                .is_some_and(|(key, value)| !key.is_empty() && value.parse::<i32>().is_ok()),
+            "expected NAME=integer"
+        );
+        cmd.arg(param);
+    }
+    checked(&mut cmd)?;
+    checked(
+        Command::new(tools.join("direct"))
+            .current_dir(&dir)
+            .arg(&events)
+            .arg("release"),
+    )?;
+    let name = format!("{class}.sv");
+    let sv = fs::read(dir.join(&name)).context("missing standalone RTL")?;
+    fs::create_dir_all(out)?;
+    cache::publish(&out.join(&name), &sv)?;
+    println!("{}", out.join(name).display());
+    Ok(())
+}
+
 impl Frontend {
-    fn command(self, tools: &Path, source: Option<&Path>) -> Result<Command> {
+    fn command(
+        self,
+        tools: &Path,
+        source: Option<&Path>,
+        upstream: &Upstream,
+        report: &Path,
+    ) -> Result<Command> {
+        ensure!(
+            matches!(self, Self::Hybrid)
+                || (upstream.upstream.is_none() && upstream.design.is_none()),
+            "--upstream and --design require --frontend hybrid"
+        );
         match self {
-            Self::Native => {
+            Self::Native | Self::Hybrid => {
                 let root = Path::new(env!("CARGO_MANIFEST_DIR"));
                 let default = root.join("cold/boom");
                 let source = source.unwrap_or(&default);
@@ -58,7 +157,16 @@ impl Frontend {
                     "missing native Chisel compiler. Run make cold-tools"
                 );
                 let mut cmd = Command::new(binary);
-                cmd.arg(source);
+                if matches!(self, Self::Hybrid) {
+                    cmd.arg("--hybrid")
+                        .arg(upstream.sources()?)
+                        .arg(upstream.entry()?)
+                        .arg(source)
+                        .arg(root.join("cold/meta/large.json"))
+                        .arg(report);
+                } else {
+                    cmd.arg(source);
+                }
                 Ok(cmd)
             }
             Self::Jvm => {
@@ -97,22 +205,38 @@ pub fn run(
     profile: Profile,
     circt_timing: bool,
     source: Option<&Path>,
+    upstream: &Upstream,
     out: &Path,
 ) -> Result<()> {
+    // A native or JVM reference build cannot attest to a prior hybrid
+    // negotiation. Keep that output intact, including any user edits.
+    if !matches!(frontend, Frontend::Hybrid) {
+        for name in ["negotiation.json", "Diplomacy.lean"] {
+            ensure!(
+                !out.join(name).try_exists()?,
+                "{} contains hybrid verification files. Choose a separate --out directory",
+                out.display()
+            );
+        }
+    }
     let tools = Path::new(env!("CARGO_MANIFEST_DIR")).join(".tools/cold");
     let workspace = tempfile::tempdir()?;
     let dir = workspace.path().canonicalize()?;
     let rtl = dir.join("rtl");
     fs::create_dir(&rtl)?;
     let ir = ir.unwrap_or(match frontend {
-        Frontend::Native => Ir::Direct,
+        Frontend::Native | Frontend::Hybrid => Ir::Direct,
         Frontend::Jvm => Ir::Firrtl,
     });
     ensure!(
-        !matches!((frontend, ir), (Frontend::Native, Ir::Firrtl)),
+        !matches!(
+            (frontend, ir),
+            (Frontend::Native | Frontend::Hybrid, Ir::Firrtl)
+        ),
         "native Chisel requires --ir direct. Use --frontend jvm for textual FIRRTL"
     );
-    let mut gen = frontend.command(&tools, source)?;
+    let report = dir.join("negotiation.json");
+    let mut gen = frontend.command(&tools, source, upstream, &report)?;
     let gc_args: Vec<_> = gen
         .get_args()
         .take_while(|a| a.to_string_lossy().starts_with("-X"))
@@ -183,13 +307,21 @@ pub fn run(
         .context("generator produced no input")?
         .len();
     ensure!(bytes > 0, "empty generator output");
-    // Both frontends target the same 10-bit port. Check Lean in parallel
+    // All frontends target the same 10-bit port. Check Lean in parallel
     // with CIRCT, then require a byte match with the actual RTL obligation.
-    let (detail, circt, proof, digest) = std::thread::scope(|scope| -> Result<_> {
+    let (detail, circt, proof, digest, routes) = std::thread::scope(|scope| -> Result<_> {
         let verify = scope.spawn(|| -> Result<_> {
             let proof = boom::check_ids(HARTS, 10)?;
+            let routes = if matches!(frontend, Frontend::Hybrid) {
+                let start = Instant::now();
+                let data = fs::read(&report).context("missing negotiated design")?;
+                let theorem = diplomacy::verify(&serde_json::from_slice(&data)?)?;
+                Some((data, theorem, start.elapsed()))
+            } else {
+                None
+            };
             let digest = blake3::Hasher::new().update_mmap(&input)?.finalize();
-            Ok((proof, digest))
+            Ok((proof, digest, routes))
         });
         let t = Instant::now();
         let detail = match ir {
@@ -219,19 +351,27 @@ pub fn run(
             }
         };
         let circt = t.elapsed();
-        let (proof, digest) = verify
+        let (proof, digest, routes) = verify
             .join()
             .map_err(|_| anyhow::anyhow!("proof worker failed"))??;
-        Ok((detail, circt, proof, digest))
+        Ok((detail, circt, proof, digest, routes))
     })?;
     let t = Instant::now();
     let lean = boom::link(&rtl, out, HARTS, boom::Verification::Checked(proof))?;
+    let diplomacy_time = if let Some((report, theorem, elapsed)) = routes {
+        cache::publish(&out.join("negotiation.json"), &report)?;
+        cache::publish(&out.join("Diplomacy.lean"), theorem.as_bytes())?;
+        elapsed
+    } else {
+        std::time::Duration::ZERO
+    };
     let link = t.elapsed();
+    let lean = lean + diplomacy_time;
     let to_ms = |d: std::time::Duration| d.as_secs_f64() * 1000.;
     let metrics = serde_json::json!({
         "frontend":frontend, "profile":profile, "ir":ir, "cores":HARTS,
         "elaborate_ms":to_ms(elaborate), "circt_ms":to_ms(circt),
-        "lean_parallel":true, "link_ms":to_ms(link), "lean_ms":to_ms(lean), "direct":detail,
+        "diplomacy_lean_ms":to_ms(diplomacy_time),"lean_parallel":true, "link_ms":to_ms(link), "lean_ms":to_ms(lean), "direct":detail,
         "input_bytes":bytes, "input_digest":digest.to_hex().as_str(),
         "flags":flags, "heap_args":gc_args,
     });

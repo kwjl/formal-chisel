@@ -47,10 +47,55 @@ direct-tools: .tools/cold/direct
 
 native-tools: .tools/cold/chisel
 
-.tools/cold/chisel: cold/native/main.cpp cold/native/program.h cold/native/pla.h cold/native/scala.cpp cold/native/scala.h cold/native/build.sh
+.tools/cold/chisel: $(wildcard cold/native/*.cpp cold/native/*.h cold/meta/*.cpp cold/meta/*.h) cold/native/build.sh
 	cold/native/build.sh
 
 cold-tools: compiler direct-tools native-tools
+
+.PHONY: upstream-sources hybrid-tools hybrid check-hybrid verify-meta bench-hybrid verify-config boot-hybrid verify-hybrid-scala
+upstream-sources: .tools/upstream/.inputs
+
+.tools/upstream/.inputs: cold/sources.lock cold/prepare.py
+	python3 cold/prepare.py --native-sources
+
+hybrid-tools: cold-tools upstream-sources
+
+hybrid: hybrid-tools
+	$(FC) cold --frontend hybrid --out build/hybrid64
+
+check-hybrid: hybrid
+	python3 tests/boom.py --cores 64 --sv build/hybrid64/BoomCluster.sv
+
+bench-hybrid: hybrid-tools
+	python3 cold/bench.py --hybrid --from-source --runs 3 --json build/cold/hybrid-source.json
+
+verify-config: hybrid-tools scala-tools
+	python3 tests/config_oracle.py
+
+METAFLAGS := -std=c++20 -O2 -Wall -Wextra -Werror -I cold/native -I cold/meta
+build/meta/test-config: tests/config.cpp cold/meta/config.cpp cold/meta/config.h
+	mkdir -p build/meta
+	$(CXX) $(METAFLAGS) tests/config.cpp cold/meta/config.cpp -o $@
+
+build/meta/test-diplomacy: tests/diplomacy.cpp cold/meta/diplomacy.cpp cold/meta/diplomacy.h
+	mkdir -p build/meta
+	$(CXX) $(METAFLAGS) tests/diplomacy.cpp cold/meta/diplomacy.cpp -o $@
+
+build/meta/test-rocket: tests/rocket.cpp cold/native/scala.cpp cold/native/generic.cpp $(wildcard cold/native/*.h cold/meta/*.h)
+	mkdir -p build/meta
+	$(CXX) $(METAFLAGS) tests/rocket.cpp cold/native/generic.cpp cold/native/scala.cpp -o $@
+
+build/meta/test-scala: tests/scala.cpp cold/native/scala.cpp cold/native/scala.h
+	mkdir -p build/meta
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror -I cold/native tests/scala.cpp cold/native/scala.cpp -o $@
+
+verify-meta: hybrid-tools build/meta/test-config build/meta/test-diplomacy build/meta/test-rocket build/meta/test-scala
+	build/meta/test-config .tools/upstream
+	build/meta/test-diplomacy .tools/upstream
+	build/meta/test-rocket .tools/upstream
+	build/meta/test-scala .tools/upstream
+	python3 tests/meta.py
+	python3 tests/modules.py
 
 scala-tools:
 	python3 cold/prepare.py
@@ -61,19 +106,22 @@ cold: cold-tools
 check-cold: cold
 	python3 tests/boom.py --cores 64 --sv build/cold64/BoomCluster.sv
 
-check-jvm-free: compiler direct-tools
+check-jvm-free: compiler direct-tools upstream-sources
 	python3 tests/jvm_free.py
 
-verify-native: cold-tools
-	mkdir -p build/native
-	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror -I cold/native tests/scala.cpp cold/native/scala.cpp -o build/native/test-scala
-	build/native/test-scala
+verify-native: cold-tools build/meta/test-scala
+	build/meta/test-scala
 	python3 tests/source.py
 
 verify-scala: cold-tools scala-tools
 	$(FC) cold --frontend jvm --ir firrtl --profile icarus --out build/scala-sim
 	$(FC) cold --profile icarus --out build/cold-sim
 	python3 tests/native.py --oracle build/scala-sim/BoomCluster.sv --native build/cold-sim/BoomCluster.sv $(if $(filter 1,$(PROVE)),--prove)
+
+verify-hybrid-scala: hybrid-tools scala-tools
+	$(FC) cold --frontend jvm --ir firrtl --profile icarus --out build/scala-sim
+	$(FC) cold --frontend hybrid --profile icarus --out build/hybrid-sim
+	python3 tests/native.py --oracle build/scala-sim/BoomCluster.sv --native build/hybrid-sim/BoomCluster.sv $(if $(filter 1,$(PROVE)),--prove)
 
 verify-direct: cold-tools scala-tools
 	python3 tests/direct.py
@@ -116,3 +164,7 @@ boot-boom: compiler build/inputs/LargeBoomTile.fir
 boot-cold: cold-tools
 	$(FC) cold --profile icarus --out build/cold-sim
 	$(call run_boot,build/cold-sim)
+
+boot-hybrid: hybrid-tools
+	$(FC) cold --frontend hybrid --profile icarus --out build/hybrid-sim
+	$(call run_boot,build/hybrid-sim)
