@@ -1,0 +1,45 @@
+{
+  "design": "boom",
+  "machine": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "cores": 64,
+  "rob": null,
+  "issue": null,
+  "timing": "wall, process launch through exit, milliseconds",
+  "samples_ms": {
+    "cold": [
+      9539.732875,
+      9284.526417,
+      9952.597208
+    ],
+    "unchanged": [
+      30.203459,
+      29.348292,
+      30.331542,
+      30.052708,
+      29.7565,
+      30.377042,
+      29.576
+    ],
+    "changed_hart_count": [
+      34.276833,
+      34.067458,
+      33.354875,
+      35.084667,
+      33.346625,
+      34.218959,
+      35.689042
+    ],
+    "unchanged_with_lean": [
+      152.13125,
+      152.834417,
+      153.454042
+    ]
+  },
+  "median_ms": {
+    "cold": 9539.732875,
+    "unchanged": 30.052708,
+    "changed_hart_count": 34.218959,
+    "unchanged_with_lean": 152.834417
+  },
+  "cold_over_unchanged": 317.4333865354164
+}

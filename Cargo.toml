@@ -1,0 +1,17 @@
+[package]
+name = "formal-chisel"
+version = "0.1.0"
+edition = "2021"
+default-run = "fc"
+
+[[bin]]
+name = "fc"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+tempfile = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+blake3 = { version = "1.8.9", features = ["rayon", "mmap"] }

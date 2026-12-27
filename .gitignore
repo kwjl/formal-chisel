@@ -1,0 +1,7 @@
+/target/
+/.tools/
+/build/
+/.fc-cache/
+__pycache__/
+*.vcd
+.DS_Store

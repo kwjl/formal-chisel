@@ -1,0 +1,29 @@
+{
+  "design": "harness",
+  "machine": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "cores": null,
+  "rob": null,
+  "issue": null,
+  "timing": "wall, process launch through exit, milliseconds",
+  "samples_ms": {
+    "cold": [
+      10579.669958,
+      10708.218917,
+      10808.429708
+    ],
+    "unchanged": [
+      37.821375,
+      31.456916,
+      31.754791,
+      32.18775,
+      31.528542,
+      32.32475,
+      31.847083
+    ]
+  },
+  "median_ms": {
+    "cold": 10708.218917,
+    "unchanged": 31.847083
+  },
+  "cold_over_unchanged": 336.23860989089644
+}
