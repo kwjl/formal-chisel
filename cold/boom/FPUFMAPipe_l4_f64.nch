@@ -1,0 +1,53 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// rocket-chip/src/main/scala/tile/FPU.scala 697:7
+class FPUFMAPipe_l4_f64 as FPUFMAPipe_l4_f64 {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_50
+  val valid = Reg(U1, clock)
+  valid := io.in.valid
+  val in = Reg(FPInput, clock)
+  when (io.in.valid) {
+    val one = shl(1.U(1.W), 63)
+    val _zero_T = xor(io.in.bits.in1, io.in.bits.in2)
+    val _zero_T_1 = shl(1.U(1.W), 64)
+    val zero = and(_zero_T, _zero_T_1)
+    in := io.in.bits
+    when (io.in.bits.swap23) {
+      in.in2 := one
+    }
+    val _T = or(io.in.bits.ren3, io.in.bits.swap23)
+    val _T_1 = eq(_T, 0.U(1.W))
+    when (_T_1) {
+      in.in3 := zero
+    }
+  }
+  val fma = Module(MulAddRecFNPipe_l2_e11_s53)
+  fma.clock := clock
+  fma.reset := reset
+  fma.io.validin := valid
+  fma.io.op := in.fmaCmd
+  fma.io.roundingMode := in.rm
+  fma.io.detectTininess := 1.U(1.W)
+  fma.io.a := in.in1
+  fma.io.b := in.in2
+  fma.io.c := in.in3
+  val res = Wire(FPResult)
+  val _res_data_maskedNaN_T = not(1157425104234217472.U(65.W))
+  val res_data_maskedNaN = and(fma.io.out, _res_data_maskedNaN_T)
+  val _res_data_T = bits(fma.io.out, 63, 61)
+  val _res_data_T_1 = andr(_res_data_T)
+  val _res_data_T_2 = mux(_res_data_T_1, res_data_maskedNaN, fma.io.out)
+  res.data := _res_data_T_2
+  res.exc := fma.io.exceptionFlags
+  val io_out_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  io_out_pipe_v := fma.io.validout
+  val io_out_pipe_b = Reg(FPResult, clock)
+  when (fma.io.validout) {
+    io_out_pipe_b := res
+  }
+  val io_out_pipe_out = Wire(Valid_FPResult)
+  io_out_pipe_out.valid := io_out_pipe_v
+  io_out_pipe_out.bits := io_out_pipe_b
+  io.out := io_out_pipe_out
+}

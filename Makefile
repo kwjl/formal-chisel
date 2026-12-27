@@ -38,29 +38,50 @@ check-boom: boom
 	python3 tests/boom.py --cores $(CORES)
 
 # The fixed 64-tile source benchmark never depends on the snapshot targets.
-.PHONY: direct-tools cold-tools cold check-cold verify-direct boot-cold bench-cold bench-cold-source
+.PHONY: direct-tools native-tools cold-tools scala-tools cold check-cold verify-direct boot-cold bench-cold bench-cold-source verify-native verify-scala check-jvm-free
 direct-tools: .tools/cold/direct
 
 .tools/cold/direct: cold/direct/main.cpp cold/direct/ir.h cold/direct/pipeline.h cold/direct/build.sh cold/sdk.sh
 	cold/sdk.sh
 	cold/direct/build.sh
 
-cold-tools: compiler direct-tools
+native-tools: .tools/cold/chisel
+
+.tools/cold/chisel: cold/native/main.cpp cold/native/program.h cold/native/pla.h cold/native/scala.cpp cold/native/scala.h cold/native/build.sh
+	cold/native/build.sh
+
+cold-tools: compiler direct-tools native-tools
+
+scala-tools:
 	python3 cold/prepare.py
 
-cold: compiler direct-tools
+cold: cold-tools
 	$(FC) cold
 
 check-cold: cold
 	python3 tests/boom.py --cores 64 --sv build/cold64/BoomCluster.sv
 
-verify-direct: compiler direct-tools
+check-jvm-free: compiler direct-tools
+	python3 tests/jvm_free.py
+
+verify-native: cold-tools
+	mkdir -p build/native
+	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror -I cold/native tests/scala.cpp cold/native/scala.cpp -o build/native/test-scala
+	build/native/test-scala
+	python3 tests/source.py
+
+verify-scala: cold-tools scala-tools
+	$(FC) cold --frontend jvm --ir firrtl --profile icarus --out build/scala-sim
+	$(FC) cold --profile icarus --out build/cold-sim
+	python3 tests/native.py --oracle build/scala-sim/BoomCluster.sv --native build/cold-sim/BoomCluster.sv $(if $(filter 1,$(PROVE)),--prove)
+
+verify-direct: cold-tools scala-tools
 	python3 tests/direct.py
 
-bench-cold: compiler direct-tools
+bench-cold: cold-tools scala-tools
 	python3 cold/bench.py
 
-bench-cold-source: compiler direct-tools
+bench-cold-source: cold-tools
 	python3 cold/bench.py --from-source --runs 1 --json build/cold/source.json
 
 harness: compiler build/inputs/LargeBoomV4Config.fir
@@ -92,6 +113,6 @@ boot-boom: compiler build/inputs/LargeBoomTile.fir
 	$(FC) boom --cores $(CORES) --icarus --out build/boom-sim
 	$(call run_boot,build/boom-sim)
 
-boot-cold: compiler direct-tools
+boot-cold: cold-tools
 	$(FC) cold --profile icarus --out build/cold-sim
 	$(call run_boot,build/cold-sim)

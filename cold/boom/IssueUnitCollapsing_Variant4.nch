@@ -1,0 +1,872 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/issue-units/issue-unit-age-ordered.scala 23:7
+class IssueUnitCollapsing_Variant4 as IssueUnitCollapsing {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_90
+  val _WIRE = Wire(MicroOp)
+  val _WIRE_1 = Wire(MicroOp)
+  val _WIRE_2 = Wire(MicroOp)
+  _WIRE := io.dis_uops[0].bits
+  _WIRE.iw_issued := 0.U(1.W)
+  _WIRE.iw_issued_partial_agen := 0.U(1.W)
+  _WIRE.iw_issued_partial_dgen := 0.U(1.W)
+  _WIRE.iw_p1_bypass_hint := 0.U(1.W)
+  _WIRE.iw_p2_bypass_hint := 0.U(1.W)
+  _WIRE.iw_p3_bypass_hint := 0.U(1.W)
+  for i in 0 until 5 {
+    val prs1_matches_${i} = eq(io.wakeup_ports[${i}].bits.uop.pdst, io.dis_uops[0].bits.prs1)
+  }
+  for i in 0 until 5 {
+    val prs2_matches_${i} = eq(io.wakeup_ports[${i}].bits.uop.pdst, io.dis_uops[0].bits.prs2)
+  }
+  for i in 0 until 5 {
+    val prs3_matches_${i} = eq(io.wakeup_ports[${i}].bits.uop.pdst, io.dis_uops[0].bits.prs3)
+  }
+  for i in 0 until 5 {
+    val prs1_wakeups_${i} = and(io.wakeup_ports[${i}].valid, prs1_matches_${i})
+  }
+  for i in 0 until 5 {
+    val prs2_wakeups_${i} = and(io.wakeup_ports[${i}].valid, prs2_matches_${i})
+  }
+  for i in 0 until 5 {
+    val prs3_wakeups_${i} = and(io.wakeup_ports[${i}].valid, prs3_matches_${i})
+  }
+  for i in 0 until 5 {
+    val prs1_rebusys_${i} = and(io.wakeup_ports[${i}].bits.rebusy, prs1_matches_${i})
+  }
+  for i in 0 until 5 {
+    val prs2_rebusys_${i} = and(io.wakeup_ports[${i}].bits.rebusy, prs2_matches_${i})
+  }
+  val _T = or(prs1_wakeups_0, prs1_wakeups_1)
+  val _T_1 = or(_T, prs1_wakeups_2)
+  val _T_2 = or(_T_1, prs1_wakeups_3)
+  val _T_3 = or(_T_2, prs1_wakeups_4)
+  when (_T_3) {
+    _WIRE.prs1_busy := 0.U(1.W)
+    for i in 0 until 5 {
+      val _T_${i+4} = mux(prs1_wakeups_${i}, io.wakeup_ports[${i}].bits.speculative_mask, 0.U(1.W))
+    }
+    val _T_9 = or(_T_4, _T_5)
+    for i in 0 until 3 {
+      val _T_${i+10} = or(_T_${i+9}, _T_${i+6})
+    }
+    val _WIRE_3 = Wire(U3)
+    _WIRE_3 := _T_12
+    _WIRE.iw_p1_speculative_child := _WIRE_3
+    for i in 0 until 5 {
+      val _T_${i+13} = mux(prs1_wakeups_${i}, io.wakeup_ports[${i}].bits.bypassable, 0.U(1.W))
+    }
+    val _T_18 = or(_T_13, _T_14)
+    for i in 0 until 3 {
+      val _T_${i+19} = or(_T_${i+18}, _T_${i+15})
+    }
+    val _WIRE_4 = Wire(U1)
+    _WIRE_4 := _T_21
+    _WIRE.iw_p1_bypass_hint := _WIRE_4
+  }
+  val _T_22 = or(prs1_rebusys_0, prs1_rebusys_1)
+  for i in 0 until 3 {
+    val _T_${i+23} = or(_T_${i+22}, prs1_rebusys_${i+2})
+  }
+  val _T_26 = and(io.child_rebusys, io.dis_uops[0].bits.iw_p1_speculative_child)
+  val _T_27 = neq(_T_26, 0.U(1.W))
+  val _T_28 = or(_T_25, _T_27)
+  when (_T_28) {
+    val _T_29 = eq(io.dis_uops[0].bits.lrs1_rtype, 0.U(2.W))
+    _WIRE.prs1_busy := _T_29
+  }
+  val _T_30 = or(prs2_wakeups_0, prs2_wakeups_1)
+  for i in 0 until 3 {
+    val _T_${i+31} = or(_T_${i+30}, prs2_wakeups_${i+2})
+  }
+  when (_T_33) {
+    _WIRE.prs2_busy := 0.U(1.W)
+    for i in 0 until 5 {
+      val _T_${i+34} = mux(prs2_wakeups_${i}, io.wakeup_ports[${i}].bits.speculative_mask, 0.U(1.W))
+    }
+    val _T_39 = or(_T_34, _T_35)
+    for i in 0 until 3 {
+      val _T_${i+40} = or(_T_${i+39}, _T_${i+36})
+    }
+    val _WIRE_5 = Wire(U3)
+    _WIRE_5 := _T_42
+    _WIRE.iw_p2_speculative_child := _WIRE_5
+    for i in 0 until 5 {
+      val _T_${i+43} = mux(prs2_wakeups_${i}, io.wakeup_ports[${i}].bits.bypassable, 0.U(1.W))
+    }
+    val _T_48 = or(_T_43, _T_44)
+    for i in 0 until 3 {
+      val _T_${i+49} = or(_T_${i+48}, _T_${i+45})
+    }
+    val _WIRE_6 = Wire(U1)
+    _WIRE_6 := _T_51
+    _WIRE.iw_p2_bypass_hint := _WIRE_6
+  }
+  val _T_52 = or(prs2_rebusys_0, prs2_rebusys_1)
+  for i in 0 until 3 {
+    val _T_${i+53} = or(_T_${i+52}, prs2_rebusys_${i+2})
+  }
+  val _T_56 = and(io.child_rebusys, io.dis_uops[0].bits.iw_p2_speculative_child)
+  val _T_57 = neq(_T_56, 0.U(1.W))
+  val _T_58 = or(_T_55, _T_57)
+  when (_T_58) {
+    val _T_59 = eq(io.dis_uops[0].bits.lrs2_rtype, 0.U(2.W))
+    _WIRE.prs2_busy := _T_59
+  }
+  val _T_60 = or(prs3_wakeups_0, prs3_wakeups_1)
+  for i in 0 until 3 {
+    val _T_${i+61} = or(_T_${i+60}, prs3_wakeups_${i+2})
+  }
+  when (_T_63) {
+    _WIRE.prs3_busy := 0.U(1.W)
+    for i in 0 until 5 {
+      val _T_${i+64} = mux(prs3_wakeups_${i}, io.wakeup_ports[${i}].bits.bypassable, 0.U(1.W))
+    }
+    val _T_69 = or(_T_64, _T_65)
+    for i in 0 until 3 {
+      val _T_${i+70} = or(_T_${i+69}, _T_${i+66})
+    }
+    val _WIRE_7 = Wire(U1)
+    _WIRE_7 := _T_72
+    _WIRE.iw_p3_bypass_hint := _WIRE_7
+  }
+  val _T_73 = eq(io.pred_wakeup_port.bits, io.dis_uops[0].bits.ppred)
+  val _T_74 = and(io.pred_wakeup_port.valid, _T_73)
+  when (_T_74) {
+    _WIRE.ppred_busy := 0.U(1.W)
+  }
+  _WIRE_1 := io.dis_uops[1].bits
+  _WIRE_1.iw_issued := 0.U(1.W)
+  _WIRE_1.iw_issued_partial_agen := 0.U(1.W)
+  _WIRE_1.iw_issued_partial_dgen := 0.U(1.W)
+  _WIRE_1.iw_p1_bypass_hint := 0.U(1.W)
+  _WIRE_1.iw_p2_bypass_hint := 0.U(1.W)
+  _WIRE_1.iw_p3_bypass_hint := 0.U(1.W)
+  for i in 0 until 5 {
+    val prs1_matches_${i}_1 = eq(io.wakeup_ports[${i}].bits.uop.pdst, io.dis_uops[1].bits.prs1)
+  }
+  for i in 0 until 5 {
+    val prs2_matches_${i}_1 = eq(io.wakeup_ports[${i}].bits.uop.pdst, io.dis_uops[1].bits.prs2)
+  }
+  for i in 0 until 5 {
+    val prs3_matches_${i}_1 = eq(io.wakeup_ports[${i}].bits.uop.pdst, io.dis_uops[1].bits.prs3)
+  }
+  for i in 0 until 5 {
+    val prs1_wakeups_${i}_1 = and(io.wakeup_ports[${i}].valid, prs1_matches_${i}_1)
+  }
+  for i in 0 until 5 {
+    val prs2_wakeups_${i}_1 = and(io.wakeup_ports[${i}].valid, prs2_matches_${i}_1)
+  }
+  for i in 0 until 5 {
+    val prs3_wakeups_${i}_1 = and(io.wakeup_ports[${i}].valid, prs3_matches_${i}_1)
+  }
+  for i in 0 until 5 {
+    val prs1_rebusys_${i}_1 = and(io.wakeup_ports[${i}].bits.rebusy, prs1_matches_${i}_1)
+  }
+  for i in 0 until 5 {
+    val prs2_rebusys_${i}_1 = and(io.wakeup_ports[${i}].bits.rebusy, prs2_matches_${i}_1)
+  }
+  val _T_75 = or(prs1_wakeups_0_1, prs1_wakeups_1_1)
+  for i in 0 until 3 {
+    val _T_${i+76} = or(_T_${i+75}, prs1_wakeups_${i+2}_1)
+  }
+  when (_T_78) {
+    _WIRE_1.prs1_busy := 0.U(1.W)
+    for i in 0 until 5 {
+      val _T_${i+79} = mux(prs1_wakeups_${i}_1, io.wakeup_ports[${i}].bits.speculative_mask, 0.U(1.W))
+    }
+    val _T_84 = or(_T_79, _T_80)
+    for i in 0 until 3 {
+      val _T_${i+85} = or(_T_${i+84}, _T_${i+81})
+    }
+    val _WIRE_8 = Wire(U3)
+    _WIRE_8 := _T_87
+    _WIRE_1.iw_p1_speculative_child := _WIRE_8
+    for i in 0 until 5 {
+      val _T_${i+88} = mux(prs1_wakeups_${i}_1, io.wakeup_ports[${i}].bits.bypassable, 0.U(1.W))
+    }
+    val _T_93 = or(_T_88, _T_89)
+    for i in 0 until 3 {
+      val _T_${i+94} = or(_T_${i+93}, _T_${i+90})
+    }
+    val _WIRE_9 = Wire(U1)
+    _WIRE_9 := _T_96
+    _WIRE_1.iw_p1_bypass_hint := _WIRE_9
+  }
+  val _T_97 = or(prs1_rebusys_0_1, prs1_rebusys_1_1)
+  for i in 0 until 3 {
+    val _T_${i+98} = or(_T_${i+97}, prs1_rebusys_${i+2}_1)
+  }
+  val _T_101 = and(io.child_rebusys, io.dis_uops[1].bits.iw_p1_speculative_child)
+  val _T_102 = neq(_T_101, 0.U(1.W))
+  val _T_103 = or(_T_100, _T_102)
+  when (_T_103) {
+    val _T_104 = eq(io.dis_uops[1].bits.lrs1_rtype, 0.U(2.W))
+    _WIRE_1.prs1_busy := _T_104
+  }
+  val _T_105 = or(prs2_wakeups_0_1, prs2_wakeups_1_1)
+  for i in 0 until 3 {
+    val _T_${i+106} = or(_T_${i+105}, prs2_wakeups_${i+2}_1)
+  }
+  when (_T_108) {
+    _WIRE_1.prs2_busy := 0.U(1.W)
+    for i in 0 until 5 {
+      val _T_${i+109} = mux(prs2_wakeups_${i}_1, io.wakeup_ports[${i}].bits.speculative_mask, 0.U(1.W))
+    }
+    val _T_114 = or(_T_109, _T_110)
+    for i in 0 until 3 {
+      val _T_${i+115} = or(_T_${i+114}, _T_${i+111})
+    }
+    val _WIRE_10 = Wire(U3)
+    _WIRE_10 := _T_117
+    _WIRE_1.iw_p2_speculative_child := _WIRE_10
+    for i in 0 until 5 {
+      val _T_${i+118} = mux(prs2_wakeups_${i}_1, io.wakeup_ports[${i}].bits.bypassable, 0.U(1.W))
+    }
+    val _T_123 = or(_T_118, _T_119)
+    for i in 0 until 3 {
+      val _T_${i+124} = or(_T_${i+123}, _T_${i+120})
+    }
+    val _WIRE_11 = Wire(U1)
+    _WIRE_11 := _T_126
+    _WIRE_1.iw_p2_bypass_hint := _WIRE_11
+  }
+  val _T_127 = or(prs2_rebusys_0_1, prs2_rebusys_1_1)
+  for i in 0 until 3 {
+    val _T_${i+128} = or(_T_${i+127}, prs2_rebusys_${i+2}_1)
+  }
+  val _T_131 = and(io.child_rebusys, io.dis_uops[1].bits.iw_p2_speculative_child)
+  val _T_132 = neq(_T_131, 0.U(1.W))
+  val _T_133 = or(_T_130, _T_132)
+  when (_T_133) {
+    val _T_134 = eq(io.dis_uops[1].bits.lrs2_rtype, 0.U(2.W))
+    _WIRE_1.prs2_busy := _T_134
+  }
+  val _T_135 = or(prs3_wakeups_0_1, prs3_wakeups_1_1)
+  for i in 0 until 3 {
+    val _T_${i+136} = or(_T_${i+135}, prs3_wakeups_${i+2}_1)
+  }
+  when (_T_138) {
+    _WIRE_1.prs3_busy := 0.U(1.W)
+    for i in 0 until 5 {
+      val _T_${i+139} = mux(prs3_wakeups_${i}_1, io.wakeup_ports[${i}].bits.bypassable, 0.U(1.W))
+    }
+    val _T_144 = or(_T_139, _T_140)
+    for i in 0 until 3 {
+      val _T_${i+145} = or(_T_${i+144}, _T_${i+141})
+    }
+    val _WIRE_12 = Wire(U1)
+    _WIRE_12 := _T_147
+    _WIRE_1.iw_p3_bypass_hint := _WIRE_12
+  }
+  val _T_148 = eq(io.pred_wakeup_port.bits, io.dis_uops[1].bits.ppred)
+  val _T_149 = and(io.pred_wakeup_port.valid, _T_148)
+  when (_T_149) {
+    _WIRE_1.ppred_busy := 0.U(1.W)
+  }
+  _WIRE_2 := io.dis_uops[2].bits
+  _WIRE_2.iw_issued := 0.U(1.W)
+  _WIRE_2.iw_issued_partial_agen := 0.U(1.W)
+  _WIRE_2.iw_issued_partial_dgen := 0.U(1.W)
+  _WIRE_2.iw_p1_bypass_hint := 0.U(1.W)
+  _WIRE_2.iw_p2_bypass_hint := 0.U(1.W)
+  _WIRE_2.iw_p3_bypass_hint := 0.U(1.W)
+  for i in 0 until 5 {
+    val prs1_matches_${i}_2 = eq(io.wakeup_ports[${i}].bits.uop.pdst, io.dis_uops[2].bits.prs1)
+  }
+  for i in 0 until 5 {
+    val prs2_matches_${i}_2 = eq(io.wakeup_ports[${i}].bits.uop.pdst, io.dis_uops[2].bits.prs2)
+  }
+  for i in 0 until 5 {
+    val prs3_matches_${i}_2 = eq(io.wakeup_ports[${i}].bits.uop.pdst, io.dis_uops[2].bits.prs3)
+  }
+  for i in 0 until 5 {
+    val prs1_wakeups_${i}_2 = and(io.wakeup_ports[${i}].valid, prs1_matches_${i}_2)
+  }
+  for i in 0 until 5 {
+    val prs2_wakeups_${i}_2 = and(io.wakeup_ports[${i}].valid, prs2_matches_${i}_2)
+  }
+  for i in 0 until 5 {
+    val prs3_wakeups_${i}_2 = and(io.wakeup_ports[${i}].valid, prs3_matches_${i}_2)
+  }
+  for i in 0 until 5 {
+    val prs1_rebusys_${i}_2 = and(io.wakeup_ports[${i}].bits.rebusy, prs1_matches_${i}_2)
+  }
+  for i in 0 until 5 {
+    val prs2_rebusys_${i}_2 = and(io.wakeup_ports[${i}].bits.rebusy, prs2_matches_${i}_2)
+  }
+  val _T_150 = or(prs1_wakeups_0_2, prs1_wakeups_1_2)
+  for i in 0 until 3 {
+    val _T_${i+151} = or(_T_${i+150}, prs1_wakeups_${i+2}_2)
+  }
+  when (_T_153) {
+    _WIRE_2.prs1_busy := 0.U(1.W)
+    for i in 0 until 5 {
+      val _T_${i+154} = mux(prs1_wakeups_${i}_2, io.wakeup_ports[${i}].bits.speculative_mask, 0.U(1.W))
+    }
+    val _T_159 = or(_T_154, _T_155)
+    for i in 0 until 3 {
+      val _T_${i+160} = or(_T_${i+159}, _T_${i+156})
+    }
+    val _WIRE_13 = Wire(U3)
+    _WIRE_13 := _T_162
+    _WIRE_2.iw_p1_speculative_child := _WIRE_13
+    for i in 0 until 5 {
+      val _T_${i+163} = mux(prs1_wakeups_${i}_2, io.wakeup_ports[${i}].bits.bypassable, 0.U(1.W))
+    }
+    val _T_168 = or(_T_163, _T_164)
+    for i in 0 until 3 {
+      val _T_${i+169} = or(_T_${i+168}, _T_${i+165})
+    }
+    val _WIRE_14 = Wire(U1)
+    _WIRE_14 := _T_171
+    _WIRE_2.iw_p1_bypass_hint := _WIRE_14
+  }
+  val _T_172 = or(prs1_rebusys_0_2, prs1_rebusys_1_2)
+  for i in 0 until 3 {
+    val _T_${i+173} = or(_T_${i+172}, prs1_rebusys_${i+2}_2)
+  }
+  val _T_176 = and(io.child_rebusys, io.dis_uops[2].bits.iw_p1_speculative_child)
+  val _T_177 = neq(_T_176, 0.U(1.W))
+  val _T_178 = or(_T_175, _T_177)
+  when (_T_178) {
+    val _T_179 = eq(io.dis_uops[2].bits.lrs1_rtype, 0.U(2.W))
+    _WIRE_2.prs1_busy := _T_179
+  }
+  val _T_180 = or(prs2_wakeups_0_2, prs2_wakeups_1_2)
+  for i in 0 until 3 {
+    val _T_${i+181} = or(_T_${i+180}, prs2_wakeups_${i+2}_2)
+  }
+  when (_T_183) {
+    _WIRE_2.prs2_busy := 0.U(1.W)
+    for i in 0 until 5 {
+      val _T_${i+184} = mux(prs2_wakeups_${i}_2, io.wakeup_ports[${i}].bits.speculative_mask, 0.U(1.W))
+    }
+    val _T_189 = or(_T_184, _T_185)
+    for i in 0 until 3 {
+      val _T_${i+190} = or(_T_${i+189}, _T_${i+186})
+    }
+    val _WIRE_15 = Wire(U3)
+    _WIRE_15 := _T_192
+    _WIRE_2.iw_p2_speculative_child := _WIRE_15
+    for i in 0 until 5 {
+      val _T_${i+193} = mux(prs2_wakeups_${i}_2, io.wakeup_ports[${i}].bits.bypassable, 0.U(1.W))
+    }
+    val _T_198 = or(_T_193, _T_194)
+    for i in 0 until 3 {
+      val _T_${i+199} = or(_T_${i+198}, _T_${i+195})
+    }
+    val _WIRE_16 = Wire(U1)
+    _WIRE_16 := _T_201
+    _WIRE_2.iw_p2_bypass_hint := _WIRE_16
+  }
+  val _T_202 = or(prs2_rebusys_0_2, prs2_rebusys_1_2)
+  for i in 0 until 3 {
+    val _T_${i+203} = or(_T_${i+202}, prs2_rebusys_${i+2}_2)
+  }
+  val _T_206 = and(io.child_rebusys, io.dis_uops[2].bits.iw_p2_speculative_child)
+  val _T_207 = neq(_T_206, 0.U(1.W))
+  val _T_208 = or(_T_205, _T_207)
+  when (_T_208) {
+    val _T_209 = eq(io.dis_uops[2].bits.lrs2_rtype, 0.U(2.W))
+    _WIRE_2.prs2_busy := _T_209
+  }
+  val _T_210 = or(prs3_wakeups_0_2, prs3_wakeups_1_2)
+  for i in 0 until 3 {
+    val _T_${i+211} = or(_T_${i+210}, prs3_wakeups_${i+2}_2)
+  }
+  when (_T_213) {
+    _WIRE_2.prs3_busy := 0.U(1.W)
+    for i in 0 until 5 {
+      val _T_${i+214} = mux(prs3_wakeups_${i}_2, io.wakeup_ports[${i}].bits.bypassable, 0.U(1.W))
+    }
+    val _T_219 = or(_T_214, _T_215)
+    for i in 0 until 3 {
+      val _T_${i+220} = or(_T_${i+219}, _T_${i+216})
+    }
+    val _WIRE_17 = Wire(U1)
+    _WIRE_17 := _T_222
+    _WIRE_2.iw_p3_bypass_hint := _WIRE_17
+  }
+  val _T_223 = eq(io.pred_wakeup_port.bits, io.dis_uops[2].bits.ppred)
+  val _T_224 = and(io.pred_wakeup_port.valid, _T_223)
+  when (_T_224) {
+    _WIRE_2.ppred_busy := 0.U(1.W)
+  }
+  for i in 0 until 16 {
+    val slots_${i} = Module(IssueSlot_Variant3)
+    slots_${i}.clock := clock
+    slots_${i}.reset := reset
+  }
+  val issue_slots = Wire(Vec(16, IssueSlotIO_2))
+  for i in 0 until 16 {
+    connect(IssueSlotIO_2, issue_slots[${i}], slots_${i}.io)
+  }
+  for i in 0 until 16 {
+    connect(Valid_Wakeup, issue_slots[${i}].wakeup_ports[0], io.wakeup_ports[0])
+    connect(Valid_Wakeup, issue_slots[${i}].wakeup_ports[1], io.wakeup_ports[1])
+    connect(Valid_Wakeup, issue_slots[${i}].wakeup_ports[2], io.wakeup_ports[2])
+    connect(Valid_Wakeup, issue_slots[${i}].wakeup_ports[3], io.wakeup_ports[3])
+    connect(Valid_Wakeup, issue_slots[${i}].wakeup_ports[4], io.wakeup_ports[4])
+    issue_slots[${i}].pred_wakeup_port.bits := io.pred_wakeup_port.bits
+    issue_slots[${i}].pred_wakeup_port.valid := io.pred_wakeup_port.valid
+    issue_slots[${i}].child_rebusys := io.child_rebusys
+    issue_slots[${i}].squash_grant := io.squash_grant
+    connect(BrUpdateInfo, issue_slots[${i}].brupdate, io.brupdate)
+    issue_slots[${i}].kill := io.flush_pipeline
+  }
+  io.iss_uops[0].valid := 0.U(1.W)
+  val _T_225 = add(issue_slots[0].grant, issue_slots[1].grant)
+  val _T_226 = bits(_T_225, 1, 0)
+  val _T_227 = add(issue_slots[2].grant, issue_slots[3].grant)
+  val _T_228 = bits(_T_227, 1, 0)
+  val _T_229 = add(_T_226, _T_228)
+  val _T_230 = bits(_T_229, 2, 0)
+  val _T_231 = add(issue_slots[4].grant, issue_slots[5].grant)
+  val _T_232 = bits(_T_231, 1, 0)
+  val _T_233 = add(issue_slots[6].grant, issue_slots[7].grant)
+  val _T_234 = bits(_T_233, 1, 0)
+  val _T_235 = add(_T_232, _T_234)
+  val _T_236 = bits(_T_235, 2, 0)
+  val _T_237 = add(_T_230, _T_236)
+  val _T_238 = bits(_T_237, 3, 0)
+  val _T_239 = add(issue_slots[8].grant, issue_slots[9].grant)
+  val _T_240 = bits(_T_239, 1, 0)
+  val _T_241 = add(issue_slots[10].grant, issue_slots[11].grant)
+  val _T_242 = bits(_T_241, 1, 0)
+  val _T_243 = add(_T_240, _T_242)
+  val _T_244 = bits(_T_243, 2, 0)
+  val _T_245 = add(issue_slots[12].grant, issue_slots[13].grant)
+  val _T_246 = bits(_T_245, 1, 0)
+  val _T_247 = add(issue_slots[14].grant, issue_slots[15].grant)
+  val _T_248 = bits(_T_247, 1, 0)
+  val _T_249 = add(_T_246, _T_248)
+  val _T_250 = bits(_T_249, 2, 0)
+  val _T_251 = add(_T_244, _T_250)
+  val _T_252 = bits(_T_251, 3, 0)
+  val _T_253 = add(_T_238, _T_252)
+  val _T_254 = bits(_T_253, 4, 0)
+  val _T_255 = leq(_T_254, 1.U(1.W))
+  val _T_256 = asUInt(reset)
+  val _T_257 = eq(_T_256, 0.U(1.W))
+  when (_T_257) {
+    val _T_258 = eq(_T_255, 0.U(1.W))
+    when (_T_258) {
+      val printf = printf(clock, "Assertion failed: [issue] window giving out too many grants.\n    at issue-unit-age-ordered.scala:142 assert (PopCount(issue_slots.map(s => s.grant)) <= issueWidth.U, \"[issue] window giving out too many grants.\")\n")
+    }
+    val assert = assert(clock, _T_255, "")
+  }
+  for i in 0 until 16 {
+    val vacants_${i} = eq(issue_slots[${i}].valid, 0.U(1.W))
+  }
+  for i in 0 until 3 {
+    val vacants_${i+16} = eq(io.dis_uops[${i}].valid, 0.U(1.W))
+  }
+  val shamts_oh = Wire(Vec(19, U3))
+  shamts_oh[0] := 0.U(1.W)
+  shamts_oh[1] := vacants_0
+  val _shamts_oh_2_T = or(vacants_0, vacants_1)
+  shamts_oh[2] := _shamts_oh_2_T
+  val _shamts_oh_3_T = or(vacants_0, vacants_1)
+  val _shamts_oh_3_T_1 = or(_shamts_oh_3_T, vacants_2)
+  shamts_oh[3] := _shamts_oh_3_T_1
+  for i in 0 until 4 {
+    val shamts_oh_${i+4}_next = Wire(U2)
+    shamts_oh_${i+4}_next := shamts_oh[${i+3}]
+    val _shamts_oh_${i+4}_T = eq(shamts_oh[${i+3}], 0.U(1.W))
+    val _shamts_oh_${i+4}_T_1 = and(_shamts_oh_${i+4}_T, vacants_${i+3})
+    when (_shamts_oh_${i+4}_T_1) {
+      shamts_oh_${i+4}_next := 1.U(1.W)
+    } else {
+      val _shamts_oh_${i+4}_T_2 = bits(shamts_oh[${i+3}], 1, 1)
+      val _shamts_oh_${i+4}_T_3 = eq(_shamts_oh_${i+4}_T_2, 0.U(1.W))
+      val _shamts_oh_${i+4}_T_4 = and(_shamts_oh_${i+4}_T_3, vacants_${i+3})
+      when (_shamts_oh_${i+4}_T_4) {
+        val _shamts_oh_${i+4}_next_T = dshl(shamts_oh[${i+3}], 1.U(1.W))
+        shamts_oh_${i+4}_next := _shamts_oh_${i+4}_next_T
+      }
+    }
+    shamts_oh[${i+4}] := shamts_oh_${i+4}_next
+  }
+  for i in 0 until 11 {
+    val shamts_oh_${i+8}_next = Wire(U3)
+    shamts_oh_${i+8}_next := shamts_oh[${i+7}]
+    val _shamts_oh_${i+8}_T = eq(shamts_oh[${i+7}], 0.U(1.W))
+    val _shamts_oh_${i+8}_T_1 = and(_shamts_oh_${i+8}_T, vacants_${i+7})
+    when (_shamts_oh_${i+8}_T_1) {
+      shamts_oh_${i+8}_next := 1.U(1.W)
+    } else {
+      val _shamts_oh_${i+8}_T_2 = bits(shamts_oh[${i+7}], 2, 2)
+      val _shamts_oh_${i+8}_T_3 = eq(_shamts_oh_${i+8}_T_2, 0.U(1.W))
+      val _shamts_oh_${i+8}_T_4 = and(_shamts_oh_${i+8}_T_3, vacants_${i+7})
+      when (_shamts_oh_${i+8}_T_4) {
+        val _shamts_oh_${i+8}_next_T = dshl(shamts_oh[${i+7}], 1.U(1.W))
+        shamts_oh_${i+8}_next := _shamts_oh_${i+8}_next_T
+      }
+    }
+    shamts_oh[${i+8}] := shamts_oh_${i+8}_next
+  }
+  val _will_be_valid_T = eq(_WIRE.exception, 0.U(1.W))
+  val _will_be_valid_T_1 = and(io.dis_uops[0].valid, _will_be_valid_T)
+  val _will_be_valid_T_2 = eq(_WIRE.is_fence, 0.U(1.W))
+  val _will_be_valid_T_3 = and(_will_be_valid_T_1, _will_be_valid_T_2)
+  val _will_be_valid_T_4 = eq(_WIRE.is_fencei, 0.U(1.W))
+  val will_be_valid_16 = and(_will_be_valid_T_3, _will_be_valid_T_4)
+  val _will_be_valid_T_5 = eq(_WIRE_1.exception, 0.U(1.W))
+  val _will_be_valid_T_6 = and(io.dis_uops[1].valid, _will_be_valid_T_5)
+  val _will_be_valid_T_7 = eq(_WIRE_1.is_fence, 0.U(1.W))
+  val _will_be_valid_T_8 = and(_will_be_valid_T_6, _will_be_valid_T_7)
+  val _will_be_valid_T_9 = eq(_WIRE_1.is_fencei, 0.U(1.W))
+  val will_be_valid_17 = and(_will_be_valid_T_8, _will_be_valid_T_9)
+  val _will_be_valid_T_10 = eq(_WIRE_2.exception, 0.U(1.W))
+  val _will_be_valid_T_11 = and(io.dis_uops[2].valid, _will_be_valid_T_10)
+  val _will_be_valid_T_12 = eq(_WIRE_2.is_fence, 0.U(1.W))
+  val _will_be_valid_T_13 = and(_will_be_valid_T_11, _will_be_valid_T_12)
+  val _will_be_valid_T_14 = eq(_WIRE_2.is_fencei, 0.U(1.W))
+  val will_be_valid_18 = and(_will_be_valid_T_13, _will_be_valid_T_14)
+  for i in 0 until 13 {
+    issue_slots[${i}].in_uop.valid := 0.U(1.W)
+    connect(MicroOp, issue_slots[${i}].in_uop.bits, issue_slots[${i+1}].out_uop)
+    val _T_${i*3+259} = eq(shamts_oh[${i+1}], 1.U(1.W))
+    when (_T_${i*3+259}) {
+      issue_slots[${i}].in_uop.valid := issue_slots[${i+1}].will_be_valid
+      connect(MicroOp, issue_slots[${i}].in_uop.bits, issue_slots[${i+1}].out_uop)
+    }
+    val _T_${i*3+260} = eq(shamts_oh[${i+2}], 2.U(2.W))
+    when (_T_${i*3+260}) {
+      issue_slots[${i}].in_uop.valid := issue_slots[${i+2}].will_be_valid
+      connect(MicroOp, issue_slots[${i}].in_uop.bits, issue_slots[${i+2}].out_uop)
+    }
+    val _T_${i*3+261} = eq(shamts_oh[${i+3}], 4.U(3.W))
+    when (_T_${i*3+261}) {
+      issue_slots[${i}].in_uop.valid := issue_slots[${i+3}].will_be_valid
+      connect(MicroOp, issue_slots[${i}].in_uop.bits, issue_slots[${i+3}].out_uop)
+    }
+    val _issue_slots_${i}_clear_T = neq(shamts_oh[${i}], 0.U(1.W))
+    issue_slots[${i}].clear := _issue_slots_${i}_clear_T
+  }
+  issue_slots[13].in_uop.valid := 0.U(1.W)
+  connect(MicroOp, issue_slots[13].in_uop.bits, issue_slots[14].out_uop)
+  val _T_298 = eq(shamts_oh[14], 1.U(1.W))
+  when (_T_298) {
+    issue_slots[13].in_uop.valid := issue_slots[14].will_be_valid
+    connect(MicroOp, issue_slots[13].in_uop.bits, issue_slots[14].out_uop)
+  }
+  val _T_299 = eq(shamts_oh[15], 2.U(2.W))
+  when (_T_299) {
+    issue_slots[13].in_uop.valid := issue_slots[15].will_be_valid
+    connect(MicroOp, issue_slots[13].in_uop.bits, issue_slots[15].out_uop)
+  }
+  val _T_300 = eq(shamts_oh[16], 4.U(3.W))
+  when (_T_300) {
+    issue_slots[13].in_uop.valid := will_be_valid_16
+    connect(MicroOp, issue_slots[13].in_uop.bits, _WIRE)
+  }
+  val _issue_slots_13_clear_T = neq(shamts_oh[13], 0.U(1.W))
+  issue_slots[13].clear := _issue_slots_13_clear_T
+  issue_slots[14].in_uop.valid := 0.U(1.W)
+  connect(MicroOp, issue_slots[14].in_uop.bits, issue_slots[15].out_uop)
+  val _T_301 = eq(shamts_oh[15], 1.U(1.W))
+  when (_T_301) {
+    issue_slots[14].in_uop.valid := issue_slots[15].will_be_valid
+    connect(MicroOp, issue_slots[14].in_uop.bits, issue_slots[15].out_uop)
+  }
+  val _T_302 = eq(shamts_oh[16], 2.U(2.W))
+  when (_T_302) {
+    issue_slots[14].in_uop.valid := will_be_valid_16
+    connect(MicroOp, issue_slots[14].in_uop.bits, _WIRE)
+  }
+  val _T_303 = eq(shamts_oh[17], 4.U(3.W))
+  when (_T_303) {
+    issue_slots[14].in_uop.valid := will_be_valid_17
+    connect(MicroOp, issue_slots[14].in_uop.bits, _WIRE_1)
+  }
+  val _issue_slots_14_clear_T = neq(shamts_oh[14], 0.U(1.W))
+  issue_slots[14].clear := _issue_slots_14_clear_T
+  issue_slots[15].in_uop.valid := 0.U(1.W)
+  connect(MicroOp, issue_slots[15].in_uop.bits, _WIRE)
+  val _T_304 = eq(shamts_oh[16], 1.U(1.W))
+  when (_T_304) {
+    issue_slots[15].in_uop.valid := will_be_valid_16
+    connect(MicroOp, issue_slots[15].in_uop.bits, _WIRE)
+  }
+  val _T_305 = eq(shamts_oh[17], 2.U(2.W))
+  when (_T_305) {
+    issue_slots[15].in_uop.valid := will_be_valid_17
+    connect(MicroOp, issue_slots[15].in_uop.bits, _WIRE_1)
+  }
+  val _T_306 = eq(shamts_oh[18], 4.U(3.W))
+  when (_T_306) {
+    issue_slots[15].in_uop.valid := will_be_valid_18
+    connect(MicroOp, issue_slots[15].in_uop.bits, _WIRE_2)
+  }
+  val _issue_slots_15_clear_T = neq(shamts_oh[15], 0.U(1.W))
+  issue_slots[15].clear := _issue_slots_15_clear_T
+  val is_available = Reg(Vec(8, U1), clock)
+  for i in 0 until 8 {
+    val _T_${i*4+307} = eq(issue_slots[${i+8}].will_be_valid, 0.U(1.W))
+    val _T_${i*4+308} = or(_T_${i*4+307}, issue_slots[${i+8}].clear)
+    val _T_${i*4+309} = eq(issue_slots[${i+8}].in_uop.valid, 0.U(1.W))
+    val _T_${i*4+310} = and(_T_${i*4+308}, _T_${i*4+309})
+  }
+  val _WIRE_18 = Wire(Vec(8, U1))
+  for i in 0 until 8 {
+    _WIRE_18[${i}] := _T_${i*4+310}
+  }
+  is_available := _WIRE_18
+  val _io_dis_uops_0_ready_T = add(is_available[0], is_available[1])
+  val _io_dis_uops_0_ready_T_1 = bits(_io_dis_uops_0_ready_T, 1, 0)
+  val _io_dis_uops_0_ready_T_2 = add(is_available[2], is_available[3])
+  val _io_dis_uops_0_ready_T_3 = bits(_io_dis_uops_0_ready_T_2, 1, 0)
+  val _io_dis_uops_0_ready_T_4 = add(_io_dis_uops_0_ready_T_1, _io_dis_uops_0_ready_T_3)
+  val _io_dis_uops_0_ready_T_5 = bits(_io_dis_uops_0_ready_T_4, 2, 0)
+  val _io_dis_uops_0_ready_T_6 = add(is_available[4], is_available[5])
+  val _io_dis_uops_0_ready_T_7 = bits(_io_dis_uops_0_ready_T_6, 1, 0)
+  val _io_dis_uops_0_ready_T_8 = add(is_available[6], is_available[7])
+  val _io_dis_uops_0_ready_T_9 = bits(_io_dis_uops_0_ready_T_8, 1, 0)
+  val _io_dis_uops_0_ready_T_10 = add(_io_dis_uops_0_ready_T_7, _io_dis_uops_0_ready_T_9)
+  val _io_dis_uops_0_ready_T_11 = bits(_io_dis_uops_0_ready_T_10, 2, 0)
+  val _io_dis_uops_0_ready_T_12 = add(_io_dis_uops_0_ready_T_5, _io_dis_uops_0_ready_T_11)
+  val _io_dis_uops_0_ready_T_13 = bits(_io_dis_uops_0_ready_T_12, 3, 0)
+  for i in 0 until 3 {
+    val _io_dis_uops_0_ready_T_${i+14} = and(io.dis_uops[${i}].ready, io.dis_uops[${i}].valid)
+  }
+  val _io_dis_uops_0_ready_T_17 = add(_io_dis_uops_0_ready_T_15, _io_dis_uops_0_ready_T_16)
+  val _io_dis_uops_0_ready_T_18 = bits(_io_dis_uops_0_ready_T_17, 1, 0)
+  val _io_dis_uops_0_ready_T_19 = add(_io_dis_uops_0_ready_T_14, _io_dis_uops_0_ready_T_18)
+  val _io_dis_uops_0_ready_T_20 = bits(_io_dis_uops_0_ready_T_19, 1, 0)
+  val _io_dis_uops_0_ready_T_21 = add(0.U(3.W), _io_dis_uops_0_ready_T_20)
+  val _io_dis_uops_0_ready_T_22 = tail(_io_dis_uops_0_ready_T_21, 1)
+  val _io_dis_uops_0_ready_T_23 = gt(_io_dis_uops_0_ready_T_13, _io_dis_uops_0_ready_T_22)
+  val io_dis_uops_0_ready_REG = Reg(U1, clock)
+  io_dis_uops_0_ready_REG := _io_dis_uops_0_ready_T_23
+  io.dis_uops[0].ready := io_dis_uops_0_ready_REG
+  val _T_339 = eq(io.dis_uops[0].ready, 0.U(1.W))
+  val _T_340 = shr(shamts_oh[16], 0)
+  val _T_341 = neq(_T_340, 0.U(1.W))
+  val _T_342 = or(_T_339, _T_341)
+  val _T_343 = asUInt(reset)
+  val _T_344 = eq(_T_343, 0.U(1.W))
+  when (_T_344) {
+    val _T_345 = eq(_T_342, 0.U(1.W))
+    when (_T_345) {
+      val printf_1 = printf(clock, "Assertion failed\n    at issue-unit-age-ordered.scala:215 assert (!io.dis_uops(w).ready || (shamts_oh(w+numIssueSlots) >> w) =/= 0.U)\n")
+    }
+    val assert_1 = assert(clock, _T_342, "")
+  }
+  val _io_dis_uops_1_ready_T = add(is_available[0], is_available[1])
+  val _io_dis_uops_1_ready_T_1 = bits(_io_dis_uops_1_ready_T, 1, 0)
+  val _io_dis_uops_1_ready_T_2 = add(is_available[2], is_available[3])
+  val _io_dis_uops_1_ready_T_3 = bits(_io_dis_uops_1_ready_T_2, 1, 0)
+  val _io_dis_uops_1_ready_T_4 = add(_io_dis_uops_1_ready_T_1, _io_dis_uops_1_ready_T_3)
+  val _io_dis_uops_1_ready_T_5 = bits(_io_dis_uops_1_ready_T_4, 2, 0)
+  val _io_dis_uops_1_ready_T_6 = add(is_available[4], is_available[5])
+  val _io_dis_uops_1_ready_T_7 = bits(_io_dis_uops_1_ready_T_6, 1, 0)
+  val _io_dis_uops_1_ready_T_8 = add(is_available[6], is_available[7])
+  val _io_dis_uops_1_ready_T_9 = bits(_io_dis_uops_1_ready_T_8, 1, 0)
+  val _io_dis_uops_1_ready_T_10 = add(_io_dis_uops_1_ready_T_7, _io_dis_uops_1_ready_T_9)
+  val _io_dis_uops_1_ready_T_11 = bits(_io_dis_uops_1_ready_T_10, 2, 0)
+  val _io_dis_uops_1_ready_T_12 = add(_io_dis_uops_1_ready_T_5, _io_dis_uops_1_ready_T_11)
+  val _io_dis_uops_1_ready_T_13 = bits(_io_dis_uops_1_ready_T_12, 3, 0)
+  for i in 0 until 3 {
+    val _io_dis_uops_1_ready_T_${i+14} = and(io.dis_uops[${i}].ready, io.dis_uops[${i}].valid)
+  }
+  val _io_dis_uops_1_ready_T_17 = add(_io_dis_uops_1_ready_T_15, _io_dis_uops_1_ready_T_16)
+  val _io_dis_uops_1_ready_T_18 = bits(_io_dis_uops_1_ready_T_17, 1, 0)
+  val _io_dis_uops_1_ready_T_19 = add(_io_dis_uops_1_ready_T_14, _io_dis_uops_1_ready_T_18)
+  val _io_dis_uops_1_ready_T_20 = bits(_io_dis_uops_1_ready_T_19, 1, 0)
+  val _io_dis_uops_1_ready_T_21 = add(1.U(3.W), _io_dis_uops_1_ready_T_20)
+  val _io_dis_uops_1_ready_T_22 = tail(_io_dis_uops_1_ready_T_21, 1)
+  val _io_dis_uops_1_ready_T_23 = gt(_io_dis_uops_1_ready_T_13, _io_dis_uops_1_ready_T_22)
+  val io_dis_uops_1_ready_REG = Reg(U1, clock)
+  io_dis_uops_1_ready_REG := _io_dis_uops_1_ready_T_23
+  io.dis_uops[1].ready := io_dis_uops_1_ready_REG
+  val _T_346 = eq(io.dis_uops[1].ready, 0.U(1.W))
+  val _T_347 = shr(shamts_oh[17], 1)
+  val _T_348 = neq(_T_347, 0.U(1.W))
+  val _T_349 = or(_T_346, _T_348)
+  val _T_350 = asUInt(reset)
+  val _T_351 = eq(_T_350, 0.U(1.W))
+  when (_T_351) {
+    val _T_352 = eq(_T_349, 0.U(1.W))
+    when (_T_352) {
+      val printf_2 = printf(clock, "Assertion failed\n    at issue-unit-age-ordered.scala:215 assert (!io.dis_uops(w).ready || (shamts_oh(w+numIssueSlots) >> w) =/= 0.U)\n")
+    }
+    val assert_2 = assert(clock, _T_349, "")
+  }
+  val _io_dis_uops_2_ready_T = add(is_available[0], is_available[1])
+  val _io_dis_uops_2_ready_T_1 = bits(_io_dis_uops_2_ready_T, 1, 0)
+  val _io_dis_uops_2_ready_T_2 = add(is_available[2], is_available[3])
+  val _io_dis_uops_2_ready_T_3 = bits(_io_dis_uops_2_ready_T_2, 1, 0)
+  val _io_dis_uops_2_ready_T_4 = add(_io_dis_uops_2_ready_T_1, _io_dis_uops_2_ready_T_3)
+  val _io_dis_uops_2_ready_T_5 = bits(_io_dis_uops_2_ready_T_4, 2, 0)
+  val _io_dis_uops_2_ready_T_6 = add(is_available[4], is_available[5])
+  val _io_dis_uops_2_ready_T_7 = bits(_io_dis_uops_2_ready_T_6, 1, 0)
+  val _io_dis_uops_2_ready_T_8 = add(is_available[6], is_available[7])
+  val _io_dis_uops_2_ready_T_9 = bits(_io_dis_uops_2_ready_T_8, 1, 0)
+  val _io_dis_uops_2_ready_T_10 = add(_io_dis_uops_2_ready_T_7, _io_dis_uops_2_ready_T_9)
+  val _io_dis_uops_2_ready_T_11 = bits(_io_dis_uops_2_ready_T_10, 2, 0)
+  val _io_dis_uops_2_ready_T_12 = add(_io_dis_uops_2_ready_T_5, _io_dis_uops_2_ready_T_11)
+  val _io_dis_uops_2_ready_T_13 = bits(_io_dis_uops_2_ready_T_12, 3, 0)
+  for i in 0 until 3 {
+    val _io_dis_uops_2_ready_T_${i+14} = and(io.dis_uops[${i}].ready, io.dis_uops[${i}].valid)
+  }
+  val _io_dis_uops_2_ready_T_17 = add(_io_dis_uops_2_ready_T_15, _io_dis_uops_2_ready_T_16)
+  val _io_dis_uops_2_ready_T_18 = bits(_io_dis_uops_2_ready_T_17, 1, 0)
+  val _io_dis_uops_2_ready_T_19 = add(_io_dis_uops_2_ready_T_14, _io_dis_uops_2_ready_T_18)
+  val _io_dis_uops_2_ready_T_20 = bits(_io_dis_uops_2_ready_T_19, 1, 0)
+  val _io_dis_uops_2_ready_T_21 = add(2.U(3.W), _io_dis_uops_2_ready_T_20)
+  val _io_dis_uops_2_ready_T_22 = tail(_io_dis_uops_2_ready_T_21, 1)
+  val _io_dis_uops_2_ready_T_23 = gt(_io_dis_uops_2_ready_T_13, _io_dis_uops_2_ready_T_22)
+  val io_dis_uops_2_ready_REG = Reg(U1, clock)
+  io_dis_uops_2_ready_REG := _io_dis_uops_2_ready_T_23
+  io.dis_uops[2].ready := io_dis_uops_2_ready_REG
+  val _T_353 = eq(io.dis_uops[2].ready, 0.U(1.W))
+  val _T_354 = shr(shamts_oh[18], 2)
+  val _T_355 = neq(_T_354, 0.U(1.W))
+  val _T_356 = or(_T_353, _T_355)
+  val _T_357 = asUInt(reset)
+  val _T_358 = eq(_T_357, 0.U(1.W))
+  when (_T_358) {
+    val _T_359 = eq(_T_356, 0.U(1.W))
+    when (_T_359) {
+      val printf_3 = printf(clock, "Assertion failed\n    at issue-unit-age-ordered.scala:215 assert (!io.dis_uops(w).ready || (shamts_oh(w+numIssueSlots) >> w) =/= 0.U)\n")
+    }
+    val assert_3 = assert(clock, _T_356, "")
+  }
+  val iss_uops = Wire(Vec(1, Valid_MicroOp))
+  iss_uops[0].valid := 0.U(1.W)
+  invalidate(MicroOp, iss_uops[0].bits)
+  issue_slots[0].grant := 0.U(1.W)
+  val _issue_slot_past_pnr_T = lt(issue_slots[0].iss_uop.rob_idx, io.rob_pnr_idx)
+  val _issue_slot_past_pnr_T_1 = lt(issue_slots[0].iss_uop.rob_idx, io.rob_head)
+  val _issue_slot_past_pnr_T_2 = xor(_issue_slot_past_pnr_T, _issue_slot_past_pnr_T_1)
+  val _issue_slot_past_pnr_T_3 = lt(io.rob_pnr_idx, io.rob_head)
+  val _issue_slot_past_pnr_T_4 = xor(_issue_slot_past_pnr_T_2, _issue_slot_past_pnr_T_3)
+  val _issue_slot_past_pnr_T_5 = eq(issue_slots[0].iss_uop.rob_idx, io.rob_pnr_idx)
+  val issue_slot_past_pnr = or(_issue_slot_past_pnr_T_4, _issue_slot_past_pnr_T_5)
+  val _issue_past_pnr_T = eq(issue_slots[0].iss_uop.br_type, 1.U(4.W))
+  for i in 0 until 5 {
+    val _issue_past_pnr_T_${i+1} = eq(issue_slots[0].iss_uop.br_type, ${i+2}.U(4.W))
+  }
+  val _issue_past_pnr_T_6 = or(_issue_past_pnr_T, _issue_past_pnr_T_1)
+  for i in 0 until 4 {
+    val _issue_past_pnr_T_${i+7} = or(_issue_past_pnr_T_${i+6}, _issue_past_pnr_T_${i+2})
+  }
+  val _issue_past_pnr_T_11 = eq(issue_slots[0].iss_uop.br_type, 7.U(4.W))
+  val _issue_past_pnr_T_12 = eq(issue_slots[0].iss_uop.br_type, 8.U(4.W))
+  val _issue_past_pnr_T_13 = eq(issue_slots[0].iss_uop.rob_idx, io.rob_head)
+  val _issue_past_pnr_T_14 = mux(issue_slots[0].iss_uop.fu_code[1], _issue_past_pnr_T_13, 1.U(1.W))
+  val _issue_past_pnr_T_15 = mux(issue_slots[0].iss_uop.fu_code[4], issue_slot_past_pnr, _issue_past_pnr_T_14)
+  val _issue_past_pnr_T_16 = mux(issue_slots[0].iss_uop.fu_code[3], issue_slot_past_pnr, _issue_past_pnr_T_15)
+  val _issue_past_pnr_T_17 = mux(_issue_past_pnr_T_12, issue_slot_past_pnr, _issue_past_pnr_T_16)
+  val _issue_past_pnr_T_18 = mux(_issue_past_pnr_T_11, issue_slot_past_pnr, _issue_past_pnr_T_17)
+  val issue_past_pnr = mux(_issue_past_pnr_T_10, issue_slot_past_pnr, _issue_past_pnr_T_18)
+  val _can_issue_sni_T = eq(0.U(1.W), 0.U(1.W))
+  val can_issue_sni = or(issue_past_pnr, _can_issue_sni_T)
+  val _fu_code_match_T = and(issue_slots[0].iss_uop.fu_code[0], io.fu_types[0][0])
+  for i in 0 until 9 {
+    val _fu_code_match_T_${i+1} = and(issue_slots[0].iss_uop.fu_code[${i+1}], io.fu_types[0][${i+1}])
+  }
+  val _fu_code_match_T_10 = or(_fu_code_match_T, _fu_code_match_T_1)
+  for i in 0 until 7 {
+    val _fu_code_match_T_${i+11} = or(_fu_code_match_T_${i+10}, _fu_code_match_T_${i+2})
+  }
+  val fu_code_match = or(_fu_code_match_T_17, _fu_code_match_T_9)
+  val _can_allocate_T = and(fu_code_match, 1.U(1.W))
+  val can_allocate = and(_can_allocate_T, can_issue_sni)
+  val _T_360 = eq(0.U(1.W), 0.U(1.W))
+  val _T_361 = and(issue_slots[0].request, _T_360)
+  val _T_362 = and(_T_361, can_allocate)
+  val _T_363 = eq(0.U(1.W), 0.U(1.W))
+  val _T_364 = and(_T_362, _T_363)
+  when (_T_364) {
+    issue_slots[0].grant := 1.U(1.W)
+    iss_uops[0].valid := 1.U(1.W)
+    iss_uops[0].bits := issue_slots[0].iss_uop
+  }
+  val _T_365 = eq(0.U(1.W), 0.U(1.W))
+  val _T_366 = and(issue_slots[0].request, _T_365)
+  val _T_367 = and(_T_366, can_allocate)
+  val _T_368 = or(_T_367, 0.U(1.W))
+  val _T_369 = and(issue_slots[0].request, can_allocate)
+  val _T_370 = eq(0.U(1.W), 0.U(1.W))
+  for i in 0 until 15 {
+    val _T_${i*13+371} = and(_T_${i*13+369}, _T_${i*13+370})
+    val _T_${i*13+372} = or(_T_${i*13+371}, 0.U(1.W))
+    issue_slots[${i+1}].grant := 0.U(1.W)
+    val _issue_slot_past_pnr_T_${i*6+6} = lt(issue_slots[${i+1}].iss_uop.rob_idx, io.rob_pnr_idx)
+    val _issue_slot_past_pnr_T_${i*6+7} = lt(issue_slots[${i+1}].iss_uop.rob_idx, io.rob_head)
+    val _issue_slot_past_pnr_T_${i*6+8} = xor(_issue_slot_past_pnr_T_${i*6+6}, _issue_slot_past_pnr_T_${i*6+7})
+    val _issue_slot_past_pnr_T_${i*6+9} = lt(io.rob_pnr_idx, io.rob_head)
+    val _issue_slot_past_pnr_T_${i*6+10} = xor(_issue_slot_past_pnr_T_${i*6+8}, _issue_slot_past_pnr_T_${i*6+9})
+    val _issue_slot_past_pnr_T_${i*6+11} = eq(issue_slots[${i+1}].iss_uop.rob_idx, io.rob_pnr_idx)
+    val issue_slot_past_pnr_${i+1} = or(_issue_slot_past_pnr_T_${i*6+10}, _issue_slot_past_pnr_T_${i*6+11})
+    val _issue_past_pnr_T_${i*19+19} = eq(issue_slots[${i+1}].iss_uop.br_type, 1.U(4.W))
+    val _issue_past_pnr_T_${i*19+20} = eq(issue_slots[${i+1}].iss_uop.br_type, 2.U(4.W))
+    val _issue_past_pnr_T_${i*19+21} = eq(issue_slots[${i+1}].iss_uop.br_type, 3.U(4.W))
+    val _issue_past_pnr_T_${i*19+22} = eq(issue_slots[${i+1}].iss_uop.br_type, 4.U(4.W))
+    val _issue_past_pnr_T_${i*19+23} = eq(issue_slots[${i+1}].iss_uop.br_type, 5.U(4.W))
+    val _issue_past_pnr_T_${i*19+24} = eq(issue_slots[${i+1}].iss_uop.br_type, 6.U(4.W))
+    val _issue_past_pnr_T_${i*19+25} = or(_issue_past_pnr_T_${i*19+19}, _issue_past_pnr_T_${i*19+20})
+    val _issue_past_pnr_T_${i*19+26} = or(_issue_past_pnr_T_${i*19+25}, _issue_past_pnr_T_${i*19+21})
+    val _issue_past_pnr_T_${i*19+27} = or(_issue_past_pnr_T_${i*19+26}, _issue_past_pnr_T_${i*19+22})
+    val _issue_past_pnr_T_${i*19+28} = or(_issue_past_pnr_T_${i*19+27}, _issue_past_pnr_T_${i*19+23})
+    val _issue_past_pnr_T_${i*19+29} = or(_issue_past_pnr_T_${i*19+28}, _issue_past_pnr_T_${i*19+24})
+    val _issue_past_pnr_T_${i*19+30} = eq(issue_slots[${i+1}].iss_uop.br_type, 7.U(4.W))
+    val _issue_past_pnr_T_${i*19+31} = eq(issue_slots[${i+1}].iss_uop.br_type, 8.U(4.W))
+    val _issue_past_pnr_T_${i*19+32} = eq(issue_slots[${i+1}].iss_uop.rob_idx, io.rob_head)
+    val _issue_past_pnr_T_${i*19+33} = mux(issue_slots[${i+1}].iss_uop.fu_code[1], _issue_past_pnr_T_${i*19+32}, 1.U(1.W))
+    val _issue_past_pnr_T_${i*19+34} = mux(issue_slots[${i+1}].iss_uop.fu_code[4], issue_slot_past_pnr_${i+1}, _issue_past_pnr_T_${i*19+33})
+    val _issue_past_pnr_T_${i*19+35} = mux(issue_slots[${i+1}].iss_uop.fu_code[3], issue_slot_past_pnr_${i+1}, _issue_past_pnr_T_${i*19+34})
+    val _issue_past_pnr_T_${i*19+36} = mux(_issue_past_pnr_T_${i*19+31}, issue_slot_past_pnr_${i+1}, _issue_past_pnr_T_${i*19+35})
+    val _issue_past_pnr_T_${i*19+37} = mux(_issue_past_pnr_T_${i*19+30}, issue_slot_past_pnr_${i+1}, _issue_past_pnr_T_${i*19+36})
+    val issue_past_pnr_${i+1} = mux(_issue_past_pnr_T_${i*19+29}, issue_slot_past_pnr_${i+1}, _issue_past_pnr_T_${i*19+37})
+    val _can_issue_sni_T_${i+1} = eq(0.U(1.W), 0.U(1.W))
+    val can_issue_sni_${i+1} = or(issue_past_pnr_${i+1}, _can_issue_sni_T_${i+1})
+    val _fu_code_match_T_${i*18+18} = and(issue_slots[${i+1}].iss_uop.fu_code[0], io.fu_types[0][0])
+    val _fu_code_match_T_${i*18+19} = and(issue_slots[${i+1}].iss_uop.fu_code[1], io.fu_types[0][1])
+    val _fu_code_match_T_${i*18+20} = and(issue_slots[${i+1}].iss_uop.fu_code[2], io.fu_types[0][2])
+    val _fu_code_match_T_${i*18+21} = and(issue_slots[${i+1}].iss_uop.fu_code[3], io.fu_types[0][3])
+    val _fu_code_match_T_${i*18+22} = and(issue_slots[${i+1}].iss_uop.fu_code[4], io.fu_types[0][4])
+    val _fu_code_match_T_${i*18+23} = and(issue_slots[${i+1}].iss_uop.fu_code[5], io.fu_types[0][5])
+    val _fu_code_match_T_${i*18+24} = and(issue_slots[${i+1}].iss_uop.fu_code[6], io.fu_types[0][6])
+    val _fu_code_match_T_${i*18+25} = and(issue_slots[${i+1}].iss_uop.fu_code[7], io.fu_types[0][7])
+    val _fu_code_match_T_${i*18+26} = and(issue_slots[${i+1}].iss_uop.fu_code[8], io.fu_types[0][8])
+    val _fu_code_match_T_${i*18+27} = and(issue_slots[${i+1}].iss_uop.fu_code[9], io.fu_types[0][9])
+    val _fu_code_match_T_${i*18+28} = or(_fu_code_match_T_${i*18+18}, _fu_code_match_T_${i*18+19})
+    val _fu_code_match_T_${i*18+29} = or(_fu_code_match_T_${i*18+28}, _fu_code_match_T_${i*18+20})
+    val _fu_code_match_T_${i*18+30} = or(_fu_code_match_T_${i*18+29}, _fu_code_match_T_${i*18+21})
+    val _fu_code_match_T_${i*18+31} = or(_fu_code_match_T_${i*18+30}, _fu_code_match_T_${i*18+22})
+    val _fu_code_match_T_${i*18+32} = or(_fu_code_match_T_${i*18+31}, _fu_code_match_T_${i*18+23})
+    val _fu_code_match_T_${i*18+33} = or(_fu_code_match_T_${i*18+32}, _fu_code_match_T_${i*18+24})
+    val _fu_code_match_T_${i*18+34} = or(_fu_code_match_T_${i*18+33}, _fu_code_match_T_${i*18+25})
+    val _fu_code_match_T_${i*18+35} = or(_fu_code_match_T_${i*18+34}, _fu_code_match_T_${i*18+26})
+    val fu_code_match_${i+1} = or(_fu_code_match_T_${i*18+35}, _fu_code_match_T_${i*18+27})
+    val _can_allocate_T_${i+1} = and(fu_code_match_${i+1}, 1.U(1.W))
+    val can_allocate_${i+1} = and(_can_allocate_T_${i+1}, can_issue_sni_${i+1})
+    val _T_${i*13+373} = eq(0.U(1.W), 0.U(1.W))
+    val _T_${i*13+374} = and(issue_slots[${i+1}].request, _T_${i*13+373})
+    val _T_${i*13+375} = and(_T_${i*13+374}, can_allocate_${i+1})
+    val _T_${i*13+376} = eq(_T_${i*13+368}, 0.U(1.W))
+    val _T_${i*13+377} = and(_T_${i*13+375}, _T_${i*13+376})
+    when (_T_${i*13+377}) {
+      issue_slots[${i+1}].grant := 1.U(1.W)
+      iss_uops[0].valid := 1.U(1.W)
+      iss_uops[0].bits := issue_slots[${i+1}].iss_uop
+    }
+    val _T_${i*13+378} = eq(0.U(1.W), 0.U(1.W))
+    val _T_${i*13+379} = and(issue_slots[${i+1}].request, _T_${i*13+378})
+    val _T_${i*13+380} = and(_T_${i*13+379}, can_allocate_${i+1})
+    val _T_${i*13+381} = or(_T_${i*13+380}, _T_${i*13+368})
+    val _T_${i*13+382} = and(issue_slots[${i+1}].request, can_allocate_${i+1})
+    val _T_${i*13+383} = eq(_T_${i*13+368}, 0.U(1.W))
+  }
+  val _T_566 = and(_T_564, _T_565)
+  val _T_567 = or(_T_566, 0.U(1.W))
+  io.iss_uops := iss_uops
+  when (io.squash_grant) {
+    io.iss_uops[0].valid := 0.U(1.W)
+  }
+}

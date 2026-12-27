@@ -1,0 +1,39 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/dispatch.scala 43:7
+class BasicDispatcher as BasicDispatcher {
+  input clock: Clock
+  input reset: Reset
+  output io: DispatchIO
+  val _ren_readys_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _ren_readys_WIRE[${i}] := io.dis_uops.0[${i}].ready
+  }
+  val ren_readys_hi = cat(_ren_readys_WIRE[2], _ren_readys_WIRE[1])
+  val _ren_readys_T = cat(ren_readys_hi, _ren_readys_WIRE[0])
+  for i in 0 until 3 {
+    val _ren_readys_WIRE_${i+1} = Wire(Vec(3, U1))
+    _ren_readys_WIRE_${i+1}[0] := io.dis_uops.${i+1}[0].ready
+    _ren_readys_WIRE_${i+1}[1] := io.dis_uops.${i+1}[1].ready
+    _ren_readys_WIRE_${i+1}[2] := io.dis_uops.${i+1}[2].ready
+    val ren_readys_hi_${i+1} = cat(_ren_readys_WIRE_${i+1}[2], _ren_readys_WIRE_${i+1}[1])
+    val _ren_readys_T_${i+1} = cat(ren_readys_hi_${i+1}, _ren_readys_WIRE_${i+1}[0])
+  }
+  val _ren_readys_T_4 = and(_ren_readys_T, _ren_readys_T_1)
+  val _ren_readys_T_5 = and(_ren_readys_T_4, _ren_readys_T_2)
+  val ren_readys = and(_ren_readys_T_5, _ren_readys_T_3)
+  for i in 0 until 3 {
+    val _io_ren_uops_${i}_ready_T = bits(ren_readys, ${i}, ${i})
+    io.ren_uops[${i}].ready := _io_ren_uops_${i}_ready_T
+  }
+  for i in 0 until 4 {
+    val _io_dis_uops_${i}_0_valid_T = and(io.ren_uops[0].valid, io.ren_uops[0].bits.iq_type[${i}])
+    io.dis_uops.${i}[0].valid := _io_dis_uops_${i}_0_valid_T
+    io.dis_uops.${i}[0].bits := io.ren_uops[0].bits
+    val _io_dis_uops_${i}_1_valid_T = and(io.ren_uops[1].valid, io.ren_uops[1].bits.iq_type[${i}])
+    io.dis_uops.${i}[1].valid := _io_dis_uops_${i}_1_valid_T
+    io.dis_uops.${i}[1].bits := io.ren_uops[1].bits
+    val _io_dis_uops_${i}_2_valid_T = and(io.ren_uops[2].valid, io.ren_uops[2].bits.iq_type[${i}])
+    io.dis_uops.${i}[2].valid := _io_dis_uops_${i}_2_valid_T
+    io.dis_uops.${i}[2].bits := io.ren_uops[2].bits
+  }
+}

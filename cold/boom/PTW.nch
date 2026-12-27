@@ -1,0 +1,1315 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// rocket-chip/src/main/scala/rocket/PTW.scala 219:7
+class PTW as PTW {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_113
+  val state = RegInit(U3, clock, reset, 0.U(3.W))
+  val l2_refill_wire = Wire(U1)
+  val arb = Module(Arbiter3_Valid_PTWReq)
+  arb.clock := clock
+  arb.reset := reset
+  for i in 0 until 3 {
+    arb.io.in[${i}] := io.requestor[${i}].req
+  }
+  val _arb_io_out_ready_T = eq(state, 0.U(3.W))
+  val _arb_io_out_ready_T_1 = eq(l2_refill_wire, 0.U(1.W))
+  val _arb_io_out_ready_T_2 = and(_arb_io_out_ready_T, _arb_io_out_ready_T_1)
+  arb.io.out.ready := _arb_io_out_ready_T_2
+  val _resp_valid_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _resp_valid_WIRE[${i}] := 0.U(1.W)
+  }
+  val resp_valid = Reg(Vec(3, U1), clock)
+  resp_valid := _resp_valid_WIRE
+  val _clock_en_T = neq(state, 0.U(3.W))
+  val _clock_en_T_1 = or(_clock_en_T, l2_refill_wire)
+  val _clock_en_T_2 = or(_clock_en_T_1, arb.io.out.valid)
+  val _clock_en_T_3 = or(_clock_en_T_2, io.dpath.sfence.valid)
+  val _clock_en_T_4 = bits(io.dpath.customCSRs.csrs[2].value, 0, 0)
+  val clock_en = or(_clock_en_T_3, _clock_en_T_4)
+  val _io_dpath_clock_enabled_T = and(1.U(1.W), clock_en)
+  io.dpath.clock_enabled := _io_dpath_clock_enabled_T
+  val invalidated = Reg(U1, clock)
+  val count = Reg(U2, clock)
+  val resp_ae_ptw = Reg(U1, clock)
+  val resp_ae_final = Reg(U1, clock)
+  val resp_pf = Reg(U1, clock)
+  val resp_gf = Reg(U1, clock)
+  val resp_hr = Reg(U1, clock)
+  val resp_hw = Reg(U1, clock)
+  val resp_hx = Reg(U1, clock)
+  val resp_fragmented_superpage = Reg(U1, clock)
+  val r_req = Reg(PTWReq, clock)
+  val r_req_dest = Reg(U, clock)
+  val r_pte = Reg(PTE, clock)
+  val r_hgatp = Reg(PTBR, clock)
+  val aux_count = Reg(U2, clock)
+  val aux_pte = Reg(PTE, clock)
+  val gpa_pgoff = Reg(U12, clock)
+  val stage2 = Reg(U1, clock)
+  val stage2_final = Reg(U1, clock)
+  val satp = mux(arb.io.out.bits.bits.vstage1, io.dpath.vsatp, io.dpath.ptbr)
+  val _r_hgatp_initial_count_T = sub(3.U(2.W), 3.U(2.W))
+  val _r_hgatp_initial_count_T_1 = tail(_r_hgatp_initial_count_T, 1)
+  val _r_hgatp_initial_count_T_2 = sub(_r_hgatp_initial_count_T_1, 0.U(1.W))
+  val r_hgatp_initial_count = tail(_r_hgatp_initial_count_T_2, 1)
+  val do_both_stages = and(r_req.vstage1, r_req.stage2)
+  val _max_count_T = lt(count, aux_count)
+  val max_count = mux(_max_count_T, aux_count, count)
+  val _vpn_T = and(r_req.vstage1, stage2)
+  val vpn = mux(_vpn_T, aux_pte.ppn, r_req.addr)
+  val mem_resp_valid = Reg(U1, clock)
+  mem_resp_valid := io.mem.resp.valid
+  val mem_resp_data = Reg(U, clock)
+  mem_resp_data := io.mem.resp.bits.data
+  val tmp = Wire(PTE)
+  val _tmp_WIRE = Wire(U64)
+  _tmp_WIRE := mem_resp_data
+  val _tmp_T = bits(_tmp_WIRE, 0, 0)
+  tmp.v := _tmp_T
+  val _tmp_T_1 = bits(_tmp_WIRE, 1, 1)
+  tmp.r := _tmp_T_1
+  val _tmp_T_2 = bits(_tmp_WIRE, 2, 2)
+  tmp.w := _tmp_T_2
+  val _tmp_T_3 = bits(_tmp_WIRE, 3, 3)
+  tmp.x := _tmp_T_3
+  val _tmp_T_4 = bits(_tmp_WIRE, 4, 4)
+  tmp.u := _tmp_T_4
+  val _tmp_T_5 = bits(_tmp_WIRE, 5, 5)
+  tmp.g := _tmp_T_5
+  val _tmp_T_6 = bits(_tmp_WIRE, 6, 6)
+  tmp.a := _tmp_T_6
+  val _tmp_T_7 = bits(_tmp_WIRE, 7, 7)
+  tmp.d := _tmp_T_7
+  val _tmp_T_8 = bits(_tmp_WIRE, 9, 8)
+  tmp.reserved_for_software := _tmp_T_8
+  val _tmp_T_9 = bits(_tmp_WIRE, 53, 10)
+  tmp.ppn := _tmp_T_9
+  val _tmp_T_10 = bits(_tmp_WIRE, 63, 54)
+  tmp.reserved_for_future := _tmp_T_10
+  val pte = Wire(PTE)
+  pte := tmp
+  val _res_ppn_T = eq(stage2, 0.U(1.W))
+  val _res_ppn_T_1 = and(do_both_stages, _res_ppn_T)
+  val _res_ppn_T_2 = bits(tmp.ppn, 26, 0)
+  val _res_ppn_T_3 = bits(tmp.ppn, 19, 0)
+  val _res_ppn_T_4 = mux(_res_ppn_T_1, _res_ppn_T_2, _res_ppn_T_3)
+  pte.ppn := _res_ppn_T_4
+  val _T = or(tmp.r, tmp.w)
+  val _T_1 = or(_T, tmp.x)
+  when (_T_1) {
+    val _T_2 = leq(count, 0.U(1.W))
+    val _T_3 = bits(tmp.ppn, 17, 9)
+    val _T_4 = neq(_T_3, 0.U(1.W))
+    val _T_5 = and(_T_2, _T_4)
+    when (_T_5) {
+      pte.v := 0.U(1.W)
+    }
+    val _T_6 = leq(count, 1.U(1.W))
+    val _T_7 = bits(tmp.ppn, 8, 0)
+    val _T_8 = neq(_T_7, 0.U(1.W))
+    val _T_9 = and(_T_6, _T_8)
+    when (_T_9) {
+      pte.v := 0.U(1.W)
+    }
+  }
+  val _T_10 = eq(stage2, 0.U(1.W))
+  val _T_11 = and(do_both_stages, _T_10)
+  val _T_12 = shr(tmp.ppn, 27)
+  val _T_13 = neq(_T_12, 0.U(1.W))
+  val _T_14 = shr(tmp.ppn, 20)
+  val _T_15 = neq(_T_14, 0.U(1.W))
+  val invalid_paddr = mux(_T_11, _T_13, _T_15)
+  val _T_16 = eq(stage2, 0.U(1.W))
+  val _T_17 = and(do_both_stages, _T_16)
+  val _count_T = sub(3.U(2.W), 3.U(2.W))
+  val _count_T_1 = tail(_count_T, 1)
+  val _count_T_2 = sub(_count_T_1, 0.U(1.W))
+  val count_1 = tail(_count_T_2, 1)
+  val idxs_0 = shr(tmp.ppn, 29)
+  val _WIRE = Wire(Vec(1, U15))
+  _WIRE[0] := idxs_0
+  val _T_18 = or(count_1, 0.U(0.W))
+  val _T_19 = neq(_WIRE[0], 0.U(1.W))
+  val invalid_gpa = and(_T_17, _T_19)
+  val _traverse_T = eq(pte.r, 0.U(1.W))
+  val _traverse_T_1 = and(pte.v, _traverse_T)
+  val _traverse_T_2 = eq(pte.w, 0.U(1.W))
+  val _traverse_T_3 = and(_traverse_T_1, _traverse_T_2)
+  val _traverse_T_4 = eq(pte.x, 0.U(1.W))
+  val _traverse_T_5 = and(_traverse_T_3, _traverse_T_4)
+  val _traverse_T_6 = eq(pte.d, 0.U(1.W))
+  val _traverse_T_7 = and(_traverse_T_5, _traverse_T_6)
+  val _traverse_T_8 = eq(pte.a, 0.U(1.W))
+  val _traverse_T_9 = and(_traverse_T_7, _traverse_T_8)
+  val _traverse_T_10 = eq(pte.u, 0.U(1.W))
+  val _traverse_T_11 = and(_traverse_T_9, _traverse_T_10)
+  val _traverse_T_12 = eq(pte.reserved_for_future, 0.U(1.W))
+  val _traverse_T_13 = and(_traverse_T_11, _traverse_T_12)
+  val _traverse_T_14 = eq(invalid_paddr, 0.U(1.W))
+  val _traverse_T_15 = and(_traverse_T_13, _traverse_T_14)
+  val _traverse_T_16 = eq(invalid_gpa, 0.U(1.W))
+  val _traverse_T_17 = and(_traverse_T_15, _traverse_T_16)
+  val _traverse_T_18 = lt(count, 2.U(2.W))
+  val traverse = and(_traverse_T_17, _traverse_T_18)
+  val _pte_addr_vpn_idxs_T = shr(vpn, 18)
+  val pte_addr_vpn_idxs_0 = bits(_pte_addr_vpn_idxs_T, 8, 0)
+  val _pte_addr_vpn_idxs_T_1 = shr(vpn, 9)
+  val pte_addr_vpn_idxs_1 = bits(_pte_addr_vpn_idxs_T_1, 8, 0)
+  val _pte_addr_vpn_idxs_T_2 = shr(vpn, 0)
+  val pte_addr_vpn_idxs_2 = bits(_pte_addr_vpn_idxs_T_2, 8, 0)
+  val _pte_addr_mask_T = eq(count, r_hgatp_initial_count)
+  val _pte_addr_mask_T_1 = and(stage2, _pte_addr_mask_T)
+  val pte_addr_mask = mux(_pte_addr_mask_T_1, 511.U(9.W), 511.U(9.W))
+  val _pte_addr_vpn_idx_T = eq(count, 1.U(1.W))
+  val _pte_addr_vpn_idx_T_1 = mux(_pte_addr_vpn_idx_T, pte_addr_vpn_idxs_1, pte_addr_vpn_idxs_0)
+  val _pte_addr_vpn_idx_T_2 = eq(count, 2.U(2.W))
+  val _pte_addr_vpn_idx_T_3 = mux(_pte_addr_vpn_idx_T_2, pte_addr_vpn_idxs_2, _pte_addr_vpn_idx_T_1)
+  val _pte_addr_vpn_idx_T_4 = eq(count, 3.U(2.W))
+  val _pte_addr_vpn_idx_T_5 = mux(_pte_addr_vpn_idx_T_4, pte_addr_vpn_idxs_2, _pte_addr_vpn_idx_T_3)
+  val pte_addr_vpn_idx = and(_pte_addr_vpn_idx_T_5, pte_addr_mask)
+  val _pte_addr_raw_pte_addr_T = shl(r_pte.ppn, 9)
+  val _pte_addr_raw_pte_addr_T_1 = or(_pte_addr_raw_pte_addr_T, pte_addr_vpn_idx)
+  val pte_addr_raw_pte_addr = shl(_pte_addr_raw_pte_addr_T_1, 3)
+  val pte_addr = bits(pte_addr_raw_pte_addr, 31, 0)
+  val pte_hit = Reg(U1, clock)
+  pte_hit := 0.U(1.W)
+  io.dpath.perf.pte_miss := 0.U(1.W)
+  val _io_dpath_perf_pte_hit_T = eq(state, 1.U(3.W))
+  val _io_dpath_perf_pte_hit_T_1 = and(pte_hit, _io_dpath_perf_pte_hit_T)
+  val _io_dpath_perf_pte_hit_T_2 = eq(io.dpath.perf.l2hit, 0.U(1.W))
+  val _io_dpath_perf_pte_hit_T_3 = and(_io_dpath_perf_pte_hit_T_1, _io_dpath_perf_pte_hit_T_2)
+  io.dpath.perf.pte_hit := _io_dpath_perf_pte_hit_T_3
+  val _T_20 = or(io.dpath.perf.pte_miss, io.dpath.perf.pte_hit)
+  val _T_21 = and(io.dpath.perf.l2hit, _T_20)
+  val _T_22 = eq(_T_21, 0.U(1.W))
+  val _T_23 = asUInt(reset)
+  val _T_24 = eq(_T_23, 0.U(1.W))
+  when (_T_24) {
+    val _T_25 = eq(_T_22, 0.U(1.W))
+    when (_T_25) {
+      val printf = printf(clock, "Assertion failed: PTE Cache Hit/Miss Performance Monitor Events are lower priority than L2TLB Hit event\n    at PTW.scala:395 assert(!(io.dpath.perf.l2hit && (io.dpath.perf.pte_miss || io.dpath.perf.pte_hit)),\n")
+    }
+    val assert = assert(clock, _T_22, "")
+  }
+  val l2_refill = Reg(U1, clock)
+  l2_refill := 0.U(1.W)
+  l2_refill_wire := l2_refill
+  io.dpath.perf.l2miss := 0.U(1.W)
+  io.dpath.perf.l2hit := 0.U(1.W)
+  val state_reg = Reg(U0, clock)
+  val state_vec = Reg(Vec(512, U0), clock)
+  val l2_tlb_ram = SyncReadMem(512, Vec(1, U45))
+  val g = Reg(Vec(1, U512), clock)
+  val _valid_WIRE = Wire(Vec(1, U512))
+  _valid_WIRE[0] := 0.U(512.W)
+  val valid = RegInit(Vec(1, U512), clock, reset, _valid_WIRE)
+  val _T_26 = bits(r_req.addr, 26, 0)
+  val _T_27 = cat(r_req.vstage1, _T_26)
+  val r_tag = bits(_T_27, 27, 9)
+  val r_idx = bits(_T_27, 8, 0)
+  val _r_valid_vec_T = dshr(valid[0], r_idx)
+  val r_valid_vec = bits(_r_valid_vec_T, 0, 0)
+  val r_valid_vec_q = Reg(U1, clock)
+  val r_l2_plru_way = Reg(U0, clock)
+  r_valid_vec_q := r_valid_vec
+  r_l2_plru_way := 0.U(1.W)
+  val _T_28 = eq(invalidated, 0.U(1.W))
+  val _T_29 = and(l2_refill, _T_28)
+  when (_T_29) {
+    val entry = Wire(L2TLBEntry)
+    entry.ppn := r_pte.ppn
+    entry.d := r_pte.d
+    entry.a := r_pte.a
+    entry.u := r_pte.u
+    entry.x := r_pte.x
+    entry.w := r_pte.w
+    entry.r := r_pte.r
+    entry.tag := r_tag
+    val lo_lo = cat(entry.w, entry.r)
+    val lo_hi = cat(entry.u, entry.x)
+    val lo = cat(lo_hi, lo_lo)
+    val hi_lo = cat(entry.d, entry.a)
+    val hi_hi = cat(entry.tag, entry.ppn)
+    val hi = cat(hi_hi, hi_lo)
+    val _T_30 = cat(hi, lo)
+    val _T_31 = xorr(_T_30)
+    val _T_32 = xor(_T_31, 0.U(1.W))
+    val _T_33 = cat(_T_32, _T_30)
+    val _WIRE_1 = Wire(Vec(1, U45))
+    _WIRE_1[0] := _T_33
+    val MPORT = memPort(l2_tlb_ram, write, r_idx, clock)
+    when (1.U(1.W)) {
+      MPORT[0] := _WIRE_1[0]
+    }
+    val mask = dshl(1.U(1.W), r_idx)
+    when (1.U(1.W)) {
+      val _valid_0_T = or(valid[0], mask)
+      valid[0] := _valid_0_T
+      val _g_0_T = or(g[0], mask)
+      val _g_0_T_1 = not(mask)
+      val _g_0_T_2 = and(g[0], _g_0_T_1)
+      val _g_0_T_3 = mux(r_pte.g, _g_0_T, _g_0_T_2)
+      g[0] := _g_0_T_3
+    }
+  }
+  when (io.dpath.sfence.valid) {
+    val hg = and(0.U(1.W), io.dpath.sfence.bits.hg)
+    val _valid_0_T_1 = eq(hg, 0.U(1.W))
+    val _valid_0_T_2 = and(_valid_0_T_1, io.dpath.sfence.bits.rs1)
+    val _valid_0_T_3 = bits(io.dpath.sfence.bits.addr, 20, 12)
+    val _valid_0_T_4 = dshl(1.U(1.W), _valid_0_T_3)
+    val _valid_0_T_5 = not(_valid_0_T_4)
+    val _valid_0_T_6 = and(valid[0], _valid_0_T_5)
+    val _valid_0_T_7 = eq(hg, 0.U(1.W))
+    val _valid_0_T_8 = and(_valid_0_T_7, io.dpath.sfence.bits.rs2)
+    val _valid_0_T_9 = and(valid[0], g[0])
+    val _valid_0_T_10 = mux(_valid_0_T_8, _valid_0_T_9, 0.U(1.W))
+    val _valid_0_T_11 = mux(_valid_0_T_2, _valid_0_T_6, _valid_0_T_10)
+    valid[0] := _valid_0_T_11
+  }
+  val _s0_valid_T = eq(l2_refill, 0.U(1.W))
+  val _s0_valid_T_1 = and(arb.io.out.ready, arb.io.out.valid)
+  val s0_valid = and(_s0_valid_T, _s0_valid_T_1)
+  val _s0_suitable_T = eq(arb.io.out.bits.bits.vstage1, arb.io.out.bits.bits.stage2)
+  val _s0_suitable_T_1 = eq(arb.io.out.bits.bits.need_gpa, 0.U(1.W))
+  val s0_suitable = and(_s0_suitable_T, _s0_suitable_T_1)
+  val _s1_valid_T = and(s0_valid, s0_suitable)
+  val _s1_valid_T_1 = and(_s1_valid_T, arb.io.out.bits.valid)
+  val s1_valid = Reg(U1, clock)
+  s1_valid := _s1_valid_T_1
+  val s2_valid = Reg(U1, clock)
+  s2_valid := s1_valid
+  val _s1_rdata_T = bits(arb.io.out.bits.bits.addr, 8, 0)
+  val _s1_rdata_WIRE = Wire(U9)
+  _s1_rdata_WIRE := DontCare
+  when (s0_valid) {
+    _s1_rdata_WIRE := _s1_rdata_T
+    val s1_rdata = memPort(l2_tlb_ram, read, _s1_rdata_WIRE, clock)
+  }
+  val r = Reg(U45, clock)
+  when (s1_valid) {
+    r := s1_rdata[0]
+  }
+  val uncorrected = bits(r, 43, 0)
+  val uncorrectable = xorr(r)
+  val s2_valid_vec = Reg(U1, clock)
+  when (s1_valid) {
+    s2_valid_vec := r_valid_vec
+  }
+  val _s2_g_vec_T = dshr(g[0], r_idx)
+  val _s2_g_vec_T_1 = bits(_s2_g_vec_T, 0, 0)
+  val _s2_g_vec_WIRE = Wire(Vec(1, U1))
+  _s2_g_vec_WIRE[0] := _s2_g_vec_T_1
+  val s2_g_vec = Reg(Vec(1, U1), clock)
+  when (s1_valid) {
+    s2_g_vec := _s2_g_vec_WIRE
+  }
+  val _s2_error_T = bits(s2_valid_vec, 0, 0)
+  val _s2_error_T_1 = or(0.U(1.W), uncorrectable)
+  val l2_error = and(_s2_error_T, _s2_error_T_1)
+  val _T_34 = and(s2_valid, l2_error)
+  when (_T_34) {
+    valid[0] := 0.U(1.W)
+  }
+  val s2_entry_vec_0 = Wire(L2TLBEntry)
+  val _s2_entry_vec_WIRE = Wire(U44)
+  _s2_entry_vec_WIRE := uncorrected
+  val _s2_entry_vec_T = bits(_s2_entry_vec_WIRE, 0, 0)
+  s2_entry_vec_0.r := _s2_entry_vec_T
+  val _s2_entry_vec_T_1 = bits(_s2_entry_vec_WIRE, 1, 1)
+  s2_entry_vec_0.w := _s2_entry_vec_T_1
+  val _s2_entry_vec_T_2 = bits(_s2_entry_vec_WIRE, 2, 2)
+  s2_entry_vec_0.x := _s2_entry_vec_T_2
+  val _s2_entry_vec_T_3 = bits(_s2_entry_vec_WIRE, 3, 3)
+  s2_entry_vec_0.u := _s2_entry_vec_T_3
+  val _s2_entry_vec_T_4 = bits(_s2_entry_vec_WIRE, 4, 4)
+  s2_entry_vec_0.a := _s2_entry_vec_T_4
+  val _s2_entry_vec_T_5 = bits(_s2_entry_vec_WIRE, 5, 5)
+  s2_entry_vec_0.d := _s2_entry_vec_T_5
+  val _s2_entry_vec_T_6 = bits(_s2_entry_vec_WIRE, 25, 6)
+  s2_entry_vec_0.ppn := _s2_entry_vec_T_6
+  val _s2_entry_vec_T_7 = bits(_s2_entry_vec_WIRE, 43, 26)
+  s2_entry_vec_0.tag := _s2_entry_vec_T_7
+  val _s2_hit_vec_T = bits(s2_valid_vec, 0, 0)
+  val _s2_hit_vec_T_1 = eq(r_tag, s2_entry_vec_0.tag)
+  val s2_hit_vec_0 = and(_s2_hit_vec_T, _s2_hit_vec_T_1)
+  val l2_hit = and(s2_valid, s2_hit_vec_0)
+  val _io_dpath_perf_l2miss_T = eq(s2_hit_vec_0, 0.U(1.W))
+  val _io_dpath_perf_l2miss_T_1 = and(s2_valid, _io_dpath_perf_l2miss_T)
+  io.dpath.perf.l2miss := _io_dpath_perf_l2miss_T_1
+  io.dpath.perf.l2hit := l2_hit
+  when (l2_hit) {
+    state_vec[r_idx] := 0.U(1.W)
+    val _T_35 = eq(s2_hit_vec_0, 1.U(1.W))
+    val _T_36 = or(_T_35, l2_error)
+    val _T_37 = asUInt(reset)
+    val _T_38 = eq(_T_37, 0.U(1.W))
+    when (_T_38) {
+      val _T_39 = eq(_T_36, 0.U(1.W))
+      when (_T_39) {
+        val printf_1 = printf(clock, "Assertion failed: L2 TLB multi-hit\n    at PTW.scala:486 assert((PopCount(s2_hit_vec) === 1.U) || s2_error, \"L2 TLB multi-hit\")\n")
+      }
+      val assert_1 = assert(clock, _T_36, "")
+    }
+  }
+  val l2_pte = Wire(PTE)
+  l2_pte.ppn := s2_entry_vec_0.ppn
+  l2_pte.d := s2_entry_vec_0.d
+  l2_pte.a := s2_entry_vec_0.a
+  l2_pte.g := s2_g_vec[0]
+  l2_pte.u := s2_entry_vec_0.u
+  l2_pte.x := s2_entry_vec_0.x
+  l2_pte.w := s2_entry_vec_0.w
+  l2_pte.r := s2_entry_vec_0.r
+  l2_pte.v := 1.U(1.W)
+  l2_pte.reserved_for_future := 0.U(1.W)
+  l2_pte.reserved_for_software := 0.U(1.W)
+  val _T_40 = and(l2_hit, s2_hit_vec_0)
+  val _invalidated_T = neq(state, 0.U(3.W))
+  val _invalidated_T_1 = and(invalidated, _invalidated_T)
+  val _invalidated_T_2 = or(io.dpath.sfence.valid, _invalidated_T_1)
+  invalidated := _invalidated_T_2
+  io.mem.keep_clock_enabled := 0.U(1.W)
+  val _io_mem_req_valid_T = eq(state, 1.U(3.W))
+  val _io_mem_req_valid_T_1 = eq(state, 3.U(3.W))
+  val _io_mem_req_valid_T_2 = or(_io_mem_req_valid_T, _io_mem_req_valid_T_1)
+  io.mem.req.valid := _io_mem_req_valid_T_2
+  io.mem.req.bits.phys := 1.U(1.W)
+  io.mem.req.bits.cmd := 0.U(1.W)
+  io.mem.req.bits.size := 3.U(2.W)
+  io.mem.req.bits.signed := 0.U(1.W)
+  io.mem.req.bits.addr := pte_addr
+  io.mem.req.bits.dprv := 1.U(1.W)
+  val _io_mem_req_bits_dv_T = eq(stage2, 0.U(1.W))
+  val _io_mem_req_bits_dv_T_1 = and(do_both_stages, _io_mem_req_bits_dv_T)
+  io.mem.req.bits.dv := _io_mem_req_bits_dv_T_1
+  io.mem.req.bits.tag := DontCare
+  io.mem.req.bits.no_resp := 0.U(1.W)
+  io.mem.req.bits.no_alloc := DontCare
+  io.mem.req.bits.no_xcpt := DontCare
+  io.mem.req.bits.data := DontCare
+  io.mem.req.bits.mask := DontCare
+  val _io_mem_s1_kill_T = neq(state, 2.U(3.W))
+  val _io_mem_s1_kill_T_1 = or(l2_hit, _io_mem_s1_kill_T)
+  val _io_mem_s1_kill_T_2 = or(_io_mem_s1_kill_T_1, resp_gf)
+  io.mem.s1_kill := _io_mem_s1_kill_T_2
+  io.mem.s1_data.mask := DontCare
+  io.mem.s1_data.data := DontCare
+  io.mem.s2_kill := 0.U(1.W)
+  val _pmaPgLevelHomogeneous_T = shl(r_pte.ppn, 12)
+  val _pmaPgLevelHomogeneous_T_1 = xor(_pmaPgLevelHomogeneous_T, 0.U(1.W))
+  val _pmaPgLevelHomogeneous_T_2 = cvt(_pmaPgLevelHomogeneous_T_1)
+  val _pmaPgLevelHomogeneous_T_3 = and(_pmaPgLevelHomogeneous_T_2, (-4294967296).S(33.W))
+  val _pmaPgLevelHomogeneous_T_4 = asSInt(_pmaPgLevelHomogeneous_T_3)
+  val _pmaPgLevelHomogeneous_T_5 = eq(_pmaPgLevelHomogeneous_T_4, (0).S(1.W))
+  val pmaPgLevelHomogeneous_0 = or(0.U(1.W), _pmaPgLevelHomogeneous_T_5)
+  for i in 0 until 3 {
+    val _pmaPgLevelHomogeneous_T_${i+6} = eq(0.U(1.W), 0.U(1.W))
+  }
+  val _pmaPgLevelHomogeneous_T_9 = xor(_pmaPgLevelHomogeneous_T, 0.U(1.W))
+  val _pmaPgLevelHomogeneous_T_10 = cvt(_pmaPgLevelHomogeneous_T_9)
+  val _pmaPgLevelHomogeneous_T_11 = and(_pmaPgLevelHomogeneous_T_10, (2147483648).S(33.W))
+  val _pmaPgLevelHomogeneous_T_12 = asSInt(_pmaPgLevelHomogeneous_T_11)
+  val _pmaPgLevelHomogeneous_T_13 = eq(_pmaPgLevelHomogeneous_T_12, (0).S(1.W))
+  val _pmaPgLevelHomogeneous_T_14 = or(0.U(1.W), _pmaPgLevelHomogeneous_T_13)
+  val _pmaPgLevelHomogeneous_T_15 = eq(_pmaPgLevelHomogeneous_T_14, 0.U(1.W))
+  val _pmaPgLevelHomogeneous_T_16 = shl(r_pte.ppn, 12)
+  val _pmaPgLevelHomogeneous_T_17 = xor(_pmaPgLevelHomogeneous_T_16, 0.U(1.W))
+  val _pmaPgLevelHomogeneous_T_18 = cvt(_pmaPgLevelHomogeneous_T_17)
+  val _pmaPgLevelHomogeneous_T_19 = and(_pmaPgLevelHomogeneous_T_18, (-4294967296).S(33.W))
+  val _pmaPgLevelHomogeneous_T_20 = asSInt(_pmaPgLevelHomogeneous_T_19)
+  val _pmaPgLevelHomogeneous_T_21 = eq(_pmaPgLevelHomogeneous_T_20, (0).S(1.W))
+  val pmaPgLevelHomogeneous_1 = or(0.U(1.W), _pmaPgLevelHomogeneous_T_21)
+  for i in 0 until 3 {
+    val _pmaPgLevelHomogeneous_T_${i+22} = eq(0.U(1.W), 0.U(1.W))
+  }
+  val _pmaPgLevelHomogeneous_T_25 = xor(_pmaPgLevelHomogeneous_T_16, 0.U(1.W))
+  val _pmaPgLevelHomogeneous_T_26 = cvt(_pmaPgLevelHomogeneous_T_25)
+  val _pmaPgLevelHomogeneous_T_27 = and(_pmaPgLevelHomogeneous_T_26, (2147483648).S(33.W))
+  val _pmaPgLevelHomogeneous_T_28 = asSInt(_pmaPgLevelHomogeneous_T_27)
+  val _pmaPgLevelHomogeneous_T_29 = eq(_pmaPgLevelHomogeneous_T_28, (0).S(1.W))
+  val _pmaPgLevelHomogeneous_T_30 = or(0.U(1.W), _pmaPgLevelHomogeneous_T_29)
+  val _pmaPgLevelHomogeneous_T_31 = eq(_pmaPgLevelHomogeneous_T_30, 0.U(1.W))
+  val _pmaPgLevelHomogeneous_T_32 = shl(r_pte.ppn, 12)
+  val _pmaPgLevelHomogeneous_T_33 = xor(_pmaPgLevelHomogeneous_T_32, 0.U(1.W))
+  val _pmaPgLevelHomogeneous_T_34 = cvt(_pmaPgLevelHomogeneous_T_33)
+  val _pmaPgLevelHomogeneous_T_35 = and(_pmaPgLevelHomogeneous_T_34, (-4294967296).S(33.W))
+  val _pmaPgLevelHomogeneous_T_36 = asSInt(_pmaPgLevelHomogeneous_T_35)
+  val _pmaPgLevelHomogeneous_T_37 = eq(_pmaPgLevelHomogeneous_T_36, (0).S(1.W))
+  val pmaPgLevelHomogeneous_2 = or(0.U(1.W), _pmaPgLevelHomogeneous_T_37)
+  for i in 0 until 3 {
+    val _pmaPgLevelHomogeneous_T_${i+38} = eq(0.U(1.W), 0.U(1.W))
+  }
+  val _pmaPgLevelHomogeneous_T_41 = xor(_pmaPgLevelHomogeneous_T_32, 0.U(1.W))
+  val _pmaPgLevelHomogeneous_T_42 = cvt(_pmaPgLevelHomogeneous_T_41)
+  val _pmaPgLevelHomogeneous_T_43 = and(_pmaPgLevelHomogeneous_T_42, (2147483648).S(33.W))
+  val _pmaPgLevelHomogeneous_T_44 = asSInt(_pmaPgLevelHomogeneous_T_43)
+  val _pmaPgLevelHomogeneous_T_45 = eq(_pmaPgLevelHomogeneous_T_44, (0).S(1.W))
+  val _pmaPgLevelHomogeneous_T_46 = or(0.U(1.W), _pmaPgLevelHomogeneous_T_45)
+  val _pmaPgLevelHomogeneous_T_47 = eq(_pmaPgLevelHomogeneous_T_46, 0.U(1.W))
+  val _pmaHomogeneous_T = eq(count, 1.U(1.W))
+  val _pmaHomogeneous_T_1 = mux(_pmaHomogeneous_T, pmaPgLevelHomogeneous_1, pmaPgLevelHomogeneous_0)
+  val _pmaHomogeneous_T_2 = eq(count, 2.U(2.W))
+  val _pmaHomogeneous_T_3 = mux(_pmaHomogeneous_T_2, pmaPgLevelHomogeneous_2, _pmaHomogeneous_T_1)
+  val _pmaHomogeneous_T_4 = eq(count, 3.U(2.W))
+  val pmaHomogeneous = mux(_pmaHomogeneous_T_4, pmaPgLevelHomogeneous_2, _pmaHomogeneous_T_3)
+  val _pmpHomogeneous_T = shl(r_pte.ppn, 12)
+  val _pmpHomogeneous_WIRE = Wire(PMP)
+  _pmpHomogeneous_WIRE.mask := 0.U(32.W)
+  _pmpHomogeneous_WIRE.addr := 0.U(30.W)
+  _pmpHomogeneous_WIRE.cfg.r := 0.U(1.W)
+  _pmpHomogeneous_WIRE.cfg.w := 0.U(1.W)
+  _pmpHomogeneous_WIRE.cfg.x := 0.U(1.W)
+  _pmpHomogeneous_WIRE.cfg.a := 0.U(2.W)
+  _pmpHomogeneous_WIRE.cfg.res := 0.U(2.W)
+  _pmpHomogeneous_WIRE.cfg.l := 0.U(1.W)
+  val _pmpHomogeneous_T_1 = bits(io.dpath.pmp[0].cfg.a, 1, 1)
+  val _pmpHomogeneous_maskHomogeneous_T = bits(io.dpath.pmp[0].mask, 29, 29)
+  val _pmpHomogeneous_maskHomogeneous_T_1 = bits(io.dpath.pmp[0].mask, 20, 20)
+  val _pmpHomogeneous_maskHomogeneous_T_2 = bits(io.dpath.pmp[0].mask, 11, 11)
+  val _pmpHomogeneous_maskHomogeneous_T_3 = eq(count, 1.U(1.W))
+  val _pmpHomogeneous_maskHomogeneous_T_4 = mux(_pmpHomogeneous_maskHomogeneous_T_3, _pmpHomogeneous_maskHomogeneous_T_1, _pmpHomogeneous_maskHomogeneous_T)
+  val _pmpHomogeneous_maskHomogeneous_T_5 = eq(count, 2.U(2.W))
+  val _pmpHomogeneous_maskHomogeneous_T_6 = mux(_pmpHomogeneous_maskHomogeneous_T_5, _pmpHomogeneous_maskHomogeneous_T_2, _pmpHomogeneous_maskHomogeneous_T_4)
+  val _pmpHomogeneous_maskHomogeneous_T_7 = eq(count, 3.U(2.W))
+  val pmpHomogeneous_maskHomogeneous = mux(_pmpHomogeneous_maskHomogeneous_T_7, _pmpHomogeneous_maskHomogeneous_T_2, _pmpHomogeneous_maskHomogeneous_T_6)
+  for i in 0 until 3 {
+    val _pmpHomogeneous_T_${i*7+2} = shl(io.dpath.pmp[0].addr, 2)
+    val _pmpHomogeneous_T_${i*7+3} = not(_pmpHomogeneous_T_${i*7+2})
+    val _pmpHomogeneous_T_${i*7+4} = or(_pmpHomogeneous_T_${i*7+3}, 3.U(2.W))
+    val _pmpHomogeneous_T_${i*7+5} = not(_pmpHomogeneous_T_${i*7+4})
+    val _pmpHomogeneous_T_${i*7+6} = xor(_pmpHomogeneous_T, _pmpHomogeneous_T_${i*7+5})
+    val _pmpHomogeneous_T_${i*7+7} = shr(_pmpHomogeneous_T_${i*7+6}, ${i*-9+30})
+    val _pmpHomogeneous_T_${i*7+8} = neq(_pmpHomogeneous_T_${i*7+7}, 0.U(1.W))
+  }
+  val _pmpHomogeneous_T_23 = eq(count, 1.U(1.W))
+  val _pmpHomogeneous_T_24 = mux(_pmpHomogeneous_T_23, _pmpHomogeneous_T_15, _pmpHomogeneous_T_8)
+  val _pmpHomogeneous_T_25 = eq(count, 2.U(2.W))
+  val _pmpHomogeneous_T_26 = mux(_pmpHomogeneous_T_25, _pmpHomogeneous_T_22, _pmpHomogeneous_T_24)
+  val _pmpHomogeneous_T_27 = eq(count, 3.U(2.W))
+  val _pmpHomogeneous_T_28 = mux(_pmpHomogeneous_T_27, _pmpHomogeneous_T_22, _pmpHomogeneous_T_26)
+  val _pmpHomogeneous_T_29 = or(pmpHomogeneous_maskHomogeneous, _pmpHomogeneous_T_28)
+  val _pmpHomogeneous_T_30 = bits(io.dpath.pmp[0].cfg.a, 0, 0)
+  val _pmpHomogeneous_T_31 = eq(_pmpHomogeneous_T_30, 0.U(1.W))
+  val _pmpHomogeneous_beginsAfterLower_T = shl(_pmpHomogeneous_WIRE.addr, 2)
+  val _pmpHomogeneous_beginsAfterLower_T_1 = not(_pmpHomogeneous_beginsAfterLower_T)
+  val _pmpHomogeneous_beginsAfterLower_T_2 = or(_pmpHomogeneous_beginsAfterLower_T_1, 3.U(2.W))
+  val _pmpHomogeneous_beginsAfterLower_T_3 = not(_pmpHomogeneous_beginsAfterLower_T_2)
+  val _pmpHomogeneous_beginsAfterLower_T_4 = lt(_pmpHomogeneous_T, _pmpHomogeneous_beginsAfterLower_T_3)
+  val pmpHomogeneous_beginsAfterLower = eq(_pmpHomogeneous_beginsAfterLower_T_4, 0.U(1.W))
+  val _pmpHomogeneous_beginsAfterUpper_T = shl(io.dpath.pmp[0].addr, 2)
+  val _pmpHomogeneous_beginsAfterUpper_T_1 = not(_pmpHomogeneous_beginsAfterUpper_T)
+  val _pmpHomogeneous_beginsAfterUpper_T_2 = or(_pmpHomogeneous_beginsAfterUpper_T_1, 3.U(2.W))
+  val _pmpHomogeneous_beginsAfterUpper_T_3 = not(_pmpHomogeneous_beginsAfterUpper_T_2)
+  val _pmpHomogeneous_beginsAfterUpper_T_4 = lt(_pmpHomogeneous_T, _pmpHomogeneous_beginsAfterUpper_T_3)
+  val pmpHomogeneous_beginsAfterUpper = eq(_pmpHomogeneous_beginsAfterUpper_T_4, 0.U(1.W))
+  val _pmpHomogeneous_pgMask_T = eq(count, 1.U(1.W))
+  val _pmpHomogeneous_pgMask_T_1 = mux(_pmpHomogeneous_pgMask_T, 4292870144.U(32.W), 3221225472.U(32.W))
+  val _pmpHomogeneous_pgMask_T_2 = eq(count, 2.U(2.W))
+  val _pmpHomogeneous_pgMask_T_3 = mux(_pmpHomogeneous_pgMask_T_2, 4294963200.U(32.W), _pmpHomogeneous_pgMask_T_1)
+  val _pmpHomogeneous_pgMask_T_4 = eq(count, 3.U(2.W))
+  val pmpHomogeneous_pgMask = mux(_pmpHomogeneous_pgMask_T_4, 4294963200.U(32.W), _pmpHomogeneous_pgMask_T_3)
+  val _pmpHomogeneous_endsBeforeLower_T = and(_pmpHomogeneous_T, pmpHomogeneous_pgMask)
+  val _pmpHomogeneous_endsBeforeLower_T_1 = shl(_pmpHomogeneous_WIRE.addr, 2)
+  val _pmpHomogeneous_endsBeforeLower_T_2 = not(_pmpHomogeneous_endsBeforeLower_T_1)
+  val _pmpHomogeneous_endsBeforeLower_T_3 = or(_pmpHomogeneous_endsBeforeLower_T_2, 3.U(2.W))
+  val _pmpHomogeneous_endsBeforeLower_T_4 = not(_pmpHomogeneous_endsBeforeLower_T_3)
+  val _pmpHomogeneous_endsBeforeLower_T_5 = and(_pmpHomogeneous_endsBeforeLower_T_4, pmpHomogeneous_pgMask)
+  val pmpHomogeneous_endsBeforeLower = lt(_pmpHomogeneous_endsBeforeLower_T, _pmpHomogeneous_endsBeforeLower_T_5)
+  val _pmpHomogeneous_endsBeforeUpper_T = and(_pmpHomogeneous_T, pmpHomogeneous_pgMask)
+  val _pmpHomogeneous_endsBeforeUpper_T_1 = shl(io.dpath.pmp[0].addr, 2)
+  val _pmpHomogeneous_endsBeforeUpper_T_2 = not(_pmpHomogeneous_endsBeforeUpper_T_1)
+  val _pmpHomogeneous_endsBeforeUpper_T_3 = or(_pmpHomogeneous_endsBeforeUpper_T_2, 3.U(2.W))
+  val _pmpHomogeneous_endsBeforeUpper_T_4 = not(_pmpHomogeneous_endsBeforeUpper_T_3)
+  val _pmpHomogeneous_endsBeforeUpper_T_5 = and(_pmpHomogeneous_endsBeforeUpper_T_4, pmpHomogeneous_pgMask)
+  val pmpHomogeneous_endsBeforeUpper = lt(_pmpHomogeneous_endsBeforeUpper_T, _pmpHomogeneous_endsBeforeUpper_T_5)
+  val _pmpHomogeneous_T_32 = or(pmpHomogeneous_endsBeforeLower, pmpHomogeneous_beginsAfterUpper)
+  val _pmpHomogeneous_T_33 = and(pmpHomogeneous_beginsAfterLower, pmpHomogeneous_endsBeforeUpper)
+  val _pmpHomogeneous_T_34 = or(_pmpHomogeneous_T_32, _pmpHomogeneous_T_33)
+  val _pmpHomogeneous_T_35 = or(_pmpHomogeneous_T_31, _pmpHomogeneous_T_34)
+  val _pmpHomogeneous_T_36 = mux(_pmpHomogeneous_T_1, _pmpHomogeneous_T_29, _pmpHomogeneous_T_35)
+  val _pmpHomogeneous_T_37 = and(1.U(1.W), _pmpHomogeneous_T_36)
+  for i in 0 until 6 {
+    val _pmpHomogeneous_T_${i*37+38} = bits(io.dpath.pmp[${i+1}].cfg.a, 1, 1)
+    val _pmpHomogeneous_maskHomogeneous_T_${i*8+8} = bits(io.dpath.pmp[${i+1}].mask, 29, 29)
+    val _pmpHomogeneous_maskHomogeneous_T_${i*8+9} = bits(io.dpath.pmp[${i+1}].mask, 20, 20)
+    val _pmpHomogeneous_maskHomogeneous_T_${i*8+10} = bits(io.dpath.pmp[${i+1}].mask, 11, 11)
+    val _pmpHomogeneous_maskHomogeneous_T_${i*8+11} = eq(count, 1.U(1.W))
+    val _pmpHomogeneous_maskHomogeneous_T_${i*8+12} = mux(_pmpHomogeneous_maskHomogeneous_T_${i*8+11}, _pmpHomogeneous_maskHomogeneous_T_${i*8+9}, _pmpHomogeneous_maskHomogeneous_T_${i*8+8})
+    val _pmpHomogeneous_maskHomogeneous_T_${i*8+13} = eq(count, 2.U(2.W))
+    val _pmpHomogeneous_maskHomogeneous_T_${i*8+14} = mux(_pmpHomogeneous_maskHomogeneous_T_${i*8+13}, _pmpHomogeneous_maskHomogeneous_T_${i*8+10}, _pmpHomogeneous_maskHomogeneous_T_${i*8+12})
+    val _pmpHomogeneous_maskHomogeneous_T_${i*8+15} = eq(count, 3.U(2.W))
+    val pmpHomogeneous_maskHomogeneous_${i+1} = mux(_pmpHomogeneous_maskHomogeneous_T_${i*8+15}, _pmpHomogeneous_maskHomogeneous_T_${i*8+10}, _pmpHomogeneous_maskHomogeneous_T_${i*8+14})
+    val _pmpHomogeneous_T_${i*37+39} = shl(io.dpath.pmp[${i+1}].addr, 2)
+    val _pmpHomogeneous_T_${i*37+40} = not(_pmpHomogeneous_T_${i*37+39})
+    val _pmpHomogeneous_T_${i*37+41} = or(_pmpHomogeneous_T_${i*37+40}, 3.U(2.W))
+    val _pmpHomogeneous_T_${i*37+42} = not(_pmpHomogeneous_T_${i*37+41})
+    val _pmpHomogeneous_T_${i*37+43} = xor(_pmpHomogeneous_T, _pmpHomogeneous_T_${i*37+42})
+    val _pmpHomogeneous_T_${i*37+44} = shr(_pmpHomogeneous_T_${i*37+43}, 30)
+    val _pmpHomogeneous_T_${i*37+45} = neq(_pmpHomogeneous_T_${i*37+44}, 0.U(1.W))
+    val _pmpHomogeneous_T_${i*37+46} = shl(io.dpath.pmp[${i+1}].addr, 2)
+    val _pmpHomogeneous_T_${i*37+47} = not(_pmpHomogeneous_T_${i*37+46})
+    val _pmpHomogeneous_T_${i*37+48} = or(_pmpHomogeneous_T_${i*37+47}, 3.U(2.W))
+    val _pmpHomogeneous_T_${i*37+49} = not(_pmpHomogeneous_T_${i*37+48})
+    val _pmpHomogeneous_T_${i*37+50} = xor(_pmpHomogeneous_T, _pmpHomogeneous_T_${i*37+49})
+    val _pmpHomogeneous_T_${i*37+51} = shr(_pmpHomogeneous_T_${i*37+50}, 21)
+    val _pmpHomogeneous_T_${i*37+52} = neq(_pmpHomogeneous_T_${i*37+51}, 0.U(1.W))
+    val _pmpHomogeneous_T_${i*37+53} = shl(io.dpath.pmp[${i+1}].addr, 2)
+    val _pmpHomogeneous_T_${i*37+54} = not(_pmpHomogeneous_T_${i*37+53})
+    val _pmpHomogeneous_T_${i*37+55} = or(_pmpHomogeneous_T_${i*37+54}, 3.U(2.W))
+    val _pmpHomogeneous_T_${i*37+56} = not(_pmpHomogeneous_T_${i*37+55})
+    val _pmpHomogeneous_T_${i*37+57} = xor(_pmpHomogeneous_T, _pmpHomogeneous_T_${i*37+56})
+    val _pmpHomogeneous_T_${i*37+58} = shr(_pmpHomogeneous_T_${i*37+57}, 12)
+    val _pmpHomogeneous_T_${i*37+59} = neq(_pmpHomogeneous_T_${i*37+58}, 0.U(1.W))
+    val _pmpHomogeneous_T_${i*37+60} = eq(count, 1.U(1.W))
+    val _pmpHomogeneous_T_${i*37+61} = mux(_pmpHomogeneous_T_${i*37+60}, _pmpHomogeneous_T_${i*37+52}, _pmpHomogeneous_T_${i*37+45})
+    val _pmpHomogeneous_T_${i*37+62} = eq(count, 2.U(2.W))
+    val _pmpHomogeneous_T_${i*37+63} = mux(_pmpHomogeneous_T_${i*37+62}, _pmpHomogeneous_T_${i*37+59}, _pmpHomogeneous_T_${i*37+61})
+    val _pmpHomogeneous_T_${i*37+64} = eq(count, 3.U(2.W))
+    val _pmpHomogeneous_T_${i*37+65} = mux(_pmpHomogeneous_T_${i*37+64}, _pmpHomogeneous_T_${i*37+59}, _pmpHomogeneous_T_${i*37+63})
+    val _pmpHomogeneous_T_${i*37+66} = or(pmpHomogeneous_maskHomogeneous_${i+1}, _pmpHomogeneous_T_${i*37+65})
+    val _pmpHomogeneous_T_${i*37+67} = bits(io.dpath.pmp[${i+1}].cfg.a, 0, 0)
+    val _pmpHomogeneous_T_${i*37+68} = eq(_pmpHomogeneous_T_${i*37+67}, 0.U(1.W))
+    val _pmpHomogeneous_beginsAfterLower_T_${i*5+5} = shl(io.dpath.pmp[${i}].addr, 2)
+    val _pmpHomogeneous_beginsAfterLower_T_${i*5+6} = not(_pmpHomogeneous_beginsAfterLower_T_${i*5+5})
+    val _pmpHomogeneous_beginsAfterLower_T_${i*5+7} = or(_pmpHomogeneous_beginsAfterLower_T_${i*5+6}, 3.U(2.W))
+    val _pmpHomogeneous_beginsAfterLower_T_${i*5+8} = not(_pmpHomogeneous_beginsAfterLower_T_${i*5+7})
+    val _pmpHomogeneous_beginsAfterLower_T_${i*5+9} = lt(_pmpHomogeneous_T, _pmpHomogeneous_beginsAfterLower_T_${i*5+8})
+    val pmpHomogeneous_beginsAfterLower_${i+1} = eq(_pmpHomogeneous_beginsAfterLower_T_${i*5+9}, 0.U(1.W))
+    val _pmpHomogeneous_beginsAfterUpper_T_${i*5+5} = shl(io.dpath.pmp[${i+1}].addr, 2)
+    val _pmpHomogeneous_beginsAfterUpper_T_${i*5+6} = not(_pmpHomogeneous_beginsAfterUpper_T_${i*5+5})
+    val _pmpHomogeneous_beginsAfterUpper_T_${i*5+7} = or(_pmpHomogeneous_beginsAfterUpper_T_${i*5+6}, 3.U(2.W))
+    val _pmpHomogeneous_beginsAfterUpper_T_${i*5+8} = not(_pmpHomogeneous_beginsAfterUpper_T_${i*5+7})
+    val _pmpHomogeneous_beginsAfterUpper_T_${i*5+9} = lt(_pmpHomogeneous_T, _pmpHomogeneous_beginsAfterUpper_T_${i*5+8})
+    val pmpHomogeneous_beginsAfterUpper_${i+1} = eq(_pmpHomogeneous_beginsAfterUpper_T_${i*5+9}, 0.U(1.W))
+    val _pmpHomogeneous_pgMask_T_${i*5+5} = eq(count, 1.U(1.W))
+    val _pmpHomogeneous_pgMask_T_${i*5+6} = mux(_pmpHomogeneous_pgMask_T_${i*5+5}, 4292870144.U(32.W), 3221225472.U(32.W))
+    val _pmpHomogeneous_pgMask_T_${i*5+7} = eq(count, 2.U(2.W))
+    val _pmpHomogeneous_pgMask_T_${i*5+8} = mux(_pmpHomogeneous_pgMask_T_${i*5+7}, 4294963200.U(32.W), _pmpHomogeneous_pgMask_T_${i*5+6})
+    val _pmpHomogeneous_pgMask_T_${i*5+9} = eq(count, 3.U(2.W))
+    val pmpHomogeneous_pgMask_${i+1} = mux(_pmpHomogeneous_pgMask_T_${i*5+9}, 4294963200.U(32.W), _pmpHomogeneous_pgMask_T_${i*5+8})
+    val _pmpHomogeneous_endsBeforeLower_T_${i*6+6} = and(_pmpHomogeneous_T, pmpHomogeneous_pgMask_${i+1})
+    val _pmpHomogeneous_endsBeforeLower_T_${i*6+7} = shl(io.dpath.pmp[${i}].addr, 2)
+    val _pmpHomogeneous_endsBeforeLower_T_${i*6+8} = not(_pmpHomogeneous_endsBeforeLower_T_${i*6+7})
+    val _pmpHomogeneous_endsBeforeLower_T_${i*6+9} = or(_pmpHomogeneous_endsBeforeLower_T_${i*6+8}, 3.U(2.W))
+    val _pmpHomogeneous_endsBeforeLower_T_${i*6+10} = not(_pmpHomogeneous_endsBeforeLower_T_${i*6+9})
+    val _pmpHomogeneous_endsBeforeLower_T_${i*6+11} = and(_pmpHomogeneous_endsBeforeLower_T_${i*6+10}, pmpHomogeneous_pgMask_${i+1})
+    val pmpHomogeneous_endsBeforeLower_${i+1} = lt(_pmpHomogeneous_endsBeforeLower_T_${i*6+6}, _pmpHomogeneous_endsBeforeLower_T_${i*6+11})
+    val _pmpHomogeneous_endsBeforeUpper_T_${i*6+6} = and(_pmpHomogeneous_T, pmpHomogeneous_pgMask_${i+1})
+    val _pmpHomogeneous_endsBeforeUpper_T_${i*6+7} = shl(io.dpath.pmp[${i+1}].addr, 2)
+    val _pmpHomogeneous_endsBeforeUpper_T_${i*6+8} = not(_pmpHomogeneous_endsBeforeUpper_T_${i*6+7})
+    val _pmpHomogeneous_endsBeforeUpper_T_${i*6+9} = or(_pmpHomogeneous_endsBeforeUpper_T_${i*6+8}, 3.U(2.W))
+    val _pmpHomogeneous_endsBeforeUpper_T_${i*6+10} = not(_pmpHomogeneous_endsBeforeUpper_T_${i*6+9})
+    val _pmpHomogeneous_endsBeforeUpper_T_${i*6+11} = and(_pmpHomogeneous_endsBeforeUpper_T_${i*6+10}, pmpHomogeneous_pgMask_${i+1})
+    val pmpHomogeneous_endsBeforeUpper_${i+1} = lt(_pmpHomogeneous_endsBeforeUpper_T_${i*6+6}, _pmpHomogeneous_endsBeforeUpper_T_${i*6+11})
+    val _pmpHomogeneous_T_${i*37+69} = or(pmpHomogeneous_endsBeforeLower_${i+1}, pmpHomogeneous_beginsAfterUpper_${i+1})
+    val _pmpHomogeneous_T_${i*37+70} = and(pmpHomogeneous_beginsAfterLower_${i+1}, pmpHomogeneous_endsBeforeUpper_${i+1})
+    val _pmpHomogeneous_T_${i*37+71} = or(_pmpHomogeneous_T_${i*37+69}, _pmpHomogeneous_T_${i*37+70})
+    val _pmpHomogeneous_T_${i*37+72} = or(_pmpHomogeneous_T_${i*37+68}, _pmpHomogeneous_T_${i*37+71})
+    val _pmpHomogeneous_T_${i*37+73} = mux(_pmpHomogeneous_T_${i*37+38}, _pmpHomogeneous_T_${i*37+66}, _pmpHomogeneous_T_${i*37+72})
+    val _pmpHomogeneous_T_${i*37+74} = and(_pmpHomogeneous_T_${i*37+37}, _pmpHomogeneous_T_${i*37+73})
+  }
+  val _pmpHomogeneous_T_260 = bits(io.dpath.pmp[7].cfg.a, 1, 1)
+  for i in 0 until 3 {
+    val _pmpHomogeneous_maskHomogeneous_T_${i+56} = bits(io.dpath.pmp[7].mask, ${i*-9+29}, ${i*-9+29})
+  }
+  val _pmpHomogeneous_maskHomogeneous_T_59 = eq(count, 1.U(1.W))
+  val _pmpHomogeneous_maskHomogeneous_T_60 = mux(_pmpHomogeneous_maskHomogeneous_T_59, _pmpHomogeneous_maskHomogeneous_T_57, _pmpHomogeneous_maskHomogeneous_T_56)
+  val _pmpHomogeneous_maskHomogeneous_T_61 = eq(count, 2.U(2.W))
+  val _pmpHomogeneous_maskHomogeneous_T_62 = mux(_pmpHomogeneous_maskHomogeneous_T_61, _pmpHomogeneous_maskHomogeneous_T_58, _pmpHomogeneous_maskHomogeneous_T_60)
+  val _pmpHomogeneous_maskHomogeneous_T_63 = eq(count, 3.U(2.W))
+  val pmpHomogeneous_maskHomogeneous_7 = mux(_pmpHomogeneous_maskHomogeneous_T_63, _pmpHomogeneous_maskHomogeneous_T_58, _pmpHomogeneous_maskHomogeneous_T_62)
+  for i in 0 until 3 {
+    val _pmpHomogeneous_T_${i*7+261} = shl(io.dpath.pmp[7].addr, 2)
+    val _pmpHomogeneous_T_${i*7+262} = not(_pmpHomogeneous_T_${i*7+261})
+    val _pmpHomogeneous_T_${i*7+263} = or(_pmpHomogeneous_T_${i*7+262}, 3.U(2.W))
+    val _pmpHomogeneous_T_${i*7+264} = not(_pmpHomogeneous_T_${i*7+263})
+    val _pmpHomogeneous_T_${i*7+265} = xor(_pmpHomogeneous_T, _pmpHomogeneous_T_${i*7+264})
+    val _pmpHomogeneous_T_${i*7+266} = shr(_pmpHomogeneous_T_${i*7+265}, ${i*-9+30})
+    val _pmpHomogeneous_T_${i*7+267} = neq(_pmpHomogeneous_T_${i*7+266}, 0.U(1.W))
+  }
+  val _pmpHomogeneous_T_282 = eq(count, 1.U(1.W))
+  val _pmpHomogeneous_T_283 = mux(_pmpHomogeneous_T_282, _pmpHomogeneous_T_274, _pmpHomogeneous_T_267)
+  val _pmpHomogeneous_T_284 = eq(count, 2.U(2.W))
+  val _pmpHomogeneous_T_285 = mux(_pmpHomogeneous_T_284, _pmpHomogeneous_T_281, _pmpHomogeneous_T_283)
+  val _pmpHomogeneous_T_286 = eq(count, 3.U(2.W))
+  val _pmpHomogeneous_T_287 = mux(_pmpHomogeneous_T_286, _pmpHomogeneous_T_281, _pmpHomogeneous_T_285)
+  val _pmpHomogeneous_T_288 = or(pmpHomogeneous_maskHomogeneous_7, _pmpHomogeneous_T_287)
+  val _pmpHomogeneous_T_289 = bits(io.dpath.pmp[7].cfg.a, 0, 0)
+  val _pmpHomogeneous_T_290 = eq(_pmpHomogeneous_T_289, 0.U(1.W))
+  val _pmpHomogeneous_beginsAfterLower_T_35 = shl(io.dpath.pmp[6].addr, 2)
+  val _pmpHomogeneous_beginsAfterLower_T_36 = not(_pmpHomogeneous_beginsAfterLower_T_35)
+  val _pmpHomogeneous_beginsAfterLower_T_37 = or(_pmpHomogeneous_beginsAfterLower_T_36, 3.U(2.W))
+  val _pmpHomogeneous_beginsAfterLower_T_38 = not(_pmpHomogeneous_beginsAfterLower_T_37)
+  val _pmpHomogeneous_beginsAfterLower_T_39 = lt(_pmpHomogeneous_T, _pmpHomogeneous_beginsAfterLower_T_38)
+  val pmpHomogeneous_beginsAfterLower_7 = eq(_pmpHomogeneous_beginsAfterLower_T_39, 0.U(1.W))
+  val _pmpHomogeneous_beginsAfterUpper_T_35 = shl(io.dpath.pmp[7].addr, 2)
+  val _pmpHomogeneous_beginsAfterUpper_T_36 = not(_pmpHomogeneous_beginsAfterUpper_T_35)
+  val _pmpHomogeneous_beginsAfterUpper_T_37 = or(_pmpHomogeneous_beginsAfterUpper_T_36, 3.U(2.W))
+  val _pmpHomogeneous_beginsAfterUpper_T_38 = not(_pmpHomogeneous_beginsAfterUpper_T_37)
+  val _pmpHomogeneous_beginsAfterUpper_T_39 = lt(_pmpHomogeneous_T, _pmpHomogeneous_beginsAfterUpper_T_38)
+  val pmpHomogeneous_beginsAfterUpper_7 = eq(_pmpHomogeneous_beginsAfterUpper_T_39, 0.U(1.W))
+  val _pmpHomogeneous_pgMask_T_35 = eq(count, 1.U(1.W))
+  val _pmpHomogeneous_pgMask_T_36 = mux(_pmpHomogeneous_pgMask_T_35, 4292870144.U(32.W), 3221225472.U(32.W))
+  val _pmpHomogeneous_pgMask_T_37 = eq(count, 2.U(2.W))
+  val _pmpHomogeneous_pgMask_T_38 = mux(_pmpHomogeneous_pgMask_T_37, 4294963200.U(32.W), _pmpHomogeneous_pgMask_T_36)
+  val _pmpHomogeneous_pgMask_T_39 = eq(count, 3.U(2.W))
+  val pmpHomogeneous_pgMask_7 = mux(_pmpHomogeneous_pgMask_T_39, 4294963200.U(32.W), _pmpHomogeneous_pgMask_T_38)
+  val _pmpHomogeneous_endsBeforeLower_T_42 = and(_pmpHomogeneous_T, pmpHomogeneous_pgMask_7)
+  val _pmpHomogeneous_endsBeforeLower_T_43 = shl(io.dpath.pmp[6].addr, 2)
+  val _pmpHomogeneous_endsBeforeLower_T_44 = not(_pmpHomogeneous_endsBeforeLower_T_43)
+  val _pmpHomogeneous_endsBeforeLower_T_45 = or(_pmpHomogeneous_endsBeforeLower_T_44, 3.U(2.W))
+  val _pmpHomogeneous_endsBeforeLower_T_46 = not(_pmpHomogeneous_endsBeforeLower_T_45)
+  val _pmpHomogeneous_endsBeforeLower_T_47 = and(_pmpHomogeneous_endsBeforeLower_T_46, pmpHomogeneous_pgMask_7)
+  val pmpHomogeneous_endsBeforeLower_7 = lt(_pmpHomogeneous_endsBeforeLower_T_42, _pmpHomogeneous_endsBeforeLower_T_47)
+  val _pmpHomogeneous_endsBeforeUpper_T_42 = and(_pmpHomogeneous_T, pmpHomogeneous_pgMask_7)
+  val _pmpHomogeneous_endsBeforeUpper_T_43 = shl(io.dpath.pmp[7].addr, 2)
+  val _pmpHomogeneous_endsBeforeUpper_T_44 = not(_pmpHomogeneous_endsBeforeUpper_T_43)
+  val _pmpHomogeneous_endsBeforeUpper_T_45 = or(_pmpHomogeneous_endsBeforeUpper_T_44, 3.U(2.W))
+  val _pmpHomogeneous_endsBeforeUpper_T_46 = not(_pmpHomogeneous_endsBeforeUpper_T_45)
+  val _pmpHomogeneous_endsBeforeUpper_T_47 = and(_pmpHomogeneous_endsBeforeUpper_T_46, pmpHomogeneous_pgMask_7)
+  val pmpHomogeneous_endsBeforeUpper_7 = lt(_pmpHomogeneous_endsBeforeUpper_T_42, _pmpHomogeneous_endsBeforeUpper_T_47)
+  val _pmpHomogeneous_T_291 = or(pmpHomogeneous_endsBeforeLower_7, pmpHomogeneous_beginsAfterUpper_7)
+  val _pmpHomogeneous_T_292 = and(pmpHomogeneous_beginsAfterLower_7, pmpHomogeneous_endsBeforeUpper_7)
+  val _pmpHomogeneous_T_293 = or(_pmpHomogeneous_T_291, _pmpHomogeneous_T_292)
+  val _pmpHomogeneous_T_294 = or(_pmpHomogeneous_T_290, _pmpHomogeneous_T_293)
+  val _pmpHomogeneous_T_295 = mux(_pmpHomogeneous_T_260, _pmpHomogeneous_T_288, _pmpHomogeneous_T_294)
+  val pmpHomogeneous = and(_pmpHomogeneous_T_259, _pmpHomogeneous_T_295)
+  val homogeneous = and(pmaHomogeneous, pmpHomogeneous)
+  for i in 0 until 3 {
+    io.requestor[${i}].resp.valid := resp_valid[${i}]
+    io.requestor[${i}].resp.bits.ae_ptw := resp_ae_ptw
+    io.requestor[${i}].resp.bits.ae_final := resp_ae_final
+    io.requestor[${i}].resp.bits.pf := resp_pf
+    io.requestor[${i}].resp.bits.gf := resp_gf
+    io.requestor[${i}].resp.bits.hr := resp_hr
+    io.requestor[${i}].resp.bits.hw := resp_hw
+    io.requestor[${i}].resp.bits.hx := resp_hx
+    io.requestor[${i}].resp.bits.pte := r_pte
+    io.requestor[${i}].resp.bits.level := max_count
+    val _io_requestor_${i}_resp_bits_homogeneous_T = or(homogeneous, 0.U(1.W))
+    io.requestor[${i}].resp.bits.homogeneous := _io_requestor_${i}_resp_bits_homogeneous_T
+    val _io_requestor_${i}_resp_bits_fragmented_superpage_T = and(resp_fragmented_superpage, 0.U(1.W))
+    io.requestor[${i}].resp.bits.fragmented_superpage := _io_requestor_${i}_resp_bits_fragmented_superpage_T
+    io.requestor[${i}].resp.bits.gpa.valid := r_req.need_gpa
+    val _io_requestor_${i}_resp_bits_gpa_bits_T = eq(stage2_final, 0.U(1.W))
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_1 = eq(r_req.vstage1, 0.U(1.W))
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_2 = or(_io_requestor_${i}_resp_bits_gpa_bits_T, _io_requestor_${i}_resp_bits_gpa_bits_T_1)
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_3 = eq(aux_count, 2.U(2.W))
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_4 = or(_io_requestor_${i}_resp_bits_gpa_bits_T_2, _io_requestor_${i}_resp_bits_gpa_bits_T_3)
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_5 = shr(aux_pte.ppn, 18)
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_6 = bits(r_req.addr, 17, 0)
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_7 = cat(_io_requestor_${i}_resp_bits_gpa_bits_T_5, _io_requestor_${i}_resp_bits_gpa_bits_T_6)
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_8 = shr(aux_pte.ppn, 9)
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_9 = bits(r_req.addr, 8, 0)
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_10 = cat(_io_requestor_${i}_resp_bits_gpa_bits_T_8, _io_requestor_${i}_resp_bits_gpa_bits_T_9)
+    val _io_requestor_${i}_resp_bits_gpa_bits_truncIdx_T = or(aux_count, 0.U(1.W))
+    val io_requestor_${i}_resp_bits_gpa_bits_truncIdx = bits(_io_requestor_${i}_resp_bits_gpa_bits_truncIdx_T, 0, 0)
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_11 = eq(io_requestor_${i}_resp_bits_gpa_bits_truncIdx, 1.U(1.W))
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_12 = mux(_io_requestor_${i}_resp_bits_gpa_bits_T_11, _io_requestor_${i}_resp_bits_gpa_bits_T_10, _io_requestor_${i}_resp_bits_gpa_bits_T_7)
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_13 = mux(_io_requestor_${i}_resp_bits_gpa_bits_T_4, aux_pte.ppn, _io_requestor_${i}_resp_bits_gpa_bits_T_12)
+    val _io_requestor_${i}_resp_bits_gpa_bits_T_14 = cat(_io_requestor_${i}_resp_bits_gpa_bits_T_13, gpa_pgoff)
+    io.requestor[${i}].resp.bits.gpa.bits := _io_requestor_${i}_resp_bits_gpa_bits_T_14
+    val _io_requestor_${i}_resp_bits_gpa_is_pte_T = eq(stage2_final, 0.U(1.W))
+    io.requestor[${i}].resp.bits.gpa_is_pte := _io_requestor_${i}_resp_bits_gpa_is_pte_T
+    io.requestor[${i}].ptbr := io.dpath.ptbr
+    io.requestor[${i}].hgatp := io.dpath.hgatp
+    io.requestor[${i}].vsatp := io.dpath.vsatp
+    io.requestor[${i}].customCSRs := io.dpath.customCSRs
+    io.requestor[${i}].status := io.dpath.status
+    io.requestor[${i}].hstatus := io.dpath.hstatus
+    io.requestor[${i}].gstatus := io.dpath.gstatus
+    io.requestor[${i}].pmp := io.dpath.pmp
+  }
+  val next_state = Wire(U)
+  next_state := state
+  val state_barrier = Module(OptimizationBarrier_UInt)
+  state_barrier.clock := clock
+  state_barrier.reset := reset
+  state_barrier.io.x := next_state
+  state := state_barrier.io.y
+  val do_switch = Wire(U1)
+  do_switch := 0.U(1.W)
+  val _T_41 = eq(0.U(3.W), state)
+  when (_T_41) {
+    val _T_42 = and(arb.io.out.ready, arb.io.out.valid)
+    when (_T_42) {
+      val _satp_initial_count_T = sub(3.U(2.W), 3.U(2.W))
+      val _satp_initial_count_T_1 = tail(_satp_initial_count_T, 1)
+      val _satp_initial_count_T_2 = sub(_satp_initial_count_T_1, 0.U(1.W))
+      val satp_initial_count = tail(_satp_initial_count_T_2, 1)
+      val _vsatp_initial_count_T = sub(3.U(2.W), 3.U(2.W))
+      val _vsatp_initial_count_T_1 = tail(_vsatp_initial_count_T, 1)
+      val _vsatp_initial_count_T_2 = sub(_vsatp_initial_count_T_1, 0.U(1.W))
+      val vsatp_initial_count = tail(_vsatp_initial_count_T_2, 1)
+      val _hgatp_initial_count_T = sub(3.U(2.W), 3.U(2.W))
+      val _hgatp_initial_count_T_1 = tail(_hgatp_initial_count_T, 1)
+      val _hgatp_initial_count_T_2 = sub(_hgatp_initial_count_T_1, 0.U(1.W))
+      val hgatp_initial_count = tail(_hgatp_initial_count_T_2, 1)
+      val aux_ppn = mux(arb.io.out.bits.bits.vstage1, io.dpath.vsatp.ppn, arb.io.out.bits.bits.addr)
+      r_req := arb.io.out.bits.bits
+      r_req_dest := arb.io.chosen
+      val _next_state_T = mux(arb.io.out.bits.valid, 1.U(3.W), 0.U(3.W))
+      next_state := _next_state_T
+      stage2 := arb.io.out.bits.bits.stage2
+      val _stage2_final_T = eq(arb.io.out.bits.bits.vstage1, 0.U(1.W))
+      val _stage2_final_T_1 = and(arb.io.out.bits.bits.stage2, _stage2_final_T)
+      stage2_final := _stage2_final_T_1
+      val _count_T_3 = mux(arb.io.out.bits.bits.stage2, hgatp_initial_count, satp_initial_count)
+      count := _count_T_3
+      val _aux_count_T = mux(arb.io.out.bits.bits.vstage1, vsatp_initial_count, 0.U(1.W))
+      aux_count := _aux_count_T
+      aux_pte.ppn := aux_ppn
+      aux_pte.reserved_for_future := 0.U(1.W)
+      resp_ae_ptw := 0.U(1.W)
+      resp_ae_final := 0.U(1.W)
+      resp_pf := 0.U(1.W)
+      val _resp_gf_count_T = sub(3.U(2.W), 3.U(2.W))
+      val _resp_gf_count_T_1 = tail(_resp_gf_count_T, 1)
+      val _resp_gf_count_T_2 = sub(_resp_gf_count_T_1, 0.U(1.W))
+      val resp_gf_count = tail(_resp_gf_count_T_2, 1)
+      val resp_gf_idxs_0 = shr(aux_ppn, 29)
+      val _resp_gf_WIRE = Wire(Vec(1, U15))
+      _resp_gf_WIRE[0] := resp_gf_idxs_0
+      val _resp_gf_T = or(resp_gf_count, 0.U(0.W))
+      val _resp_gf_T_1 = neq(_resp_gf_WIRE[0], 0.U(1.W))
+      val _resp_gf_T_2 = and(_resp_gf_T_1, arb.io.out.bits.bits.stage2)
+      resp_gf := _resp_gf_T_2
+      resp_hr := 1.U(1.W)
+      resp_hw := 1.U(1.W)
+      resp_hx := 1.U(1.W)
+      resp_fragmented_superpage := 0.U(1.W)
+      r_hgatp := io.dpath.hgatp
+      val _T_43 = eq(arb.io.out.bits.bits.need_gpa, 0.U(1.W))
+      val _T_44 = or(_T_43, arb.io.out.bits.bits.stage2)
+      val _T_45 = asUInt(reset)
+      val _T_46 = eq(_T_45, 0.U(1.W))
+      when (_T_46) {
+        val _T_47 = eq(_T_44, 0.U(1.W))
+        when (_T_47) {
+          val printf_2 = printf(clock, "Assertion failed\n    at PTW.scala:610 assert(!arb.io.out.bits.bits.need_gpa || arb.io.out.bits.bits.stage2)\n")
+        }
+        val assert_2 = assert(clock, _T_44, "")
+      }
+    }
+  } else {
+    val _T_48 = eq(1.U(3.W), state)
+    when (_T_48) {
+      val _T_49 = eq(count, r_hgatp_initial_count)
+      val _T_50 = and(stage2, _T_49)
+      when (_T_50) {
+        val _gpa_pgoff_T = eq(aux_count, 2.U(2.W))
+        val _gpa_pgoff_T_1 = shl(r_req.addr, 3)
+        val _gpa_pgoff_T_2 = mux(_gpa_pgoff_T, _gpa_pgoff_T_1, 0.U(1.W))
+        gpa_pgoff := _gpa_pgoff_T_2
+      }
+      when (0.U(1.W)) {
+        val _aux_count_T_1 = add(aux_count, 1.U(1.W))
+        val _aux_count_T_2 = tail(_aux_count_T_1, 1)
+        aux_count := _aux_count_T_2
+        aux_pte.ppn := 0.U(1.W)
+        aux_pte.reserved_for_future := 0.U(1.W)
+        pte_hit := 1.U(1.W)
+      } else {
+        when (0.U(1.W)) {
+          val _count_T_4 = add(count, 1.U(1.W))
+          val _count_T_5 = tail(_count_T_4, 1)
+          count := _count_T_5
+          pte_hit := 1.U(1.W)
+        } else {
+          val _next_state_T_1 = mux(io.mem.req.ready, 2.U(3.W), 1.U(3.W))
+          next_state := _next_state_T_1
+        }
+      }
+      when (resp_gf) {
+        next_state := 0.U(3.W)
+        val _T_51 = or(r_req_dest, 0.U(2.W))
+        val _T_52 = bits(_T_51, 1, 0)
+        resp_valid[_T_52] := 1.U(1.W)
+      }
+    } else {
+      val _T_53 = eq(2.U(3.W), state)
+      when (_T_53) {
+        val _next_state_T_2 = mux(l2_hit, 1.U(3.W), 4.U(3.W))
+        next_state := _next_state_T_2
+      } else {
+        val _T_54 = eq(4.U(3.W), state)
+        when (_T_54) {
+          next_state := 5.U(3.W)
+          val _io_dpath_perf_pte_miss_T = lt(count, 2.U(2.W))
+          io.dpath.perf.pte_miss := _io_dpath_perf_pte_miss_T
+          when (io.mem.s2_xcpt.ae.ld) {
+            resp_ae_ptw := 1.U(1.W)
+            next_state := 0.U(3.W)
+            val _T_55 = or(r_req_dest, 0.U(2.W))
+            val _T_56 = bits(_T_55, 1, 0)
+            resp_valid[_T_56] := 1.U(1.W)
+          }
+        } else {
+          val _T_57 = eq(7.U(3.W), state)
+          when (_T_57) {
+            next_state := 0.U(3.W)
+            val _T_58 = or(r_req_dest, 0.U(2.W))
+            val _T_59 = bits(_T_58, 1, 0)
+            resp_valid[_T_59] := 1.U(1.W)
+            val _T_60 = eq(homogeneous, 0.U(1.W))
+            when (_T_60) {
+              count := 2.U(2.W)
+              resp_fragmented_superpage := 1.U(1.W)
+            }
+            when (do_both_stages) {
+              resp_fragmented_superpage := 1.U(1.W)
+            }
+          }
+        }
+      }
+    }
+  }
+  val _merged_pte_superpage_mask_T = mux(stage2_final, max_count, 2.U(2.W))
+  val _merged_pte_superpage_mask_T_1 = eq(_merged_pte_superpage_mask_T, 1.U(1.W))
+  val _merged_pte_superpage_mask_T_2 = mux(_merged_pte_superpage_mask_T_1, 17592186043904.U(44.W), 17592185782272.U(44.W))
+  val _merged_pte_superpage_mask_T_3 = eq(_merged_pte_superpage_mask_T, 2.U(2.W))
+  val _merged_pte_superpage_mask_T_4 = mux(_merged_pte_superpage_mask_T_3, 17592186044415.U(44.W), _merged_pte_superpage_mask_T_2)
+  val _merged_pte_superpage_mask_T_5 = eq(_merged_pte_superpage_mask_T, 3.U(2.W))
+  val merged_pte_superpage_mask = mux(_merged_pte_superpage_mask_T_5, 17592186044415.U(44.W), _merged_pte_superpage_mask_T_4)
+  val _merged_pte_stage1_ppns_T = bits(pte.ppn, 43, 18)
+  val _merged_pte_stage1_ppns_T_1 = bits(aux_pte.ppn, 17, 0)
+  val merged_pte_stage1_ppns_0 = cat(_merged_pte_stage1_ppns_T, _merged_pte_stage1_ppns_T_1)
+  val _merged_pte_stage1_ppns_T_2 = bits(pte.ppn, 43, 9)
+  val _merged_pte_stage1_ppns_T_3 = bits(aux_pte.ppn, 8, 0)
+  val merged_pte_stage1_ppns_1 = cat(_merged_pte_stage1_ppns_T_2, _merged_pte_stage1_ppns_T_3)
+  val _merged_pte_stage1_ppn_T = eq(count, 1.U(1.W))
+  val _merged_pte_stage1_ppn_T_1 = mux(_merged_pte_stage1_ppn_T, merged_pte_stage1_ppns_1, merged_pte_stage1_ppns_0)
+  val _merged_pte_stage1_ppn_T_2 = eq(count, 2.U(2.W))
+  val _merged_pte_stage1_ppn_T_3 = mux(_merged_pte_stage1_ppn_T_2, pte.ppn, _merged_pte_stage1_ppn_T_1)
+  val _merged_pte_stage1_ppn_T_4 = eq(count, 3.U(2.W))
+  val merged_pte_stage1_ppn = mux(_merged_pte_stage1_ppn_T_4, pte.ppn, _merged_pte_stage1_ppn_T_3)
+  val _merged_pte_T = and(merged_pte_stage1_ppn, merged_pte_superpage_mask)
+  val merged_pte = Wire(PTE)
+  merged_pte := aux_pte
+  merged_pte.ppn := _merged_pte_T
+  val _r_pte_T = eq(l2_error, 0.U(1.W))
+  val _r_pte_T_1 = and(l2_hit, _r_pte_T)
+  val _r_pte_T_2 = eq(resp_gf, 0.U(1.W))
+  val _r_pte_T_3 = and(_r_pte_T_1, _r_pte_T_2)
+  val _r_pte_T_4 = eq(state, 1.U(3.W))
+  val _r_pte_T_5 = and(_r_pte_T_4, 0.U(1.W))
+  val _r_pte_count_T = sub(3.U(2.W), 3.U(2.W))
+  val _r_pte_count_T_1 = tail(_r_pte_count_T, 1)
+  val _r_pte_count_T_2 = sub(_r_pte_count_T_1, 0.U(1.W))
+  val r_pte_count = tail(_r_pte_count_T_2, 1)
+  val r_pte_idxs_0 = shr(0.U(1.W), 27)
+  val r_pte_lsbs = Wire(U2)
+  r_pte_lsbs := r_pte_idxs_0
+  val r_pte_pte = Wire(PTE)
+  r_pte_pte := l2_pte
+  val _r_pte_pte_ppn_T = shr(r_hgatp.ppn, 2)
+  val _r_pte_pte_ppn_T_1 = cat(_r_pte_pte_ppn_T, r_pte_lsbs)
+  r_pte_pte.ppn := _r_pte_pte_ppn_T_1
+  val _r_pte_T_6 = eq(state, 1.U(3.W))
+  val _r_pte_T_7 = and(_r_pte_T_6, 0.U(1.W))
+  val r_pte_pte_1 = Wire(PTE)
+  r_pte_pte_1 := l2_pte
+  r_pte_pte_1.ppn := 0.U(1.W)
+  val _r_pte_count_T_3 = sub(3.U(2.W), 3.U(2.W))
+  val _r_pte_count_T_4 = tail(_r_pte_count_T_3, 1)
+  val _r_pte_count_T_5 = sub(_r_pte_count_T_4, 0.U(1.W))
+  val r_pte_count_1 = tail(_r_pte_count_T_5, 1)
+  val r_pte_idxs_0_1 = shr(pte.ppn, 27)
+  val r_pte_lsbs_1 = Wire(U2)
+  r_pte_lsbs_1 := r_pte_idxs_0_1
+  val r_pte_pte_2 = Wire(PTE)
+  r_pte_pte_2 := r_pte
+  val _r_pte_pte_ppn_T_2 = shr(r_hgatp.ppn, 2)
+  val _r_pte_pte_ppn_T_3 = cat(_r_pte_pte_ppn_T_2, r_pte_lsbs_1)
+  r_pte_pte_2.ppn := _r_pte_pte_ppn_T_3
+  val _r_pte_T_8 = eq(traverse, 0.U(1.W))
+  val _r_pte_T_9 = and(_r_pte_T_8, r_req.vstage1)
+  val _r_pte_T_10 = and(_r_pte_T_9, stage2)
+  val _r_pte_T_11 = mux(_r_pte_T_10, merged_pte, pte)
+  val _r_pte_T_12 = eq(state, 7.U(3.W))
+  val _r_pte_T_13 = eq(homogeneous, 0.U(1.W))
+  val _r_pte_T_14 = and(_r_pte_T_12, _r_pte_T_13)
+  val _r_pte_T_15 = neq(count, 2.U(2.W))
+  val _r_pte_T_16 = and(_r_pte_T_14, _r_pte_T_15)
+  val _r_pte_T_17 = shr(r_pte.ppn, 18)
+  val _r_pte_T_18 = bits(r_req.addr, 17, 0)
+  val _r_pte_T_19 = cat(_r_pte_T_17, _r_pte_T_18)
+  val _r_pte_T_20 = shr(r_pte.ppn, 9)
+  val _r_pte_T_21 = bits(r_req.addr, 8, 0)
+  val _r_pte_T_22 = cat(_r_pte_T_20, _r_pte_T_21)
+  val _r_pte_truncIdx_T = or(count, 0.U(1.W))
+  val r_pte_truncIdx = bits(_r_pte_truncIdx_T, 0, 0)
+  val _r_pte_T_23 = eq(r_pte_truncIdx, 1.U(1.W))
+  val _r_pte_T_24 = mux(_r_pte_T_23, _r_pte_T_22, _r_pte_T_19)
+  val r_pte_pte_3 = Wire(PTE)
+  r_pte_pte_3 := r_pte
+  r_pte_pte_3.ppn := _r_pte_T_24
+  val _r_pte_T_25 = and(arb.io.out.ready, arb.io.out.valid)
+  val _r_pte_count_T_6 = sub(3.U(2.W), 3.U(2.W))
+  val _r_pte_count_T_7 = tail(_r_pte_count_T_6, 1)
+  val _r_pte_count_T_8 = sub(_r_pte_count_T_7, 0.U(1.W))
+  val r_pte_count_2 = tail(_r_pte_count_T_8, 1)
+  val r_pte_idxs_0_2 = shr(io.dpath.vsatp.ppn, 27)
+  val r_pte_lsbs_2 = Wire(U2)
+  r_pte_lsbs_2 := r_pte_idxs_0_2
+  val r_pte_pte_4 = Wire(PTE)
+  r_pte_pte_4 := r_pte
+  val _r_pte_pte_ppn_T_4 = shr(io.dpath.hgatp.ppn, 2)
+  val _r_pte_pte_ppn_T_5 = cat(_r_pte_pte_ppn_T_4, r_pte_lsbs_2)
+  r_pte_pte_4.ppn := _r_pte_pte_ppn_T_5
+  val r_pte_pte_5 = Wire(PTE)
+  r_pte_pte_5 := r_pte
+  r_pte_pte_5.ppn := satp.ppn
+  val _r_pte_T_26 = mux(arb.io.out.bits.bits.stage2, r_pte_pte_4, r_pte_pte_5)
+  val _r_pte_T_27 = mux(_r_pte_T_25, _r_pte_T_26, r_pte)
+  val _r_pte_T_28 = mux(_r_pte_T_16, r_pte_pte_3, _r_pte_T_27)
+  val _r_pte_T_29 = mux(mem_resp_valid, _r_pte_T_11, _r_pte_T_28)
+  val _r_pte_T_30 = mux(do_switch, r_pte_pte_2, _r_pte_T_29)
+  val _r_pte_T_31 = mux(_r_pte_T_7, r_pte_pte_1, _r_pte_T_30)
+  val _r_pte_T_32 = mux(_r_pte_T_5, r_pte_pte, _r_pte_T_31)
+  val _r_pte_T_33 = mux(_r_pte_T_3, l2_pte, _r_pte_T_32)
+  val r_pte_barrier = Module(OptimizationBarrier_PTE)
+  r_pte_barrier.clock := clock
+  r_pte_barrier.reset := reset
+  connect(PTE, r_pte_barrier.io.x, _r_pte_T_33)
+  r_pte := r_pte_barrier.io.y
+  val _T_61 = eq(l2_error, 0.U(1.W))
+  val _T_62 = and(l2_hit, _T_61)
+  val _T_63 = eq(resp_gf, 0.U(1.W))
+  val _T_64 = and(_T_62, _T_63)
+  when (_T_64) {
+    val _T_65 = eq(state, 1.U(3.W))
+    val _T_66 = eq(state, 2.U(3.W))
+    val _T_67 = or(_T_65, _T_66)
+    val _T_68 = asUInt(reset)
+    val _T_69 = eq(_T_68, 0.U(1.W))
+    when (_T_69) {
+      val _T_70 = eq(_T_67, 0.U(1.W))
+      when (_T_70) {
+        val printf_3 = printf(clock, "Assertion failed\n    at PTW.scala:686 assert(state === s_req || state === s_wait1)\n")
+      }
+      val assert_3 = assert(clock, _T_67, "")
+    }
+    next_state := 0.U(3.W)
+    val _T_71 = or(r_req_dest, 0.U(2.W))
+    val _T_72 = bits(_T_71, 1, 0)
+    resp_valid[_T_72] := 1.U(1.W)
+    count := 2.U(2.W)
+  }
+  when (mem_resp_valid) {
+    val _T_73 = eq(state, 5.U(3.W))
+    val _T_74 = asUInt(reset)
+    val _T_75 = eq(_T_74, 0.U(1.W))
+    when (_T_75) {
+      val _T_76 = eq(_T_73, 0.U(1.W))
+      when (_T_76) {
+        val printf_4 = printf(clock, "Assertion failed\n    at PTW.scala:692 assert(state === s_wait3)\n")
+      }
+      val assert_4 = assert(clock, _T_73, "")
+    }
+    next_state := 1.U(3.W)
+    when (traverse) {
+      val _T_77 = eq(stage2, 0.U(1.W))
+      val _T_78 = and(do_both_stages, _T_77)
+      when (_T_78) {
+        do_switch := 1.U(1.W)
+      }
+      val _count_T_6 = add(count, 1.U(1.W))
+      val _count_T_7 = tail(_count_T_6, 1)
+      count := _count_T_7
+    } else {
+      val _gf_T = eq(stage2_final, 0.U(1.W))
+      val _gf_T_1 = and(stage2, _gf_T)
+      val _gf_T_2 = eq(pte.w, 0.U(1.W))
+      val _gf_T_3 = and(pte.x, _gf_T_2)
+      val _gf_T_4 = or(pte.r, _gf_T_3)
+      val _gf_T_5 = and(pte.v, _gf_T_4)
+      val _gf_T_6 = and(_gf_T_5, pte.a)
+      val _gf_T_7 = and(_gf_T_6, pte.r)
+      val _gf_T_8 = and(_gf_T_7, pte.u)
+      val _gf_T_9 = eq(_gf_T_8, 0.U(1.W))
+      val _gf_T_10 = and(_gf_T_1, _gf_T_9)
+      val _gf_T_11 = eq(pte.w, 0.U(1.W))
+      val _gf_T_12 = and(pte.x, _gf_T_11)
+      val _gf_T_13 = or(pte.r, _gf_T_12)
+      val _gf_T_14 = and(pte.v, _gf_T_13)
+      val _gf_T_15 = and(_gf_T_14, pte.a)
+      val _gf_T_16 = eq(pte.reserved_for_future, 0.U(1.W))
+      val _gf_T_17 = and(_gf_T_15, _gf_T_16)
+      val _gf_T_18 = and(_gf_T_17, invalid_gpa)
+      val gf = or(_gf_T_10, _gf_T_18)
+      val ae = and(pte.v, invalid_paddr)
+      val _pf_T = neq(pte.reserved_for_future, 0.U(1.W))
+      val pf = and(pte.v, _pf_T)
+      val _success_T = eq(ae, 0.U(1.W))
+      val _success_T_1 = and(pte.v, _success_T)
+      val _success_T_2 = eq(pf, 0.U(1.W))
+      val _success_T_3 = and(_success_T_1, _success_T_2)
+      val _success_T_4 = eq(gf, 0.U(1.W))
+      val success = and(_success_T_3, _success_T_4)
+      val _T_79 = eq(stage2_final, 0.U(1.W))
+      val _T_80 = and(do_both_stages, _T_79)
+      val _T_81 = and(_T_80, success)
+      when (_T_81) {
+        when (stage2) {
+          stage2 := 0.U(1.W)
+          count := aux_count
+        } else {
+          stage2_final := 1.U(1.W)
+          do_switch := 1.U(1.W)
+        }
+      } else {
+        val _l2_refill_T = eq(count, 2.U(2.W))
+        val _l2_refill_T_1 = and(success, _l2_refill_T)
+        val _l2_refill_T_2 = eq(r_req.need_gpa, 0.U(1.W))
+        val _l2_refill_T_3 = and(_l2_refill_T_1, _l2_refill_T_2)
+        val _l2_refill_T_4 = eq(r_req.vstage1, 0.U(1.W))
+        val _l2_refill_T_5 = eq(r_req.stage2, 0.U(1.W))
+        val _l2_refill_T_6 = and(_l2_refill_T_4, _l2_refill_T_5)
+        val _l2_refill_T_7 = eq(aux_count, 2.U(2.W))
+        val _l2_refill_T_8 = and(do_both_stages, _l2_refill_T_7)
+        val _l2_refill_T_9 = eq(pte.w, 0.U(1.W))
+        val _l2_refill_T_10 = and(pte.x, _l2_refill_T_9)
+        val _l2_refill_T_11 = or(pte.r, _l2_refill_T_10)
+        val _l2_refill_T_12 = and(pte.v, _l2_refill_T_11)
+        val _l2_refill_T_13 = and(_l2_refill_T_12, pte.a)
+        val _l2_refill_T_14 = and(_l2_refill_T_13, pte.w)
+        val _l2_refill_T_15 = and(_l2_refill_T_14, pte.d)
+        val _l2_refill_T_16 = and(_l2_refill_T_15, pte.u)
+        val _l2_refill_T_17 = eq(pte.w, 0.U(1.W))
+        val _l2_refill_T_18 = and(pte.x, _l2_refill_T_17)
+        val _l2_refill_T_19 = or(pte.r, _l2_refill_T_18)
+        val _l2_refill_T_20 = and(pte.v, _l2_refill_T_19)
+        val _l2_refill_T_21 = and(_l2_refill_T_20, pte.a)
+        val _l2_refill_T_22 = and(_l2_refill_T_21, pte.x)
+        val _l2_refill_T_23 = and(_l2_refill_T_22, pte.u)
+        val _l2_refill_T_24 = and(_l2_refill_T_16, _l2_refill_T_23)
+        val _l2_refill_T_25 = and(_l2_refill_T_8, _l2_refill_T_24)
+        val _l2_refill_T_26 = or(_l2_refill_T_6, _l2_refill_T_25)
+        val _l2_refill_T_27 = and(_l2_refill_T_3, _l2_refill_T_26)
+        l2_refill := _l2_refill_T_27
+        count := max_count
+        val _T_82 = eq(count, 2.U(2.W))
+        val _T_83 = eq(do_both_stages, 0.U(1.W))
+        val _T_84 = eq(aux_count, 2.U(2.W))
+        val _T_85 = or(_T_83, _T_84)
+        val _T_86 = and(_T_82, _T_85)
+        val _T_87 = eq(_T_86, 0.U(1.W))
+        val _T_88 = and(0.U(1.W), _T_87)
+        when (_T_88) {
+          next_state := 7.U(3.W)
+        } else {
+          next_state := 0.U(3.W)
+          val _T_89 = or(r_req_dest, 0.U(2.W))
+          val _T_90 = bits(_T_89, 1, 0)
+          resp_valid[_T_90] := 1.U(1.W)
+        }
+        val _resp_ae_ptw_T = lt(count, 2.U(2.W))
+        val _resp_ae_ptw_T_1 = and(ae, _resp_ae_ptw_T)
+        val _resp_ae_ptw_T_2 = eq(pte.r, 0.U(1.W))
+        val _resp_ae_ptw_T_3 = and(pte.v, _resp_ae_ptw_T_2)
+        val _resp_ae_ptw_T_4 = eq(pte.w, 0.U(1.W))
+        val _resp_ae_ptw_T_5 = and(_resp_ae_ptw_T_3, _resp_ae_ptw_T_4)
+        val _resp_ae_ptw_T_6 = eq(pte.x, 0.U(1.W))
+        val _resp_ae_ptw_T_7 = and(_resp_ae_ptw_T_5, _resp_ae_ptw_T_6)
+        val _resp_ae_ptw_T_8 = eq(pte.d, 0.U(1.W))
+        val _resp_ae_ptw_T_9 = and(_resp_ae_ptw_T_7, _resp_ae_ptw_T_8)
+        val _resp_ae_ptw_T_10 = eq(pte.a, 0.U(1.W))
+        val _resp_ae_ptw_T_11 = and(_resp_ae_ptw_T_9, _resp_ae_ptw_T_10)
+        val _resp_ae_ptw_T_12 = eq(pte.u, 0.U(1.W))
+        val _resp_ae_ptw_T_13 = and(_resp_ae_ptw_T_11, _resp_ae_ptw_T_12)
+        val _resp_ae_ptw_T_14 = eq(pte.reserved_for_future, 0.U(1.W))
+        val _resp_ae_ptw_T_15 = and(_resp_ae_ptw_T_13, _resp_ae_ptw_T_14)
+        val _resp_ae_ptw_T_16 = and(_resp_ae_ptw_T_1, _resp_ae_ptw_T_15)
+        resp_ae_ptw := _resp_ae_ptw_T_16
+        val _resp_ae_final_T = eq(pte.w, 0.U(1.W))
+        val _resp_ae_final_T_1 = and(pte.x, _resp_ae_final_T)
+        val _resp_ae_final_T_2 = or(pte.r, _resp_ae_final_T_1)
+        val _resp_ae_final_T_3 = and(pte.v, _resp_ae_final_T_2)
+        val _resp_ae_final_T_4 = and(_resp_ae_final_T_3, pte.a)
+        val _resp_ae_final_T_5 = and(ae, _resp_ae_final_T_4)
+        resp_ae_final := _resp_ae_final_T_5
+        val _resp_pf_T = eq(stage2, 0.U(1.W))
+        val _resp_pf_T_1 = and(pf, _resp_pf_T)
+        resp_pf := _resp_pf_T_1
+        val _resp_gf_T_3 = and(pf, stage2)
+        val _resp_gf_T_4 = or(gf, _resp_gf_T_3)
+        resp_gf := _resp_gf_T_4
+        val _resp_hr_T = eq(stage2, 0.U(1.W))
+        val _resp_hr_T_1 = eq(pf, 0.U(1.W))
+        val _resp_hr_T_2 = eq(gf, 0.U(1.W))
+        val _resp_hr_T_3 = and(_resp_hr_T_1, _resp_hr_T_2)
+        val _resp_hr_T_4 = eq(pte.w, 0.U(1.W))
+        val _resp_hr_T_5 = and(pte.x, _resp_hr_T_4)
+        val _resp_hr_T_6 = or(pte.r, _resp_hr_T_5)
+        val _resp_hr_T_7 = and(pte.v, _resp_hr_T_6)
+        val _resp_hr_T_8 = and(_resp_hr_T_7, pte.a)
+        val _resp_hr_T_9 = and(_resp_hr_T_8, pte.r)
+        val _resp_hr_T_10 = and(_resp_hr_T_9, pte.u)
+        val _resp_hr_T_11 = and(_resp_hr_T_3, _resp_hr_T_10)
+        val _resp_hr_T_12 = or(_resp_hr_T, _resp_hr_T_11)
+        resp_hr := _resp_hr_T_12
+        val _resp_hw_T = eq(stage2, 0.U(1.W))
+        val _resp_hw_T_1 = eq(pf, 0.U(1.W))
+        val _resp_hw_T_2 = eq(gf, 0.U(1.W))
+        val _resp_hw_T_3 = and(_resp_hw_T_1, _resp_hw_T_2)
+        val _resp_hw_T_4 = eq(pte.w, 0.U(1.W))
+        val _resp_hw_T_5 = and(pte.x, _resp_hw_T_4)
+        val _resp_hw_T_6 = or(pte.r, _resp_hw_T_5)
+        val _resp_hw_T_7 = and(pte.v, _resp_hw_T_6)
+        val _resp_hw_T_8 = and(_resp_hw_T_7, pte.a)
+        val _resp_hw_T_9 = and(_resp_hw_T_8, pte.w)
+        val _resp_hw_T_10 = and(_resp_hw_T_9, pte.d)
+        val _resp_hw_T_11 = and(_resp_hw_T_10, pte.u)
+        val _resp_hw_T_12 = and(_resp_hw_T_3, _resp_hw_T_11)
+        val _resp_hw_T_13 = or(_resp_hw_T, _resp_hw_T_12)
+        resp_hw := _resp_hw_T_13
+        val _resp_hx_T = eq(stage2, 0.U(1.W))
+        val _resp_hx_T_1 = eq(pf, 0.U(1.W))
+        val _resp_hx_T_2 = eq(gf, 0.U(1.W))
+        val _resp_hx_T_3 = and(_resp_hx_T_1, _resp_hx_T_2)
+        val _resp_hx_T_4 = eq(pte.w, 0.U(1.W))
+        val _resp_hx_T_5 = and(pte.x, _resp_hx_T_4)
+        val _resp_hx_T_6 = or(pte.r, _resp_hx_T_5)
+        val _resp_hx_T_7 = and(pte.v, _resp_hx_T_6)
+        val _resp_hx_T_8 = and(_resp_hx_T_7, pte.a)
+        val _resp_hx_T_9 = and(_resp_hx_T_8, pte.x)
+        val _resp_hx_T_10 = and(_resp_hx_T_9, pte.u)
+        val _resp_hx_T_11 = and(_resp_hx_T_3, _resp_hx_T_10)
+        val _resp_hx_T_12 = or(_resp_hx_T, _resp_hx_T_11)
+        resp_hx := _resp_hx_T_12
+      }
+    }
+  }
+  when (io.mem.s2_nack) {
+    val _T_91 = eq(state, 4.U(3.W))
+    val _T_92 = asUInt(reset)
+    val _T_93 = eq(_T_92, 0.U(1.W))
+    when (_T_93) {
+      val _T_94 = eq(_T_91, 0.U(1.W))
+      when (_T_94) {
+        val printf_5 = printf(clock, "Assertion failed\n    at PTW.scala:736 assert(state === s_wait2)\n")
+      }
+      val assert_5 = assert(clock, _T_91, "")
+    }
+    next_state := 1.U(3.W)
+  }
+  when (do_switch) {
+    val _aux_count_T_3 = add(count, 1.U(1.W))
+    val _aux_count_T_4 = tail(_aux_count_T_3, 1)
+    val _aux_count_T_5 = mux(traverse, _aux_count_T_4, count)
+    aux_count := _aux_count_T_5
+    count := r_hgatp_initial_count
+    val _aux_pte_s1_ppns_T = bits(pte.ppn, 43, 18)
+    val _aux_pte_s1_ppns_T_1 = bits(r_req.addr, 17, 0)
+    val aux_pte_s1_ppns_0 = cat(_aux_pte_s1_ppns_T, _aux_pte_s1_ppns_T_1)
+    val _aux_pte_s1_ppns_T_2 = bits(pte.ppn, 43, 9)
+    val _aux_pte_s1_ppns_T_3 = bits(r_req.addr, 8, 0)
+    val aux_pte_s1_ppns_1 = cat(_aux_pte_s1_ppns_T_2, _aux_pte_s1_ppns_T_3)
+    val _aux_pte_T = eq(count, 1.U(1.W))
+    val _aux_pte_T_1 = mux(_aux_pte_T, aux_pte_s1_ppns_1, aux_pte_s1_ppns_0)
+    val _aux_pte_T_2 = eq(count, 2.U(2.W))
+    val _aux_pte_T_3 = mux(_aux_pte_T_2, pte.ppn, _aux_pte_T_1)
+    val _aux_pte_T_4 = eq(count, 3.U(2.W))
+    val _aux_pte_T_5 = mux(_aux_pte_T_4, pte.ppn, _aux_pte_T_3)
+    val aux_pte_pte = Wire(PTE)
+    aux_pte_pte := pte
+    aux_pte_pte.ppn := _aux_pte_T_5
+    val _aux_pte_T_6 = mux(traverse, pte, aux_pte_pte)
+    aux_pte := _aux_pte_T_6
+    stage2 := 1.U(1.W)
+  }
+  val _leaf_T = eq(traverse, 0.U(1.W))
+  val _leaf_T_1 = and(mem_resp_valid, _leaf_T)
+  val _leaf_T_2 = eq(count, 0.U(1.W))
+  val leaf = and(_leaf_T_1, _leaf_T_2)
+  val _T_95 = and(leaf, pte.v)
+  val _T_96 = eq(invalid_paddr, 0.U(1.W))
+  val _T_97 = and(_T_95, _T_96)
+  val _T_98 = eq(invalid_gpa, 0.U(1.W))
+  val _T_99 = and(_T_97, _T_98)
+  val _T_100 = eq(pte.reserved_for_future, 0.U(1.W))
+  val _T_101 = and(_T_99, _T_100)
+  val _T_102 = and(leaf, pte.v)
+  val _T_103 = and(_T_102, invalid_paddr)
+  val _T_104 = and(leaf, pte.v)
+  val _T_105 = and(_T_104, invalid_gpa)
+  val _T_106 = and(leaf, pte.v)
+  val _T_107 = neq(pte.reserved_for_future, 0.U(1.W))
+  val _T_108 = and(_T_106, _T_107)
+  val _T_109 = bits(mem_resp_data, 0, 0)
+  val _T_110 = eq(_T_109, 0.U(1.W))
+  val _T_111 = and(leaf, _T_110)
+  val _T_112 = eq(pte.v, 0.U(1.W))
+  val _T_113 = and(leaf, _T_112)
+  val _T_114 = bits(mem_resp_data, 0, 0)
+  val _T_115 = and(_T_113, _T_114)
+  val _leaf_T_3 = eq(traverse, 0.U(1.W))
+  val _leaf_T_4 = and(mem_resp_valid, _leaf_T_3)
+  val _leaf_T_5 = eq(count, 1.U(1.W))
+  val leaf_1 = and(_leaf_T_4, _leaf_T_5)
+  val _T_116 = and(leaf_1, pte.v)
+  val _T_117 = eq(invalid_paddr, 0.U(1.W))
+  val _T_118 = and(_T_116, _T_117)
+  val _T_119 = eq(invalid_gpa, 0.U(1.W))
+  val _T_120 = and(_T_118, _T_119)
+  val _T_121 = eq(pte.reserved_for_future, 0.U(1.W))
+  val _T_122 = and(_T_120, _T_121)
+  val _T_123 = and(leaf_1, pte.v)
+  val _T_124 = and(_T_123, invalid_paddr)
+  val _T_125 = and(leaf_1, pte.v)
+  val _T_126 = and(_T_125, invalid_gpa)
+  val _T_127 = and(leaf_1, pte.v)
+  val _T_128 = neq(pte.reserved_for_future, 0.U(1.W))
+  val _T_129 = and(_T_127, _T_128)
+  val _T_130 = bits(mem_resp_data, 0, 0)
+  val _T_131 = eq(_T_130, 0.U(1.W))
+  val _T_132 = and(leaf_1, _T_131)
+  val _T_133 = eq(pte.v, 0.U(1.W))
+  val _T_134 = and(leaf_1, _T_133)
+  val _T_135 = bits(mem_resp_data, 0, 0)
+  val _T_136 = and(_T_134, _T_135)
+  val _leaf_T_6 = eq(traverse, 0.U(1.W))
+  val _leaf_T_7 = and(mem_resp_valid, _leaf_T_6)
+  val _leaf_T_8 = eq(count, 2.U(2.W))
+  val leaf_2 = and(_leaf_T_7, _leaf_T_8)
+  val _T_137 = and(leaf_2, pte.v)
+  val _T_138 = eq(invalid_paddr, 0.U(1.W))
+  val _T_139 = and(_T_137, _T_138)
+  val _T_140 = eq(invalid_gpa, 0.U(1.W))
+  val _T_141 = and(_T_139, _T_140)
+  val _T_142 = eq(pte.reserved_for_future, 0.U(1.W))
+  val _T_143 = and(_T_141, _T_142)
+  val _T_144 = and(leaf_2, pte.v)
+  val _T_145 = and(_T_144, invalid_paddr)
+  val _T_146 = and(leaf_2, pte.v)
+  val _T_147 = and(_T_146, invalid_gpa)
+  val _T_148 = and(leaf_2, pte.v)
+  val _T_149 = neq(pte.reserved_for_future, 0.U(1.W))
+  val _T_150 = and(_T_148, _T_149)
+  val _T_151 = bits(mem_resp_data, 0, 0)
+  val _T_152 = eq(_T_151, 0.U(1.W))
+  val _T_153 = and(leaf_2, _T_152)
+  val _T_154 = eq(count, 2.U(2.W))
+  val _T_155 = and(mem_resp_valid, _T_154)
+  val _T_156 = eq(pte.r, 0.U(1.W))
+  val _T_157 = and(pte.v, _T_156)
+  val _T_158 = eq(pte.w, 0.U(1.W))
+  val _T_159 = and(_T_157, _T_158)
+  val _T_160 = eq(pte.x, 0.U(1.W))
+  val _T_161 = and(_T_159, _T_160)
+  val _T_162 = eq(pte.d, 0.U(1.W))
+  val _T_163 = and(_T_161, _T_162)
+  val _T_164 = eq(pte.a, 0.U(1.W))
+  val _T_165 = and(_T_163, _T_164)
+  val _T_166 = eq(pte.u, 0.U(1.W))
+  val _T_167 = and(_T_165, _T_166)
+  val _T_168 = eq(pte.reserved_for_future, 0.U(1.W))
+  val _T_169 = and(_T_167, _T_168)
+  val _T_170 = and(_T_155, _T_169)
+  val _T_171 = eq(state, 4.U(3.W))
+  val _T_172 = and(_T_171, io.mem.s2_xcpt.ae.ld)
+}

@@ -1,0 +1,451 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/execution-units/execution-unit.scala 492:7
+class ALUExeUnit_Variant3 as ALUExeUnit {
+  input clock: Clock
+  input reset: Reset
+  input io_kill: U1
+  input io_brupdate: BrUpdateInfo
+  input io_status: MStatus
+  output io_ready_fu_types: Vec(10, U1)
+  input io_fcsr_rm: U3
+  input io_iss_uop: Valid_MicroOp
+  output io_arb_irf_reqs: Vec(2, DecoupledIO_U7)
+  input io_arb_rebusys: Vec(1, Valid_Wakeup)
+  input io_rrd_irf_resps: Vec(2, U64)
+  input io_rrd_irf_bypasses: Vec(4, Valid_ExeUnitResp_2)
+  output io_arb_prf_req: DecoupledIO_U5
+  input io_rrd_prf_resp: U1
+  output io_arb_immrf_req: DecoupledIO_U5
+  input io_rrd_immrf_resp: U64
+  output io_rrd_immrf_wakeup: Valid_Wakeup
+  output io_arb_brf_req: DecoupledIO_U4
+  input io_rrd_brf_resp: BrInfoBundle
+  output io_arb_ftq_reqs: Vec(2, DecoupledIO_U5)
+  input io_rrd_ftq_resps: Vec(2, FTQInfo)
+  output io_fast_wakeup: Valid_Wakeup
+  output io_fast_pred_wakeup: Valid_Wakeup
+  output io_squash_iss: U1
+  output io_child_rebusy: U3
+  output io_alu_resp: Valid_ExeUnitResp_2
+  output io_brinfo: Valid_BrResolutionInfo
+  val arb_uop = Reg(Valid_MicroOp, clock)
+  val _arb_uop_valid_T = and(io_brupdate.b1.mispredict_mask, io_iss_uop.bits.br_mask)
+  val _arb_uop_valid_T_1 = neq(_arb_uop_valid_T, 0.U(1.W))
+  val _arb_uop_valid_T_2 = or(_arb_uop_valid_T_1, io_kill)
+  val _arb_uop_valid_T_3 = eq(_arb_uop_valid_T_2, 0.U(1.W))
+  val _arb_uop_valid_T_4 = and(io_iss_uop.valid, _arb_uop_valid_T_3)
+  arb_uop.valid := _arb_uop_valid_T_4
+  val arb_uop_bits_out = Wire(MicroOp)
+  arb_uop_bits_out := io_iss_uop.bits
+  val _arb_uop_bits_out_br_mask_T = not(io_brupdate.b1.resolve_mask)
+  val _arb_uop_bits_out_br_mask_T_1 = and(io_iss_uop.bits.br_mask, _arb_uop_bits_out_br_mask_T)
+  arb_uop_bits_out.br_mask := _arb_uop_bits_out_br_mask_T_1
+  arb_uop.bits := arb_uop_bits_out
+  val rrd_uop = Reg(Valid_MicroOp, clock)
+  val _rrd_uop_valid_T = and(io_brupdate.b1.mispredict_mask, arb_uop.bits.br_mask)
+  val _rrd_uop_valid_T_1 = neq(_rrd_uop_valid_T, 0.U(1.W))
+  val _rrd_uop_valid_T_2 = or(_rrd_uop_valid_T_1, io_kill)
+  val _rrd_uop_valid_T_3 = eq(_rrd_uop_valid_T_2, 0.U(1.W))
+  val _rrd_uop_valid_T_4 = and(arb_uop.valid, _rrd_uop_valid_T_3)
+  rrd_uop.valid := _rrd_uop_valid_T_4
+  val rrd_uop_bits_out = Wire(MicroOp)
+  rrd_uop_bits_out := arb_uop.bits
+  val _rrd_uop_bits_out_br_mask_T = not(io_brupdate.b1.resolve_mask)
+  val _rrd_uop_bits_out_br_mask_T_1 = and(arb_uop.bits.br_mask, _rrd_uop_bits_out_br_mask_T)
+  rrd_uop_bits_out.br_mask := _rrd_uop_bits_out_br_mask_T_1
+  rrd_uop.bits := rrd_uop_bits_out
+  val exe_uop = Reg(Valid_MicroOp, clock)
+  val _exe_uop_valid_T = and(io_brupdate.b1.mispredict_mask, rrd_uop.bits.br_mask)
+  val _exe_uop_valid_T_1 = neq(_exe_uop_valid_T, 0.U(1.W))
+  val _exe_uop_valid_T_2 = or(_exe_uop_valid_T_1, io_kill)
+  val _exe_uop_valid_T_3 = eq(_exe_uop_valid_T_2, 0.U(1.W))
+  val _exe_uop_valid_T_4 = and(rrd_uop.valid, _exe_uop_valid_T_3)
+  exe_uop.valid := _exe_uop_valid_T_4
+  val exe_uop_bits_out = Wire(MicroOp)
+  exe_uop_bits_out := rrd_uop.bits
+  val _exe_uop_bits_out_br_mask_T = not(io_brupdate.b1.resolve_mask)
+  val _exe_uop_bits_out_br_mask_T_1 = and(rrd_uop.bits.br_mask, _exe_uop_bits_out_br_mask_T)
+  exe_uop_bits_out.br_mask := _exe_uop_bits_out_br_mask_T_1
+  exe_uop.bits := exe_uop_bits_out
+  val _io_arb_irf_reqs_0_valid_T = eq(arb_uop.bits.lrs1_rtype, 0.U(2.W))
+  val _io_arb_irf_reqs_0_valid_T_1 = and(arb_uop.valid, _io_arb_irf_reqs_0_valid_T)
+  val _io_arb_irf_reqs_0_valid_T_2 = eq(arb_uop.bits.iw_p1_bypass_hint, 0.U(1.W))
+  val _io_arb_irf_reqs_0_valid_T_3 = and(_io_arb_irf_reqs_0_valid_T_1, _io_arb_irf_reqs_0_valid_T_2)
+  io_arb_irf_reqs[0].valid := _io_arb_irf_reqs_0_valid_T_3
+  io_arb_irf_reqs[0].bits := arb_uop.bits.prs1
+  val _io_arb_irf_reqs_1_valid_T = eq(arb_uop.bits.lrs2_rtype, 0.U(2.W))
+  val _io_arb_irf_reqs_1_valid_T_1 = and(arb_uop.valid, _io_arb_irf_reqs_1_valid_T)
+  val _io_arb_irf_reqs_1_valid_T_2 = eq(arb_uop.bits.iw_p2_bypass_hint, 0.U(1.W))
+  val _io_arb_irf_reqs_1_valid_T_3 = and(_io_arb_irf_reqs_1_valid_T_1, _io_arb_irf_reqs_1_valid_T_2)
+  io_arb_irf_reqs[1].valid := _io_arb_irf_reqs_1_valid_T_3
+  io_arb_irf_reqs[1].bits := arb_uop.bits.prs2
+  val _arb_rebusied_prs1_T = eq(arb_uop.bits.lrs1_rtype, 0.U(2.W))
+  val _arb_rebusied_prs1_T_1 = and(io_arb_rebusys[0].valid, io_arb_rebusys[0].bits.rebusy)
+  val _arb_rebusied_prs1_T_2 = eq(io_arb_rebusys[0].bits.uop.pdst, arb_uop.bits.prs1)
+  val _arb_rebusied_prs1_T_3 = and(_arb_rebusied_prs1_T_1, _arb_rebusied_prs1_T_2)
+  val arb_rebusied_prs1 = and(_arb_rebusied_prs1_T, _arb_rebusied_prs1_T_3)
+  val _arb_rebusied_prs2_T = eq(arb_uop.bits.lrs2_rtype, 0.U(2.W))
+  val _arb_rebusied_prs2_T_1 = and(io_arb_rebusys[0].valid, io_arb_rebusys[0].bits.rebusy)
+  val _arb_rebusied_prs2_T_2 = eq(io_arb_rebusys[0].bits.uop.pdst, arb_uop.bits.prs2)
+  val _arb_rebusied_prs2_T_3 = and(_arb_rebusied_prs2_T_1, _arb_rebusied_prs2_T_2)
+  val _arb_rebusied_prs2_T_4 = and(_arb_rebusied_prs2_T, _arb_rebusied_prs2_T_3)
+  val arb_rebusied_prs2 = and(_arb_rebusied_prs2_T_4, 1.U(1.W))
+  val arb_rebusied = or(arb_rebusied_prs1, arb_rebusied_prs2)
+  val exe_rs1_data = Reg(U64, clock)
+  val exe_rs2_data = Reg(U64, clock)
+  val _hits_T = eq(rrd_uop.bits.prs1, io_rrd_irf_bypasses[0].bits.uop.pdst)
+  val hits_0 = and(io_rrd_irf_bypasses[0].valid, _hits_T)
+  for i in 0 until 3 {
+    val _hits_T_${i+1} = eq(rrd_uop.bits.prs1, io_rrd_irf_bypasses[${i+1}].bits.uop.pdst)
+    val hits_${i+1} = and(io_rrd_irf_bypasses[${i+1}].valid, _hits_T_${i+1})
+  }
+  val _T = or(hits_0, hits_1)
+  val _T_1 = or(_T, hits_2)
+  val rs1_hit = or(_T_1, hits_3)
+  val _T_2 = or(hits_0, hits_1)
+  val _T_3 = or(_T_2, hits_2)
+  val _T_4 = or(_T_3, hits_3)
+  for i in 0 until 4 {
+    val _T_${i+5} = mux(hits_${i}, io_rrd_irf_bypasses[${i}].bits.data, 0.U(1.W))
+  }
+  val _T_9 = or(_T_5, _T_6)
+  val _T_10 = or(_T_9, _T_7)
+  val _T_11 = or(_T_10, _T_8)
+  val _WIRE = Wire(U64)
+  _WIRE := _T_11
+  val rs1_data = mux(_T_4, _WIRE, io_rrd_irf_resps[0])
+  val _T_12 = eq(rrd_uop.bits.lrs1_rtype, 0.U(2.W))
+  val _T_13 = and(rrd_uop.valid, _T_12)
+  val _T_14 = and(_T_13, rrd_uop.bits.iw_p1_bypass_hint)
+  val _T_15 = eq(rs1_hit, 0.U(1.W))
+  val _T_16 = and(_T_14, _T_15)
+  val _T_17 = eq(_T_16, 0.U(1.W))
+  val _T_18 = asUInt(reset)
+  val _T_19 = eq(_T_18, 0.U(1.W))
+  when (_T_19) {
+    val _T_20 = eq(_T_17, 0.U(1.W))
+    when (_T_20) {
+      val printf = printf(clock, "Assertion failed\n    at execution-unit.scala:136 assert(!(rrd_uop.valid && rrd_uop.bits.lrs1_rtype === RT_FIX && rrd_uop.bits.iw_p1_bypass_hint && !rs1_hit))\n")
+    }
+    val assert = assert(clock, _T_17, "")
+  }
+  val _exe_rs1_data_T = eq(rrd_uop.bits.lrs1_rtype, 3.U(2.W))
+  val _exe_rs1_data_T_1 = mux(_exe_rs1_data_T, 0.U(1.W), rs1_data)
+  exe_rs1_data := _exe_rs1_data_T_1
+  for i in 0 until 4 {
+    val _hits_T_${i+4} = eq(rrd_uop.bits.prs2, io_rrd_irf_bypasses[${i}].bits.uop.pdst)
+    val hits_${i}_1 = and(io_rrd_irf_bypasses[${i}].valid, _hits_T_${i+4})
+  }
+  val _T_21 = or(hits_0_1, hits_1_1)
+  val _T_22 = or(_T_21, hits_2_1)
+  val rs2_hit = or(_T_22, hits_3_1)
+  val _T_23 = or(hits_0_1, hits_1_1)
+  val _T_24 = or(_T_23, hits_2_1)
+  val _T_25 = or(_T_24, hits_3_1)
+  for i in 0 until 4 {
+    val _T_${i+26} = mux(hits_${i}_1, io_rrd_irf_bypasses[${i}].bits.data, 0.U(1.W))
+  }
+  val _T_30 = or(_T_26, _T_27)
+  val _T_31 = or(_T_30, _T_28)
+  val _T_32 = or(_T_31, _T_29)
+  val _WIRE_1 = Wire(U64)
+  _WIRE_1 := _T_32
+  val rs2_data = mux(_T_25, _WIRE_1, io_rrd_irf_resps[1])
+  val _T_33 = eq(rrd_uop.bits.lrs2_rtype, 0.U(2.W))
+  val _T_34 = and(rrd_uop.valid, _T_33)
+  val _T_35 = and(_T_34, rrd_uop.bits.iw_p2_bypass_hint)
+  val _T_36 = eq(rs2_hit, 0.U(1.W))
+  val _T_37 = and(_T_35, _T_36)
+  val _T_38 = eq(_T_37, 0.U(1.W))
+  val _T_39 = asUInt(reset)
+  val _T_40 = eq(_T_39, 0.U(1.W))
+  when (_T_40) {
+    val _T_41 = eq(_T_38, 0.U(1.W))
+    when (_T_41) {
+      val printf_1 = printf(clock, "Assertion failed\n    at execution-unit.scala:141 assert(!(rrd_uop.valid && rrd_uop.bits.lrs2_rtype === RT_FIX && rrd_uop.bits.iw_p2_bypass_hint && !rs2_hit))\n")
+    }
+    val assert_1 = assert(clock, _T_38, "")
+  }
+  val _exe_rs2_data_T = eq(rrd_uop.bits.lrs2_rtype, 3.U(2.W))
+  val _exe_rs2_data_T_1 = mux(_exe_rs2_data_T, 0.U(1.W), rs2_data)
+  exe_rs2_data := _exe_rs2_data_T_1
+  val _T_42 = asUInt(reset)
+  val _T_43 = eq(_T_42, 0.U(1.W))
+  when (_T_43) {
+    val _T_44 = eq(io_arb_prf_req.ready, 0.U(1.W))
+    when (_T_44) {
+      val printf_2 = printf(clock, "Assertion failed\n    at execution-unit.scala:180 assert(io_arb_prf_req.ready)\n")
+    }
+    val assert_2 = assert(clock, io_arb_prf_req.ready, "")
+  }
+  io_arb_prf_req.valid := arb_uop.valid
+  io_arb_prf_req.bits := arb_uop.bits.ppred
+  val exe_pred_data = Reg(U1, clock)
+  exe_pred_data := io_rrd_prf_resp
+  val _T_45 = asUInt(reset)
+  val _T_46 = eq(_T_45, 0.U(1.W))
+  when (_T_46) {
+    val _T_47 = eq(io_arb_immrf_req.ready, 0.U(1.W))
+    when (_T_47) {
+      val printf_3 = printf(clock, "Assertion failed\n    at execution-unit.scala:152 assert(io_arb_immrf_req.ready)\n")
+    }
+    val assert_3 = assert(clock, io_arb_immrf_req.ready, "")
+  }
+  val _io_arb_immrf_req_valid_T = eq(arb_uop.bits.imm_sel, 6.U(3.W))
+  val _io_arb_immrf_req_valid_T_1 = eq(arb_uop.bits.imm_sel, 5.U(3.W))
+  val _io_arb_immrf_req_valid_T_2 = or(_io_arb_immrf_req_valid_T, _io_arb_immrf_req_valid_T_1)
+  val _io_arb_immrf_req_valid_T_3 = eq(_io_arb_immrf_req_valid_T_2, 0.U(1.W))
+  val _io_arb_immrf_req_valid_T_4 = and(arb_uop.valid, _io_arb_immrf_req_valid_T_3)
+  io_arb_immrf_req.valid := _io_arb_immrf_req_valid_T_4
+  io_arb_immrf_req.bits := arb_uop.bits.pimm
+  val _io_rrd_immrf_wakeup_valid_T = eq(rrd_uop.bits.imm_sel, 6.U(3.W))
+  val _io_rrd_immrf_wakeup_valid_T_1 = eq(rrd_uop.bits.imm_sel, 5.U(3.W))
+  val _io_rrd_immrf_wakeup_valid_T_2 = or(_io_rrd_immrf_wakeup_valid_T, _io_rrd_immrf_wakeup_valid_T_1)
+  val _io_rrd_immrf_wakeup_valid_T_3 = eq(_io_rrd_immrf_wakeup_valid_T_2, 0.U(1.W))
+  val _io_rrd_immrf_wakeup_valid_T_4 = and(rrd_uop.valid, _io_rrd_immrf_wakeup_valid_T_3)
+  io_rrd_immrf_wakeup.valid := _io_rrd_immrf_wakeup_valid_T_4
+  io_rrd_immrf_wakeup.bits.speculative_mask := 0.U(1.W)
+  io_rrd_immrf_wakeup.bits.rebusy := 0.U(1.W)
+  io_rrd_immrf_wakeup.bits.bypassable := 0.U(1.W)
+  io_rrd_immrf_wakeup.bits.uop := rrd_uop.bits
+  val _exe_imm_data_T = eq(rrd_uop.bits.imm_sel, 5.U(3.W))
+  val _exe_imm_data_T_1 = bits(rrd_uop.bits.pimm, 4, 4)
+  val _exe_imm_data_T_2 = mux(_exe_imm_data_T_1, 576460752303423487.U(59.W), 0.U(59.W))
+  val _exe_imm_data_T_3 = cat(_exe_imm_data_T_2, rrd_uop.bits.pimm)
+  val _exe_imm_data_ip_T = eq(rrd_uop.bits.imm_sel, 6.U(3.W))
+  val exe_imm_data_ip = mux(_exe_imm_data_ip_T, 0.U(20.W), io_rrd_immrf_resp)
+  val _exe_imm_data_sign_T = bits(exe_imm_data_ip, 19, 19)
+  val exe_imm_data_sign = asSInt(_exe_imm_data_sign_T)
+  val _exe_imm_data_i30_20_T = eq(rrd_uop.bits.imm_sel, 3.U(3.W))
+  val _exe_imm_data_i30_20_T_1 = bits(exe_imm_data_ip, 18, 8)
+  val _exe_imm_data_i30_20_T_2 = asSInt(_exe_imm_data_i30_20_T_1)
+  val exe_imm_data_i30_20 = mux(_exe_imm_data_i30_20_T, _exe_imm_data_i30_20_T_2, exe_imm_data_sign)
+  val _exe_imm_data_i19_12_T = eq(rrd_uop.bits.imm_sel, 3.U(3.W))
+  val _exe_imm_data_i19_12_T_1 = eq(rrd_uop.bits.imm_sel, 4.U(3.W))
+  val _exe_imm_data_i19_12_T_2 = or(_exe_imm_data_i19_12_T, _exe_imm_data_i19_12_T_1)
+  val _exe_imm_data_i19_12_T_3 = bits(exe_imm_data_ip, 7, 0)
+  val _exe_imm_data_i19_12_T_4 = asSInt(_exe_imm_data_i19_12_T_3)
+  val exe_imm_data_i19_12 = mux(_exe_imm_data_i19_12_T_2, _exe_imm_data_i19_12_T_4, exe_imm_data_sign)
+  val _exe_imm_data_i11_T = eq(rrd_uop.bits.imm_sel, 3.U(3.W))
+  val _exe_imm_data_i11_T_1 = eq(rrd_uop.bits.imm_sel, 4.U(3.W))
+  val _exe_imm_data_i11_T_2 = eq(rrd_uop.bits.imm_sel, 2.U(3.W))
+  val _exe_imm_data_i11_T_3 = or(_exe_imm_data_i11_T_1, _exe_imm_data_i11_T_2)
+  val _exe_imm_data_i11_T_4 = bits(exe_imm_data_ip, 8, 8)
+  val _exe_imm_data_i11_T_5 = asSInt(_exe_imm_data_i11_T_4)
+  val _exe_imm_data_i11_T_6 = mux(_exe_imm_data_i11_T_3, _exe_imm_data_i11_T_5, exe_imm_data_sign)
+  val exe_imm_data_i11 = mux(_exe_imm_data_i11_T, (0).S(1.W), _exe_imm_data_i11_T_6)
+  val _exe_imm_data_i10_5_T = eq(rrd_uop.bits.imm_sel, 3.U(3.W))
+  val _exe_imm_data_i10_5_T_1 = bits(exe_imm_data_ip, 18, 14)
+  val _exe_imm_data_i10_5_T_2 = asSInt(_exe_imm_data_i10_5_T_1)
+  val exe_imm_data_i10_5 = mux(_exe_imm_data_i10_5_T, (0).S(1.W), _exe_imm_data_i10_5_T_2)
+  val _exe_imm_data_i4_1_T = eq(rrd_uop.bits.imm_sel, 3.U(3.W))
+  val _exe_imm_data_i4_1_T_1 = bits(exe_imm_data_ip, 13, 9)
+  val _exe_imm_data_i4_1_T_2 = asSInt(_exe_imm_data_i4_1_T_1)
+  val exe_imm_data_i4_1 = mux(_exe_imm_data_i4_1_T, (0).S(1.W), _exe_imm_data_i4_1_T_2)
+  val _exe_imm_data_i0_T = eq(rrd_uop.bits.imm_sel, 1.U(3.W))
+  val _exe_imm_data_i0_T_1 = eq(rrd_uop.bits.imm_sel, 0.U(3.W))
+  val _exe_imm_data_i0_T_2 = or(_exe_imm_data_i0_T, _exe_imm_data_i0_T_1)
+  val _exe_imm_data_i0_T_3 = bits(exe_imm_data_ip, 8, 8)
+  val _exe_imm_data_i0_T_4 = asSInt(_exe_imm_data_i0_T_3)
+  val exe_imm_data_i0 = mux(_exe_imm_data_i0_T_2, _exe_imm_data_i0_T_4, (0).S(1.W))
+  val exe_imm_data_lo_lo = asUInt(exe_imm_data_i0)
+  val exe_imm_data_lo_hi_lo = asUInt(exe_imm_data_i4_1)
+  val exe_imm_data_lo_hi_hi = asUInt(exe_imm_data_i10_5)
+  val exe_imm_data_lo_hi = cat(exe_imm_data_lo_hi_hi, exe_imm_data_lo_hi_lo)
+  val exe_imm_data_lo = cat(exe_imm_data_lo_hi, exe_imm_data_lo_lo)
+  val exe_imm_data_hi_lo_lo = asUInt(exe_imm_data_i11)
+  val exe_imm_data_hi_lo_hi = asUInt(exe_imm_data_i19_12)
+  val exe_imm_data_hi_lo = cat(exe_imm_data_hi_lo_hi, exe_imm_data_hi_lo_lo)
+  val exe_imm_data_hi_hi_lo = asUInt(exe_imm_data_i30_20)
+  val exe_imm_data_hi_hi_hi = asUInt(exe_imm_data_sign)
+  val exe_imm_data_hi_hi = cat(exe_imm_data_hi_hi_hi, exe_imm_data_hi_hi_lo)
+  val exe_imm_data_hi = cat(exe_imm_data_hi_hi, exe_imm_data_hi_lo)
+  val _exe_imm_data_T_4 = cat(exe_imm_data_hi, exe_imm_data_lo)
+  val _exe_imm_data_T_5 = bits(_exe_imm_data_T_4, 31, 31)
+  val _exe_imm_data_T_6 = mux(_exe_imm_data_T_5, 4294967295.U(32.W), 0.U(32.W))
+  val _exe_imm_data_T_7 = cat(_exe_imm_data_T_6, _exe_imm_data_T_4)
+  val _exe_imm_data_T_8 = mux(_exe_imm_data_T, _exe_imm_data_T_3, _exe_imm_data_T_7)
+  val exe_imm_data = Reg(U, clock)
+  exe_imm_data := _exe_imm_data_T_8
+  val _T_48 = asUInt(reset)
+  val _T_49 = eq(_T_48, 0.U(1.W))
+  when (_T_49) {
+    val _T_50 = eq(io_arb_brf_req.ready, 0.U(1.W))
+    when (_T_50) {
+      val printf_4 = printf(clock, "Assertion failed\n    at execution-unit.scala:193 assert(io_arb_brf_req.ready)\n")
+    }
+    val assert_4 = assert(clock, io_arb_brf_req.ready, "")
+  }
+  val _io_arb_brf_req_valid_T = eq(arb_uop.bits.br_type, 1.U(4.W))
+  for i in 0 until 5 {
+    val _io_arb_brf_req_valid_T_${i+1} = eq(arb_uop.bits.br_type, ${i+2}.U(4.W))
+  }
+  val _io_arb_brf_req_valid_T_6 = or(_io_arb_brf_req_valid_T, _io_arb_brf_req_valid_T_1)
+  for i in 0 until 4 {
+    val _io_arb_brf_req_valid_T_${i+7} = or(_io_arb_brf_req_valid_T_${i+6}, _io_arb_brf_req_valid_T_${i+2})
+  }
+  val _io_arb_brf_req_valid_T_11 = and(arb_uop.valid, _io_arb_brf_req_valid_T_10)
+  io_arb_brf_req.valid := _io_arb_brf_req_valid_T_11
+  io_arb_brf_req.bits := arb_uop.bits.br_tag
+  exe_uop.bits.ldq_idx := io_rrd_brf_resp.ldq_idx
+  exe_uop.bits.stq_idx := io_rrd_brf_resp.stq_idx
+  exe_uop.bits.rxq_idx := io_rrd_brf_resp.rxq_idx
+  val _io_arb_ftq_reqs_0_valid_T = eq(arb_uop.bits.op1_sel, 2.U(2.W))
+  val _io_arb_ftq_reqs_0_valid_T_1 = neq(arb_uop.bits.br_type, 0.U(4.W))
+  val _io_arb_ftq_reqs_0_valid_T_2 = and(_io_arb_ftq_reqs_0_valid_T_1, arb_uop.bits.is_sfb)
+  val _io_arb_ftq_reqs_0_valid_T_3 = and(_io_arb_ftq_reqs_0_valid_T_2, 1.U(1.W))
+  val _io_arb_ftq_reqs_0_valid_T_4 = or(_io_arb_ftq_reqs_0_valid_T, _io_arb_ftq_reqs_0_valid_T_3)
+  val _io_arb_ftq_reqs_0_valid_T_5 = and(arb_uop.valid, _io_arb_ftq_reqs_0_valid_T_4)
+  io_arb_ftq_reqs[0].valid := _io_arb_ftq_reqs_0_valid_T_5
+  io_arb_ftq_reqs[0].bits := arb_uop.bits.ftq_idx
+  val _io_arb_ftq_reqs_1_valid_T = eq(arb_uop.bits.br_type, 8.U(4.W))
+  val _io_arb_ftq_reqs_1_valid_T_1 = neq(arb_uop.bits.br_type, 0.U(4.W))
+  val _io_arb_ftq_reqs_1_valid_T_2 = and(_io_arb_ftq_reqs_1_valid_T_1, arb_uop.bits.is_sfb)
+  val _io_arb_ftq_reqs_1_valid_T_3 = and(_io_arb_ftq_reqs_1_valid_T_2, 1.U(1.W))
+  val _io_arb_ftq_reqs_1_valid_T_4 = or(_io_arb_ftq_reqs_1_valid_T, _io_arb_ftq_reqs_1_valid_T_3)
+  val _io_arb_ftq_reqs_1_valid_T_5 = and(arb_uop.valid, _io_arb_ftq_reqs_1_valid_T_4)
+  io_arb_ftq_reqs[1].valid := _io_arb_ftq_reqs_1_valid_T_5
+  val _io_arb_ftq_reqs_1_bits_T = add(arb_uop.bits.ftq_idx, 1.U(1.W))
+  val _io_arb_ftq_reqs_1_bits_T_1 = tail(_io_arb_ftq_reqs_1_bits_T, 1)
+  val _io_arb_ftq_reqs_1_bits_T_2 = bits(_io_arb_ftq_reqs_1_bits_T_1, 4, 0)
+  io_arb_ftq_reqs[1].bits := _io_arb_ftq_reqs_1_bits_T_2
+  val exe_ftq_data = Reg(Vec(2, FTQInfo), clock)
+  exe_ftq_data[0].pc := io_rrd_ftq_resps[0].pc
+  exe_ftq_data[0].ghist := io_rrd_ftq_resps[0].ghist
+  exe_ftq_data[0].entry.start_bank := io_rrd_ftq_resps[0].entry.start_bank
+  exe_ftq_data[0].entry.ras_idx := io_rrd_ftq_resps[0].entry.ras_idx
+  exe_ftq_data[0].entry.ras_top := io_rrd_ftq_resps[0].entry.ras_top
+  exe_ftq_data[0].entry.cfi_npc_plus4 := io_rrd_ftq_resps[0].entry.cfi_npc_plus4
+  exe_ftq_data[0].entry.cfi_is_ret := io_rrd_ftq_resps[0].entry.cfi_is_ret
+  exe_ftq_data[0].entry.cfi_is_call := io_rrd_ftq_resps[0].entry.cfi_is_call
+  exe_ftq_data[0].entry.br_mask := io_rrd_ftq_resps[0].entry.br_mask
+  exe_ftq_data[0].entry.cfi_type := io_rrd_ftq_resps[0].entry.cfi_type
+  exe_ftq_data[0].entry.cfi_mispredicted := io_rrd_ftq_resps[0].entry.cfi_mispredicted
+  exe_ftq_data[0].entry.cfi_taken := io_rrd_ftq_resps[0].entry.cfi_taken
+  exe_ftq_data[0].entry.cfi_idx := io_rrd_ftq_resps[0].entry.cfi_idx
+  exe_ftq_data[0].valid := io_rrd_ftq_resps[0].valid
+  exe_ftq_data[1].pc := io_rrd_ftq_resps[1].pc
+  exe_ftq_data[1].ghist := io_rrd_ftq_resps[1].ghist
+  exe_ftq_data[1].entry.start_bank := io_rrd_ftq_resps[1].entry.start_bank
+  exe_ftq_data[1].entry.ras_idx := io_rrd_ftq_resps[1].entry.ras_idx
+  exe_ftq_data[1].entry.ras_top := io_rrd_ftq_resps[1].entry.ras_top
+  exe_ftq_data[1].entry.cfi_npc_plus4 := io_rrd_ftq_resps[1].entry.cfi_npc_plus4
+  exe_ftq_data[1].entry.cfi_is_ret := io_rrd_ftq_resps[1].entry.cfi_is_ret
+  exe_ftq_data[1].entry.cfi_is_call := io_rrd_ftq_resps[1].entry.cfi_is_call
+  exe_ftq_data[1].entry.br_mask := io_rrd_ftq_resps[1].entry.br_mask
+  exe_ftq_data[1].entry.cfi_type := io_rrd_ftq_resps[1].entry.cfi_type
+  exe_ftq_data[1].entry.cfi_mispredicted := io_rrd_ftq_resps[1].entry.cfi_mispredicted
+  exe_ftq_data[1].entry.cfi_taken := io_rrd_ftq_resps[1].entry.cfi_taken
+  exe_ftq_data[1].entry.cfi_idx := io_rrd_ftq_resps[1].entry.cfi_idx
+  exe_ftq_data[1].valid := io_rrd_ftq_resps[1].valid
+  val _io_fast_wakeup_valid_T = eq(io_iss_uop.bits.dst_rtype, 0.U(2.W))
+  val _io_fast_wakeup_valid_T_1 = and(io_iss_uop.valid, _io_fast_wakeup_valid_T)
+  io_fast_wakeup.valid := _io_fast_wakeup_valid_T_1
+  io_fast_wakeup.bits.uop := io_iss_uop.bits
+  io_fast_wakeup.bits.speculative_mask := 4.U(3.W)
+  io_fast_wakeup.bits.rebusy := 0.U(1.W)
+  io_fast_wakeup.bits.bypassable := 1.U(1.W)
+  val _io_fast_pred_wakeup_valid_T = neq(rrd_uop.bits.br_type, 0.U(4.W))
+  val _io_fast_pred_wakeup_valid_T_1 = and(_io_fast_pred_wakeup_valid_T, rrd_uop.bits.is_sfb)
+  val _io_fast_pred_wakeup_valid_T_2 = and(_io_fast_pred_wakeup_valid_T_1, 1.U(1.W))
+  val _io_fast_pred_wakeup_valid_T_3 = and(rrd_uop.valid, _io_fast_pred_wakeup_valid_T_2)
+  io_fast_pred_wakeup.valid := _io_fast_pred_wakeup_valid_T_3
+  io_fast_pred_wakeup.bits.uop := rrd_uop.bits
+  io_fast_pred_wakeup.bits.speculative_mask := 0.U(1.W)
+  io_fast_pred_wakeup.bits.rebusy := 0.U(1.W)
+  io_fast_pred_wakeup.bits.bypassable := 0.U(1.W)
+  val _io_squash_iss_T = eq(io_arb_irf_reqs[0].ready, 0.U(1.W))
+  val _io_squash_iss_T_1 = and(io_arb_irf_reqs[0].valid, _io_squash_iss_T)
+  val _io_squash_iss_T_2 = eq(io_arb_irf_reqs[1].ready, 0.U(1.W))
+  val _io_squash_iss_T_3 = and(io_arb_irf_reqs[1].valid, _io_squash_iss_T_2)
+  val _io_squash_iss_T_4 = or(_io_squash_iss_T_1, _io_squash_iss_T_3)
+  val _io_squash_iss_T_5 = eq(io_arb_ftq_reqs[0].ready, 0.U(1.W))
+  val _io_squash_iss_T_6 = and(io_arb_ftq_reqs[0].valid, _io_squash_iss_T_5)
+  val _io_squash_iss_T_7 = or(_io_squash_iss_T_4, _io_squash_iss_T_6)
+  val _io_squash_iss_T_8 = eq(io_arb_ftq_reqs[1].ready, 0.U(1.W))
+  val _io_squash_iss_T_9 = and(io_arb_ftq_reqs[1].valid, _io_squash_iss_T_8)
+  val _io_squash_iss_T_10 = or(_io_squash_iss_T_7, _io_squash_iss_T_9)
+  io_squash_iss := _io_squash_iss_T_10
+  io_child_rebusy := 0.U(1.W)
+  val _T_51 = and(arb_rebusied, arb_uop.valid)
+  when (_T_51) {
+    io_child_rebusy := 4.U(3.W)
+  }
+  val _T_52 = or(io_squash_iss, arb_rebusied)
+  when (_T_52) {
+    val _will_replay_T = and(io_brupdate.b1.mispredict_mask, arb_uop.bits.br_mask)
+    val _will_replay_T_1 = neq(_will_replay_T, 0.U(1.W))
+    val _will_replay_T_2 = or(_will_replay_T_1, io_kill)
+    val _will_replay_T_3 = eq(_will_replay_T_2, 0.U(1.W))
+    val _will_replay_T_4 = and(arb_uop.valid, _will_replay_T_3)
+    val _will_replay_T_5 = eq(arb_rebusied, 0.U(1.W))
+    val will_replay = and(_will_replay_T_4, _will_replay_T_5)
+    arb_uop.valid := will_replay
+    val arb_uop_bits_out_1 = Wire(MicroOp)
+    arb_uop_bits_out_1 := arb_uop.bits
+    val _arb_uop_bits_out_br_mask_T_2 = not(io_brupdate.b1.resolve_mask)
+    val _arb_uop_bits_out_br_mask_T_3 = and(arb_uop.bits.br_mask, _arb_uop_bits_out_br_mask_T_2)
+    arb_uop_bits_out_1.br_mask := _arb_uop_bits_out_br_mask_T_3
+    arb_uop.bits := arb_uop_bits_out_1
+    arb_uop.bits.iw_p1_bypass_hint := 0.U(1.W)
+    arb_uop.bits.iw_p2_bypass_hint := 0.U(1.W)
+    rrd_uop.valid := 0.U(1.W)
+  }
+  val exe_int_req = Wire(FuncUnitReq)
+  exe_int_req.uop := exe_uop.bits
+  exe_int_req.rs1_data := exe_rs1_data
+  exe_int_req.rs2_data := exe_rs2_data
+  exe_int_req.rs3_data := DontCare
+  exe_int_req.imm_data := exe_imm_data
+  exe_int_req.pred_data := exe_pred_data
+  exe_int_req.ftq_info[0].pc := exe_ftq_data[0].pc
+  exe_int_req.ftq_info[0].ghist := exe_ftq_data[0].ghist
+  exe_int_req.ftq_info[0].entry.start_bank := exe_ftq_data[0].entry.start_bank
+  exe_int_req.ftq_info[0].entry.ras_idx := exe_ftq_data[0].entry.ras_idx
+  exe_int_req.ftq_info[0].entry.ras_top := exe_ftq_data[0].entry.ras_top
+  exe_int_req.ftq_info[0].entry.cfi_npc_plus4 := exe_ftq_data[0].entry.cfi_npc_plus4
+  exe_int_req.ftq_info[0].entry.cfi_is_ret := exe_ftq_data[0].entry.cfi_is_ret
+  exe_int_req.ftq_info[0].entry.cfi_is_call := exe_ftq_data[0].entry.cfi_is_call
+  exe_int_req.ftq_info[0].entry.br_mask := exe_ftq_data[0].entry.br_mask
+  exe_int_req.ftq_info[0].entry.cfi_type := exe_ftq_data[0].entry.cfi_type
+  exe_int_req.ftq_info[0].entry.cfi_mispredicted := exe_ftq_data[0].entry.cfi_mispredicted
+  exe_int_req.ftq_info[0].entry.cfi_taken := exe_ftq_data[0].entry.cfi_taken
+  exe_int_req.ftq_info[0].entry.cfi_idx := exe_ftq_data[0].entry.cfi_idx
+  exe_int_req.ftq_info[0].valid := exe_ftq_data[0].valid
+  exe_int_req.ftq_info[1].pc := exe_ftq_data[1].pc
+  exe_int_req.ftq_info[1].ghist := exe_ftq_data[1].ghist
+  exe_int_req.ftq_info[1].entry.start_bank := exe_ftq_data[1].entry.start_bank
+  exe_int_req.ftq_info[1].entry.ras_idx := exe_ftq_data[1].entry.ras_idx
+  exe_int_req.ftq_info[1].entry.ras_top := exe_ftq_data[1].entry.ras_top
+  exe_int_req.ftq_info[1].entry.cfi_npc_plus4 := exe_ftq_data[1].entry.cfi_npc_plus4
+  exe_int_req.ftq_info[1].entry.cfi_is_ret := exe_ftq_data[1].entry.cfi_is_ret
+  exe_int_req.ftq_info[1].entry.cfi_is_call := exe_ftq_data[1].entry.cfi_is_call
+  exe_int_req.ftq_info[1].entry.br_mask := exe_ftq_data[1].entry.br_mask
+  exe_int_req.ftq_info[1].entry.cfi_type := exe_ftq_data[1].entry.cfi_type
+  exe_int_req.ftq_info[1].entry.cfi_mispredicted := exe_ftq_data[1].entry.cfi_mispredicted
+  exe_int_req.ftq_info[1].entry.cfi_taken := exe_ftq_data[1].entry.cfi_taken
+  exe_int_req.ftq_info[1].entry.cfi_idx := exe_ftq_data[1].entry.cfi_idx
+  exe_int_req.ftq_info[1].valid := exe_ftq_data[1].valid
+  val alu = Module(ALUUnit)
+  alu.clock := clock
+  alu.reset := reset
+  val _alu_io_req_valid_T = and(exe_uop.valid, exe_uop.bits.fu_code[0])
+  alu.io.req.valid := _alu_io_req_valid_T
+  connect(FuncUnitReq, alu.io.req.bits, exe_int_req)
+  alu.io.resp.ready := 1.U(1.W)
+  connect(BrUpdateInfo, alu.io.brupdate, io_brupdate)
+  alu.io.kill := io_kill
+  io_alu_resp.valid := alu.io.resp.valid
+  io_alu_resp.bits := alu.io.resp.bits
+  io_brinfo := alu.io.brinfo
+  val _r_WIRE = Wire(Vec(10, U1))
+  for i in 0 until 10 {
+    _r_WIRE[${i}] := 0.U(1.W)
+  }
+  val r = Wire(Vec(10, U1))
+  r := _r_WIRE
+  when (1.U(1.W)) {
+    r[0] := 1.U(1.W)
+  }
+  io_ready_fu_types := r
+}

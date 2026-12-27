@@ -1,0 +1,214 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/execution-units/functional-unit.scala 133:7
+class ALUUnit as ALUUnit {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_36
+  io.resp.bits.fflags.valid := 0.U(1.W)
+  io.resp.bits.fflags.bits := DontCare
+  io.resp.bits.predicated := 0.U(1.W)
+  io.req.ready := 1.U(1.W)
+  val _block_pc_T = not(io.req.bits.ftq_info[0].pc)
+  val _block_pc_T_1 = or(_block_pc_T, 63.U(6.W))
+  val block_pc = not(_block_pc_T_1)
+  val _uop_pc_T = or(block_pc, io.req.bits.uop.pc_lob)
+  val _uop_pc_T_1 = mux(io.req.bits.uop.edge_inst, 2.U(2.W), 0.U(1.W))
+  val _uop_pc_T_2 = sub(_uop_pc_T, _uop_pc_T_1)
+  val uop_pc = tail(_uop_pc_T_2, 1)
+  val _op1_shamt_T = eq(io.req.bits.uop.fcn_op, 0.U(1.W))
+  val _op1_shamt_T_1 = bits(io.req.bits.uop.pimm, 2, 1)
+  val op1_shamt = mux(_op1_shamt_T, _op1_shamt_T_1, 0.U(1.W))
+  val _op1_shl_T = eq(io.req.bits.uop.fcn_dw, 0.U(1.W))
+  val _op1_shl_T_1 = bits(io.req.bits.rs1_data, 31, 0)
+  val _op1_shl_T_2 = mux(_op1_shl_T, _op1_shl_T_1, io.req.bits.rs1_data)
+  val op1_shl = dshl(_op1_shl_T_2, op1_shamt)
+  val _op1_data_T = bits(uop_pc, 39, 39)
+  val _op1_data_T_1 = mux(_op1_data_T, 16777215.U(24.W), 0.U(24.W))
+  val _op1_data_T_2 = cat(_op1_data_T_1, uop_pc)
+  val _op1_data_T_3 = eq(0.U(2.W), io.req.bits.uop.op1_sel)
+  val _op1_data_T_4 = mux(_op1_data_T_3, io.req.bits.rs1_data, 0.U(1.W))
+  val _op1_data_T_5 = eq(2.U(2.W), io.req.bits.uop.op1_sel)
+  val _op1_data_T_6 = mux(_op1_data_T_5, _op1_data_T_2, _op1_data_T_4)
+  val _op1_data_T_7 = eq(3.U(2.W), io.req.bits.uop.op1_sel)
+  val op1_data = mux(_op1_data_T_7, op1_shl, _op1_data_T_6)
+  val _op2_oh_T = bits(io.req.bits.uop.op2_sel, 0, 0)
+  val _op2_oh_T_1 = mux(_op2_oh_T, io.req.bits.rs2_data, io.req.bits.imm_data)
+  val _op2_oh_T_2 = bits(_op2_oh_T_1, 5, 0)
+  val op2_oh = dshl(1.U(1.W), _op2_oh_T_2)
+  val _op2_data_T = bits(io.req.bits.uop.prs1, 4, 0)
+  val _op2_data_T_1 = mux(io.req.bits.uop.is_rvc, 2.U(2.W), 4.U(3.W))
+  val _op2_data_T_2 = eq(1.U(3.W), io.req.bits.uop.op2_sel)
+  val _op2_data_T_3 = mux(_op2_data_T_2, io.req.bits.imm_data, 0.U(1.W))
+  val _op2_data_T_4 = eq(4.U(3.W), io.req.bits.uop.op2_sel)
+  val _op2_data_T_5 = mux(_op2_data_T_4, _op2_data_T, _op2_data_T_3)
+  val _op2_data_T_6 = eq(0.U(3.W), io.req.bits.uop.op2_sel)
+  val _op2_data_T_7 = mux(_op2_data_T_6, io.req.bits.rs2_data, _op2_data_T_5)
+  val _op2_data_T_8 = eq(3.U(3.W), io.req.bits.uop.op2_sel)
+  val _op2_data_T_9 = mux(_op2_data_T_8, _op2_data_T_1, _op2_data_T_7)
+  val _op2_data_T_10 = eq(5.U(3.W), io.req.bits.uop.op2_sel)
+  val _op2_data_T_11 = mux(_op2_data_T_10, op2_oh, _op2_data_T_9)
+  val _op2_data_T_12 = eq(6.U(3.W), io.req.bits.uop.op2_sel)
+  val op2_data = mux(_op2_data_T_12, op2_oh, _op2_data_T_11)
+  val alu = Module(RocketALU)
+  alu.clock := clock
+  alu.reset := reset
+  alu.io.in1 := op1_data
+  alu.io.in2 := op2_data
+  alu.io.fn := io.req.bits.uop.fcn_op
+  val _alu_io_dw_T = eq(io.req.bits.uop.op1_sel, 3.U(2.W))
+  val _alu_io_dw_T_1 = mux(_alu_io_dw_T, 1.U(1.W), io.req.bits.uop.fcn_dw)
+  alu.io.dw := _alu_io_dw_T_1
+  val br_eq = eq(io.req.bits.rs1_data, io.req.bits.rs2_data)
+  val br_ltu = lt(io.req.bits.rs1_data, io.req.bits.rs2_data)
+  val _br_lt_T = bits(io.req.bits.rs1_data, 63, 63)
+  val _br_lt_T_1 = bits(io.req.bits.rs2_data, 63, 63)
+  val _br_lt_T_2 = xor(_br_lt_T, _br_lt_T_1)
+  val _br_lt_T_3 = not(_br_lt_T_2)
+  val _br_lt_T_4 = and(_br_lt_T_3, br_ltu)
+  val _br_lt_T_5 = bits(io.req.bits.rs1_data, 63, 63)
+  val _br_lt_T_6 = bits(io.req.bits.rs2_data, 63, 63)
+  val _br_lt_T_7 = not(_br_lt_T_6)
+  val _br_lt_T_8 = and(_br_lt_T_5, _br_lt_T_7)
+  val br_lt = or(_br_lt_T_4, _br_lt_T_8)
+  val _pc_sel_T = eq(br_eq, 0.U(1.W))
+  val _pc_sel_T_1 = mux(_pc_sel_T, 1.U(2.W), 0.U(2.W))
+  val _pc_sel_T_2 = mux(br_eq, 1.U(2.W), 0.U(2.W))
+  val _pc_sel_T_3 = eq(br_lt, 0.U(1.W))
+  val _pc_sel_T_4 = mux(_pc_sel_T_3, 1.U(2.W), 0.U(2.W))
+  val _pc_sel_T_5 = eq(br_ltu, 0.U(1.W))
+  val _pc_sel_T_6 = mux(_pc_sel_T_5, 1.U(2.W), 0.U(2.W))
+  val _pc_sel_T_7 = mux(br_lt, 1.U(2.W), 0.U(2.W))
+  val _pc_sel_T_8 = mux(br_ltu, 1.U(2.W), 0.U(2.W))
+  val _pc_sel_T_9 = eq(0.U(4.W), io.req.bits.uop.br_type)
+  val _pc_sel_T_10 = mux(_pc_sel_T_9, 0.U(2.W), 0.U(2.W))
+  val _pc_sel_T_11 = eq(1.U(4.W), io.req.bits.uop.br_type)
+  val _pc_sel_T_12 = mux(_pc_sel_T_11, _pc_sel_T_1, _pc_sel_T_10)
+  for i in 0 until 3 {
+    val _pc_sel_T_${i*2+13} = eq(${i+2}.U(4.W), io.req.bits.uop.br_type)
+    val _pc_sel_T_${i*2+14} = mux(_pc_sel_T_${i*2+13}, _pc_sel_T_${i*2+2}, _pc_sel_T_${i*2+12})
+  }
+  val _pc_sel_T_19 = eq(5.U(4.W), io.req.bits.uop.br_type)
+  val _pc_sel_T_20 = mux(_pc_sel_T_19, _pc_sel_T_7, _pc_sel_T_18)
+  val _pc_sel_T_21 = eq(6.U(4.W), io.req.bits.uop.br_type)
+  val _pc_sel_T_22 = mux(_pc_sel_T_21, _pc_sel_T_8, _pc_sel_T_20)
+  val _pc_sel_T_23 = eq(7.U(4.W), io.req.bits.uop.br_type)
+  val _pc_sel_T_24 = mux(_pc_sel_T_23, 1.U(2.W), _pc_sel_T_22)
+  val _pc_sel_T_25 = eq(8.U(4.W), io.req.bits.uop.br_type)
+  val pc_sel = mux(_pc_sel_T_25, 2.U(2.W), _pc_sel_T_24)
+  val _is_taken_T = neq(io.req.bits.uop.br_type, 3.U(3.W))
+  val _is_taken_T_1 = and(io.req.valid, _is_taken_T)
+  val _is_taken_T_2 = neq(pc_sel, 0.U(2.W))
+  val is_taken = and(_is_taken_T_1, _is_taken_T_2)
+  val _target_offset_T = bits(io.req.bits.imm_data, 20, 0)
+  val target_offset = asSInt(_target_offset_T)
+  val mispredict = Wire(U1)
+  mispredict := 0.U(1.W)
+  val _is_br_T = eq(io.req.bits.uop.br_type, 1.U(4.W))
+  for i in 0 until 5 {
+    val _is_br_T_${i+1} = eq(io.req.bits.uop.br_type, ${i+2}.U(4.W))
+  }
+  val _is_br_T_6 = or(_is_br_T, _is_br_T_1)
+  for i in 0 until 4 {
+    val _is_br_T_${i+7} = or(_is_br_T_${i+6}, _is_br_T_${i+2})
+  }
+  val _is_br_T_11 = and(io.req.valid, _is_br_T_10)
+  val _is_br_T_12 = eq(io.req.bits.uop.is_sfb, 0.U(1.W))
+  val is_br = and(_is_br_T_11, _is_br_T_12)
+  val _is_jal_T = eq(io.req.bits.uop.br_type, 7.U(4.W))
+  val is_jal = and(io.req.valid, _is_jal_T)
+  val _is_jalr_T = eq(io.req.bits.uop.br_type, 8.U(4.W))
+  val is_jalr = and(io.req.valid, _is_jalr_T)
+  val jalr_target_base = asSInt(io.req.bits.rs1_data)
+  val jalr_target_xlen = Wire(U64)
+  val _jalr_target_xlen_T = add(jalr_target_base, target_offset)
+  val _jalr_target_xlen_T_1 = tail(_jalr_target_xlen_T, 1)
+  val _jalr_target_xlen_T_2 = asSInt(_jalr_target_xlen_T_1)
+  val _jalr_target_xlen_T_3 = asUInt(_jalr_target_xlen_T_2)
+  jalr_target_xlen := _jalr_target_xlen_T_3
+  val _jalr_target_a_T = asSInt(jalr_target_xlen)
+  val jalr_target_a = shr(_jalr_target_a_T, 39)
+  val _jalr_target_msb_T = eq(jalr_target_a, (0).S(1.W))
+  val _jalr_target_msb_T_1 = eq(jalr_target_a, (-1).S(1.W))
+  val _jalr_target_msb_T_2 = or(_jalr_target_msb_T, _jalr_target_msb_T_1)
+  val _jalr_target_msb_T_3 = bits(jalr_target_xlen, 39, 39)
+  val _jalr_target_msb_T_4 = bits(jalr_target_xlen, 38, 38)
+  val _jalr_target_msb_T_5 = eq(_jalr_target_msb_T_4, 0.U(1.W))
+  val jalr_target_msb = mux(_jalr_target_msb_T_2, _jalr_target_msb_T_3, _jalr_target_msb_T_5)
+  val _jalr_target_T = bits(jalr_target_xlen, 38, 0)
+  val _jalr_target_T_1 = cat(jalr_target_msb, _jalr_target_T)
+  val _jalr_target_T_2 = asSInt(_jalr_target_T_1)
+  val _jalr_target_T_3 = and(_jalr_target_T_2, (-2).S(2.W))
+  val _jalr_target_T_4 = asSInt(_jalr_target_T_3)
+  val jalr_target = asUInt(_jalr_target_T_4)
+  val _cfi_idx_T = eq(io.req.bits.ftq_info[0].entry.start_bank, 1.U(1.W))
+  val _cfi_idx_T_1 = shl(1.U(1.W), 3)
+  val _cfi_idx_T_2 = mux(_cfi_idx_T, _cfi_idx_T_1, 0.U(1.W))
+  val _cfi_idx_T_3 = xor(io.req.bits.uop.pc_lob, _cfi_idx_T_2)
+  val cfi_idx = bits(_cfi_idx_T_3, 3, 1)
+  val _T = or(is_br, is_jalr)
+  when (_T) {
+    val _T_1 = eq(pc_sel, 0.U(2.W))
+    when (_T_1) {
+      mispredict := io.req.bits.uop.taken
+    }
+    val _T_2 = eq(pc_sel, 1.U(2.W))
+    when (_T_2) {
+      val _mispredict_T = eq(io.req.bits.uop.taken, 0.U(1.W))
+      mispredict := _mispredict_T
+    }
+    val _T_3 = eq(pc_sel, 2.U(2.W))
+    when (_T_3) {
+      val _mispredict_T_1 = eq(io.req.bits.ftq_info[1].valid, 0.U(1.W))
+      val _mispredict_T_2 = neq(io.req.bits.ftq_info[1].pc, jalr_target)
+      val _mispredict_T_3 = or(_mispredict_T_1, _mispredict_T_2)
+      val _mispredict_T_4 = eq(io.req.bits.ftq_info[0].entry.cfi_idx.valid, 0.U(1.W))
+      val _mispredict_T_5 = or(_mispredict_T_3, _mispredict_T_4)
+      val _mispredict_T_6 = neq(io.req.bits.ftq_info[0].entry.cfi_idx.bits, cfi_idx)
+      val _mispredict_T_7 = or(_mispredict_T_5, _mispredict_T_6)
+      mispredict := _mispredict_T_7
+    }
+  }
+  val brinfo = Wire(Valid_BrResolutionInfo)
+  val _brinfo_valid_T = or(is_br, is_jalr)
+  brinfo.valid := _brinfo_valid_T
+  brinfo.bits.mispredict := mispredict
+  brinfo.bits.uop := io.req.bits.uop
+  val _brinfo_bits_cfi_type_T = mux(is_br, 1.U(3.W), 0.U(3.W))
+  val _brinfo_bits_cfi_type_T_1 = mux(is_jalr, 3.U(3.W), _brinfo_bits_cfi_type_T)
+  brinfo.bits.cfi_type := _brinfo_bits_cfi_type_T_1
+  brinfo.bits.taken := is_taken
+  brinfo.bits.pc_sel := pc_sel
+  brinfo.bits.jalr_target := DontCare
+  brinfo.bits.jalr_target := jalr_target
+  brinfo.bits.target_offset := target_offset
+  io.brinfo := brinfo
+  val _alu_out_T = eq(io.req.bits.uop.br_type, 0.U(4.W))
+  val _alu_out_T_1 = and(_alu_out_T, io.req.bits.uop.is_sfb)
+  val _alu_out_T_2 = and(_alu_out_T_1, 1.U(1.W))
+  val _alu_out_T_3 = and(_alu_out_T_2, io.req.bits.pred_data)
+  val _alu_out_T_4 = mux(io.req.bits.uop.ldst_is_rs1, io.req.bits.rs1_data, io.req.bits.rs2_data)
+  val _alu_out_T_5 = mux(io.req.bits.uop.is_mov, io.req.bits.rs2_data, alu.io.out)
+  val alu_out = mux(_alu_out_T_3, _alu_out_T_4, _alu_out_T_5)
+  io.resp.valid := io.req.valid
+  io.resp.bits.uop := io.req.bits.uop
+  val _io_resp_bits_data_T = neq(io.req.bits.uop.br_type, 0.U(4.W))
+  val _io_resp_bits_data_T_1 = and(_io_resp_bits_data_T, io.req.bits.uop.is_sfb)
+  val _io_resp_bits_data_T_2 = and(_io_resp_bits_data_T_1, 1.U(1.W))
+  val _io_resp_bits_data_T_3 = eq(pc_sel, 1.U(2.W))
+  val _io_resp_bits_data_T_4 = mux(_io_resp_bits_data_T_2, _io_resp_bits_data_T_3, alu_out)
+  io.resp.bits.data := _io_resp_bits_data_T_4
+  val _io_resp_bits_predicated_T = eq(io.req.bits.uop.br_type, 0.U(4.W))
+  val _io_resp_bits_predicated_T_1 = and(_io_resp_bits_predicated_T, io.req.bits.uop.is_sfb)
+  val _io_resp_bits_predicated_T_2 = and(_io_resp_bits_predicated_T_1, 1.U(1.W))
+  val _io_resp_bits_predicated_T_3 = and(_io_resp_bits_predicated_T_2, io.req.bits.pred_data)
+  io.resp.bits.predicated := _io_resp_bits_predicated_T_3
+  val _T_4 = asUInt(reset)
+  val _T_5 = eq(_T_4, 0.U(1.W))
+  when (_T_5) {
+    val _T_6 = eq(io.resp.ready, 0.U(1.W))
+    when (_T_6) {
+      val printf = printf(clock, "Assertion failed\n    at functional-unit.scala:292 assert(io.resp.ready)\n")
+    }
+    val assert = assert(clock, io.resp.ready, "")
+  }
+}

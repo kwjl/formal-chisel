@@ -1,0 +1,56 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// src/main/scala/chisel3/util/Decoupled.scala 243:7
+class Queue2_TLBundleE_a32d128s4k4z4c as Queue2_TLBundleE_a32d128s4k4z4c {
+  input clock: Clock
+  input reset: Reset
+  output io: QueueIO_5
+  val ram = Mem(2, TLBundleE)
+  val enq_ptr_value = RegInit(U1, clock, reset, 0.U(1.W))
+  val deq_ptr_value = RegInit(U1, clock, reset, 0.U(1.W))
+  val maybe_full = RegInit(U1, clock, reset, 0.U(1.W))
+  val ptr_match = eq(enq_ptr_value, deq_ptr_value)
+  val _empty_T = eq(maybe_full, 0.U(1.W))
+  val empty = and(ptr_match, _empty_T)
+  val full = and(ptr_match, maybe_full)
+  val _do_enq_T = and(io.enq.ready, io.enq.valid)
+  val do_enq = Wire(U1)
+  do_enq := _do_enq_T
+  val _do_deq_T = and(io.deq.ready, io.deq.valid)
+  val do_deq = Wire(U1)
+  do_deq := _do_deq_T
+  when (do_enq) {
+    val MPORT = memPort(ram, infer, enq_ptr_value, clock)
+    MPORT := io.enq.bits
+    val wrap = eq(enq_ptr_value, 1.U(1.W))
+    val _value_T = add(enq_ptr_value, 1.U(1.W))
+    val _value_T_1 = tail(_value_T, 1)
+    enq_ptr_value := _value_T_1
+  }
+  when (do_deq) {
+    val wrap_1 = eq(deq_ptr_value, 1.U(1.W))
+    val _value_T_2 = add(deq_ptr_value, 1.U(1.W))
+    val _value_T_3 = tail(_value_T_2, 1)
+    deq_ptr_value := _value_T_3
+  }
+  val _T = neq(do_enq, do_deq)
+  when (_T) {
+    maybe_full := do_enq
+  }
+  when (0.U(1.W)) {
+    enq_ptr_value := 0.U(1.W)
+    deq_ptr_value := 0.U(1.W)
+    maybe_full := 0.U(1.W)
+  }
+  val _io_deq_valid_T = eq(empty, 0.U(1.W))
+  io.deq.valid := _io_deq_valid_T
+  val _io_enq_ready_T = eq(full, 0.U(1.W))
+  io.enq.ready := _io_enq_ready_T
+  val io_deq_bits_MPORT = memPort(ram, infer, deq_ptr_value, clock)
+  io.deq.bits := io_deq_bits_MPORT
+  val _ptr_diff_T = sub(enq_ptr_value, deq_ptr_value)
+  val ptr_diff = tail(_ptr_diff_T, 1)
+  val _io_count_T = and(maybe_full, ptr_match)
+  val _io_count_T_1 = mux(_io_count_T, 2.U(2.W), 0.U(1.W))
+  val _io_count_T_2 = or(_io_count_T_1, ptr_diff)
+  io.count := _io_count_T_2
+}

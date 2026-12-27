@@ -1,0 +1,305 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/register-read/regfile.scala 128:7
+class PartiallyPortedRF as PartiallyPortedRF {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_72
+  val _T = eq(io.write_ports[0].valid, 0.U(1.W))
+  val _T_1 = eq(io.write_ports[1].valid, 0.U(1.W))
+  val _T_2 = or(_T, _T_1)
+  val _T_3 = neq(io.write_ports[0].bits.addr, io.write_ports[1].bits.addr)
+  val _T_4 = or(_T_2, _T_3)
+  val _T_5 = asUInt(reset)
+  val _T_6 = eq(_T_5, 0.U(1.W))
+  when (_T_6) {
+    val _T_7 = eq(_T_4, 0.U(1.W))
+    when (_T_7) {
+      val printf = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:45 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert = assert(clock, _T_4, "")
+  }
+  val rf = Module(FullyPortedRF)
+  rf.clock := clock
+  rf.reset := reset
+  connect(Valid_Bundle_71, rf.io.write_ports[0], io.write_ports[0])
+  connect(Valid_Bundle_71, rf.io.write_ports[1], io.write_ports[1])
+  val data_sels = Wire(Vec(3, U3))
+  for i in 0 until 3 {
+    data_sels[${i}] := DontCare
+  }
+  val issue_read = Wire(U1)
+  issue_read := 0.U(1.W)
+  val use_port = Wire(U1)
+  use_port := 0.U(1.W)
+  val _T_8 = eq(0.U(1.W), 0.U(1.W))
+  val _T_9 = eq(0.U(1.W), 0.U(1.W))
+  val _T_10 = and(_T_8, _T_9)
+  val _T_11 = and(_T_10, io.arb_read_reqs[0].valid)
+  when (_T_11) {
+    issue_read := 1.U(1.W)
+    use_port := 1.U(1.W)
+    val _data_sels_0_T = dshl(1.U(1.W), 0.U(1.W))
+    data_sels[0] := _data_sels_0_T
+  }
+  val _T_12 = or(use_port, 0.U(1.W))
+  val _T_13 = eq(use_port, 0.U(1.W))
+  val _T_14 = or(0.U(1.W), _T_13)
+  val _T_15 = mux(_T_14, 0.U(1.W), io.arb_read_reqs[0].bits)
+  val _T_16 = or(0.U(7.W), _T_15)
+  val _T_17 = or(issue_read, 0.U(1.W))
+  val issue_read_1 = Wire(U1)
+  issue_read_1 := 0.U(1.W)
+  val use_port_1 = Wire(U1)
+  use_port_1 := 0.U(1.W)
+  val _T_18 = eq(_T_17, 0.U(1.W))
+  val _T_19 = eq(0.U(1.W), 0.U(1.W))
+  val _T_20 = and(_T_18, _T_19)
+  val _T_21 = and(_T_20, io.arb_read_reqs[0].valid)
+  when (_T_21) {
+    issue_read_1 := 1.U(1.W)
+    use_port_1 := 1.U(1.W)
+    val _data_sels_0_T_1 = dshl(1.U(1.W), 1.U(1.W))
+    data_sels[0] := _data_sels_0_T_1
+  }
+  val _T_22 = or(use_port_1, 0.U(1.W))
+  val _T_23 = eq(use_port_1, 0.U(1.W))
+  val _T_24 = or(0.U(1.W), _T_23)
+  val _T_25 = mux(_T_24, 0.U(1.W), io.arb_read_reqs[0].bits)
+  val _T_26 = or(0.U(7.W), _T_25)
+  val _T_27 = or(issue_read_1, _T_17)
+  val issue_read_2 = Wire(U1)
+  issue_read_2 := 0.U(1.W)
+  val use_port_2 = Wire(U1)
+  use_port_2 := 0.U(1.W)
+  val _T_28 = eq(_T_27, 0.U(1.W))
+  val _T_29 = eq(0.U(1.W), 0.U(1.W))
+  val _T_30 = and(_T_28, _T_29)
+  val _T_31 = and(_T_30, io.arb_read_reqs[0].valid)
+  when (_T_31) {
+    issue_read_2 := 1.U(1.W)
+    use_port_2 := 1.U(1.W)
+    val _data_sels_0_T_2 = dshl(1.U(1.W), 2.U(2.W))
+    data_sels[0] := _data_sels_0_T_2
+  }
+  val _T_32 = or(use_port_2, 0.U(1.W))
+  val _T_33 = eq(use_port_2, 0.U(1.W))
+  val _T_34 = or(0.U(1.W), _T_33)
+  val _T_35 = mux(_T_34, 0.U(1.W), io.arb_read_reqs[0].bits)
+  val _T_36 = or(0.U(7.W), _T_35)
+  val _T_37 = or(issue_read_2, _T_27)
+  val _io_arb_read_reqs_0_ready_T = lt(0.U(1.W), 3.U(2.W))
+  io.arb_read_reqs[0].ready := _io_arb_read_reqs_0_ready_T
+  val _T_38 = and(io.arb_read_reqs[0].ready, io.arb_read_reqs[0].valid)
+  val _T_39 = eq(_T_37, 0.U(1.W))
+  val _T_40 = and(_T_38, _T_39)
+  val _T_41 = eq(_T_40, 0.U(1.W))
+  val _T_42 = asUInt(reset)
+  val _T_43 = eq(_T_42, 0.U(1.W))
+  when (_T_43) {
+    val _T_44 = eq(_T_41, 0.U(1.W))
+    when (_T_44) {
+      val printf_1 = printf(clock, "Assertion failed\n    at regfile.scala:168 assert(!(io.arb_read_reqs(i).fire && !read_issued))\n")
+    }
+    val assert_1 = assert(clock, _T_41, "")
+  }
+  val issue_read_3 = Wire(U1)
+  issue_read_3 := 0.U(1.W)
+  val use_port_3 = Wire(U1)
+  use_port_3 := 0.U(1.W)
+  val _T_45 = eq(0.U(1.W), 0.U(1.W))
+  val _T_46 = eq(_T_12, 0.U(1.W))
+  val _T_47 = and(_T_45, _T_46)
+  val _T_48 = and(_T_47, io.arb_read_reqs[1].valid)
+  when (_T_48) {
+    issue_read_3 := 1.U(1.W)
+    use_port_3 := 1.U(1.W)
+    val _data_sels_1_T = dshl(1.U(1.W), 0.U(1.W))
+    data_sels[1] := _data_sels_1_T
+  }
+  val _T_49 = or(use_port_3, _T_12)
+  val _T_50 = eq(use_port_3, 0.U(1.W))
+  val _T_51 = or(_T_12, _T_50)
+  val _T_52 = mux(_T_51, 0.U(1.W), io.arb_read_reqs[1].bits)
+  val _T_53 = or(_T_16, _T_52)
+  val _T_54 = or(issue_read_3, 0.U(1.W))
+  val issue_read_4 = Wire(U1)
+  issue_read_4 := 0.U(1.W)
+  val use_port_4 = Wire(U1)
+  use_port_4 := 0.U(1.W)
+  val _T_55 = eq(_T_54, 0.U(1.W))
+  val _T_56 = eq(_T_22, 0.U(1.W))
+  val _T_57 = and(_T_55, _T_56)
+  val _T_58 = and(_T_57, io.arb_read_reqs[1].valid)
+  when (_T_58) {
+    issue_read_4 := 1.U(1.W)
+    use_port_4 := 1.U(1.W)
+    val _data_sels_1_T_1 = dshl(1.U(1.W), 1.U(1.W))
+    data_sels[1] := _data_sels_1_T_1
+  }
+  val _T_59 = or(use_port_4, _T_22)
+  val _T_60 = eq(use_port_4, 0.U(1.W))
+  val _T_61 = or(_T_22, _T_60)
+  val _T_62 = mux(_T_61, 0.U(1.W), io.arb_read_reqs[1].bits)
+  val _T_63 = or(_T_26, _T_62)
+  val _T_64 = or(issue_read_4, _T_54)
+  val issue_read_5 = Wire(U1)
+  issue_read_5 := 0.U(1.W)
+  val use_port_5 = Wire(U1)
+  use_port_5 := 0.U(1.W)
+  val _T_65 = eq(_T_64, 0.U(1.W))
+  val _T_66 = eq(_T_32, 0.U(1.W))
+  val _T_67 = and(_T_65, _T_66)
+  val _T_68 = and(_T_67, io.arb_read_reqs[1].valid)
+  when (_T_68) {
+    issue_read_5 := 1.U(1.W)
+    use_port_5 := 1.U(1.W)
+    val _data_sels_1_T_2 = dshl(1.U(1.W), 2.U(2.W))
+    data_sels[1] := _data_sels_1_T_2
+  }
+  val _T_69 = or(use_port_5, _T_32)
+  val _T_70 = eq(use_port_5, 0.U(1.W))
+  val _T_71 = or(_T_32, _T_70)
+  val _T_72 = mux(_T_71, 0.U(1.W), io.arb_read_reqs[1].bits)
+  val _T_73 = or(_T_36, _T_72)
+  val _T_74 = or(issue_read_5, _T_64)
+  val _io_arb_read_reqs_1_ready_T = lt(io.arb_read_reqs[0].valid, 3.U(2.W))
+  io.arb_read_reqs[1].ready := _io_arb_read_reqs_1_ready_T
+  val _T_75 = and(io.arb_read_reqs[1].ready, io.arb_read_reqs[1].valid)
+  val _T_76 = eq(_T_74, 0.U(1.W))
+  val _T_77 = and(_T_75, _T_76)
+  val _T_78 = eq(_T_77, 0.U(1.W))
+  val _T_79 = asUInt(reset)
+  val _T_80 = eq(_T_79, 0.U(1.W))
+  when (_T_80) {
+    val _T_81 = eq(_T_78, 0.U(1.W))
+    when (_T_81) {
+      val printf_2 = printf(clock, "Assertion failed\n    at regfile.scala:168 assert(!(io.arb_read_reqs(i).fire && !read_issued))\n")
+    }
+    val assert_2 = assert(clock, _T_78, "")
+  }
+  val issue_read_6 = Wire(U1)
+  issue_read_6 := 0.U(1.W)
+  val use_port_6 = Wire(U1)
+  use_port_6 := 0.U(1.W)
+  val _T_82 = eq(0.U(1.W), 0.U(1.W))
+  val _T_83 = eq(_T_49, 0.U(1.W))
+  val _T_84 = and(_T_82, _T_83)
+  val _T_85 = and(_T_84, io.arb_read_reqs[2].valid)
+  when (_T_85) {
+    issue_read_6 := 1.U(1.W)
+    use_port_6 := 1.U(1.W)
+    val _data_sels_2_T = dshl(1.U(1.W), 0.U(1.W))
+    data_sels[2] := _data_sels_2_T
+  }
+  val _T_86 = or(use_port_6, _T_49)
+  val _T_87 = eq(use_port_6, 0.U(1.W))
+  val _T_88 = or(_T_49, _T_87)
+  val _T_89 = mux(_T_88, 0.U(1.W), io.arb_read_reqs[2].bits)
+  val _T_90 = or(_T_53, _T_89)
+  val _T_91 = or(issue_read_6, 0.U(1.W))
+  val issue_read_7 = Wire(U1)
+  issue_read_7 := 0.U(1.W)
+  val use_port_7 = Wire(U1)
+  use_port_7 := 0.U(1.W)
+  val _T_92 = eq(_T_91, 0.U(1.W))
+  val _T_93 = eq(_T_59, 0.U(1.W))
+  val _T_94 = and(_T_92, _T_93)
+  val _T_95 = and(_T_94, io.arb_read_reqs[2].valid)
+  when (_T_95) {
+    issue_read_7 := 1.U(1.W)
+    use_port_7 := 1.U(1.W)
+    val _data_sels_2_T_1 = dshl(1.U(1.W), 1.U(1.W))
+    data_sels[2] := _data_sels_2_T_1
+  }
+  val _T_96 = or(use_port_7, _T_59)
+  val _T_97 = eq(use_port_7, 0.U(1.W))
+  val _T_98 = or(_T_59, _T_97)
+  val _T_99 = mux(_T_98, 0.U(1.W), io.arb_read_reqs[2].bits)
+  val _T_100 = or(_T_63, _T_99)
+  val _T_101 = or(issue_read_7, _T_91)
+  val issue_read_8 = Wire(U1)
+  issue_read_8 := 0.U(1.W)
+  val use_port_8 = Wire(U1)
+  use_port_8 := 0.U(1.W)
+  val _T_102 = eq(_T_101, 0.U(1.W))
+  val _T_103 = eq(_T_69, 0.U(1.W))
+  val _T_104 = and(_T_102, _T_103)
+  val _T_105 = and(_T_104, io.arb_read_reqs[2].valid)
+  when (_T_105) {
+    issue_read_8 := 1.U(1.W)
+    use_port_8 := 1.U(1.W)
+    val _data_sels_2_T_2 = dshl(1.U(1.W), 2.U(2.W))
+    data_sels[2] := _data_sels_2_T_2
+  }
+  val _T_106 = or(use_port_8, _T_69)
+  val _T_107 = eq(use_port_8, 0.U(1.W))
+  val _T_108 = or(_T_69, _T_107)
+  val _T_109 = mux(_T_108, 0.U(1.W), io.arb_read_reqs[2].bits)
+  val _T_110 = or(_T_73, _T_109)
+  val _T_111 = or(issue_read_8, _T_101)
+  val _io_arb_read_reqs_2_ready_T = add(io.arb_read_reqs[0].valid, io.arb_read_reqs[1].valid)
+  val _io_arb_read_reqs_2_ready_T_1 = bits(_io_arb_read_reqs_2_ready_T, 1, 0)
+  val _io_arb_read_reqs_2_ready_T_2 = lt(_io_arb_read_reqs_2_ready_T_1, 3.U(2.W))
+  io.arb_read_reqs[2].ready := _io_arb_read_reqs_2_ready_T_2
+  val _T_112 = and(io.arb_read_reqs[2].ready, io.arb_read_reqs[2].valid)
+  val _T_113 = eq(_T_111, 0.U(1.W))
+  val _T_114 = and(_T_112, _T_113)
+  val _T_115 = eq(_T_114, 0.U(1.W))
+  val _T_116 = asUInt(reset)
+  val _T_117 = eq(_T_116, 0.U(1.W))
+  when (_T_117) {
+    val _T_118 = eq(_T_115, 0.U(1.W))
+    when (_T_118) {
+      val printf_3 = printf(clock, "Assertion failed\n    at regfile.scala:168 assert(!(io.arb_read_reqs(i).fire && !read_issued))\n")
+    }
+    val assert_3 = assert(clock, _T_115, "")
+  }
+  rf.io.arb_read_reqs[0].valid := _T_86
+  rf.io.arb_read_reqs[0].bits := _T_90
+  val _T_119 = asUInt(reset)
+  val _T_120 = eq(_T_119, 0.U(1.W))
+  when (_T_120) {
+    val _T_121 = eq(rf.io.arb_read_reqs[0].ready, 0.U(1.W))
+    when (_T_121) {
+      val printf_4 = printf(clock, "Assertion failed\n    at regfile.scala:174 assert(rf.io.arb_read_reqs(j).ready)\n")
+    }
+    val assert_4 = assert(clock, rf.io.arb_read_reqs[0].ready, "")
+  }
+  rf.io.arb_read_reqs[1].valid := _T_96
+  rf.io.arb_read_reqs[1].bits := _T_100
+  val _T_122 = asUInt(reset)
+  val _T_123 = eq(_T_122, 0.U(1.W))
+  when (_T_123) {
+    val _T_124 = eq(rf.io.arb_read_reqs[1].ready, 0.U(1.W))
+    when (_T_124) {
+      val printf_5 = printf(clock, "Assertion failed\n    at regfile.scala:174 assert(rf.io.arb_read_reqs(j).ready)\n")
+    }
+    val assert_5 = assert(clock, rf.io.arb_read_reqs[1].ready, "")
+  }
+  rf.io.arb_read_reqs[2].valid := _T_106
+  rf.io.arb_read_reqs[2].bits := _T_110
+  val _T_125 = asUInt(reset)
+  val _T_126 = eq(_T_125, 0.U(1.W))
+  when (_T_126) {
+    val _T_127 = eq(rf.io.arb_read_reqs[2].ready, 0.U(1.W))
+    when (_T_127) {
+      val printf_6 = printf(clock, "Assertion failed\n    at regfile.scala:174 assert(rf.io.arb_read_reqs(j).ready)\n")
+    }
+    val assert_6 = assert(clock, rf.io.arb_read_reqs[2].ready, "")
+  }
+  val rrd_data_sels = Reg(Vec(3, U3), clock)
+  rrd_data_sels := data_sels
+  for i in 0 until 3 {
+    val _io_rrd_read_resps_${i}_T = bits(rrd_data_sels[${i}], 0, 0)
+    val _io_rrd_read_resps_${i}_T_1 = bits(rrd_data_sels[${i}], 1, 1)
+    val _io_rrd_read_resps_${i}_T_2 = bits(rrd_data_sels[${i}], 2, 2)
+    val _io_rrd_read_resps_${i}_T_3 = mux(_io_rrd_read_resps_${i}_T, rf.io.rrd_read_resps[0], 0.U(1.W))
+    val _io_rrd_read_resps_${i}_T_4 = mux(_io_rrd_read_resps_${i}_T_1, rf.io.rrd_read_resps[1], 0.U(1.W))
+    val _io_rrd_read_resps_${i}_T_5 = mux(_io_rrd_read_resps_${i}_T_2, rf.io.rrd_read_resps[2], 0.U(1.W))
+    val _io_rrd_read_resps_${i}_T_6 = or(_io_rrd_read_resps_${i}_T_3, _io_rrd_read_resps_${i}_T_4)
+    val _io_rrd_read_resps_${i}_T_7 = or(_io_rrd_read_resps_${i}_T_6, _io_rrd_read_resps_${i}_T_5)
+    val _io_rrd_read_resps_${i}_WIRE = Wire(U65)
+    _io_rrd_read_resps_${i}_WIRE := _io_rrd_read_resps_${i}_T_7
+    io.rrd_read_resps[${i}] := _io_rrd_read_resps_${i}_WIRE
+  }
+}

@@ -1,0 +1,14 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// src/main/scala/chisel3/util/Arbiter.scala 133:7
+class Arbiter1_Bool as Arbiter1_Bool {
+  input clock: Clock
+  input reset: Reset
+  output io: ArbiterIO_7
+  io.chosen := 0.U(1.W)
+  io.out.bits := io.in[0].bits
+  val _io_in_0_ready_T = and(1.U(1.W), io.out.ready)
+  io.in[0].ready := _io_in_0_ready_T
+  val _io_out_valid_T = eq(1.U(1.W), 0.U(1.W))
+  val _io_out_valid_T_1 = or(_io_out_valid_T, io.in[0].valid)
+  io.out.valid := _io_out_valid_T_1
+}

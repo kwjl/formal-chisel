@@ -1,0 +1,2836 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/core.scala 50:7
+class BoomCore as BoomCore {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_105
+  invalidate(TLBPTWIO, io.ptw_tlb)
+  invalidate(DatapathPTWIO, io.ptw)
+  invalidate(BoomFrontendIO, io.ifu)
+  val mem_exe_unit_0 = Module(MemExeUnit)
+  mem_exe_unit_0.clock := clock
+  mem_exe_unit_0.reset := reset
+  val mem_exe_unit_1 = Module(MemExeUnit_Variant2)
+  mem_exe_unit_1.clock := clock
+  mem_exe_unit_1.reset := reset
+  val unique_exe_unit_0 = Module(UniqueExeUnit)
+  unique_exe_unit_0.clock := clock
+  unique_exe_unit_0.reset := reset
+  val alu_exe_unit_0 = Module(ALUExeUnit)
+  alu_exe_unit_0.clock := clock
+  alu_exe_unit_0.reset := reset
+  val alu_exe_unit_1 = Module(ALUExeUnit_Variant2)
+  alu_exe_unit_1.clock := clock
+  alu_exe_unit_1.reset := reset
+  val alu_exe_unit_2 = Module(ALUExeUnit_Variant3)
+  alu_exe_unit_2.clock := clock
+  alu_exe_unit_2.reset := reset
+  val fp_pipeline = Module(FpPipeline)
+  fp_pipeline.clock := clock
+  fp_pipeline.reset := reset
+  invalidate(Valid_ExeUnitResp, fp_pipeline.io.ll_wports[0])
+  for i in 0 until 3 {
+    val decode_${i} = Module(DecodeUnit)
+    decode_${i}.clock := clock
+    decode_${i}.reset := reset
+  }
+  val dec_brmask_logic = Module(BranchMaskGenerationLogic)
+  dec_brmask_logic.clock := clock
+  dec_brmask_logic.reset := reset
+  val rename_stage = Module(RenameStage)
+  rename_stage.clock := clock
+  rename_stage.reset := reset
+  val fp_rename_stage = Module(RenameStage_Variant2)
+  fp_rename_stage.clock := clock
+  fp_rename_stage.reset := reset
+  val pred_rename_stage = Module(PredRenameStage)
+  pred_rename_stage.clock := clock
+  pred_rename_stage.reset := reset
+  val imm_rename_stage = Module(ImmRenameStage)
+  imm_rename_stage.clock := clock
+  imm_rename_stage.reset := reset
+  val mem_iss_unit = Module(IssueUnitCollapsing_Variant2)
+  mem_iss_unit.clock := clock
+  mem_iss_unit.reset := reset
+  val unq_iss_unit = Module(IssueUnitCollapsing_Variant3)
+  unq_iss_unit.clock := clock
+  unq_iss_unit.reset := reset
+  val alu_iss_unit = Module(IssueUnitBanked)
+  alu_iss_unit.clock := clock
+  alu_iss_unit.reset := reset
+  val dispatcher = Module(BasicDispatcher)
+  dispatcher.clock := clock
+  dispatcher.reset := reset
+  val iregfile = Module(BankedRF_Variant2)
+  iregfile.clock := clock
+  iregfile.reset := reset
+  val pregfile = Module(FullyPortedRF_Variant3)
+  pregfile.clock := clock
+  pregfile.reset := reset
+  val immregfile = Module(FullyPortedRF_Variant4)
+  immregfile.clock := clock
+  immregfile.reset := reset
+  val bregfile = Module(FullyPortedRF_Variant5)
+  bregfile.clock := clock
+  bregfile.reset := reset
+  val rob = Module(Rob)
+  rob.clock := clock
+  rob.reset := reset
+  val int_wakeups = Wire(Vec(5, Valid_Wakeup))
+  val pred_wakeups = Wire(Vec(3, Valid_Wakeup))
+  val _T = add(pred_wakeups[1].valid, pred_wakeups[2].valid)
+  val _T_1 = bits(_T, 1, 0)
+  val _T_2 = add(pred_wakeups[0].valid, _T_1)
+  val _T_3 = bits(_T_2, 1, 0)
+  val _T_4 = leq(_T_3, 1.U(1.W))
+  val _T_5 = asUInt(reset)
+  val _T_6 = eq(_T_5, 0.U(1.W))
+  when (_T_6) {
+    val _T_7 = eq(_T_4, 0.U(1.W))
+    when (_T_7) {
+      val printf = printf(clock, "Assertion failed\n    at core.scala:169 assert(PopCount(pred_wakeups.map(_.valid)) <= 1.U)\n")
+    }
+    val assert = assert(clock, _T_4, "")
+  }
+  val pred_wakeup = Wire(Valid_Wakeup)
+  val _pred_wakeup_valid_T = or(pred_wakeups[0].valid, pred_wakeups[1].valid)
+  val _pred_wakeup_valid_T_1 = or(_pred_wakeup_valid_T, pred_wakeups[2].valid)
+  pred_wakeup.valid := _pred_wakeup_valid_T_1
+  invalidate(Wakeup, pred_wakeup.bits)
+  val _pred_wakeup_bits_uop_pdst_T = mux(pred_wakeups[0].valid, pred_wakeups[0].bits.uop.pdst, 0.U(1.W))
+  val _pred_wakeup_bits_uop_pdst_T_1 = mux(pred_wakeups[1].valid, pred_wakeups[1].bits.uop.pdst, 0.U(1.W))
+  val _pred_wakeup_bits_uop_pdst_T_2 = mux(pred_wakeups[2].valid, pred_wakeups[2].bits.uop.pdst, 0.U(1.W))
+  val _pred_wakeup_bits_uop_pdst_T_3 = or(_pred_wakeup_bits_uop_pdst_T, _pred_wakeup_bits_uop_pdst_T_1)
+  val _pred_wakeup_bits_uop_pdst_T_4 = or(_pred_wakeup_bits_uop_pdst_T_3, _pred_wakeup_bits_uop_pdst_T_2)
+  val _pred_wakeup_bits_uop_pdst_WIRE = Wire(U7)
+  _pred_wakeup_bits_uop_pdst_WIRE := _pred_wakeup_bits_uop_pdst_T_4
+  pred_wakeup.bits.uop.pdst := _pred_wakeup_bits_uop_pdst_WIRE
+  val int_bypasses = Wire(Vec(4, Valid_ExeUnitResp_2))
+  val dec_valids = Wire(Vec(3, U1))
+  val dec_uops = Wire(Vec(3, MicroOp))
+  val dec_fire = Wire(Vec(3, U1))
+  val dec_ready = Wire(U1)
+  val dec_xcpts = Wire(Vec(3, U1))
+  val ren_stalls = Wire(Vec(3, U1))
+  val dis_valids = Wire(Vec(3, U1))
+  val dis_uops = Wire(Vec(3, MicroOp))
+  val dis_fire = Wire(Vec(3, U1))
+  val dis_ready = Wire(U1)
+  val brinfos = Reg(Vec(3, Valid_BrResolutionInfo), clock)
+  val brupdate = Wire(BrUpdateInfo)
+  val b1 = Wire(BrUpdateMasks)
+  val b2 = Reg(BrResolutionInfo, clock)
+  brupdate.b1 := b1
+  brupdate.b2 := b2
+  for i in 0 until 3 {
+    val brinfos_${i}_bits_out = Wire(BrResolutionInfo)
+    brinfos_${i}_bits_out := alu_exe_unit_${i}.io_brinfo.bits
+    val _brinfos_${i}_bits_out_uop_br_mask_T = not(brupdate.b1.resolve_mask)
+    val _brinfos_${i}_bits_out_uop_br_mask_T_1 = and(alu_exe_unit_${i}.io_brinfo.bits.uop.br_mask, _brinfos_${i}_bits_out_uop_br_mask_T)
+    brinfos_${i}_bits_out.uop.br_mask := _brinfos_${i}_bits_out_uop_br_mask_T_1
+    brinfos[${i}].bits := brinfos_${i}_bits_out
+    val _brinfos_${i}_valid_T = eq(rob.io.flush.valid, 0.U(1.W))
+    val _brinfos_${i}_valid_T_1 = and(alu_exe_unit_${i}.io_brinfo.valid, _brinfos_${i}_valid_T)
+    val brinfos_${i}_valid_REG = Reg(U1, clock)
+    brinfos_${i}_valid_REG := rob.io.flush.valid
+    val _brinfos_${i}_valid_T_2 = and(brupdate.b1.mispredict_mask, alu_exe_unit_${i}.io_brinfo.bits.uop.br_mask)
+    val _brinfos_${i}_valid_T_3 = neq(_brinfos_${i}_valid_T_2, 0.U(1.W))
+    val _brinfos_${i}_valid_T_4 = or(_brinfos_${i}_valid_T_3, brinfos_${i}_valid_REG)
+    val _brinfos_${i}_valid_T_5 = eq(_brinfos_${i}_valid_T_4, 0.U(1.W))
+    val _brinfos_${i}_valid_T_6 = and(_brinfos_${i}_valid_T_1, _brinfos_${i}_valid_T_5)
+    brinfos[${i}].valid := _brinfos_${i}_valid_T_6
+  }
+  val _b1_resolve_mask_T = dshl(brinfos[0].valid, brinfos[0].bits.uop.br_tag)
+  val _b1_resolve_mask_T_1 = dshl(brinfos[1].valid, brinfos[1].bits.uop.br_tag)
+  val _b1_resolve_mask_T_2 = dshl(brinfos[2].valid, brinfos[2].bits.uop.br_tag)
+  val _b1_resolve_mask_T_3 = or(_b1_resolve_mask_T, _b1_resolve_mask_T_1)
+  val _b1_resolve_mask_T_4 = or(_b1_resolve_mask_T_3, _b1_resolve_mask_T_2)
+  b1.resolve_mask := _b1_resolve_mask_T_4
+  val _b1_mispredict_mask_T = and(brinfos[0].valid, brinfos[0].bits.mispredict)
+  val _b1_mispredict_mask_T_1 = dshl(_b1_mispredict_mask_T, brinfos[0].bits.uop.br_tag)
+  val _b1_mispredict_mask_T_2 = and(brinfos[1].valid, brinfos[1].bits.mispredict)
+  val _b1_mispredict_mask_T_3 = dshl(_b1_mispredict_mask_T_2, brinfos[1].bits.uop.br_tag)
+  val _b1_mispredict_mask_T_4 = and(brinfos[2].valid, brinfos[2].bits.mispredict)
+  val _b1_mispredict_mask_T_5 = dshl(_b1_mispredict_mask_T_4, brinfos[2].bits.uop.br_tag)
+  val _b1_mispredict_mask_T_6 = or(_b1_mispredict_mask_T_1, _b1_mispredict_mask_T_3)
+  val _b1_mispredict_mask_T_7 = or(_b1_mispredict_mask_T_6, _b1_mispredict_mask_T_5)
+  b1.mispredict_mask := _b1_mispredict_mask_T_7
+  val _live_brinfos_T = and(brinfos[0].valid, brinfos[0].bits.mispredict)
+  val live_brinfos_REG = Reg(U1, clock)
+  live_brinfos_REG := rob.io.flush.valid
+  val _live_brinfos_T_1 = and(brupdate.b1.mispredict_mask, brinfos[0].bits.uop.br_mask)
+  val _live_brinfos_T_2 = neq(_live_brinfos_T_1, 0.U(1.W))
+  val _live_brinfos_T_3 = or(_live_brinfos_T_2, live_brinfos_REG)
+  val _live_brinfos_T_4 = eq(_live_brinfos_T_3, 0.U(1.W))
+  val live_brinfos_0 = and(_live_brinfos_T, _live_brinfos_T_4)
+  val _live_brinfos_T_5 = and(brinfos[1].valid, brinfos[1].bits.mispredict)
+  val live_brinfos_REG_1 = Reg(U1, clock)
+  live_brinfos_REG_1 := rob.io.flush.valid
+  val _live_brinfos_T_6 = and(brupdate.b1.mispredict_mask, brinfos[1].bits.uop.br_mask)
+  val _live_brinfos_T_7 = neq(_live_brinfos_T_6, 0.U(1.W))
+  val _live_brinfos_T_8 = or(_live_brinfos_T_7, live_brinfos_REG_1)
+  val _live_brinfos_T_9 = eq(_live_brinfos_T_8, 0.U(1.W))
+  val live_brinfos_1 = and(_live_brinfos_T_5, _live_brinfos_T_9)
+  val _live_brinfos_T_10 = and(brinfos[2].valid, brinfos[2].bits.mispredict)
+  val live_brinfos_REG_2 = Reg(U1, clock)
+  live_brinfos_REG_2 := rob.io.flush.valid
+  val _live_brinfos_T_11 = and(brupdate.b1.mispredict_mask, brinfos[2].bits.uop.br_mask)
+  val _live_brinfos_T_12 = neq(_live_brinfos_T_11, 0.U(1.W))
+  val _live_brinfos_T_13 = or(_live_brinfos_T_12, live_brinfos_REG_2)
+  val _live_brinfos_T_14 = eq(_live_brinfos_T_13, 0.U(1.W))
+  val live_brinfos_2 = and(_live_brinfos_T_10, _live_brinfos_T_14)
+  val _mispredict_val_T = or(live_brinfos_0, live_brinfos_1)
+  val mispredict_val = or(_mispredict_val_T, live_brinfos_2)
+  b2.mispredict := mispredict_val
+  val _b2_cfi_type_T = mux(live_brinfos_0, brinfos[0].bits.cfi_type, 0.U(1.W))
+  val _b2_cfi_type_T_1 = mux(live_brinfos_1, brinfos[1].bits.cfi_type, 0.U(1.W))
+  val _b2_cfi_type_T_2 = mux(live_brinfos_2, brinfos[2].bits.cfi_type, 0.U(1.W))
+  val _b2_cfi_type_T_3 = or(_b2_cfi_type_T, _b2_cfi_type_T_1)
+  val _b2_cfi_type_T_4 = or(_b2_cfi_type_T_3, _b2_cfi_type_T_2)
+  val _b2_cfi_type_WIRE = Wire(U3)
+  _b2_cfi_type_WIRE := _b2_cfi_type_T_4
+  b2.cfi_type := _b2_cfi_type_WIRE
+  val _b2_taken_T = mux(live_brinfos_0, brinfos[0].bits.taken, 0.U(1.W))
+  val _b2_taken_T_1 = mux(live_brinfos_1, brinfos[1].bits.taken, 0.U(1.W))
+  val _b2_taken_T_2 = mux(live_brinfos_2, brinfos[2].bits.taken, 0.U(1.W))
+  val _b2_taken_T_3 = or(_b2_taken_T, _b2_taken_T_1)
+  val _b2_taken_T_4 = or(_b2_taken_T_3, _b2_taken_T_2)
+  val _b2_taken_WIRE = Wire(U1)
+  _b2_taken_WIRE := _b2_taken_T_4
+  b2.taken := _b2_taken_WIRE
+  val _b2_pc_sel_T = mux(live_brinfos_0, brinfos[0].bits.pc_sel, 0.U(1.W))
+  val _b2_pc_sel_T_1 = mux(live_brinfos_1, brinfos[1].bits.pc_sel, 0.U(1.W))
+  val _b2_pc_sel_T_2 = mux(live_brinfos_2, brinfos[2].bits.pc_sel, 0.U(1.W))
+  val _b2_pc_sel_T_3 = or(_b2_pc_sel_T, _b2_pc_sel_T_1)
+  val _b2_pc_sel_T_4 = or(_b2_pc_sel_T_3, _b2_pc_sel_T_2)
+  val _b2_pc_sel_WIRE = Wire(U2)
+  _b2_pc_sel_WIRE := _b2_pc_sel_T_4
+  b2.pc_sel := _b2_pc_sel_WIRE
+  val _b2_uop_T = mux(live_brinfos_1, brinfos[1].bits.uop, brinfos[2].bits.uop)
+  val _b2_uop_T_1 = mux(live_brinfos_0, brinfos[0].bits.uop, _b2_uop_T)
+  val b2_uop_out = Wire(MicroOp)
+  b2_uop_out := _b2_uop_T_1
+  val _b2_uop_out_br_mask_T = not(brupdate.b1.resolve_mask)
+  val _b2_uop_out_br_mask_T_1 = and(_b2_uop_T_1.br_mask, _b2_uop_out_br_mask_T)
+  b2_uop_out.br_mask := _b2_uop_out_br_mask_T_1
+  b2.uop := b2_uop_out
+  val _b2_jalr_target_T = mux(live_brinfos_0, brinfos[0].bits.jalr_target, 0.U(1.W))
+  val _b2_jalr_target_T_1 = mux(live_brinfos_1, brinfos[1].bits.jalr_target, 0.U(1.W))
+  val _b2_jalr_target_T_2 = mux(live_brinfos_2, brinfos[2].bits.jalr_target, 0.U(1.W))
+  val _b2_jalr_target_T_3 = or(_b2_jalr_target_T, _b2_jalr_target_T_1)
+  val _b2_jalr_target_T_4 = or(_b2_jalr_target_T_3, _b2_jalr_target_T_2)
+  val _b2_jalr_target_WIRE = Wire(U40)
+  _b2_jalr_target_WIRE := _b2_jalr_target_T_4
+  b2.jalr_target := _b2_jalr_target_WIRE
+  val _b2_target_offset_WIRE = Wire(S21)
+  val _b2_target_offset_T = asUInt(brinfos[0].bits.target_offset)
+  val _b2_target_offset_T_1 = asSInt(_b2_target_offset_T)
+  _b2_target_offset_WIRE := _b2_target_offset_T_1
+  val _b2_target_offset_WIRE_1 = Wire(S21)
+  val _b2_target_offset_T_2 = asUInt(brinfos[1].bits.target_offset)
+  val _b2_target_offset_T_3 = asSInt(_b2_target_offset_T_2)
+  _b2_target_offset_WIRE_1 := _b2_target_offset_T_3
+  val _b2_target_offset_WIRE_2 = Wire(S21)
+  val _b2_target_offset_T_4 = asUInt(brinfos[2].bits.target_offset)
+  val _b2_target_offset_T_5 = asSInt(_b2_target_offset_T_4)
+  _b2_target_offset_WIRE_2 := _b2_target_offset_T_5
+  val _b2_target_offset_T_6 = mux(live_brinfos_0, _b2_target_offset_WIRE, (0).S(1.W))
+  val _b2_target_offset_T_7 = mux(live_brinfos_1, _b2_target_offset_WIRE_1, (0).S(1.W))
+  val _b2_target_offset_T_8 = mux(live_brinfos_2, _b2_target_offset_WIRE_2, (0).S(1.W))
+  val _b2_target_offset_T_9 = or(_b2_target_offset_T_6, _b2_target_offset_T_7)
+  val _b2_target_offset_T_10 = asSInt(_b2_target_offset_T_9)
+  val _b2_target_offset_T_11 = or(_b2_target_offset_T_10, _b2_target_offset_T_8)
+  val _b2_target_offset_T_12 = asSInt(_b2_target_offset_T_11)
+  val _b2_target_offset_WIRE_3 = Wire(S21)
+  val _b2_target_offset_T_13 = asUInt(_b2_target_offset_T_12)
+  val _b2_target_offset_T_14 = asSInt(_b2_target_offset_T_13)
+  _b2_target_offset_WIRE_3 := _b2_target_offset_T_14
+  b2.target_offset := _b2_target_offset_WIRE_3
+  val _oldest_mispredict_ftq_idx_T = mux(live_brinfos_0, brinfos[0].bits.uop.ftq_idx, 0.U(1.W))
+  val _oldest_mispredict_ftq_idx_T_1 = mux(live_brinfos_1, brinfos[1].bits.uop.ftq_idx, 0.U(1.W))
+  val _oldest_mispredict_ftq_idx_T_2 = mux(live_brinfos_2, brinfos[2].bits.uop.ftq_idx, 0.U(1.W))
+  val _oldest_mispredict_ftq_idx_T_3 = or(_oldest_mispredict_ftq_idx_T, _oldest_mispredict_ftq_idx_T_1)
+  val _oldest_mispredict_ftq_idx_T_4 = or(_oldest_mispredict_ftq_idx_T_3, _oldest_mispredict_ftq_idx_T_2)
+  val oldest_mispredict_ftq_idx = Wire(U5)
+  oldest_mispredict_ftq_idx := _oldest_mispredict_ftq_idx_T_4
+  val _T_8 = neq(brupdate.b1.mispredict_mask, 0.U(1.W))
+  val _T_9 = or(_T_8, brupdate.b2.mispredict)
+  val _T_10 = and(_T_9, rob.io.rollback)
+  val _T_11 = eq(_T_10, 0.U(1.W))
+  val _T_12 = asUInt(reset)
+  val _T_13 = eq(_T_12, 0.U(1.W))
+  when (_T_13) {
+    val _T_14 = eq(_T_11, 0.U(1.W))
+    when (_T_14) {
+      val printf_1 = printf(clock, "Assertion failed: Can't have a mispredict during rollback.\n    at core.scala:239 assert (!((brupdate.b1.mispredict_mask =/= 0.U || brupdate.b2.mispredict)\n")
+    }
+    val assert_1 = assert(clock, _T_11, "")
+  }
+  io.ifu.brupdate := brupdate
+  for i in 0 until 3 {
+    connect(BrUpdateInfo, alu_exe_unit_${i}.io_brupdate, brupdate)
+  }
+  connect(BrUpdateInfo, mem_exe_unit_0.io_brupdate, brupdate)
+  connect(BrUpdateInfo, mem_exe_unit_1.io_brupdate, brupdate)
+  connect(BrUpdateInfo, unique_exe_unit_0.io_brupdate, brupdate)
+  connect(BrUpdateInfo, fp_pipeline.io.brupdate, brupdate)
+  io.lsu.dgen[0] := mem_exe_unit_0.io_dgen
+  io.lsu.agen[0] := mem_exe_unit_1.io_agen
+  io.lsu.dgen[1] := mem_exe_unit_1.io_dgen
+  io.lsu.dgen[2] := fp_pipeline.io.dgen
+  val _hits_WIRE = Wire(Vec(4, U1))
+  for i in 0 until 4 {
+    _hits_WIRE[${i}] := 0.U(1.W)
+  }
+  val hits = Wire(Vec(4, U1))
+  hits := _hits_WIRE
+  val _hits_WIRE_1 = Wire(Vec(4, U1))
+  for i in 0 until 4 {
+    _hits_WIRE_1[${i}] := 0.U(1.W)
+  }
+  val hits_1 = Wire(Vec(4, U1))
+  hits_1 := _hits_WIRE_1
+  val _hits_WIRE_2 = Wire(Vec(6, U1))
+  for i in 0 until 6 {
+    _hits_WIRE_2[${i}] := 0.U(1.W)
+  }
+  val hits_2 = Wire(Vec(6, U1))
+  hits_2 := _hits_WIRE_2
+  val csr = Module(CSRFile)
+  csr.clock := clock
+  csr.reset := reset
+  for i in 0 until 3 {
+    csr.io.inst[${i}] := DontCare
+  }
+  csr.io.rocc_interrupt := io.rocc.interrupt
+  csr.io.gva := DontCare
+  csr.io.htval := DontCare
+  csr.io.mhtinst_read_pseudo := 0.U(1.W)
+  val custom_csrs = Wire(BoomCustomCSRs)
+  for i in 0 until 4 {
+    custom_csrs.csrs[${i}].stall := 0.U(1.W)
+    custom_csrs.csrs[${i}].set := 0.U(1.W)
+    custom_csrs.csrs[${i}].sdata := DontCare
+  }
+  for i in 0 until 4 {
+    connect(CustomCSRIO, custom_csrs.csrs[${i}], csr.io.customCSRs[${i}])
+  }
+  val _io_ifu_enable_bpd_T = bits(custom_csrs.csrs[1].value, 0, 0)
+  io.ifu.enable_bpd := _io_ifu_enable_bpd_T
+  val csr_io_counters_0_inc_set = bits(csr.io.counters[0].eventSel, 1, 0)
+  val csr_io_counters_0_inc_mask = shr(csr.io.counters[0].eventSel, 8)
+  hits[0] := rob.io.com_xcpt.valid
+  for i in 0 until 3 {
+    hits[${i+1}] := 0.U(1.W)
+  }
+  val csr_io_counters_0_inc_sets_lo = cat(hits[1], hits[0])
+  val csr_io_counters_0_inc_sets_hi = cat(hits[3], hits[2])
+  val _csr_io_counters_0_inc_sets_T = cat(csr_io_counters_0_inc_sets_hi, csr_io_counters_0_inc_sets_lo)
+  val _csr_io_counters_0_inc_sets_T_1 = and(csr_io_counters_0_inc_mask, _csr_io_counters_0_inc_sets_T)
+  val csr_io_counters_0_inc_sets_0 = orr(_csr_io_counters_0_inc_sets_T_1)
+  val _csr_io_counters_0_inc_sets_T_2 = eq(b2.cfi_type, 3.U(3.W))
+  val _csr_io_counters_0_inc_sets_T_3 = and(b2.mispredict, _csr_io_counters_0_inc_sets_T_2)
+  hits_1[0] := 0.U(1.W)
+  hits_1[1] := b2.mispredict
+  hits_1[2] := _csr_io_counters_0_inc_sets_T_3
+  hits_1[3] := rob.io.flush.valid
+  val csr_io_counters_0_inc_sets_lo_1 = cat(hits_1[1], hits_1[0])
+  val csr_io_counters_0_inc_sets_hi_1 = cat(hits_1[3], hits_1[2])
+  val _csr_io_counters_0_inc_sets_T_4 = cat(csr_io_counters_0_inc_sets_hi_1, csr_io_counters_0_inc_sets_lo_1)
+  val _csr_io_counters_0_inc_sets_T_5 = and(csr_io_counters_0_inc_mask, _csr_io_counters_0_inc_sets_T_4)
+  val csr_io_counters_0_inc_sets_1 = orr(_csr_io_counters_0_inc_sets_T_5)
+  hits_2[0] := io.ifu.perf.acquire
+  hits_2[1] := io.lsu.perf.acquire
+  hits_2[2] := io.lsu.perf.release
+  hits_2[3] := io.ifu.perf.tlbMiss
+  hits_2[4] := io.lsu.perf.tlbMiss
+  hits_2[5] := io.ptw.perf.l2miss
+  val csr_io_counters_0_inc_sets_lo_hi = cat(hits_2[2], hits_2[1])
+  val csr_io_counters_0_inc_sets_lo_2 = cat(csr_io_counters_0_inc_sets_lo_hi, hits_2[0])
+  val csr_io_counters_0_inc_sets_hi_hi = cat(hits_2[5], hits_2[4])
+  val csr_io_counters_0_inc_sets_hi_2 = cat(csr_io_counters_0_inc_sets_hi_hi, hits_2[3])
+  val _csr_io_counters_0_inc_sets_T_6 = cat(csr_io_counters_0_inc_sets_hi_2, csr_io_counters_0_inc_sets_lo_2)
+  val _csr_io_counters_0_inc_sets_T_7 = and(csr_io_counters_0_inc_mask, _csr_io_counters_0_inc_sets_T_6)
+  val csr_io_counters_0_inc_sets_2 = orr(_csr_io_counters_0_inc_sets_T_7)
+  val _csr_io_counters_0_inc_T = eq(csr_io_counters_0_inc_set, 1.U(1.W))
+  val _csr_io_counters_0_inc_T_1 = mux(_csr_io_counters_0_inc_T, csr_io_counters_0_inc_sets_1, csr_io_counters_0_inc_sets_0)
+  val _csr_io_counters_0_inc_T_2 = eq(csr_io_counters_0_inc_set, 2.U(2.W))
+  val _csr_io_counters_0_inc_T_3 = mux(_csr_io_counters_0_inc_T_2, csr_io_counters_0_inc_sets_2, _csr_io_counters_0_inc_T_1)
+  val _csr_io_counters_0_inc_T_4 = eq(csr_io_counters_0_inc_set, 3.U(2.W))
+  val _csr_io_counters_0_inc_T_5 = mux(_csr_io_counters_0_inc_T_4, csr_io_counters_0_inc_sets_2, _csr_io_counters_0_inc_T_3)
+  val csr_io_counters_0_inc_REG = Reg(U1, clock)
+  csr_io_counters_0_inc_REG := _csr_io_counters_0_inc_T_5
+  csr.io.counters[0].inc := csr_io_counters_0_inc_REG
+  val csr_io_counters_1_inc_set = bits(csr.io.counters[1].eventSel, 1, 0)
+  val csr_io_counters_1_inc_mask = shr(csr.io.counters[1].eventSel, 8)
+  hits[0] := rob.io.com_xcpt.valid
+  for i in 0 until 3 {
+    hits[${i+1}] := 0.U(1.W)
+  }
+  val csr_io_counters_1_inc_sets_lo = cat(hits[1], hits[0])
+  val csr_io_counters_1_inc_sets_hi = cat(hits[3], hits[2])
+  val _csr_io_counters_1_inc_sets_T = cat(csr_io_counters_1_inc_sets_hi, csr_io_counters_1_inc_sets_lo)
+  val _csr_io_counters_1_inc_sets_T_1 = and(csr_io_counters_1_inc_mask, _csr_io_counters_1_inc_sets_T)
+  val csr_io_counters_1_inc_sets_0 = orr(_csr_io_counters_1_inc_sets_T_1)
+  val _csr_io_counters_1_inc_sets_T_2 = eq(b2.cfi_type, 3.U(3.W))
+  val _csr_io_counters_1_inc_sets_T_3 = and(b2.mispredict, _csr_io_counters_1_inc_sets_T_2)
+  hits_1[0] := 0.U(1.W)
+  hits_1[1] := b2.mispredict
+  hits_1[2] := _csr_io_counters_1_inc_sets_T_3
+  hits_1[3] := rob.io.flush.valid
+  val csr_io_counters_1_inc_sets_lo_1 = cat(hits_1[1], hits_1[0])
+  val csr_io_counters_1_inc_sets_hi_1 = cat(hits_1[3], hits_1[2])
+  val _csr_io_counters_1_inc_sets_T_4 = cat(csr_io_counters_1_inc_sets_hi_1, csr_io_counters_1_inc_sets_lo_1)
+  val _csr_io_counters_1_inc_sets_T_5 = and(csr_io_counters_1_inc_mask, _csr_io_counters_1_inc_sets_T_4)
+  val csr_io_counters_1_inc_sets_1 = orr(_csr_io_counters_1_inc_sets_T_5)
+  hits_2[0] := io.ifu.perf.acquire
+  hits_2[1] := io.lsu.perf.acquire
+  hits_2[2] := io.lsu.perf.release
+  hits_2[3] := io.ifu.perf.tlbMiss
+  hits_2[4] := io.lsu.perf.tlbMiss
+  hits_2[5] := io.ptw.perf.l2miss
+  val csr_io_counters_1_inc_sets_lo_hi = cat(hits_2[2], hits_2[1])
+  val csr_io_counters_1_inc_sets_lo_2 = cat(csr_io_counters_1_inc_sets_lo_hi, hits_2[0])
+  val csr_io_counters_1_inc_sets_hi_hi = cat(hits_2[5], hits_2[4])
+  val csr_io_counters_1_inc_sets_hi_2 = cat(csr_io_counters_1_inc_sets_hi_hi, hits_2[3])
+  val _csr_io_counters_1_inc_sets_T_6 = cat(csr_io_counters_1_inc_sets_hi_2, csr_io_counters_1_inc_sets_lo_2)
+  val _csr_io_counters_1_inc_sets_T_7 = and(csr_io_counters_1_inc_mask, _csr_io_counters_1_inc_sets_T_6)
+  val csr_io_counters_1_inc_sets_2 = orr(_csr_io_counters_1_inc_sets_T_7)
+  val _csr_io_counters_1_inc_T = eq(csr_io_counters_1_inc_set, 1.U(1.W))
+  val _csr_io_counters_1_inc_T_1 = mux(_csr_io_counters_1_inc_T, csr_io_counters_1_inc_sets_1, csr_io_counters_1_inc_sets_0)
+  val _csr_io_counters_1_inc_T_2 = eq(csr_io_counters_1_inc_set, 2.U(2.W))
+  val _csr_io_counters_1_inc_T_3 = mux(_csr_io_counters_1_inc_T_2, csr_io_counters_1_inc_sets_2, _csr_io_counters_1_inc_T_1)
+  val _csr_io_counters_1_inc_T_4 = eq(csr_io_counters_1_inc_set, 3.U(2.W))
+  val _csr_io_counters_1_inc_T_5 = mux(_csr_io_counters_1_inc_T_4, csr_io_counters_1_inc_sets_2, _csr_io_counters_1_inc_T_3)
+  val csr_io_counters_1_inc_REG = Reg(U1, clock)
+  csr_io_counters_1_inc_REG := _csr_io_counters_1_inc_T_5
+  csr.io.counters[1].inc := csr_io_counters_1_inc_REG
+  val debug_tsc_reg = RegInit(U64, clock, reset, 0.U(64.W))
+  val debug_irt_reg = RegInit(U64, clock, reset, 0.U(64.W))
+  val _debug_brs_WIRE = Wire(Vec(5, U64))
+  for i in 0 until 5 {
+    _debug_brs_WIRE[${i}] := 0.U(64.W)
+  }
+  val debug_brs = RegInit(Vec(5, U64), clock, reset, _debug_brs_WIRE)
+  val _debug_jals_WIRE = Wire(Vec(5, U64))
+  for i in 0 until 5 {
+    _debug_jals_WIRE[${i}] := 0.U(64.W)
+  }
+  val debug_jals = RegInit(Vec(5, U64), clock, reset, _debug_jals_WIRE)
+  val _debug_jalrs_WIRE = Wire(Vec(5, U64))
+  for i in 0 until 5 {
+    _debug_jalrs_WIRE[${i}] := 0.U(64.W)
+  }
+  val debug_jalrs = RegInit(Vec(5, U64), clock, reset, _debug_jalrs_WIRE)
+  val _debug_brs_0_T = eq(rob.io.commit.uops[0].debug_fsrc, 0.U(1.W))
+  val _debug_brs_0_T_1 = and(rob.io.commit.arch_valids[0], _debug_brs_0_T)
+  for i in 0 until 6 {
+    val _debug_brs_0_T_${i+2} = eq(rob.io.commit.uops[0].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_0_T_8 = or(_debug_brs_0_T_2, _debug_brs_0_T_3)
+  for i in 0 until 4 {
+    val _debug_brs_0_T_${i+9} = or(_debug_brs_0_T_${i+8}, _debug_brs_0_T_${i+4})
+  }
+  val _debug_brs_0_T_13 = and(_debug_brs_0_T_1, _debug_brs_0_T_12)
+  val _debug_brs_0_T_14 = eq(rob.io.commit.uops[1].debug_fsrc, 0.U(1.W))
+  val _debug_brs_0_T_15 = and(rob.io.commit.arch_valids[1], _debug_brs_0_T_14)
+  for i in 0 until 6 {
+    val _debug_brs_0_T_${i+16} = eq(rob.io.commit.uops[1].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_0_T_22 = or(_debug_brs_0_T_16, _debug_brs_0_T_17)
+  for i in 0 until 4 {
+    val _debug_brs_0_T_${i+23} = or(_debug_brs_0_T_${i+22}, _debug_brs_0_T_${i+18})
+  }
+  val _debug_brs_0_T_27 = and(_debug_brs_0_T_15, _debug_brs_0_T_26)
+  val _debug_brs_0_T_28 = eq(rob.io.commit.uops[2].debug_fsrc, 0.U(1.W))
+  val _debug_brs_0_T_29 = and(rob.io.commit.arch_valids[2], _debug_brs_0_T_28)
+  for i in 0 until 6 {
+    val _debug_brs_0_T_${i+30} = eq(rob.io.commit.uops[2].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_0_T_36 = or(_debug_brs_0_T_30, _debug_brs_0_T_31)
+  for i in 0 until 4 {
+    val _debug_brs_0_T_${i+37} = or(_debug_brs_0_T_${i+36}, _debug_brs_0_T_${i+32})
+  }
+  val _debug_brs_0_T_41 = and(_debug_brs_0_T_29, _debug_brs_0_T_40)
+  val _debug_brs_0_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_brs_0_WIRE[${i}] := _debug_brs_0_T_${i*14+13}
+  }
+  val _debug_brs_0_T_42 = add(_debug_brs_0_WIRE[1], _debug_brs_0_WIRE[2])
+  val _debug_brs_0_T_43 = bits(_debug_brs_0_T_42, 1, 0)
+  val _debug_brs_0_T_44 = add(_debug_brs_0_WIRE[0], _debug_brs_0_T_43)
+  val _debug_brs_0_T_45 = bits(_debug_brs_0_T_44, 1, 0)
+  val _debug_brs_0_T_46 = add(debug_brs[0], _debug_brs_0_T_45)
+  val _debug_brs_0_T_47 = tail(_debug_brs_0_T_46, 1)
+  debug_brs[0] := _debug_brs_0_T_47
+  val _debug_jals_0_T = eq(rob.io.commit.uops[0].debug_fsrc, 0.U(1.W))
+  val _debug_jals_0_T_1 = and(rob.io.commit.arch_valids[0], _debug_jals_0_T)
+  val _debug_jals_0_T_2 = eq(rob.io.commit.uops[0].br_type, 7.U(4.W))
+  val _debug_jals_0_T_3 = and(_debug_jals_0_T_1, _debug_jals_0_T_2)
+  val _debug_jals_0_T_4 = eq(rob.io.commit.uops[1].debug_fsrc, 0.U(1.W))
+  val _debug_jals_0_T_5 = and(rob.io.commit.arch_valids[1], _debug_jals_0_T_4)
+  val _debug_jals_0_T_6 = eq(rob.io.commit.uops[1].br_type, 7.U(4.W))
+  val _debug_jals_0_T_7 = and(_debug_jals_0_T_5, _debug_jals_0_T_6)
+  val _debug_jals_0_T_8 = eq(rob.io.commit.uops[2].debug_fsrc, 0.U(1.W))
+  val _debug_jals_0_T_9 = and(rob.io.commit.arch_valids[2], _debug_jals_0_T_8)
+  val _debug_jals_0_T_10 = eq(rob.io.commit.uops[2].br_type, 7.U(4.W))
+  val _debug_jals_0_T_11 = and(_debug_jals_0_T_9, _debug_jals_0_T_10)
+  val _debug_jals_0_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_jals_0_WIRE[${i}] := _debug_jals_0_T_${i*4+3}
+  }
+  val _debug_jals_0_T_12 = add(_debug_jals_0_WIRE[1], _debug_jals_0_WIRE[2])
+  val _debug_jals_0_T_13 = bits(_debug_jals_0_T_12, 1, 0)
+  val _debug_jals_0_T_14 = add(_debug_jals_0_WIRE[0], _debug_jals_0_T_13)
+  val _debug_jals_0_T_15 = bits(_debug_jals_0_T_14, 1, 0)
+  val _debug_jals_0_T_16 = add(debug_jals[0], _debug_jals_0_T_15)
+  val _debug_jals_0_T_17 = tail(_debug_jals_0_T_16, 1)
+  debug_jals[0] := _debug_jals_0_T_17
+  val _debug_jalrs_0_T = eq(rob.io.commit.uops[0].debug_fsrc, 0.U(1.W))
+  val _debug_jalrs_0_T_1 = and(rob.io.commit.arch_valids[0], _debug_jalrs_0_T)
+  val _debug_jalrs_0_T_2 = eq(rob.io.commit.uops[0].br_type, 8.U(4.W))
+  val _debug_jalrs_0_T_3 = and(_debug_jalrs_0_T_1, _debug_jalrs_0_T_2)
+  val _debug_jalrs_0_T_4 = eq(rob.io.commit.uops[1].debug_fsrc, 0.U(1.W))
+  val _debug_jalrs_0_T_5 = and(rob.io.commit.arch_valids[1], _debug_jalrs_0_T_4)
+  val _debug_jalrs_0_T_6 = eq(rob.io.commit.uops[1].br_type, 8.U(4.W))
+  val _debug_jalrs_0_T_7 = and(_debug_jalrs_0_T_5, _debug_jalrs_0_T_6)
+  val _debug_jalrs_0_T_8 = eq(rob.io.commit.uops[2].debug_fsrc, 0.U(1.W))
+  val _debug_jalrs_0_T_9 = and(rob.io.commit.arch_valids[2], _debug_jalrs_0_T_8)
+  val _debug_jalrs_0_T_10 = eq(rob.io.commit.uops[2].br_type, 8.U(4.W))
+  val _debug_jalrs_0_T_11 = and(_debug_jalrs_0_T_9, _debug_jalrs_0_T_10)
+  val _debug_jalrs_0_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_jalrs_0_WIRE[${i}] := _debug_jalrs_0_T_${i*4+3}
+  }
+  val _debug_jalrs_0_T_12 = add(_debug_jalrs_0_WIRE[1], _debug_jalrs_0_WIRE[2])
+  val _debug_jalrs_0_T_13 = bits(_debug_jalrs_0_T_12, 1, 0)
+  val _debug_jalrs_0_T_14 = add(_debug_jalrs_0_WIRE[0], _debug_jalrs_0_T_13)
+  val _debug_jalrs_0_T_15 = bits(_debug_jalrs_0_T_14, 1, 0)
+  val _debug_jalrs_0_T_16 = add(debug_jalrs[0], _debug_jalrs_0_T_15)
+  val _debug_jalrs_0_T_17 = tail(_debug_jalrs_0_T_16, 1)
+  debug_jalrs[0] := _debug_jalrs_0_T_17
+  val _debug_brs_1_T = eq(rob.io.commit.uops[0].debug_fsrc, 1.U(1.W))
+  val _debug_brs_1_T_1 = and(rob.io.commit.arch_valids[0], _debug_brs_1_T)
+  for i in 0 until 6 {
+    val _debug_brs_1_T_${i+2} = eq(rob.io.commit.uops[0].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_1_T_8 = or(_debug_brs_1_T_2, _debug_brs_1_T_3)
+  for i in 0 until 4 {
+    val _debug_brs_1_T_${i+9} = or(_debug_brs_1_T_${i+8}, _debug_brs_1_T_${i+4})
+  }
+  val _debug_brs_1_T_13 = and(_debug_brs_1_T_1, _debug_brs_1_T_12)
+  val _debug_brs_1_T_14 = eq(rob.io.commit.uops[1].debug_fsrc, 1.U(1.W))
+  val _debug_brs_1_T_15 = and(rob.io.commit.arch_valids[1], _debug_brs_1_T_14)
+  for i in 0 until 6 {
+    val _debug_brs_1_T_${i+16} = eq(rob.io.commit.uops[1].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_1_T_22 = or(_debug_brs_1_T_16, _debug_brs_1_T_17)
+  for i in 0 until 4 {
+    val _debug_brs_1_T_${i+23} = or(_debug_brs_1_T_${i+22}, _debug_brs_1_T_${i+18})
+  }
+  val _debug_brs_1_T_27 = and(_debug_brs_1_T_15, _debug_brs_1_T_26)
+  val _debug_brs_1_T_28 = eq(rob.io.commit.uops[2].debug_fsrc, 1.U(1.W))
+  val _debug_brs_1_T_29 = and(rob.io.commit.arch_valids[2], _debug_brs_1_T_28)
+  for i in 0 until 6 {
+    val _debug_brs_1_T_${i+30} = eq(rob.io.commit.uops[2].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_1_T_36 = or(_debug_brs_1_T_30, _debug_brs_1_T_31)
+  for i in 0 until 4 {
+    val _debug_brs_1_T_${i+37} = or(_debug_brs_1_T_${i+36}, _debug_brs_1_T_${i+32})
+  }
+  val _debug_brs_1_T_41 = and(_debug_brs_1_T_29, _debug_brs_1_T_40)
+  val _debug_brs_1_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_brs_1_WIRE[${i}] := _debug_brs_1_T_${i*14+13}
+  }
+  val _debug_brs_1_T_42 = add(_debug_brs_1_WIRE[1], _debug_brs_1_WIRE[2])
+  val _debug_brs_1_T_43 = bits(_debug_brs_1_T_42, 1, 0)
+  val _debug_brs_1_T_44 = add(_debug_brs_1_WIRE[0], _debug_brs_1_T_43)
+  val _debug_brs_1_T_45 = bits(_debug_brs_1_T_44, 1, 0)
+  val _debug_brs_1_T_46 = add(debug_brs[1], _debug_brs_1_T_45)
+  val _debug_brs_1_T_47 = tail(_debug_brs_1_T_46, 1)
+  debug_brs[1] := _debug_brs_1_T_47
+  val _debug_jals_1_T = eq(rob.io.commit.uops[0].debug_fsrc, 1.U(1.W))
+  val _debug_jals_1_T_1 = and(rob.io.commit.arch_valids[0], _debug_jals_1_T)
+  val _debug_jals_1_T_2 = eq(rob.io.commit.uops[0].br_type, 7.U(4.W))
+  val _debug_jals_1_T_3 = and(_debug_jals_1_T_1, _debug_jals_1_T_2)
+  val _debug_jals_1_T_4 = eq(rob.io.commit.uops[1].debug_fsrc, 1.U(1.W))
+  val _debug_jals_1_T_5 = and(rob.io.commit.arch_valids[1], _debug_jals_1_T_4)
+  val _debug_jals_1_T_6 = eq(rob.io.commit.uops[1].br_type, 7.U(4.W))
+  val _debug_jals_1_T_7 = and(_debug_jals_1_T_5, _debug_jals_1_T_6)
+  val _debug_jals_1_T_8 = eq(rob.io.commit.uops[2].debug_fsrc, 1.U(1.W))
+  val _debug_jals_1_T_9 = and(rob.io.commit.arch_valids[2], _debug_jals_1_T_8)
+  val _debug_jals_1_T_10 = eq(rob.io.commit.uops[2].br_type, 7.U(4.W))
+  val _debug_jals_1_T_11 = and(_debug_jals_1_T_9, _debug_jals_1_T_10)
+  val _debug_jals_1_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_jals_1_WIRE[${i}] := _debug_jals_1_T_${i*4+3}
+  }
+  val _debug_jals_1_T_12 = add(_debug_jals_1_WIRE[1], _debug_jals_1_WIRE[2])
+  val _debug_jals_1_T_13 = bits(_debug_jals_1_T_12, 1, 0)
+  val _debug_jals_1_T_14 = add(_debug_jals_1_WIRE[0], _debug_jals_1_T_13)
+  val _debug_jals_1_T_15 = bits(_debug_jals_1_T_14, 1, 0)
+  val _debug_jals_1_T_16 = add(debug_jals[1], _debug_jals_1_T_15)
+  val _debug_jals_1_T_17 = tail(_debug_jals_1_T_16, 1)
+  debug_jals[1] := _debug_jals_1_T_17
+  val _debug_jalrs_1_T = eq(rob.io.commit.uops[0].debug_fsrc, 1.U(1.W))
+  val _debug_jalrs_1_T_1 = and(rob.io.commit.arch_valids[0], _debug_jalrs_1_T)
+  val _debug_jalrs_1_T_2 = eq(rob.io.commit.uops[0].br_type, 8.U(4.W))
+  val _debug_jalrs_1_T_3 = and(_debug_jalrs_1_T_1, _debug_jalrs_1_T_2)
+  val _debug_jalrs_1_T_4 = eq(rob.io.commit.uops[1].debug_fsrc, 1.U(1.W))
+  val _debug_jalrs_1_T_5 = and(rob.io.commit.arch_valids[1], _debug_jalrs_1_T_4)
+  val _debug_jalrs_1_T_6 = eq(rob.io.commit.uops[1].br_type, 8.U(4.W))
+  val _debug_jalrs_1_T_7 = and(_debug_jalrs_1_T_5, _debug_jalrs_1_T_6)
+  val _debug_jalrs_1_T_8 = eq(rob.io.commit.uops[2].debug_fsrc, 1.U(1.W))
+  val _debug_jalrs_1_T_9 = and(rob.io.commit.arch_valids[2], _debug_jalrs_1_T_8)
+  val _debug_jalrs_1_T_10 = eq(rob.io.commit.uops[2].br_type, 8.U(4.W))
+  val _debug_jalrs_1_T_11 = and(_debug_jalrs_1_T_9, _debug_jalrs_1_T_10)
+  val _debug_jalrs_1_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_jalrs_1_WIRE[${i}] := _debug_jalrs_1_T_${i*4+3}
+  }
+  val _debug_jalrs_1_T_12 = add(_debug_jalrs_1_WIRE[1], _debug_jalrs_1_WIRE[2])
+  val _debug_jalrs_1_T_13 = bits(_debug_jalrs_1_T_12, 1, 0)
+  val _debug_jalrs_1_T_14 = add(_debug_jalrs_1_WIRE[0], _debug_jalrs_1_T_13)
+  val _debug_jalrs_1_T_15 = bits(_debug_jalrs_1_T_14, 1, 0)
+  val _debug_jalrs_1_T_16 = add(debug_jalrs[1], _debug_jalrs_1_T_15)
+  val _debug_jalrs_1_T_17 = tail(_debug_jalrs_1_T_16, 1)
+  debug_jalrs[1] := _debug_jalrs_1_T_17
+  val _debug_brs_2_T = eq(rob.io.commit.uops[0].debug_fsrc, 2.U(2.W))
+  val _debug_brs_2_T_1 = and(rob.io.commit.arch_valids[0], _debug_brs_2_T)
+  for i in 0 until 6 {
+    val _debug_brs_2_T_${i+2} = eq(rob.io.commit.uops[0].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_2_T_8 = or(_debug_brs_2_T_2, _debug_brs_2_T_3)
+  for i in 0 until 4 {
+    val _debug_brs_2_T_${i+9} = or(_debug_brs_2_T_${i+8}, _debug_brs_2_T_${i+4})
+  }
+  val _debug_brs_2_T_13 = and(_debug_brs_2_T_1, _debug_brs_2_T_12)
+  val _debug_brs_2_T_14 = eq(rob.io.commit.uops[1].debug_fsrc, 2.U(2.W))
+  val _debug_brs_2_T_15 = and(rob.io.commit.arch_valids[1], _debug_brs_2_T_14)
+  for i in 0 until 6 {
+    val _debug_brs_2_T_${i+16} = eq(rob.io.commit.uops[1].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_2_T_22 = or(_debug_brs_2_T_16, _debug_brs_2_T_17)
+  for i in 0 until 4 {
+    val _debug_brs_2_T_${i+23} = or(_debug_brs_2_T_${i+22}, _debug_brs_2_T_${i+18})
+  }
+  val _debug_brs_2_T_27 = and(_debug_brs_2_T_15, _debug_brs_2_T_26)
+  val _debug_brs_2_T_28 = eq(rob.io.commit.uops[2].debug_fsrc, 2.U(2.W))
+  val _debug_brs_2_T_29 = and(rob.io.commit.arch_valids[2], _debug_brs_2_T_28)
+  for i in 0 until 6 {
+    val _debug_brs_2_T_${i+30} = eq(rob.io.commit.uops[2].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_2_T_36 = or(_debug_brs_2_T_30, _debug_brs_2_T_31)
+  for i in 0 until 4 {
+    val _debug_brs_2_T_${i+37} = or(_debug_brs_2_T_${i+36}, _debug_brs_2_T_${i+32})
+  }
+  val _debug_brs_2_T_41 = and(_debug_brs_2_T_29, _debug_brs_2_T_40)
+  val _debug_brs_2_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_brs_2_WIRE[${i}] := _debug_brs_2_T_${i*14+13}
+  }
+  val _debug_brs_2_T_42 = add(_debug_brs_2_WIRE[1], _debug_brs_2_WIRE[2])
+  val _debug_brs_2_T_43 = bits(_debug_brs_2_T_42, 1, 0)
+  val _debug_brs_2_T_44 = add(_debug_brs_2_WIRE[0], _debug_brs_2_T_43)
+  val _debug_brs_2_T_45 = bits(_debug_brs_2_T_44, 1, 0)
+  val _debug_brs_2_T_46 = add(debug_brs[2], _debug_brs_2_T_45)
+  val _debug_brs_2_T_47 = tail(_debug_brs_2_T_46, 1)
+  debug_brs[2] := _debug_brs_2_T_47
+  val _debug_jals_2_T = eq(rob.io.commit.uops[0].debug_fsrc, 2.U(2.W))
+  val _debug_jals_2_T_1 = and(rob.io.commit.arch_valids[0], _debug_jals_2_T)
+  val _debug_jals_2_T_2 = eq(rob.io.commit.uops[0].br_type, 7.U(4.W))
+  val _debug_jals_2_T_3 = and(_debug_jals_2_T_1, _debug_jals_2_T_2)
+  val _debug_jals_2_T_4 = eq(rob.io.commit.uops[1].debug_fsrc, 2.U(2.W))
+  val _debug_jals_2_T_5 = and(rob.io.commit.arch_valids[1], _debug_jals_2_T_4)
+  val _debug_jals_2_T_6 = eq(rob.io.commit.uops[1].br_type, 7.U(4.W))
+  val _debug_jals_2_T_7 = and(_debug_jals_2_T_5, _debug_jals_2_T_6)
+  val _debug_jals_2_T_8 = eq(rob.io.commit.uops[2].debug_fsrc, 2.U(2.W))
+  val _debug_jals_2_T_9 = and(rob.io.commit.arch_valids[2], _debug_jals_2_T_8)
+  val _debug_jals_2_T_10 = eq(rob.io.commit.uops[2].br_type, 7.U(4.W))
+  val _debug_jals_2_T_11 = and(_debug_jals_2_T_9, _debug_jals_2_T_10)
+  val _debug_jals_2_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_jals_2_WIRE[${i}] := _debug_jals_2_T_${i*4+3}
+  }
+  val _debug_jals_2_T_12 = add(_debug_jals_2_WIRE[1], _debug_jals_2_WIRE[2])
+  val _debug_jals_2_T_13 = bits(_debug_jals_2_T_12, 1, 0)
+  val _debug_jals_2_T_14 = add(_debug_jals_2_WIRE[0], _debug_jals_2_T_13)
+  val _debug_jals_2_T_15 = bits(_debug_jals_2_T_14, 1, 0)
+  val _debug_jals_2_T_16 = add(debug_jals[2], _debug_jals_2_T_15)
+  val _debug_jals_2_T_17 = tail(_debug_jals_2_T_16, 1)
+  debug_jals[2] := _debug_jals_2_T_17
+  val _debug_jalrs_2_T = eq(rob.io.commit.uops[0].debug_fsrc, 2.U(2.W))
+  val _debug_jalrs_2_T_1 = and(rob.io.commit.arch_valids[0], _debug_jalrs_2_T)
+  val _debug_jalrs_2_T_2 = eq(rob.io.commit.uops[0].br_type, 8.U(4.W))
+  val _debug_jalrs_2_T_3 = and(_debug_jalrs_2_T_1, _debug_jalrs_2_T_2)
+  val _debug_jalrs_2_T_4 = eq(rob.io.commit.uops[1].debug_fsrc, 2.U(2.W))
+  val _debug_jalrs_2_T_5 = and(rob.io.commit.arch_valids[1], _debug_jalrs_2_T_4)
+  val _debug_jalrs_2_T_6 = eq(rob.io.commit.uops[1].br_type, 8.U(4.W))
+  val _debug_jalrs_2_T_7 = and(_debug_jalrs_2_T_5, _debug_jalrs_2_T_6)
+  val _debug_jalrs_2_T_8 = eq(rob.io.commit.uops[2].debug_fsrc, 2.U(2.W))
+  val _debug_jalrs_2_T_9 = and(rob.io.commit.arch_valids[2], _debug_jalrs_2_T_8)
+  val _debug_jalrs_2_T_10 = eq(rob.io.commit.uops[2].br_type, 8.U(4.W))
+  val _debug_jalrs_2_T_11 = and(_debug_jalrs_2_T_9, _debug_jalrs_2_T_10)
+  val _debug_jalrs_2_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_jalrs_2_WIRE[${i}] := _debug_jalrs_2_T_${i*4+3}
+  }
+  val _debug_jalrs_2_T_12 = add(_debug_jalrs_2_WIRE[1], _debug_jalrs_2_WIRE[2])
+  val _debug_jalrs_2_T_13 = bits(_debug_jalrs_2_T_12, 1, 0)
+  val _debug_jalrs_2_T_14 = add(_debug_jalrs_2_WIRE[0], _debug_jalrs_2_T_13)
+  val _debug_jalrs_2_T_15 = bits(_debug_jalrs_2_T_14, 1, 0)
+  val _debug_jalrs_2_T_16 = add(debug_jalrs[2], _debug_jalrs_2_T_15)
+  val _debug_jalrs_2_T_17 = tail(_debug_jalrs_2_T_16, 1)
+  debug_jalrs[2] := _debug_jalrs_2_T_17
+  val _debug_brs_3_T = eq(rob.io.commit.uops[0].debug_fsrc, 3.U(2.W))
+  val _debug_brs_3_T_1 = and(rob.io.commit.arch_valids[0], _debug_brs_3_T)
+  for i in 0 until 6 {
+    val _debug_brs_3_T_${i+2} = eq(rob.io.commit.uops[0].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_3_T_8 = or(_debug_brs_3_T_2, _debug_brs_3_T_3)
+  for i in 0 until 4 {
+    val _debug_brs_3_T_${i+9} = or(_debug_brs_3_T_${i+8}, _debug_brs_3_T_${i+4})
+  }
+  val _debug_brs_3_T_13 = and(_debug_brs_3_T_1, _debug_brs_3_T_12)
+  val _debug_brs_3_T_14 = eq(rob.io.commit.uops[1].debug_fsrc, 3.U(2.W))
+  val _debug_brs_3_T_15 = and(rob.io.commit.arch_valids[1], _debug_brs_3_T_14)
+  for i in 0 until 6 {
+    val _debug_brs_3_T_${i+16} = eq(rob.io.commit.uops[1].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_3_T_22 = or(_debug_brs_3_T_16, _debug_brs_3_T_17)
+  for i in 0 until 4 {
+    val _debug_brs_3_T_${i+23} = or(_debug_brs_3_T_${i+22}, _debug_brs_3_T_${i+18})
+  }
+  val _debug_brs_3_T_27 = and(_debug_brs_3_T_15, _debug_brs_3_T_26)
+  val _debug_brs_3_T_28 = eq(rob.io.commit.uops[2].debug_fsrc, 3.U(2.W))
+  val _debug_brs_3_T_29 = and(rob.io.commit.arch_valids[2], _debug_brs_3_T_28)
+  for i in 0 until 6 {
+    val _debug_brs_3_T_${i+30} = eq(rob.io.commit.uops[2].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_3_T_36 = or(_debug_brs_3_T_30, _debug_brs_3_T_31)
+  for i in 0 until 4 {
+    val _debug_brs_3_T_${i+37} = or(_debug_brs_3_T_${i+36}, _debug_brs_3_T_${i+32})
+  }
+  val _debug_brs_3_T_41 = and(_debug_brs_3_T_29, _debug_brs_3_T_40)
+  val _debug_brs_3_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_brs_3_WIRE[${i}] := _debug_brs_3_T_${i*14+13}
+  }
+  val _debug_brs_3_T_42 = add(_debug_brs_3_WIRE[1], _debug_brs_3_WIRE[2])
+  val _debug_brs_3_T_43 = bits(_debug_brs_3_T_42, 1, 0)
+  val _debug_brs_3_T_44 = add(_debug_brs_3_WIRE[0], _debug_brs_3_T_43)
+  val _debug_brs_3_T_45 = bits(_debug_brs_3_T_44, 1, 0)
+  val _debug_brs_3_T_46 = add(debug_brs[3], _debug_brs_3_T_45)
+  val _debug_brs_3_T_47 = tail(_debug_brs_3_T_46, 1)
+  debug_brs[3] := _debug_brs_3_T_47
+  val _debug_jals_3_T = eq(rob.io.commit.uops[0].debug_fsrc, 3.U(2.W))
+  val _debug_jals_3_T_1 = and(rob.io.commit.arch_valids[0], _debug_jals_3_T)
+  val _debug_jals_3_T_2 = eq(rob.io.commit.uops[0].br_type, 7.U(4.W))
+  val _debug_jals_3_T_3 = and(_debug_jals_3_T_1, _debug_jals_3_T_2)
+  val _debug_jals_3_T_4 = eq(rob.io.commit.uops[1].debug_fsrc, 3.U(2.W))
+  val _debug_jals_3_T_5 = and(rob.io.commit.arch_valids[1], _debug_jals_3_T_4)
+  val _debug_jals_3_T_6 = eq(rob.io.commit.uops[1].br_type, 7.U(4.W))
+  val _debug_jals_3_T_7 = and(_debug_jals_3_T_5, _debug_jals_3_T_6)
+  val _debug_jals_3_T_8 = eq(rob.io.commit.uops[2].debug_fsrc, 3.U(2.W))
+  val _debug_jals_3_T_9 = and(rob.io.commit.arch_valids[2], _debug_jals_3_T_8)
+  val _debug_jals_3_T_10 = eq(rob.io.commit.uops[2].br_type, 7.U(4.W))
+  val _debug_jals_3_T_11 = and(_debug_jals_3_T_9, _debug_jals_3_T_10)
+  val _debug_jals_3_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_jals_3_WIRE[${i}] := _debug_jals_3_T_${i*4+3}
+  }
+  val _debug_jals_3_T_12 = add(_debug_jals_3_WIRE[1], _debug_jals_3_WIRE[2])
+  val _debug_jals_3_T_13 = bits(_debug_jals_3_T_12, 1, 0)
+  val _debug_jals_3_T_14 = add(_debug_jals_3_WIRE[0], _debug_jals_3_T_13)
+  val _debug_jals_3_T_15 = bits(_debug_jals_3_T_14, 1, 0)
+  val _debug_jals_3_T_16 = add(debug_jals[3], _debug_jals_3_T_15)
+  val _debug_jals_3_T_17 = tail(_debug_jals_3_T_16, 1)
+  debug_jals[3] := _debug_jals_3_T_17
+  val _debug_jalrs_3_T = eq(rob.io.commit.uops[0].debug_fsrc, 3.U(2.W))
+  val _debug_jalrs_3_T_1 = and(rob.io.commit.arch_valids[0], _debug_jalrs_3_T)
+  val _debug_jalrs_3_T_2 = eq(rob.io.commit.uops[0].br_type, 8.U(4.W))
+  val _debug_jalrs_3_T_3 = and(_debug_jalrs_3_T_1, _debug_jalrs_3_T_2)
+  val _debug_jalrs_3_T_4 = eq(rob.io.commit.uops[1].debug_fsrc, 3.U(2.W))
+  val _debug_jalrs_3_T_5 = and(rob.io.commit.arch_valids[1], _debug_jalrs_3_T_4)
+  val _debug_jalrs_3_T_6 = eq(rob.io.commit.uops[1].br_type, 8.U(4.W))
+  val _debug_jalrs_3_T_7 = and(_debug_jalrs_3_T_5, _debug_jalrs_3_T_6)
+  val _debug_jalrs_3_T_8 = eq(rob.io.commit.uops[2].debug_fsrc, 3.U(2.W))
+  val _debug_jalrs_3_T_9 = and(rob.io.commit.arch_valids[2], _debug_jalrs_3_T_8)
+  val _debug_jalrs_3_T_10 = eq(rob.io.commit.uops[2].br_type, 8.U(4.W))
+  val _debug_jalrs_3_T_11 = and(_debug_jalrs_3_T_9, _debug_jalrs_3_T_10)
+  val _debug_jalrs_3_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_jalrs_3_WIRE[${i}] := _debug_jalrs_3_T_${i*4+3}
+  }
+  val _debug_jalrs_3_T_12 = add(_debug_jalrs_3_WIRE[1], _debug_jalrs_3_WIRE[2])
+  val _debug_jalrs_3_T_13 = bits(_debug_jalrs_3_T_12, 1, 0)
+  val _debug_jalrs_3_T_14 = add(_debug_jalrs_3_WIRE[0], _debug_jalrs_3_T_13)
+  val _debug_jalrs_3_T_15 = bits(_debug_jalrs_3_T_14, 1, 0)
+  val _debug_jalrs_3_T_16 = add(debug_jalrs[3], _debug_jalrs_3_T_15)
+  val _debug_jalrs_3_T_17 = tail(_debug_jalrs_3_T_16, 1)
+  debug_jalrs[3] := _debug_jalrs_3_T_17
+  val _debug_brs_4_T = eq(rob.io.commit.uops[0].debug_fsrc, 4.U(3.W))
+  val _debug_brs_4_T_1 = and(rob.io.commit.arch_valids[0], _debug_brs_4_T)
+  for i in 0 until 6 {
+    val _debug_brs_4_T_${i+2} = eq(rob.io.commit.uops[0].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_4_T_8 = or(_debug_brs_4_T_2, _debug_brs_4_T_3)
+  for i in 0 until 4 {
+    val _debug_brs_4_T_${i+9} = or(_debug_brs_4_T_${i+8}, _debug_brs_4_T_${i+4})
+  }
+  val _debug_brs_4_T_13 = and(_debug_brs_4_T_1, _debug_brs_4_T_12)
+  val _debug_brs_4_T_14 = eq(rob.io.commit.uops[1].debug_fsrc, 4.U(3.W))
+  val _debug_brs_4_T_15 = and(rob.io.commit.arch_valids[1], _debug_brs_4_T_14)
+  for i in 0 until 6 {
+    val _debug_brs_4_T_${i+16} = eq(rob.io.commit.uops[1].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_4_T_22 = or(_debug_brs_4_T_16, _debug_brs_4_T_17)
+  for i in 0 until 4 {
+    val _debug_brs_4_T_${i+23} = or(_debug_brs_4_T_${i+22}, _debug_brs_4_T_${i+18})
+  }
+  val _debug_brs_4_T_27 = and(_debug_brs_4_T_15, _debug_brs_4_T_26)
+  val _debug_brs_4_T_28 = eq(rob.io.commit.uops[2].debug_fsrc, 4.U(3.W))
+  val _debug_brs_4_T_29 = and(rob.io.commit.arch_valids[2], _debug_brs_4_T_28)
+  for i in 0 until 6 {
+    val _debug_brs_4_T_${i+30} = eq(rob.io.commit.uops[2].br_type, ${i+1}.U(4.W))
+  }
+  val _debug_brs_4_T_36 = or(_debug_brs_4_T_30, _debug_brs_4_T_31)
+  for i in 0 until 4 {
+    val _debug_brs_4_T_${i+37} = or(_debug_brs_4_T_${i+36}, _debug_brs_4_T_${i+32})
+  }
+  val _debug_brs_4_T_41 = and(_debug_brs_4_T_29, _debug_brs_4_T_40)
+  val _debug_brs_4_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_brs_4_WIRE[${i}] := _debug_brs_4_T_${i*14+13}
+  }
+  val _debug_brs_4_T_42 = add(_debug_brs_4_WIRE[1], _debug_brs_4_WIRE[2])
+  val _debug_brs_4_T_43 = bits(_debug_brs_4_T_42, 1, 0)
+  val _debug_brs_4_T_44 = add(_debug_brs_4_WIRE[0], _debug_brs_4_T_43)
+  val _debug_brs_4_T_45 = bits(_debug_brs_4_T_44, 1, 0)
+  val _debug_brs_4_T_46 = add(debug_brs[4], _debug_brs_4_T_45)
+  val _debug_brs_4_T_47 = tail(_debug_brs_4_T_46, 1)
+  debug_brs[4] := _debug_brs_4_T_47
+  val _debug_jals_4_T = eq(rob.io.commit.uops[0].debug_fsrc, 4.U(3.W))
+  val _debug_jals_4_T_1 = and(rob.io.commit.arch_valids[0], _debug_jals_4_T)
+  val _debug_jals_4_T_2 = eq(rob.io.commit.uops[0].br_type, 7.U(4.W))
+  val _debug_jals_4_T_3 = and(_debug_jals_4_T_1, _debug_jals_4_T_2)
+  val _debug_jals_4_T_4 = eq(rob.io.commit.uops[1].debug_fsrc, 4.U(3.W))
+  val _debug_jals_4_T_5 = and(rob.io.commit.arch_valids[1], _debug_jals_4_T_4)
+  val _debug_jals_4_T_6 = eq(rob.io.commit.uops[1].br_type, 7.U(4.W))
+  val _debug_jals_4_T_7 = and(_debug_jals_4_T_5, _debug_jals_4_T_6)
+  val _debug_jals_4_T_8 = eq(rob.io.commit.uops[2].debug_fsrc, 4.U(3.W))
+  val _debug_jals_4_T_9 = and(rob.io.commit.arch_valids[2], _debug_jals_4_T_8)
+  val _debug_jals_4_T_10 = eq(rob.io.commit.uops[2].br_type, 7.U(4.W))
+  val _debug_jals_4_T_11 = and(_debug_jals_4_T_9, _debug_jals_4_T_10)
+  val _debug_jals_4_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_jals_4_WIRE[${i}] := _debug_jals_4_T_${i*4+3}
+  }
+  val _debug_jals_4_T_12 = add(_debug_jals_4_WIRE[1], _debug_jals_4_WIRE[2])
+  val _debug_jals_4_T_13 = bits(_debug_jals_4_T_12, 1, 0)
+  val _debug_jals_4_T_14 = add(_debug_jals_4_WIRE[0], _debug_jals_4_T_13)
+  val _debug_jals_4_T_15 = bits(_debug_jals_4_T_14, 1, 0)
+  val _debug_jals_4_T_16 = add(debug_jals[4], _debug_jals_4_T_15)
+  val _debug_jals_4_T_17 = tail(_debug_jals_4_T_16, 1)
+  debug_jals[4] := _debug_jals_4_T_17
+  val _debug_jalrs_4_T = eq(rob.io.commit.uops[0].debug_fsrc, 4.U(3.W))
+  val _debug_jalrs_4_T_1 = and(rob.io.commit.arch_valids[0], _debug_jalrs_4_T)
+  val _debug_jalrs_4_T_2 = eq(rob.io.commit.uops[0].br_type, 8.U(4.W))
+  val _debug_jalrs_4_T_3 = and(_debug_jalrs_4_T_1, _debug_jalrs_4_T_2)
+  val _debug_jalrs_4_T_4 = eq(rob.io.commit.uops[1].debug_fsrc, 4.U(3.W))
+  val _debug_jalrs_4_T_5 = and(rob.io.commit.arch_valids[1], _debug_jalrs_4_T_4)
+  val _debug_jalrs_4_T_6 = eq(rob.io.commit.uops[1].br_type, 8.U(4.W))
+  val _debug_jalrs_4_T_7 = and(_debug_jalrs_4_T_5, _debug_jalrs_4_T_6)
+  val _debug_jalrs_4_T_8 = eq(rob.io.commit.uops[2].debug_fsrc, 4.U(3.W))
+  val _debug_jalrs_4_T_9 = and(rob.io.commit.arch_valids[2], _debug_jalrs_4_T_8)
+  val _debug_jalrs_4_T_10 = eq(rob.io.commit.uops[2].br_type, 8.U(4.W))
+  val _debug_jalrs_4_T_11 = and(_debug_jalrs_4_T_9, _debug_jalrs_4_T_10)
+  val _debug_jalrs_4_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _debug_jalrs_4_WIRE[${i}] := _debug_jalrs_4_T_${i*4+3}
+  }
+  val _debug_jalrs_4_T_12 = add(_debug_jalrs_4_WIRE[1], _debug_jalrs_4_WIRE[2])
+  val _debug_jalrs_4_T_13 = bits(_debug_jalrs_4_T_12, 1, 0)
+  val _debug_jalrs_4_T_14 = add(_debug_jalrs_4_WIRE[0], _debug_jalrs_4_T_13)
+  val _debug_jalrs_4_T_15 = bits(_debug_jalrs_4_T_14, 1, 0)
+  val _debug_jalrs_4_T_16 = add(debug_jalrs[4], _debug_jalrs_4_T_15)
+  val _debug_jalrs_4_T_17 = tail(_debug_jalrs_4_T_16, 1)
+  debug_jalrs[4] := _debug_jalrs_4_T_17
+  val _debug_tsc_reg_T = add(debug_tsc_reg, 1.U(1.W))
+  val _debug_tsc_reg_T_1 = tail(_debug_tsc_reg_T, 1)
+  debug_tsc_reg := _debug_tsc_reg_T_1
+  val debug_irt_reg_hi = cat(rob.io.commit.arch_valids[2], rob.io.commit.arch_valids[1])
+  val _debug_irt_reg_T = cat(debug_irt_reg_hi, rob.io.commit.arch_valids[0])
+  for i in 0 until 3 {
+    val _debug_irt_reg_T_${i+1} = bits(_debug_irt_reg_T, ${i}, ${i})
+  }
+  val _debug_irt_reg_T_4 = add(_debug_irt_reg_T_2, _debug_irt_reg_T_3)
+  val _debug_irt_reg_T_5 = bits(_debug_irt_reg_T_4, 1, 0)
+  val _debug_irt_reg_T_6 = add(_debug_irt_reg_T_1, _debug_irt_reg_T_5)
+  val _debug_irt_reg_T_7 = bits(_debug_irt_reg_T_6, 1, 0)
+  val _debug_irt_reg_T_8 = add(debug_irt_reg, _debug_irt_reg_T_7)
+  val _debug_irt_reg_T_9 = tail(_debug_irt_reg_T_8, 1)
+  debug_irt_reg := _debug_irt_reg_T_9
+  io.ifu.redirect_val := 0.U(1.W)
+  io.ifu.redirect_flush := 0.U(1.W)
+  io.ifu.status := csr.io.status
+  io.ifu.bp := csr.io.bp
+  io.ifu.mcontext := csr.io.mcontext
+  io.ifu.scontext := csr.io.scontext
+  val _io_ifu_flush_icache_T = and(rob.io.commit.arch_valids[0], rob.io.commit.uops[0].is_fencei)
+  val _io_ifu_flush_icache_T_1 = eq(dec_uops[0].br_type, 8.U(4.W))
+  val _io_ifu_flush_icache_T_2 = and(dec_valids[0], _io_ifu_flush_icache_T_1)
+  val _io_ifu_flush_icache_T_3 = and(_io_ifu_flush_icache_T_2, csr.io.status.debug)
+  val io_ifu_flush_icache_REG = Reg(U1, clock)
+  io_ifu_flush_icache_REG := _io_ifu_flush_icache_T_3
+  val _io_ifu_flush_icache_T_4 = or(_io_ifu_flush_icache_T, io_ifu_flush_icache_REG)
+  val _io_ifu_flush_icache_T_5 = and(rob.io.commit.arch_valids[1], rob.io.commit.uops[1].is_fencei)
+  val _io_ifu_flush_icache_T_6 = eq(dec_uops[1].br_type, 8.U(4.W))
+  val _io_ifu_flush_icache_T_7 = and(dec_valids[1], _io_ifu_flush_icache_T_6)
+  val _io_ifu_flush_icache_T_8 = and(_io_ifu_flush_icache_T_7, csr.io.status.debug)
+  val io_ifu_flush_icache_REG_1 = Reg(U1, clock)
+  io_ifu_flush_icache_REG_1 := _io_ifu_flush_icache_T_8
+  val _io_ifu_flush_icache_T_9 = or(_io_ifu_flush_icache_T_5, io_ifu_flush_icache_REG_1)
+  val _io_ifu_flush_icache_T_10 = and(rob.io.commit.arch_valids[2], rob.io.commit.uops[2].is_fencei)
+  val _io_ifu_flush_icache_T_11 = eq(dec_uops[2].br_type, 8.U(4.W))
+  val _io_ifu_flush_icache_T_12 = and(dec_valids[2], _io_ifu_flush_icache_T_11)
+  val _io_ifu_flush_icache_T_13 = and(_io_ifu_flush_icache_T_12, csr.io.status.debug)
+  val io_ifu_flush_icache_REG_2 = Reg(U1, clock)
+  io_ifu_flush_icache_REG_2 := _io_ifu_flush_icache_T_13
+  val _io_ifu_flush_icache_T_14 = or(_io_ifu_flush_icache_T_10, io_ifu_flush_icache_REG_2)
+  val _io_ifu_flush_icache_T_15 = or(_io_ifu_flush_icache_T_4, _io_ifu_flush_icache_T_9)
+  val _io_ifu_flush_icache_T_16 = or(_io_ifu_flush_icache_T_15, _io_ifu_flush_icache_T_14)
+  io.ifu.flush_icache := _io_ifu_flush_icache_T_16
+  val REG = Reg(U1, clock)
+  REG := rob.io.flush.valid
+  when (REG) {
+    io.ifu.redirect_val := 1.U(1.W)
+    io.ifu.redirect_flush := 1.U(1.W)
+    val flush_typ = Reg(U, clock)
+    flush_typ := rob.io.flush.bits.flush_typ
+    val _new_ghist_WIRE = Wire(GlobalHistory)
+    _new_ghist_WIRE.ras_idx := 0.U(5.W)
+    _new_ghist_WIRE.new_saw_branch_taken := 0.U(1.W)
+    _new_ghist_WIRE.new_saw_branch_not_taken := 0.U(1.W)
+    _new_ghist_WIRE.current_saw_branch_not_taken := 0.U(1.W)
+    _new_ghist_WIRE.old_history := 0.U(64.W)
+    val new_ghist = Wire(GlobalHistory)
+    new_ghist := _new_ghist_WIRE
+    new_ghist.current_saw_branch_not_taken := 1.U(1.W)
+    new_ghist.ras_idx := io.ifu.rrd_ftq_resps[0].entry.ras_idx
+    io.ifu.redirect_ghist := new_ghist
+    val _T_15 = bits(flush_typ, 0, 0)
+    when (_T_15) {
+      val _io_ifu_redirect_pc_T = eq(flush_typ, 3.U(2.W))
+      val io_ifu_redirect_pc_r = Reg(U40, clock)
+      when (1.U(1.W)) {
+        io_ifu_redirect_pc_r := csr.io.evec
+      }
+      val io_ifu_redirect_pc_r_1 = Reg(U40, clock)
+      when (1.U(1.W)) {
+        io_ifu_redirect_pc_r_1 := io_ifu_redirect_pc_r
+      }
+      val io_ifu_redirect_pc_r_2 = Reg(U40, clock)
+      when (1.U(1.W)) {
+        io_ifu_redirect_pc_r_2 := io_ifu_redirect_pc_r_1
+      }
+      val _io_ifu_redirect_pc_T_1 = mux(_io_ifu_redirect_pc_T, io_ifu_redirect_pc_r_2, csr.io.evec)
+      io.ifu.redirect_pc := _io_ifu_redirect_pc_T_1
+    } else {
+      val _flush_pc_T = not(io.ifu.rrd_ftq_resps[0].pc)
+      val _flush_pc_T_1 = or(_flush_pc_T, 63.U(6.W))
+      val _flush_pc_T_2 = not(_flush_pc_T_1)
+      val flush_pc_REG = Reg(U, clock)
+      flush_pc_REG := rob.io.flush.bits.pc_lob
+      val _flush_pc_T_3 = add(_flush_pc_T_2, flush_pc_REG)
+      val _flush_pc_T_4 = tail(_flush_pc_T_3, 1)
+      val flush_pc_REG_1 = Reg(U1, clock)
+      flush_pc_REG_1 := rob.io.flush.bits.edge_inst
+      val _flush_pc_T_5 = mux(flush_pc_REG_1, 2.U(2.W), 0.U(1.W))
+      val _flush_pc_T_6 = sub(_flush_pc_T_4, _flush_pc_T_5)
+      val flush_pc = tail(_flush_pc_T_6, 1)
+      val flush_pc_next_REG = Reg(U1, clock)
+      flush_pc_next_REG := rob.io.flush.bits.is_rvc
+      val _flush_pc_next_T = mux(flush_pc_next_REG, 2.U(2.W), 4.U(3.W))
+      val _flush_pc_next_T_1 = add(flush_pc, _flush_pc_next_T)
+      val flush_pc_next = tail(_flush_pc_next_T_1, 1)
+      val _io_ifu_redirect_pc_T_2 = eq(flush_typ, 2.U(2.W))
+      val _io_ifu_redirect_pc_T_3 = mux(_io_ifu_redirect_pc_T_2, flush_pc, flush_pc_next)
+      io.ifu.redirect_pc := _io_ifu_redirect_pc_T_3
+    }
+    val io_ifu_redirect_ftq_idx_REG = Reg(U, clock)
+    io_ifu_redirect_ftq_idx_REG := rob.io.flush.bits.ftq_idx
+    io.ifu.redirect_ftq_idx := io_ifu_redirect_ftq_idx_REG
+  } else {
+    val REG_1 = Reg(U1, clock)
+    REG_1 := rob.io.flush.valid
+    val _T_16 = eq(REG_1, 0.U(1.W))
+    val _T_17 = and(brupdate.b2.mispredict, _T_16)
+    when (_T_17) {
+      val _block_pc_T = not(io.ifu.rrd_ftq_resps[0].pc)
+      val _block_pc_T_1 = or(_block_pc_T, 63.U(6.W))
+      val block_pc = not(_block_pc_T_1)
+      val uop_maybe_pc = or(block_pc, brupdate.b2.uop.pc_lob)
+      val _npc_T = or(brupdate.b2.uop.is_rvc, brupdate.b2.uop.edge_inst)
+      val _npc_T_1 = mux(_npc_T, 2.U(2.W), 4.U(3.W))
+      val _npc_T_2 = add(uop_maybe_pc, _npc_T_1)
+      val npc = tail(_npc_T_2, 1)
+      val jal_br_target = Wire(U40)
+      val _jal_br_target_T = asSInt(uop_maybe_pc)
+      val _jal_br_target_T_1 = add(_jal_br_target_T, brupdate.b2.target_offset)
+      val _jal_br_target_T_2 = tail(_jal_br_target_T_1, 1)
+      val _jal_br_target_T_3 = asSInt(_jal_br_target_T_2)
+      val _jal_br_target_T_4 = mux(brupdate.b2.uop.edge_inst, 549755813887.U(39.W), 0.U(39.W))
+      val _jal_br_target_T_5 = shl(_jal_br_target_T_4, 1)
+      val _jal_br_target_T_6 = asSInt(_jal_br_target_T_5)
+      val _jal_br_target_T_7 = add(_jal_br_target_T_3, _jal_br_target_T_6)
+      val _jal_br_target_T_8 = tail(_jal_br_target_T_7, 1)
+      val _jal_br_target_T_9 = asSInt(_jal_br_target_T_8)
+      val _jal_br_target_T_10 = asUInt(_jal_br_target_T_9)
+      jal_br_target := _jal_br_target_T_10
+      val _bj_addr_T = eq(brupdate.b2.cfi_type, 3.U(3.W))
+      val bj_addr = mux(_bj_addr_T, brupdate.b2.jalr_target, jal_br_target)
+      val _mispredict_target_T = eq(brupdate.b2.pc_sel, 0.U(2.W))
+      val mispredict_target = mux(_mispredict_target_T, npc, bj_addr)
+      io.ifu.redirect_val := 1.U(1.W)
+      io.ifu.redirect_pc := mispredict_target
+      io.ifu.redirect_flush := 1.U(1.W)
+      io.ifu.redirect_ftq_idx := brupdate.b2.uop.ftq_idx
+      val _use_same_ghist_T = eq(brupdate.b2.cfi_type, 1.U(3.W))
+      val _use_same_ghist_T_1 = eq(brupdate.b2.taken, 0.U(1.W))
+      val _use_same_ghist_T_2 = and(_use_same_ghist_T, _use_same_ghist_T_1)
+      val _use_same_ghist_T_3 = not(block_pc)
+      val _use_same_ghist_T_4 = or(_use_same_ghist_T_3, 7.U(3.W))
+      val _use_same_ghist_T_5 = not(_use_same_ghist_T_4)
+      val _use_same_ghist_T_6 = not(npc)
+      val _use_same_ghist_T_7 = or(_use_same_ghist_T_6, 7.U(3.W))
+      val _use_same_ghist_T_8 = not(_use_same_ghist_T_7)
+      val _use_same_ghist_T_9 = eq(_use_same_ghist_T_5, _use_same_ghist_T_8)
+      val use_same_ghist = and(_use_same_ghist_T_2, _use_same_ghist_T_9)
+      val _cfi_idx_T = eq(io.ifu.rrd_ftq_resps[0].entry.start_bank, 1.U(1.W))
+      val _cfi_idx_T_1 = shl(1.U(1.W), 3)
+      val _cfi_idx_T_2 = mux(_cfi_idx_T, _cfi_idx_T_1, 0.U(1.W))
+      val _cfi_idx_T_3 = xor(brupdate.b2.uop.pc_lob, _cfi_idx_T_2)
+      val cfi_idx = bits(_cfi_idx_T_3, 3, 1)
+      val _next_ghist_T = eq(brupdate.b2.cfi_type, 1.U(3.W))
+      val _next_ghist_T_1 = eq(io.ifu.rrd_ftq_resps[0].entry.cfi_idx.bits, cfi_idx)
+      val _next_ghist_T_2 = and(io.ifu.rrd_ftq_resps[0].entry.cfi_is_call, _next_ghist_T_1)
+      val _next_ghist_T_3 = eq(io.ifu.rrd_ftq_resps[0].entry.cfi_idx.bits, cfi_idx)
+      val _next_ghist_T_4 = and(io.ifu.rrd_ftq_resps[0].entry.cfi_is_ret, _next_ghist_T_3)
+      val next_ghist_cfi_idx_fixed = bits(cfi_idx, 2, 0)
+      val next_ghist_cfi_idx_oh = dshl(1.U(1.W), next_ghist_cfi_idx_fixed)
+      val next_ghist = Wire(GlobalHistory)
+      val _next_ghist_not_taken_branches_T = dshr(next_ghist_cfi_idx_oh, 0.U(1.W))
+      val _next_ghist_not_taken_branches_T_1 = dshr(next_ghist_cfi_idx_oh, 1.U(1.W))
+      val _next_ghist_not_taken_branches_T_2 = dshr(next_ghist_cfi_idx_oh, 2.U(2.W))
+      val _next_ghist_not_taken_branches_T_3 = dshr(next_ghist_cfi_idx_oh, 3.U(2.W))
+      for i in 0 until 4 {
+        val _next_ghist_not_taken_branches_T_${i+4} = dshr(next_ghist_cfi_idx_oh, ${i+4}.U(3.W))
+      }
+      val _next_ghist_not_taken_branches_T_8 = or(_next_ghist_not_taken_branches_T, _next_ghist_not_taken_branches_T_1)
+      for i in 0 until 6 {
+        val _next_ghist_not_taken_branches_T_${i+9} = or(_next_ghist_not_taken_branches_T_${i+8}, _next_ghist_not_taken_branches_T_${i+2})
+      }
+      val _next_ghist_not_taken_branches_T_15 = and(_next_ghist_T, brupdate.b2.taken)
+      val _next_ghist_not_taken_branches_T_16 = mux(_next_ghist_not_taken_branches_T_15, next_ghist_cfi_idx_oh, 0.U(8.W))
+      val _next_ghist_not_taken_branches_T_17 = not(_next_ghist_not_taken_branches_T_16)
+      val _next_ghist_not_taken_branches_T_18 = and(_next_ghist_not_taken_branches_T_14, _next_ghist_not_taken_branches_T_17)
+      val _next_ghist_not_taken_branches_T_19 = not(0.U(8.W))
+      val _next_ghist_not_taken_branches_T_20 = mux(1.U(1.W), _next_ghist_not_taken_branches_T_18, _next_ghist_not_taken_branches_T_19)
+      val next_ghist_not_taken_branches = and(io.ifu.rrd_ftq_resps[0].entry.br_mask, _next_ghist_not_taken_branches_T_20)
+      val _next_ghist_base_T = shl(io.ifu.rrd_ftq_resps[0].ghist.old_history, 1)
+      val _next_ghist_base_T_1 = or(_next_ghist_base_T, 1.U(1.W))
+      val _next_ghist_base_T_2 = shl(io.ifu.rrd_ftq_resps[0].ghist.old_history, 1)
+      val _next_ghist_base_T_3 = mux(io.ifu.rrd_ftq_resps[0].ghist.new_saw_branch_not_taken, _next_ghist_base_T_2, io.ifu.rrd_ftq_resps[0].ghist.old_history)
+      val next_ghist_base = mux(io.ifu.rrd_ftq_resps[0].ghist.new_saw_branch_taken, _next_ghist_base_T_1, _next_ghist_base_T_3)
+      val _next_ghist_cfi_in_bank_0_T = and(1.U(1.W), brupdate.b2.taken)
+      val _next_ghist_cfi_in_bank_0_T_1 = lt(next_ghist_cfi_idx_fixed, 4.U(3.W))
+      val next_ghist_cfi_in_bank_0 = and(_next_ghist_cfi_in_bank_0_T, _next_ghist_cfi_in_bank_0_T_1)
+      val _next_ghist_ignore_second_bank_T = bits(io.ifu.rrd_ftq_resps[0].pc, 5, 3)
+      val _next_ghist_ignore_second_bank_T_1 = eq(_next_ghist_ignore_second_bank_T, 7.U(3.W))
+      val _next_ghist_ignore_second_bank_T_2 = and(1.U(1.W), _next_ghist_ignore_second_bank_T_1)
+      val next_ghist_ignore_second_bank = or(next_ghist_cfi_in_bank_0, _next_ghist_ignore_second_bank_T_2)
+      val _next_ghist_first_bank_saw_not_taken_T = bits(next_ghist_not_taken_branches, 3, 0)
+      val _next_ghist_first_bank_saw_not_taken_T_1 = neq(_next_ghist_first_bank_saw_not_taken_T, 0.U(1.W))
+      val next_ghist_first_bank_saw_not_taken = or(_next_ghist_first_bank_saw_not_taken_T_1, io.ifu.rrd_ftq_resps[0].ghist.current_saw_branch_not_taken)
+      next_ghist.current_saw_branch_not_taken := 0.U(1.W)
+      when (next_ghist_ignore_second_bank) {
+        val _next_ghist_new_history_old_history_T = shl(io.ifu.rrd_ftq_resps[0].ghist.old_history, 1)
+        val _next_ghist_new_history_old_history_T_1 = or(_next_ghist_new_history_old_history_T, 1.U(1.W))
+        val _next_ghist_new_history_old_history_T_2 = shl(io.ifu.rrd_ftq_resps[0].ghist.old_history, 1)
+        val _next_ghist_new_history_old_history_T_3 = mux(io.ifu.rrd_ftq_resps[0].ghist.new_saw_branch_not_taken, _next_ghist_new_history_old_history_T_2, io.ifu.rrd_ftq_resps[0].ghist.old_history)
+        val _next_ghist_new_history_old_history_T_4 = mux(io.ifu.rrd_ftq_resps[0].ghist.new_saw_branch_taken, _next_ghist_new_history_old_history_T_1, _next_ghist_new_history_old_history_T_3)
+        next_ghist.old_history := _next_ghist_new_history_old_history_T_4
+        next_ghist.new_saw_branch_not_taken := next_ghist_first_bank_saw_not_taken
+        val _next_ghist_new_history_new_saw_branch_taken_T = and(_next_ghist_T, next_ghist_cfi_in_bank_0)
+        next_ghist.new_saw_branch_taken := _next_ghist_new_history_new_saw_branch_taken_T
+      } else {
+        val _next_ghist_new_history_old_history_T_5 = and(_next_ghist_T, next_ghist_cfi_in_bank_0)
+        val _next_ghist_new_history_old_history_T_6 = shl(io.ifu.rrd_ftq_resps[0].ghist.old_history, 1)
+        val _next_ghist_new_history_old_history_T_7 = or(_next_ghist_new_history_old_history_T_6, 1.U(1.W))
+        val _next_ghist_new_history_old_history_T_8 = shl(io.ifu.rrd_ftq_resps[0].ghist.old_history, 1)
+        val _next_ghist_new_history_old_history_T_9 = mux(io.ifu.rrd_ftq_resps[0].ghist.new_saw_branch_not_taken, _next_ghist_new_history_old_history_T_8, io.ifu.rrd_ftq_resps[0].ghist.old_history)
+        val _next_ghist_new_history_old_history_T_10 = mux(io.ifu.rrd_ftq_resps[0].ghist.new_saw_branch_taken, _next_ghist_new_history_old_history_T_7, _next_ghist_new_history_old_history_T_9)
+        val _next_ghist_new_history_old_history_T_11 = shl(_next_ghist_new_history_old_history_T_10, 1)
+        val _next_ghist_new_history_old_history_T_12 = or(_next_ghist_new_history_old_history_T_11, 1.U(1.W))
+        val _next_ghist_new_history_old_history_T_13 = shl(io.ifu.rrd_ftq_resps[0].ghist.old_history, 1)
+        val _next_ghist_new_history_old_history_T_14 = or(_next_ghist_new_history_old_history_T_13, 1.U(1.W))
+        val _next_ghist_new_history_old_history_T_15 = shl(io.ifu.rrd_ftq_resps[0].ghist.old_history, 1)
+        val _next_ghist_new_history_old_history_T_16 = mux(io.ifu.rrd_ftq_resps[0].ghist.new_saw_branch_not_taken, _next_ghist_new_history_old_history_T_15, io.ifu.rrd_ftq_resps[0].ghist.old_history)
+        val _next_ghist_new_history_old_history_T_17 = mux(io.ifu.rrd_ftq_resps[0].ghist.new_saw_branch_taken, _next_ghist_new_history_old_history_T_14, _next_ghist_new_history_old_history_T_16)
+        val _next_ghist_new_history_old_history_T_18 = shl(_next_ghist_new_history_old_history_T_17, 1)
+        val _next_ghist_new_history_old_history_T_19 = shl(io.ifu.rrd_ftq_resps[0].ghist.old_history, 1)
+        val _next_ghist_new_history_old_history_T_20 = or(_next_ghist_new_history_old_history_T_19, 1.U(1.W))
+        val _next_ghist_new_history_old_history_T_21 = shl(io.ifu.rrd_ftq_resps[0].ghist.old_history, 1)
+        val _next_ghist_new_history_old_history_T_22 = mux(io.ifu.rrd_ftq_resps[0].ghist.new_saw_branch_not_taken, _next_ghist_new_history_old_history_T_21, io.ifu.rrd_ftq_resps[0].ghist.old_history)
+        val _next_ghist_new_history_old_history_T_23 = mux(io.ifu.rrd_ftq_resps[0].ghist.new_saw_branch_taken, _next_ghist_new_history_old_history_T_20, _next_ghist_new_history_old_history_T_22)
+        val _next_ghist_new_history_old_history_T_24 = mux(next_ghist_first_bank_saw_not_taken, _next_ghist_new_history_old_history_T_18, _next_ghist_new_history_old_history_T_23)
+        val _next_ghist_new_history_old_history_T_25 = mux(_next_ghist_new_history_old_history_T_5, _next_ghist_new_history_old_history_T_12, _next_ghist_new_history_old_history_T_24)
+        next_ghist.old_history := _next_ghist_new_history_old_history_T_25
+        val _next_ghist_new_history_new_saw_branch_not_taken_T = bits(next_ghist_not_taken_branches, 7, 4)
+        val _next_ghist_new_history_new_saw_branch_not_taken_T_1 = neq(_next_ghist_new_history_new_saw_branch_not_taken_T, 0.U(1.W))
+        next_ghist.new_saw_branch_not_taken := _next_ghist_new_history_new_saw_branch_not_taken_T_1
+        val _next_ghist_new_history_new_saw_branch_taken_T_1 = and(1.U(1.W), brupdate.b2.taken)
+        val _next_ghist_new_history_new_saw_branch_taken_T_2 = and(_next_ghist_new_history_new_saw_branch_taken_T_1, _next_ghist_T)
+        val _next_ghist_new_history_new_saw_branch_taken_T_3 = eq(next_ghist_cfi_in_bank_0, 0.U(1.W))
+        val _next_ghist_new_history_new_saw_branch_taken_T_4 = and(_next_ghist_new_history_new_saw_branch_taken_T_2, _next_ghist_new_history_new_saw_branch_taken_T_3)
+        next_ghist.new_saw_branch_taken := _next_ghist_new_history_new_saw_branch_taken_T_4
+      }
+      val _next_ghist_new_history_ras_idx_T = and(1.U(1.W), _next_ghist_T_2)
+      val _next_ghist_new_history_ras_idx_T_1 = add(io.ifu.rrd_ftq_resps[0].ghist.ras_idx, 1.U(1.W))
+      val _next_ghist_new_history_ras_idx_T_2 = tail(_next_ghist_new_history_ras_idx_T_1, 1)
+      val _next_ghist_new_history_ras_idx_T_3 = bits(_next_ghist_new_history_ras_idx_T_2, 4, 0)
+      val _next_ghist_new_history_ras_idx_T_4 = and(1.U(1.W), _next_ghist_T_4)
+      val _next_ghist_new_history_ras_idx_T_5 = sub(io.ifu.rrd_ftq_resps[0].ghist.ras_idx, 1.U(1.W))
+      val _next_ghist_new_history_ras_idx_T_6 = tail(_next_ghist_new_history_ras_idx_T_5, 1)
+      val _next_ghist_new_history_ras_idx_T_7 = bits(_next_ghist_new_history_ras_idx_T_6, 4, 0)
+      val _next_ghist_new_history_ras_idx_T_8 = mux(_next_ghist_new_history_ras_idx_T_4, _next_ghist_new_history_ras_idx_T_7, io.ifu.rrd_ftq_resps[0].ghist.ras_idx)
+      val _next_ghist_new_history_ras_idx_T_9 = mux(_next_ghist_new_history_ras_idx_T, _next_ghist_new_history_ras_idx_T_3, _next_ghist_new_history_ras_idx_T_8)
+      next_ghist.ras_idx := _next_ghist_new_history_ras_idx_T_9
+      val _io_ifu_redirect_ghist_T = mux(use_same_ghist, io.ifu.rrd_ftq_resps[0].ghist, next_ghist)
+      io.ifu.redirect_ghist := _io_ifu_redirect_ghist_T
+      io.ifu.redirect_ghist.current_saw_branch_not_taken := use_same_ghist
+    } else {
+      val _T_18 = neq(brupdate.b1.mispredict_mask, 0.U(1.W))
+      val _T_19 = or(rob.io.flush_frontend, _T_18)
+      when (_T_19) {
+        io.ifu.redirect_flush := 1.U(1.W)
+      }
+    }
+  }
+  val _youngest_com_idx_T = mux(rob.io.commit.valids[1], 1.U(1.W), 2.U(2.W))
+  val _youngest_com_idx_T_1 = mux(rob.io.commit.valids[2], 0.U(1.W), _youngest_com_idx_T)
+  val _youngest_com_idx_T_2 = sub(2.U(2.W), _youngest_com_idx_T_1)
+  val youngest_com_idx = tail(_youngest_com_idx_T_2, 1)
+  val _io_ifu_commit_valid_T = or(rob.io.commit.valids[0], rob.io.commit.valids[1])
+  val _io_ifu_commit_valid_T_1 = or(_io_ifu_commit_valid_T, rob.io.commit.valids[2])
+  val _io_ifu_commit_valid_T_2 = or(_io_ifu_commit_valid_T_1, rob.io.com_xcpt.valid)
+  io.ifu.commit.valid := _io_ifu_commit_valid_T_2
+  val _io_ifu_commit_bits_T = mux(rob.io.com_xcpt.valid, rob.io.com_xcpt.bits.ftq_idx, rob.io.commit.uops[youngest_com_idx].ftq_idx)
+  io.ifu.commit.bits := _io_ifu_commit_bits_T
+  val _T_20 = or(rob.io.commit.valids[0], rob.io.commit.valids[1])
+  val _T_21 = or(_T_20, rob.io.commit.valids[2])
+  val _T_22 = and(_T_21, rob.io.com_xcpt.valid)
+  val _T_23 = eq(_T_22, 0.U(1.W))
+  val _T_24 = asUInt(reset)
+  val _T_25 = eq(_T_24, 0.U(1.W))
+  when (_T_25) {
+    val _T_26 = eq(_T_23, 0.U(1.W))
+    when (_T_26) {
+      val printf_2 = printf(clock, "Assertion failed: ROB can't commit and except in same cycle!\n    at core.scala:492 assert(!(rob.io.commit.valids.reduce(_|_) && rob.io.com_xcpt.valid),\n")
+    }
+    val assert_2 = assert(clock, _T_23, "")
+  }
+  val dec_finished_mask = RegInit(U3, clock, reset, 0.U(3.W))
+  io.ifu.fetchpacket.ready := dec_ready
+  for i in 0 until 3 {
+    val _dec_valids_${i}_T = and(io.ifu.fetchpacket.valid, io.ifu.fetchpacket.bits.uops[${i}].valid)
+    val _dec_valids_${i}_T_1 = bits(dec_finished_mask, ${i}, ${i})
+    val _dec_valids_${i}_T_2 = eq(_dec_valids_${i}_T_1, 0.U(1.W))
+    val _dec_valids_${i}_T_3 = and(_dec_valids_${i}_T, _dec_valids_${i}_T_2)
+    dec_valids[${i}] := _dec_valids_${i}_T_3
+    connect(MicroOp, decode_${i}.io.enq.uop, io.ifu.fetchpacket.bits.uops[${i}].bits)
+    connect(MStatus, decode_${i}.io.status, csr.io.status)
+    decode_${i}.io.csr_decode := csr.io.decode[${i}]
+    val decode_${i}_io_interrupt_REG = Reg(U1, clock)
+    decode_${i}_io_interrupt_REG := csr.io.interrupt
+    decode_${i}.io.interrupt := decode_${i}_io_interrupt_REG
+    val decode_${i}_io_interrupt_cause_REG = Reg(U, clock)
+    decode_${i}_io_interrupt_cause_REG := csr.io.interrupt_cause
+    decode_${i}.io.interrupt_cause := decode_${i}_io_interrupt_cause_REG
+    decode_${i}.io.fcsr_rm := csr.io.fcsr_rm
+    dec_uops[${i}] := decode_${i}.io.deq.uop
+  }
+  val xcpt_pc_req = Wire(DecoupledIO_U5)
+  val mispredict_pc_req = Wire(DecoupledIO_U5)
+  val flush_pc_req = Wire(DecoupledIO_U5)
+  val ftq_arb = Module(Arbiter3_UInt5)
+  ftq_arb.clock := clock
+  ftq_arb.reset := reset
+  ftq_arb.io.in[0] := flush_pc_req
+  ftq_arb.io.in[1] := mispredict_pc_req
+  ftq_arb.io.in[2] := xcpt_pc_req
+  io.ifu.arb_ftq_reqs[0] := ftq_arb.io.out.bits
+  ftq_arb.io.out.ready := 1.U(1.W)
+  val data_sel = Wire(U2)
+  data_sel := 0.U(2.W)
+  val issue_read = Wire(U1)
+  issue_read := 0.U(1.W)
+  val use_port = Wire(U1)
+  use_port := 0.U(1.W)
+  val _T_27 = eq(0.U(1.W), 0.U(1.W))
+  val _T_28 = eq(0.U(1.W), 0.U(1.W))
+  val _T_29 = and(_T_27, _T_28)
+  val _T_30 = and(_T_29, alu_exe_unit_0.io_arb_ftq_reqs[0].valid)
+  when (_T_30) {
+    issue_read := 1.U(1.W)
+    use_port := 1.U(1.W)
+    val _data_sel_T = dshl(1.U(1.W), 0.U(1.W))
+    data_sel := _data_sel_T
+  }
+  val _T_31 = or(use_port, 0.U(1.W))
+  val _T_32 = eq(use_port, 0.U(1.W))
+  val _T_33 = or(0.U(1.W), _T_32)
+  val _T_34 = mux(_T_33, 0.U(1.W), alu_exe_unit_0.io_arb_ftq_reqs[0].bits)
+  val _T_35 = or(0.U(5.W), _T_34)
+  val _T_36 = or(issue_read, 0.U(1.W))
+  val issue_read_1 = Wire(U1)
+  issue_read_1 := 0.U(1.W)
+  val use_port_1 = Wire(U1)
+  use_port_1 := 0.U(1.W)
+  val _T_37 = eq(_T_36, 0.U(1.W))
+  val _T_38 = eq(0.U(1.W), 0.U(1.W))
+  val _T_39 = and(_T_37, _T_38)
+  val _T_40 = and(_T_39, alu_exe_unit_0.io_arb_ftq_reqs[0].valid)
+  when (_T_40) {
+    issue_read_1 := 1.U(1.W)
+    use_port_1 := 1.U(1.W)
+    val _data_sel_T_1 = dshl(1.U(1.W), 1.U(1.W))
+    data_sel := _data_sel_T_1
+  }
+  val _T_41 = or(use_port_1, 0.U(1.W))
+  val _T_42 = eq(use_port_1, 0.U(1.W))
+  val _T_43 = or(0.U(1.W), _T_42)
+  val _T_44 = mux(_T_43, 0.U(1.W), alu_exe_unit_0.io_arb_ftq_reqs[0].bits)
+  val _T_45 = or(0.U(5.W), _T_44)
+  val _T_46 = or(issue_read_1, _T_36)
+  alu_exe_unit_0.io_arb_ftq_reqs[0].ready := _T_46
+  val _alu_exe_unit_0_io_rrd_ftq_resps_0_T = bits(data_sel, 0, 0)
+  val alu_exe_unit_0_io_rrd_ftq_resps_0_REG = Reg(U1, clock)
+  alu_exe_unit_0_io_rrd_ftq_resps_0_REG := _alu_exe_unit_0_io_rrd_ftq_resps_0_T
+  val _alu_exe_unit_0_io_rrd_ftq_resps_0_T_1 = mux(alu_exe_unit_0_io_rrd_ftq_resps_0_REG, io.ifu.rrd_ftq_resps[1], io.ifu.rrd_ftq_resps[2])
+  connect(FTQInfo, alu_exe_unit_0.io_rrd_ftq_resps[0], _alu_exe_unit_0_io_rrd_ftq_resps_0_T_1)
+  val data_sel_1 = Wire(U2)
+  data_sel_1 := 0.U(2.W)
+  val issue_read_2 = Wire(U1)
+  issue_read_2 := 0.U(1.W)
+  val use_port_2 = Wire(U1)
+  use_port_2 := 0.U(1.W)
+  val _T_47 = eq(0.U(1.W), 0.U(1.W))
+  val _T_48 = eq(_T_31, 0.U(1.W))
+  val _T_49 = and(_T_47, _T_48)
+  val _T_50 = and(_T_49, alu_exe_unit_0.io_arb_ftq_reqs[1].valid)
+  when (_T_50) {
+    issue_read_2 := 1.U(1.W)
+    use_port_2 := 1.U(1.W)
+    val _data_sel_T_2 = dshl(1.U(1.W), 0.U(1.W))
+    data_sel_1 := _data_sel_T_2
+  }
+  val _T_51 = or(use_port_2, _T_31)
+  val _T_52 = eq(use_port_2, 0.U(1.W))
+  val _T_53 = or(_T_31, _T_52)
+  val _T_54 = mux(_T_53, 0.U(1.W), alu_exe_unit_0.io_arb_ftq_reqs[1].bits)
+  val _T_55 = or(_T_35, _T_54)
+  val _T_56 = or(issue_read_2, 0.U(1.W))
+  val issue_read_3 = Wire(U1)
+  issue_read_3 := 0.U(1.W)
+  val use_port_3 = Wire(U1)
+  use_port_3 := 0.U(1.W)
+  val _T_57 = eq(_T_56, 0.U(1.W))
+  val _T_58 = eq(_T_41, 0.U(1.W))
+  val _T_59 = and(_T_57, _T_58)
+  val _T_60 = and(_T_59, alu_exe_unit_0.io_arb_ftq_reqs[1].valid)
+  when (_T_60) {
+    issue_read_3 := 1.U(1.W)
+    use_port_3 := 1.U(1.W)
+    val _data_sel_T_3 = dshl(1.U(1.W), 1.U(1.W))
+    data_sel_1 := _data_sel_T_3
+  }
+  val _T_61 = or(use_port_3, _T_41)
+  val _T_62 = eq(use_port_3, 0.U(1.W))
+  val _T_63 = or(_T_41, _T_62)
+  val _T_64 = mux(_T_63, 0.U(1.W), alu_exe_unit_0.io_arb_ftq_reqs[1].bits)
+  val _T_65 = or(_T_45, _T_64)
+  val _T_66 = or(issue_read_3, _T_56)
+  alu_exe_unit_0.io_arb_ftq_reqs[1].ready := _T_66
+  val _alu_exe_unit_0_io_rrd_ftq_resps_1_T = bits(data_sel_1, 0, 0)
+  val alu_exe_unit_0_io_rrd_ftq_resps_1_REG = Reg(U1, clock)
+  alu_exe_unit_0_io_rrd_ftq_resps_1_REG := _alu_exe_unit_0_io_rrd_ftq_resps_1_T
+  val _alu_exe_unit_0_io_rrd_ftq_resps_1_T_1 = mux(alu_exe_unit_0_io_rrd_ftq_resps_1_REG, io.ifu.rrd_ftq_resps[1], io.ifu.rrd_ftq_resps[2])
+  connect(FTQInfo, alu_exe_unit_0.io_rrd_ftq_resps[1], _alu_exe_unit_0_io_rrd_ftq_resps_1_T_1)
+  val data_sel_2 = Wire(U2)
+  data_sel_2 := 0.U(2.W)
+  val issue_read_4 = Wire(U1)
+  issue_read_4 := 0.U(1.W)
+  val use_port_4 = Wire(U1)
+  use_port_4 := 0.U(1.W)
+  val _T_67 = eq(0.U(1.W), 0.U(1.W))
+  val _T_68 = eq(_T_51, 0.U(1.W))
+  val _T_69 = and(_T_67, _T_68)
+  val _T_70 = and(_T_69, alu_exe_unit_1.io_arb_ftq_reqs[0].valid)
+  when (_T_70) {
+    issue_read_4 := 1.U(1.W)
+    use_port_4 := 1.U(1.W)
+    val _data_sel_T_4 = dshl(1.U(1.W), 0.U(1.W))
+    data_sel_2 := _data_sel_T_4
+  }
+  val _T_71 = or(use_port_4, _T_51)
+  val _T_72 = eq(use_port_4, 0.U(1.W))
+  val _T_73 = or(_T_51, _T_72)
+  val _T_74 = mux(_T_73, 0.U(1.W), alu_exe_unit_1.io_arb_ftq_reqs[0].bits)
+  val _T_75 = or(_T_55, _T_74)
+  val _T_76 = or(issue_read_4, 0.U(1.W))
+  val issue_read_5 = Wire(U1)
+  issue_read_5 := 0.U(1.W)
+  val use_port_5 = Wire(U1)
+  use_port_5 := 0.U(1.W)
+  val _T_77 = eq(_T_76, 0.U(1.W))
+  val _T_78 = eq(_T_61, 0.U(1.W))
+  val _T_79 = and(_T_77, _T_78)
+  val _T_80 = and(_T_79, alu_exe_unit_1.io_arb_ftq_reqs[0].valid)
+  when (_T_80) {
+    issue_read_5 := 1.U(1.W)
+    use_port_5 := 1.U(1.W)
+    val _data_sel_T_5 = dshl(1.U(1.W), 1.U(1.W))
+    data_sel_2 := _data_sel_T_5
+  }
+  val _T_81 = or(use_port_5, _T_61)
+  val _T_82 = eq(use_port_5, 0.U(1.W))
+  val _T_83 = or(_T_61, _T_82)
+  val _T_84 = mux(_T_83, 0.U(1.W), alu_exe_unit_1.io_arb_ftq_reqs[0].bits)
+  val _T_85 = or(_T_65, _T_84)
+  val _T_86 = or(issue_read_5, _T_76)
+  alu_exe_unit_1.io_arb_ftq_reqs[0].ready := _T_86
+  val _alu_exe_unit_1_io_rrd_ftq_resps_0_T = bits(data_sel_2, 0, 0)
+  val alu_exe_unit_1_io_rrd_ftq_resps_0_REG = Reg(U1, clock)
+  alu_exe_unit_1_io_rrd_ftq_resps_0_REG := _alu_exe_unit_1_io_rrd_ftq_resps_0_T
+  val _alu_exe_unit_1_io_rrd_ftq_resps_0_T_1 = mux(alu_exe_unit_1_io_rrd_ftq_resps_0_REG, io.ifu.rrd_ftq_resps[1], io.ifu.rrd_ftq_resps[2])
+  connect(FTQInfo, alu_exe_unit_1.io_rrd_ftq_resps[0], _alu_exe_unit_1_io_rrd_ftq_resps_0_T_1)
+  val data_sel_3 = Wire(U2)
+  data_sel_3 := 0.U(2.W)
+  val issue_read_6 = Wire(U1)
+  issue_read_6 := 0.U(1.W)
+  val use_port_6 = Wire(U1)
+  use_port_6 := 0.U(1.W)
+  val _T_87 = eq(0.U(1.W), 0.U(1.W))
+  val _T_88 = eq(_T_71, 0.U(1.W))
+  val _T_89 = and(_T_87, _T_88)
+  val _T_90 = and(_T_89, alu_exe_unit_1.io_arb_ftq_reqs[1].valid)
+  when (_T_90) {
+    issue_read_6 := 1.U(1.W)
+    use_port_6 := 1.U(1.W)
+    val _data_sel_T_6 = dshl(1.U(1.W), 0.U(1.W))
+    data_sel_3 := _data_sel_T_6
+  }
+  val _T_91 = or(use_port_6, _T_71)
+  val _T_92 = eq(use_port_6, 0.U(1.W))
+  val _T_93 = or(_T_71, _T_92)
+  val _T_94 = mux(_T_93, 0.U(1.W), alu_exe_unit_1.io_arb_ftq_reqs[1].bits)
+  val _T_95 = or(_T_75, _T_94)
+  val _T_96 = or(issue_read_6, 0.U(1.W))
+  val issue_read_7 = Wire(U1)
+  issue_read_7 := 0.U(1.W)
+  val use_port_7 = Wire(U1)
+  use_port_7 := 0.U(1.W)
+  val _T_97 = eq(_T_96, 0.U(1.W))
+  val _T_98 = eq(_T_81, 0.U(1.W))
+  val _T_99 = and(_T_97, _T_98)
+  val _T_100 = and(_T_99, alu_exe_unit_1.io_arb_ftq_reqs[1].valid)
+  when (_T_100) {
+    issue_read_7 := 1.U(1.W)
+    use_port_7 := 1.U(1.W)
+    val _data_sel_T_7 = dshl(1.U(1.W), 1.U(1.W))
+    data_sel_3 := _data_sel_T_7
+  }
+  val _T_101 = or(use_port_7, _T_81)
+  val _T_102 = eq(use_port_7, 0.U(1.W))
+  val _T_103 = or(_T_81, _T_102)
+  val _T_104 = mux(_T_103, 0.U(1.W), alu_exe_unit_1.io_arb_ftq_reqs[1].bits)
+  val _T_105 = or(_T_85, _T_104)
+  val _T_106 = or(issue_read_7, _T_96)
+  alu_exe_unit_1.io_arb_ftq_reqs[1].ready := _T_106
+  val _alu_exe_unit_1_io_rrd_ftq_resps_1_T = bits(data_sel_3, 0, 0)
+  val alu_exe_unit_1_io_rrd_ftq_resps_1_REG = Reg(U1, clock)
+  alu_exe_unit_1_io_rrd_ftq_resps_1_REG := _alu_exe_unit_1_io_rrd_ftq_resps_1_T
+  val _alu_exe_unit_1_io_rrd_ftq_resps_1_T_1 = mux(alu_exe_unit_1_io_rrd_ftq_resps_1_REG, io.ifu.rrd_ftq_resps[1], io.ifu.rrd_ftq_resps[2])
+  connect(FTQInfo, alu_exe_unit_1.io_rrd_ftq_resps[1], _alu_exe_unit_1_io_rrd_ftq_resps_1_T_1)
+  val data_sel_4 = Wire(U2)
+  data_sel_4 := 0.U(2.W)
+  val issue_read_8 = Wire(U1)
+  issue_read_8 := 0.U(1.W)
+  val use_port_8 = Wire(U1)
+  use_port_8 := 0.U(1.W)
+  val _T_107 = eq(0.U(1.W), 0.U(1.W))
+  val _T_108 = eq(_T_91, 0.U(1.W))
+  val _T_109 = and(_T_107, _T_108)
+  val _T_110 = and(_T_109, alu_exe_unit_2.io_arb_ftq_reqs[0].valid)
+  when (_T_110) {
+    issue_read_8 := 1.U(1.W)
+    use_port_8 := 1.U(1.W)
+    val _data_sel_T_8 = dshl(1.U(1.W), 0.U(1.W))
+    data_sel_4 := _data_sel_T_8
+  }
+  val _T_111 = or(use_port_8, _T_91)
+  val _T_112 = eq(use_port_8, 0.U(1.W))
+  val _T_113 = or(_T_91, _T_112)
+  val _T_114 = mux(_T_113, 0.U(1.W), alu_exe_unit_2.io_arb_ftq_reqs[0].bits)
+  val _T_115 = or(_T_95, _T_114)
+  val _T_116 = or(issue_read_8, 0.U(1.W))
+  val issue_read_9 = Wire(U1)
+  issue_read_9 := 0.U(1.W)
+  val use_port_9 = Wire(U1)
+  use_port_9 := 0.U(1.W)
+  val _T_117 = eq(_T_116, 0.U(1.W))
+  val _T_118 = eq(_T_101, 0.U(1.W))
+  val _T_119 = and(_T_117, _T_118)
+  val _T_120 = and(_T_119, alu_exe_unit_2.io_arb_ftq_reqs[0].valid)
+  when (_T_120) {
+    issue_read_9 := 1.U(1.W)
+    use_port_9 := 1.U(1.W)
+    val _data_sel_T_9 = dshl(1.U(1.W), 1.U(1.W))
+    data_sel_4 := _data_sel_T_9
+  }
+  val _T_121 = or(use_port_9, _T_101)
+  val _T_122 = eq(use_port_9, 0.U(1.W))
+  val _T_123 = or(_T_101, _T_122)
+  val _T_124 = mux(_T_123, 0.U(1.W), alu_exe_unit_2.io_arb_ftq_reqs[0].bits)
+  val _T_125 = or(_T_105, _T_124)
+  val _T_126 = or(issue_read_9, _T_116)
+  alu_exe_unit_2.io_arb_ftq_reqs[0].ready := _T_126
+  val _alu_exe_unit_2_io_rrd_ftq_resps_0_T = bits(data_sel_4, 0, 0)
+  val alu_exe_unit_2_io_rrd_ftq_resps_0_REG = Reg(U1, clock)
+  alu_exe_unit_2_io_rrd_ftq_resps_0_REG := _alu_exe_unit_2_io_rrd_ftq_resps_0_T
+  val _alu_exe_unit_2_io_rrd_ftq_resps_0_T_1 = mux(alu_exe_unit_2_io_rrd_ftq_resps_0_REG, io.ifu.rrd_ftq_resps[1], io.ifu.rrd_ftq_resps[2])
+  connect(FTQInfo, alu_exe_unit_2.io_rrd_ftq_resps[0], _alu_exe_unit_2_io_rrd_ftq_resps_0_T_1)
+  val data_sel_5 = Wire(U2)
+  data_sel_5 := 0.U(2.W)
+  val issue_read_10 = Wire(U1)
+  issue_read_10 := 0.U(1.W)
+  val use_port_10 = Wire(U1)
+  use_port_10 := 0.U(1.W)
+  val _T_127 = eq(0.U(1.W), 0.U(1.W))
+  val _T_128 = eq(_T_111, 0.U(1.W))
+  val _T_129 = and(_T_127, _T_128)
+  val _T_130 = and(_T_129, alu_exe_unit_2.io_arb_ftq_reqs[1].valid)
+  when (_T_130) {
+    issue_read_10 := 1.U(1.W)
+    use_port_10 := 1.U(1.W)
+    val _data_sel_T_10 = dshl(1.U(1.W), 0.U(1.W))
+    data_sel_5 := _data_sel_T_10
+  }
+  val _T_131 = or(use_port_10, _T_111)
+  val _T_132 = eq(use_port_10, 0.U(1.W))
+  val _T_133 = or(_T_111, _T_132)
+  val _T_134 = mux(_T_133, 0.U(1.W), alu_exe_unit_2.io_arb_ftq_reqs[1].bits)
+  val _T_135 = or(_T_115, _T_134)
+  val _T_136 = or(issue_read_10, 0.U(1.W))
+  val issue_read_11 = Wire(U1)
+  issue_read_11 := 0.U(1.W)
+  val use_port_11 = Wire(U1)
+  use_port_11 := 0.U(1.W)
+  val _T_137 = eq(_T_136, 0.U(1.W))
+  val _T_138 = eq(_T_121, 0.U(1.W))
+  val _T_139 = and(_T_137, _T_138)
+  val _T_140 = and(_T_139, alu_exe_unit_2.io_arb_ftq_reqs[1].valid)
+  when (_T_140) {
+    issue_read_11 := 1.U(1.W)
+    use_port_11 := 1.U(1.W)
+    val _data_sel_T_11 = dshl(1.U(1.W), 1.U(1.W))
+    data_sel_5 := _data_sel_T_11
+  }
+  val _T_141 = or(use_port_11, _T_121)
+  val _T_142 = eq(use_port_11, 0.U(1.W))
+  val _T_143 = or(_T_121, _T_142)
+  val _T_144 = mux(_T_143, 0.U(1.W), alu_exe_unit_2.io_arb_ftq_reqs[1].bits)
+  val _T_145 = or(_T_125, _T_144)
+  val _T_146 = or(issue_read_11, _T_136)
+  alu_exe_unit_2.io_arb_ftq_reqs[1].ready := _T_146
+  val _alu_exe_unit_2_io_rrd_ftq_resps_1_T = bits(data_sel_5, 0, 0)
+  val alu_exe_unit_2_io_rrd_ftq_resps_1_REG = Reg(U1, clock)
+  alu_exe_unit_2_io_rrd_ftq_resps_1_REG := _alu_exe_unit_2_io_rrd_ftq_resps_1_T
+  val _alu_exe_unit_2_io_rrd_ftq_resps_1_T_1 = mux(alu_exe_unit_2_io_rrd_ftq_resps_1_REG, io.ifu.rrd_ftq_resps[1], io.ifu.rrd_ftq_resps[2])
+  connect(FTQInfo, alu_exe_unit_2.io_rrd_ftq_resps[1], _alu_exe_unit_2_io_rrd_ftq_resps_1_T_1)
+  io.ifu.arb_ftq_reqs[1] := _T_135
+  io.ifu.arb_ftq_reqs[2] := _T_145
+  val _xcpt_idx_T = mux(dec_xcpts[1], 1.U(1.W), 2.U(2.W))
+  val xcpt_idx = mux(dec_xcpts[0], 0.U(1.W), _xcpt_idx_T)
+  val _xcpt_pc_req_valid_T = or(dec_xcpts[0], dec_xcpts[1])
+  val _xcpt_pc_req_valid_T_1 = or(_xcpt_pc_req_valid_T, dec_xcpts[2])
+  xcpt_pc_req.valid := _xcpt_pc_req_valid_T_1
+  xcpt_pc_req.bits := dec_uops[xcpt_idx].ftq_idx
+  rob.io.xcpt_fetch_pc := io.ifu.rrd_ftq_resps[0].pc
+  flush_pc_req.valid := rob.io.flush.valid
+  flush_pc_req.bits := rob.io.flush.bits.ftq_idx
+  mispredict_pc_req.valid := mispredict_val
+  mispredict_pc_req.bits := oldest_mispredict_ftq_idx
+  for i in 0 until 3 {
+    val _T_${i+147} = and(dec_uops[${i}].exception, dec_valids[${i}])
+  }
+  for i in 0 until 3 {
+    dec_xcpts[${i}] := _T_${i+147}
+  }
+  val dec_prior_slot_valid_1 = or(0.U(1.W), dec_valids[0])
+  val dec_prior_slot_valid_2 = or(dec_prior_slot_valid_1, dec_valids[1])
+  val dec_prior_slot_valid_3 = or(dec_prior_slot_valid_2, dec_valids[2])
+  val _dec_xcpt_stall_T = eq(rob.io.empty, 0.U(1.W))
+  val _dec_xcpt_stall_T_1 = eq(io.lsu.fencei_rdy, 0.U(1.W))
+  val _dec_xcpt_stall_T_2 = or(_dec_xcpt_stall_T, _dec_xcpt_stall_T_1)
+  val _dec_xcpt_stall_T_3 = or(_dec_xcpt_stall_T_2, 0.U(1.W))
+  val _dec_xcpt_stall_T_4 = or(dis_valids[0], dis_valids[1])
+  val _dec_xcpt_stall_T_5 = or(_dec_xcpt_stall_T_4, dis_valids[2])
+  val _dec_xcpt_stall_T_6 = or(_dec_xcpt_stall_T_3, _dec_xcpt_stall_T_5)
+  val _dec_xcpt_stall_T_7 = eq(xcpt_pc_req.ready, 0.U(1.W))
+  val _dec_xcpt_stall_T_8 = or(_dec_xcpt_stall_T_6, _dec_xcpt_stall_T_7)
+  val dec_xcpt_stall_0 = and(dec_xcpts[0], _dec_xcpt_stall_T_8)
+  val _dec_xcpt_stall_T_9 = eq(rob.io.empty, 0.U(1.W))
+  val _dec_xcpt_stall_T_10 = eq(io.lsu.fencei_rdy, 0.U(1.W))
+  val _dec_xcpt_stall_T_11 = or(_dec_xcpt_stall_T_9, _dec_xcpt_stall_T_10)
+  val _dec_xcpt_stall_T_12 = or(_dec_xcpt_stall_T_11, dec_prior_slot_valid_1)
+  val _dec_xcpt_stall_T_13 = or(dis_valids[0], dis_valids[1])
+  val _dec_xcpt_stall_T_14 = or(_dec_xcpt_stall_T_13, dis_valids[2])
+  val _dec_xcpt_stall_T_15 = or(_dec_xcpt_stall_T_12, _dec_xcpt_stall_T_14)
+  val _dec_xcpt_stall_T_16 = eq(xcpt_pc_req.ready, 0.U(1.W))
+  val _dec_xcpt_stall_T_17 = or(_dec_xcpt_stall_T_15, _dec_xcpt_stall_T_16)
+  val dec_xcpt_stall_1 = and(dec_xcpts[1], _dec_xcpt_stall_T_17)
+  val _dec_xcpt_stall_T_18 = eq(rob.io.empty, 0.U(1.W))
+  val _dec_xcpt_stall_T_19 = eq(io.lsu.fencei_rdy, 0.U(1.W))
+  val _dec_xcpt_stall_T_20 = or(_dec_xcpt_stall_T_18, _dec_xcpt_stall_T_19)
+  val _dec_xcpt_stall_T_21 = or(_dec_xcpt_stall_T_20, dec_prior_slot_valid_2)
+  val _dec_xcpt_stall_T_22 = or(dis_valids[0], dis_valids[1])
+  val _dec_xcpt_stall_T_23 = or(_dec_xcpt_stall_T_22, dis_valids[2])
+  val _dec_xcpt_stall_T_24 = or(_dec_xcpt_stall_T_21, _dec_xcpt_stall_T_23)
+  val _dec_xcpt_stall_T_25 = eq(xcpt_pc_req.ready, 0.U(1.W))
+  val _dec_xcpt_stall_T_26 = or(_dec_xcpt_stall_T_24, _dec_xcpt_stall_T_25)
+  val dec_xcpt_stall_2 = and(dec_xcpts[2], _dec_xcpt_stall_T_26)
+  val branch_mask_full = Wire(Vec(3, U1))
+  val _dec_hazards_T = eq(dis_ready, 0.U(1.W))
+  val _dec_hazards_T_1 = or(_dec_hazards_T, rob.io.rollback)
+  val _dec_hazards_T_2 = or(_dec_hazards_T_1, dec_xcpt_stall_0)
+  val _dec_hazards_T_3 = or(_dec_hazards_T_2, branch_mask_full[0])
+  val _dec_hazards_T_4 = neq(brupdate.b1.mispredict_mask, 0.U(1.W))
+  val _dec_hazards_T_5 = or(_dec_hazards_T_3, _dec_hazards_T_4)
+  val _dec_hazards_T_6 = or(_dec_hazards_T_5, brupdate.b2.mispredict)
+  val _dec_hazards_T_7 = or(_dec_hazards_T_6, io.ifu.redirect_flush)
+  val dec_hazards_0 = and(dec_valids[0], _dec_hazards_T_7)
+  val _dec_hazards_T_8 = eq(dis_ready, 0.U(1.W))
+  val _dec_hazards_T_9 = or(_dec_hazards_T_8, rob.io.rollback)
+  val _dec_hazards_T_10 = or(_dec_hazards_T_9, dec_xcpt_stall_1)
+  val _dec_hazards_T_11 = or(_dec_hazards_T_10, branch_mask_full[1])
+  val _dec_hazards_T_12 = neq(brupdate.b1.mispredict_mask, 0.U(1.W))
+  val _dec_hazards_T_13 = or(_dec_hazards_T_11, _dec_hazards_T_12)
+  val _dec_hazards_T_14 = or(_dec_hazards_T_13, brupdate.b2.mispredict)
+  val _dec_hazards_T_15 = or(_dec_hazards_T_14, io.ifu.redirect_flush)
+  val dec_hazards_1 = and(dec_valids[1], _dec_hazards_T_15)
+  val _dec_hazards_T_16 = eq(dis_ready, 0.U(1.W))
+  val _dec_hazards_T_17 = or(_dec_hazards_T_16, rob.io.rollback)
+  val _dec_hazards_T_18 = or(_dec_hazards_T_17, dec_xcpt_stall_2)
+  val _dec_hazards_T_19 = or(_dec_hazards_T_18, branch_mask_full[2])
+  val _dec_hazards_T_20 = neq(brupdate.b1.mispredict_mask, 0.U(1.W))
+  val _dec_hazards_T_21 = or(_dec_hazards_T_19, _dec_hazards_T_20)
+  val _dec_hazards_T_22 = or(_dec_hazards_T_21, brupdate.b2.mispredict)
+  val _dec_hazards_T_23 = or(_dec_hazards_T_22, io.ifu.redirect_flush)
+  val dec_hazards_2 = and(dec_valids[2], _dec_hazards_T_23)
+  val dec_stalls_0 = or(0.U(1.W), dec_hazards_0)
+  val dec_stalls_1 = or(dec_stalls_0, dec_hazards_1)
+  val dec_stalls_2 = or(dec_stalls_1, dec_hazards_2)
+  for i in 0 until 3 {
+    val _T_${i*2+150} = eq(dec_stalls_${i}, 0.U(1.W))
+    val _T_${i*2+151} = and(dec_valids[${i}], _T_${i*2+150})
+  }
+  for i in 0 until 3 {
+    dec_fire[${i}] := _T_${i*2+151}
+  }
+  dec_ready := dec_fire[2]
+  val _T_156 = or(dec_ready, io.ifu.redirect_flush)
+  when (_T_156) {
+    dec_finished_mask := 0.U(1.W)
+  } else {
+    val dec_finished_mask_hi = cat(dec_fire[2], dec_fire[1])
+    val _dec_finished_mask_T = cat(dec_finished_mask_hi, dec_fire[0])
+    val _dec_finished_mask_T_1 = or(_dec_finished_mask_T, dec_finished_mask)
+    dec_finished_mask := _dec_finished_mask_T_1
+  }
+  connect(BrUpdateInfo, dec_brmask_logic.io.brupdate, brupdate)
+  val dec_brmask_logic_io_flush_pipeline_REG = Reg(U1, clock)
+  dec_brmask_logic_io_flush_pipeline_REG := rob.io.flush.valid
+  dec_brmask_logic.io.flush_pipeline := dec_brmask_logic_io_flush_pipeline_REG
+  for i in 0 until 3 {
+    val _dec_brmask_logic_io_is_branch_${i}_T = bits(dec_finished_mask, ${i}, ${i})
+    val _dec_brmask_logic_io_is_branch_${i}_T_1 = eq(_dec_brmask_logic_io_is_branch_${i}_T, 0.U(1.W))
+    val _dec_brmask_logic_io_is_branch_${i}_T_2 = eq(dec_uops[${i}].br_type, 1.U(4.W))
+    val _dec_brmask_logic_io_is_branch_${i}_T_3 = eq(dec_uops[${i}].br_type, 2.U(4.W))
+    val _dec_brmask_logic_io_is_branch_${i}_T_4 = eq(dec_uops[${i}].br_type, 3.U(4.W))
+    val _dec_brmask_logic_io_is_branch_${i}_T_5 = eq(dec_uops[${i}].br_type, 4.U(4.W))
+    val _dec_brmask_logic_io_is_branch_${i}_T_6 = eq(dec_uops[${i}].br_type, 5.U(4.W))
+    val _dec_brmask_logic_io_is_branch_${i}_T_7 = eq(dec_uops[${i}].br_type, 6.U(4.W))
+    val _dec_brmask_logic_io_is_branch_${i}_T_8 = or(_dec_brmask_logic_io_is_branch_${i}_T_2, _dec_brmask_logic_io_is_branch_${i}_T_3)
+    val _dec_brmask_logic_io_is_branch_${i}_T_9 = or(_dec_brmask_logic_io_is_branch_${i}_T_8, _dec_brmask_logic_io_is_branch_${i}_T_4)
+    val _dec_brmask_logic_io_is_branch_${i}_T_10 = or(_dec_brmask_logic_io_is_branch_${i}_T_9, _dec_brmask_logic_io_is_branch_${i}_T_5)
+    val _dec_brmask_logic_io_is_branch_${i}_T_11 = or(_dec_brmask_logic_io_is_branch_${i}_T_10, _dec_brmask_logic_io_is_branch_${i}_T_6)
+    val _dec_brmask_logic_io_is_branch_${i}_T_12 = or(_dec_brmask_logic_io_is_branch_${i}_T_11, _dec_brmask_logic_io_is_branch_${i}_T_7)
+    val _dec_brmask_logic_io_is_branch_${i}_T_13 = eq(dec_uops[${i}].is_sfb, 0.U(1.W))
+    val _dec_brmask_logic_io_is_branch_${i}_T_14 = and(_dec_brmask_logic_io_is_branch_${i}_T_12, _dec_brmask_logic_io_is_branch_${i}_T_13)
+    val _dec_brmask_logic_io_is_branch_${i}_T_15 = eq(dec_uops[${i}].br_type, 8.U(4.W))
+    val _dec_brmask_logic_io_is_branch_${i}_T_16 = or(_dec_brmask_logic_io_is_branch_${i}_T_14, _dec_brmask_logic_io_is_branch_${i}_T_15)
+    val _dec_brmask_logic_io_is_branch_${i}_T_17 = and(_dec_brmask_logic_io_is_branch_${i}_T_1, _dec_brmask_logic_io_is_branch_${i}_T_16)
+    dec_brmask_logic.io.is_branch[${i}] := _dec_brmask_logic_io_is_branch_${i}_T_17
+    val _dec_brmask_logic_io_will_fire_${i}_T = eq(dec_uops[${i}].br_type, 1.U(4.W))
+    val _dec_brmask_logic_io_will_fire_${i}_T_1 = eq(dec_uops[${i}].br_type, 2.U(4.W))
+    val _dec_brmask_logic_io_will_fire_${i}_T_2 = eq(dec_uops[${i}].br_type, 3.U(4.W))
+    val _dec_brmask_logic_io_will_fire_${i}_T_3 = eq(dec_uops[${i}].br_type, 4.U(4.W))
+    val _dec_brmask_logic_io_will_fire_${i}_T_4 = eq(dec_uops[${i}].br_type, 5.U(4.W))
+    val _dec_brmask_logic_io_will_fire_${i}_T_5 = eq(dec_uops[${i}].br_type, 6.U(4.W))
+    val _dec_brmask_logic_io_will_fire_${i}_T_6 = or(_dec_brmask_logic_io_will_fire_${i}_T, _dec_brmask_logic_io_will_fire_${i}_T_1)
+    val _dec_brmask_logic_io_will_fire_${i}_T_7 = or(_dec_brmask_logic_io_will_fire_${i}_T_6, _dec_brmask_logic_io_will_fire_${i}_T_2)
+    val _dec_brmask_logic_io_will_fire_${i}_T_8 = or(_dec_brmask_logic_io_will_fire_${i}_T_7, _dec_brmask_logic_io_will_fire_${i}_T_3)
+    val _dec_brmask_logic_io_will_fire_${i}_T_9 = or(_dec_brmask_logic_io_will_fire_${i}_T_8, _dec_brmask_logic_io_will_fire_${i}_T_4)
+    val _dec_brmask_logic_io_will_fire_${i}_T_10 = or(_dec_brmask_logic_io_will_fire_${i}_T_9, _dec_brmask_logic_io_will_fire_${i}_T_5)
+    val _dec_brmask_logic_io_will_fire_${i}_T_11 = eq(dec_uops[${i}].is_sfb, 0.U(1.W))
+    val _dec_brmask_logic_io_will_fire_${i}_T_12 = and(_dec_brmask_logic_io_will_fire_${i}_T_10, _dec_brmask_logic_io_will_fire_${i}_T_11)
+    val _dec_brmask_logic_io_will_fire_${i}_T_13 = eq(dec_uops[${i}].br_type, 8.U(4.W))
+    val _dec_brmask_logic_io_will_fire_${i}_T_14 = or(_dec_brmask_logic_io_will_fire_${i}_T_12, _dec_brmask_logic_io_will_fire_${i}_T_13)
+    val _dec_brmask_logic_io_will_fire_${i}_T_15 = and(dec_fire[${i}], _dec_brmask_logic_io_will_fire_${i}_T_14)
+    dec_brmask_logic.io.will_fire[${i}] := _dec_brmask_logic_io_will_fire_${i}_T_15
+    dec_uops[${i}].br_tag := dec_brmask_logic.io.br_tag[${i}]
+    dec_uops[${i}].br_mask := dec_brmask_logic.io.br_mask[${i}]
+  }
+  branch_mask_full := dec_brmask_logic.io.is_full
+  rename_stage.io.kill := io.ifu.redirect_flush
+  connect(BrUpdateInfo, rename_stage.io.brupdate, brupdate)
+  rename_stage.io.debug_rob_empty := rob.io.empty
+  for i in 0 until 3 {
+    rename_stage.io.dec_fire[${i}] := dec_fire[${i}]
+  }
+  for i in 0 until 3 {
+    connect(MicroOp, rename_stage.io.dec_uops[${i}], dec_uops[${i}])
+  }
+  for i in 0 until 3 {
+    rename_stage.io.dis_fire[${i}] := dis_fire[${i}]
+  }
+  rename_stage.io.dis_ready := dis_ready
+  for i in 0 until 3 {
+    rename_stage.io.com_valids[${i}] := rob.io.commit.valids[${i}]
+  }
+  for i in 0 until 3 {
+    connect(MicroOp, rename_stage.io.com_uops[${i}], rob.io.commit.uops[${i}])
+  }
+  rename_stage.io.rollback := rob.io.rollback
+  pred_rename_stage.io.kill := io.ifu.redirect_flush
+  connect(BrUpdateInfo, pred_rename_stage.io.brupdate, brupdate)
+  pred_rename_stage.io.debug_rob_empty := rob.io.empty
+  for i in 0 until 3 {
+    pred_rename_stage.io.dec_fire[${i}] := dec_fire[${i}]
+  }
+  for i in 0 until 3 {
+    connect(MicroOp, pred_rename_stage.io.dec_uops[${i}], dec_uops[${i}])
+  }
+  for i in 0 until 3 {
+    pred_rename_stage.io.dis_fire[${i}] := dis_fire[${i}]
+  }
+  pred_rename_stage.io.dis_ready := dis_ready
+  for i in 0 until 3 {
+    pred_rename_stage.io.com_valids[${i}] := rob.io.commit.valids[${i}]
+  }
+  for i in 0 until 3 {
+    connect(MicroOp, pred_rename_stage.io.com_uops[${i}], rob.io.commit.uops[${i}])
+  }
+  pred_rename_stage.io.rollback := rob.io.rollback
+  imm_rename_stage.io.kill := io.ifu.redirect_flush
+  connect(BrUpdateInfo, imm_rename_stage.io.brupdate, brupdate)
+  imm_rename_stage.io.debug_rob_empty := rob.io.empty
+  for i in 0 until 3 {
+    imm_rename_stage.io.dec_fire[${i}] := dec_fire[${i}]
+  }
+  for i in 0 until 3 {
+    connect(MicroOp, imm_rename_stage.io.dec_uops[${i}], dec_uops[${i}])
+  }
+  for i in 0 until 3 {
+    imm_rename_stage.io.dis_fire[${i}] := dis_fire[${i}]
+  }
+  imm_rename_stage.io.dis_ready := dis_ready
+  for i in 0 until 3 {
+    imm_rename_stage.io.com_valids[${i}] := rob.io.commit.valids[${i}]
+  }
+  for i in 0 until 3 {
+    connect(MicroOp, imm_rename_stage.io.com_uops[${i}], rob.io.commit.uops[${i}])
+  }
+  imm_rename_stage.io.rollback := rob.io.rollback
+  fp_rename_stage.io.kill := io.ifu.redirect_flush
+  connect(BrUpdateInfo, fp_rename_stage.io.brupdate, brupdate)
+  fp_rename_stage.io.debug_rob_empty := rob.io.empty
+  for i in 0 until 3 {
+    fp_rename_stage.io.dec_fire[${i}] := dec_fire[${i}]
+  }
+  for i in 0 until 3 {
+    connect(MicroOp, fp_rename_stage.io.dec_uops[${i}], dec_uops[${i}])
+  }
+  for i in 0 until 3 {
+    fp_rename_stage.io.dis_fire[${i}] := dis_fire[${i}]
+  }
+  fp_rename_stage.io.dis_ready := dis_ready
+  for i in 0 until 3 {
+    fp_rename_stage.io.com_valids[${i}] := rob.io.commit.valids[${i}]
+  }
+  for i in 0 until 3 {
+    connect(MicroOp, fp_rename_stage.io.com_uops[${i}], rob.io.commit.uops[${i}])
+  }
+  fp_rename_stage.io.rollback := rob.io.rollback
+  dis_uops := rename_stage.io.ren2_uops
+  dis_valids := rename_stage.io.ren2_mask
+  ren_stalls := rename_stage.io.ren_stalls
+  for i in 0 until 3 {
+    val _dis_uops_${i}_prs1_T = eq(dis_uops[${i}].lrs1_rtype, 1.U(2.W))
+    val _dis_uops_${i}_prs1_T_1 = eq(dis_uops[${i}].lrs1_rtype, 0.U(2.W))
+    val _dis_uops_${i}_prs1_T_2 = mux(_dis_uops_${i}_prs1_T_1, rename_stage.io.ren2_uops[${i}].prs1, dis_uops[${i}].lrs1)
+    val _dis_uops_${i}_prs1_T_3 = mux(_dis_uops_${i}_prs1_T, fp_rename_stage.io.ren2_uops[${i}].prs1, _dis_uops_${i}_prs1_T_2)
+    dis_uops[${i}].prs1 := _dis_uops_${i}_prs1_T_3
+    val _dis_uops_${i}_prs2_T = eq(dis_uops[${i}].lrs2_rtype, 1.U(2.W))
+    val _dis_uops_${i}_prs2_T_1 = mux(_dis_uops_${i}_prs2_T, fp_rename_stage.io.ren2_uops[${i}].prs2, rename_stage.io.ren2_uops[${i}].prs2)
+    dis_uops[${i}].prs2 := _dis_uops_${i}_prs2_T_1
+    dis_uops[${i}].prs3 := fp_rename_stage.io.ren2_uops[${i}].prs3
+    dis_uops[${i}].ppred := pred_rename_stage.io.ren2_uops[${i}].ppred
+    val _dis_uops_${i}_pdst_T = eq(dis_uops[${i}].dst_rtype, 1.U(2.W))
+    val _dis_uops_${i}_pdst_T_1 = eq(dis_uops[${i}].dst_rtype, 0.U(2.W))
+    val _dis_uops_${i}_pdst_T_2 = neq(dis_uops[${i}].br_type, 0.U(4.W))
+    val _dis_uops_${i}_pdst_T_3 = and(_dis_uops_${i}_pdst_T_2, dis_uops[${i}].is_sfb)
+    val _dis_uops_${i}_pdst_T_4 = and(_dis_uops_${i}_pdst_T_3, 1.U(1.W))
+    val dis_uops_${i}_pdst_prng = Module(MaxPeriodFibonacciLFSR_Variant3)
+    dis_uops_${i}_pdst_prng.clock := clock
+    dis_uops_${i}_pdst_prng.reset := reset
+    dis_uops_${i}_pdst_prng.io.seed.valid := 0.U(1.W)
+    dis_uops_${i}_pdst_prng.io.seed.bits[0] := DontCare
+    dis_uops_${i}_pdst_prng.io.seed.bits[1] := DontCare
+    dis_uops_${i}_pdst_prng.io.seed.bits[2] := DontCare
+    dis_uops_${i}_pdst_prng.io.seed.bits[3] := DontCare
+    dis_uops_${i}_pdst_prng.io.seed.bits[4] := DontCare
+    dis_uops_${i}_pdst_prng.io.seed.bits[5] := DontCare
+    dis_uops_${i}_pdst_prng.io.seed.bits[6] := DontCare
+    dis_uops_${i}_pdst_prng.io.increment := 1.U(1.W)
+    val dis_uops_${i}_pdst_lo_hi = cat(dis_uops_${i}_pdst_prng.io.out[2], dis_uops_${i}_pdst_prng.io.out[1])
+    val dis_uops_${i}_pdst_lo = cat(dis_uops_${i}_pdst_lo_hi, dis_uops_${i}_pdst_prng.io.out[0])
+    val dis_uops_${i}_pdst_hi_lo = cat(dis_uops_${i}_pdst_prng.io.out[4], dis_uops_${i}_pdst_prng.io.out[3])
+    val dis_uops_${i}_pdst_hi_hi = cat(dis_uops_${i}_pdst_prng.io.out[6], dis_uops_${i}_pdst_prng.io.out[5])
+    val dis_uops_${i}_pdst_hi = cat(dis_uops_${i}_pdst_hi_hi, dis_uops_${i}_pdst_hi_lo)
+    val _dis_uops_${i}_pdst_T_5 = cat(dis_uops_${i}_pdst_hi, dis_uops_${i}_pdst_lo)
+    val _dis_uops_${i}_pdst_T_6 = mux(_dis_uops_${i}_pdst_T_4, pred_rename_stage.io.ren2_uops[${i}].pdst, _dis_uops_${i}_pdst_T_5)
+    val _dis_uops_${i}_pdst_T_7 = mux(_dis_uops_${i}_pdst_T_1, rename_stage.io.ren2_uops[${i}].pdst, _dis_uops_${i}_pdst_T_6)
+    val _dis_uops_${i}_pdst_T_8 = mux(_dis_uops_${i}_pdst_T, fp_rename_stage.io.ren2_uops[${i}].pdst, _dis_uops_${i}_pdst_T_7)
+    dis_uops[${i}].pdst := _dis_uops_${i}_pdst_T_8
+    dis_uops[${i}].imm_sel := imm_rename_stage.io.ren2_uops[${i}].imm_sel
+    dis_uops[${i}].pimm := imm_rename_stage.io.ren2_uops[${i}].pimm
+    val _dis_uops_${i}_stale_pdst_T = eq(dis_uops[${i}].dst_rtype, 1.U(2.W))
+    val _dis_uops_${i}_stale_pdst_T_1 = mux(_dis_uops_${i}_stale_pdst_T, fp_rename_stage.io.ren2_uops[${i}].stale_pdst, rename_stage.io.ren2_uops[${i}].stale_pdst)
+    dis_uops[${i}].stale_pdst := _dis_uops_${i}_stale_pdst_T_1
+    val _dis_uops_${i}_prs1_busy_T = eq(dis_uops[${i}].lrs1_rtype, 0.U(2.W))
+    val _dis_uops_${i}_prs1_busy_T_1 = and(rename_stage.io.ren2_uops[${i}].prs1_busy, _dis_uops_${i}_prs1_busy_T)
+    val _dis_uops_${i}_prs1_busy_T_2 = eq(dis_uops[${i}].lrs1_rtype, 1.U(2.W))
+    val _dis_uops_${i}_prs1_busy_T_3 = and(fp_rename_stage.io.ren2_uops[${i}].prs1_busy, _dis_uops_${i}_prs1_busy_T_2)
+    val _dis_uops_${i}_prs1_busy_T_4 = or(_dis_uops_${i}_prs1_busy_T_1, _dis_uops_${i}_prs1_busy_T_3)
+    dis_uops[${i}].prs1_busy := _dis_uops_${i}_prs1_busy_T_4
+    val _dis_uops_${i}_prs2_busy_T = eq(dis_uops[${i}].lrs2_rtype, 0.U(2.W))
+    val _dis_uops_${i}_prs2_busy_T_1 = and(rename_stage.io.ren2_uops[${i}].prs2_busy, _dis_uops_${i}_prs2_busy_T)
+    val _dis_uops_${i}_prs2_busy_T_2 = eq(dis_uops[${i}].lrs2_rtype, 1.U(2.W))
+    val _dis_uops_${i}_prs2_busy_T_3 = and(fp_rename_stage.io.ren2_uops[${i}].prs2_busy, _dis_uops_${i}_prs2_busy_T_2)
+    val _dis_uops_${i}_prs2_busy_T_4 = or(_dis_uops_${i}_prs2_busy_T_1, _dis_uops_${i}_prs2_busy_T_3)
+    dis_uops[${i}].prs2_busy := _dis_uops_${i}_prs2_busy_T_4
+    val _dis_uops_${i}_prs3_busy_T = and(fp_rename_stage.io.ren2_uops[${i}].prs3_busy, dis_uops[${i}].frs3_en)
+    dis_uops[${i}].prs3_busy := _dis_uops_${i}_prs3_busy_T
+    val _dis_uops_${i}_ppred_busy_T = eq(dis_uops[${i}].br_type, 0.U(4.W))
+    val _dis_uops_${i}_ppred_busy_T_1 = and(_dis_uops_${i}_ppred_busy_T, dis_uops[${i}].is_sfb)
+    val _dis_uops_${i}_ppred_busy_T_2 = and(_dis_uops_${i}_ppred_busy_T_1, 1.U(1.W))
+    val _dis_uops_${i}_ppred_busy_T_3 = and(pred_rename_stage.io.ren2_uops[${i}].ppred_busy, _dis_uops_${i}_ppred_busy_T_2)
+    dis_uops[${i}].ppred_busy := _dis_uops_${i}_ppred_busy_T_3
+    val _ren_stalls_${i}_T = or(rename_stage.io.ren_stalls[${i}], fp_rename_stage.io.ren_stalls[${i}])
+    val _ren_stalls_${i}_T_1 = or(_ren_stalls_${i}_T, pred_rename_stage.io.ren_stalls[${i}])
+    val _ren_stalls_${i}_T_2 = or(_ren_stalls_${i}_T_1, imm_rename_stage.io.ren_stalls[${i}])
+    ren_stalls[${i}] := _ren_stalls_${i}_T_2
+  }
+  val dis_prior_slot_valid_1 = or(0.U(1.W), dis_valids[0])
+  val dis_prior_slot_valid_2 = or(dis_prior_slot_valid_1, dis_valids[1])
+  val dis_prior_slot_valid_3 = or(dis_prior_slot_valid_2, dis_valids[2])
+  val _dis_prior_slot_unique_T = and(dis_valids[0], dis_uops[0].is_unique)
+  val dis_prior_slot_unique_1 = or(0.U(1.W), _dis_prior_slot_unique_T)
+  val _dis_prior_slot_unique_T_1 = and(dis_valids[1], dis_uops[1].is_unique)
+  val dis_prior_slot_unique_2 = or(dis_prior_slot_unique_1, _dis_prior_slot_unique_T_1)
+  val _dis_prior_slot_unique_T_2 = and(dis_valids[2], dis_uops[2].is_unique)
+  val dis_prior_slot_unique_3 = or(dis_prior_slot_unique_2, _dis_prior_slot_unique_T_2)
+  val _wait_for_empty_pipeline_T = bits(custom_csrs.csrs[0].value, 0, 0)
+  val _wait_for_empty_pipeline_T_1 = bits(custom_csrs.csrs[2].value, 3, 3)
+  val _wait_for_empty_pipeline_T_2 = eq(_wait_for_empty_pipeline_T_1, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_3 = and(_wait_for_empty_pipeline_T, _wait_for_empty_pipeline_T_2)
+  val _wait_for_empty_pipeline_T_4 = eq(_wait_for_empty_pipeline_T_3, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_5 = or(dis_uops[0].is_unique, _wait_for_empty_pipeline_T_4)
+  val _wait_for_empty_pipeline_T_6 = eq(rob.io.empty, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_7 = eq(io.lsu.fencei_rdy, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_8 = or(_wait_for_empty_pipeline_T_6, _wait_for_empty_pipeline_T_7)
+  val _wait_for_empty_pipeline_T_9 = or(_wait_for_empty_pipeline_T_8, 0.U(1.W))
+  val wait_for_empty_pipeline_0 = and(_wait_for_empty_pipeline_T_5, _wait_for_empty_pipeline_T_9)
+  val _wait_for_empty_pipeline_T_10 = bits(custom_csrs.csrs[0].value, 0, 0)
+  val _wait_for_empty_pipeline_T_11 = bits(custom_csrs.csrs[2].value, 3, 3)
+  val _wait_for_empty_pipeline_T_12 = eq(_wait_for_empty_pipeline_T_11, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_13 = and(_wait_for_empty_pipeline_T_10, _wait_for_empty_pipeline_T_12)
+  val _wait_for_empty_pipeline_T_14 = eq(_wait_for_empty_pipeline_T_13, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_15 = or(dis_uops[1].is_unique, _wait_for_empty_pipeline_T_14)
+  val _wait_for_empty_pipeline_T_16 = eq(rob.io.empty, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_17 = eq(io.lsu.fencei_rdy, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_18 = or(_wait_for_empty_pipeline_T_16, _wait_for_empty_pipeline_T_17)
+  val _wait_for_empty_pipeline_T_19 = or(_wait_for_empty_pipeline_T_18, dis_prior_slot_valid_1)
+  val wait_for_empty_pipeline_1 = and(_wait_for_empty_pipeline_T_15, _wait_for_empty_pipeline_T_19)
+  val _wait_for_empty_pipeline_T_20 = bits(custom_csrs.csrs[0].value, 0, 0)
+  val _wait_for_empty_pipeline_T_21 = bits(custom_csrs.csrs[2].value, 3, 3)
+  val _wait_for_empty_pipeline_T_22 = eq(_wait_for_empty_pipeline_T_21, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_23 = and(_wait_for_empty_pipeline_T_20, _wait_for_empty_pipeline_T_22)
+  val _wait_for_empty_pipeline_T_24 = eq(_wait_for_empty_pipeline_T_23, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_25 = or(dis_uops[2].is_unique, _wait_for_empty_pipeline_T_24)
+  val _wait_for_empty_pipeline_T_26 = eq(rob.io.empty, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_27 = eq(io.lsu.fencei_rdy, 0.U(1.W))
+  val _wait_for_empty_pipeline_T_28 = or(_wait_for_empty_pipeline_T_26, _wait_for_empty_pipeline_T_27)
+  val _wait_for_empty_pipeline_T_29 = or(_wait_for_empty_pipeline_T_28, dis_prior_slot_valid_2)
+  val wait_for_empty_pipeline_2 = and(_wait_for_empty_pipeline_T_25, _wait_for_empty_pipeline_T_29)
+  val _wait_for_rocc_T = or(dis_uops[0].is_fence, dis_uops[0].is_fencei)
+  val _wait_for_rocc_T_1 = or(io.rocc.busy, 0.U(1.W))
+  val wait_for_rocc_0 = and(_wait_for_rocc_T, _wait_for_rocc_T_1)
+  val _wait_for_rocc_T_2 = or(dis_uops[1].is_fence, dis_uops[1].is_fencei)
+  val _wait_for_rocc_T_3 = or(io.rocc.busy, 0.U(1.W))
+  val wait_for_rocc_1 = and(_wait_for_rocc_T_2, _wait_for_rocc_T_3)
+  val _wait_for_rocc_T_4 = or(dis_uops[2].is_fence, dis_uops[2].is_fencei)
+  val _wait_for_rocc_T_5 = or(io.rocc.busy, 0.U(1.W))
+  val wait_for_rocc_2 = and(_wait_for_rocc_T_4, _wait_for_rocc_T_5)
+  val _block_rocc_T = and(dis_valids[0], dis_uops[0].is_rocc)
+  val _block_rocc_T_1 = and(dis_valids[1], dis_uops[1].is_rocc)
+  val _block_rocc_T_2 = and(dis_valids[2], dis_uops[2].is_rocc)
+  val block_rocc_1 = or(0.U(1.W), _block_rocc_T)
+  val block_rocc_2 = or(block_rocc_1, _block_rocc_T_1)
+  val block_rocc_3 = or(block_rocc_2, _block_rocc_T_2)
+  val _block_brtag_T = eq(dis_uops[0].br_type, 1.U(4.W))
+  for i in 0 until 5 {
+    val _block_brtag_T_${i+1} = eq(dis_uops[0].br_type, ${i+2}.U(4.W))
+  }
+  val _block_brtag_T_6 = or(_block_brtag_T, _block_brtag_T_1)
+  for i in 0 until 4 {
+    val _block_brtag_T_${i+7} = or(_block_brtag_T_${i+6}, _block_brtag_T_${i+2})
+  }
+  val _block_brtag_T_11 = eq(dis_uops[0].is_sfb, 0.U(1.W))
+  val _block_brtag_T_12 = and(_block_brtag_T_10, _block_brtag_T_11)
+  val _block_brtag_T_13 = eq(dis_uops[0].br_type, 8.U(4.W))
+  val _block_brtag_T_14 = or(_block_brtag_T_12, _block_brtag_T_13)
+  val _block_brtag_T_15 = and(dis_valids[0], _block_brtag_T_14)
+  for i in 0 until 6 {
+    val _block_brtag_T_${i+16} = eq(dis_uops[1].br_type, ${i+1}.U(4.W))
+  }
+  val _block_brtag_T_22 = or(_block_brtag_T_16, _block_brtag_T_17)
+  for i in 0 until 4 {
+    val _block_brtag_T_${i+23} = or(_block_brtag_T_${i+22}, _block_brtag_T_${i+18})
+  }
+  val _block_brtag_T_27 = eq(dis_uops[1].is_sfb, 0.U(1.W))
+  val _block_brtag_T_28 = and(_block_brtag_T_26, _block_brtag_T_27)
+  val _block_brtag_T_29 = eq(dis_uops[1].br_type, 8.U(4.W))
+  val _block_brtag_T_30 = or(_block_brtag_T_28, _block_brtag_T_29)
+  val _block_brtag_T_31 = and(dis_valids[1], _block_brtag_T_30)
+  for i in 0 until 6 {
+    val _block_brtag_T_${i+32} = eq(dis_uops[2].br_type, ${i+1}.U(4.W))
+  }
+  val _block_brtag_T_38 = or(_block_brtag_T_32, _block_brtag_T_33)
+  for i in 0 until 4 {
+    val _block_brtag_T_${i+39} = or(_block_brtag_T_${i+38}, _block_brtag_T_${i+34})
+  }
+  val _block_brtag_T_43 = eq(dis_uops[2].is_sfb, 0.U(1.W))
+  val _block_brtag_T_44 = and(_block_brtag_T_42, _block_brtag_T_43)
+  val _block_brtag_T_45 = eq(dis_uops[2].br_type, 8.U(4.W))
+  val _block_brtag_T_46 = or(_block_brtag_T_44, _block_brtag_T_45)
+  val _block_brtag_T_47 = and(dis_valids[2], _block_brtag_T_46)
+  val block_brtag_1 = or(0.U(1.W), _block_brtag_T_15)
+  val block_brtag_2 = or(block_brtag_1, _block_brtag_T_31)
+  val block_brtag_3 = or(block_brtag_2, _block_brtag_T_47)
+  val _brtag_stall_T = eq(dis_uops[0].br_type, 1.U(4.W))
+  for i in 0 until 5 {
+    val _brtag_stall_T_${i+1} = eq(dis_uops[0].br_type, ${i+2}.U(4.W))
+  }
+  val _brtag_stall_T_6 = or(_brtag_stall_T, _brtag_stall_T_1)
+  for i in 0 until 4 {
+    val _brtag_stall_T_${i+7} = or(_brtag_stall_T_${i+6}, _brtag_stall_T_${i+2})
+  }
+  val _brtag_stall_T_11 = eq(dis_uops[0].is_sfb, 0.U(1.W))
+  val _brtag_stall_T_12 = and(_brtag_stall_T_10, _brtag_stall_T_11)
+  val _brtag_stall_T_13 = eq(dis_uops[0].br_type, 8.U(4.W))
+  val _brtag_stall_T_14 = or(_brtag_stall_T_12, _brtag_stall_T_13)
+  for i in 0 until 6 {
+    val _brtag_stall_T_${i+15} = eq(dis_uops[1].br_type, ${i+1}.U(4.W))
+  }
+  val _brtag_stall_T_21 = or(_brtag_stall_T_15, _brtag_stall_T_16)
+  for i in 0 until 4 {
+    val _brtag_stall_T_${i+22} = or(_brtag_stall_T_${i+21}, _brtag_stall_T_${i+17})
+  }
+  val _brtag_stall_T_26 = eq(dis_uops[1].is_sfb, 0.U(1.W))
+  val _brtag_stall_T_27 = and(_brtag_stall_T_25, _brtag_stall_T_26)
+  val _brtag_stall_T_28 = eq(dis_uops[1].br_type, 8.U(4.W))
+  val _brtag_stall_T_29 = or(_brtag_stall_T_27, _brtag_stall_T_28)
+  for i in 0 until 6 {
+    val _brtag_stall_T_${i+30} = eq(dis_uops[2].br_type, ${i+1}.U(4.W))
+  }
+  val _brtag_stall_T_36 = or(_brtag_stall_T_30, _brtag_stall_T_31)
+  for i in 0 until 4 {
+    val _brtag_stall_T_${i+37} = or(_brtag_stall_T_${i+36}, _brtag_stall_T_${i+32})
+  }
+  val _brtag_stall_T_41 = eq(dis_uops[2].is_sfb, 0.U(1.W))
+  val _brtag_stall_T_42 = and(_brtag_stall_T_40, _brtag_stall_T_41)
+  val _brtag_stall_T_43 = eq(dis_uops[2].br_type, 8.U(4.W))
+  val _brtag_stall_T_44 = or(_brtag_stall_T_42, _brtag_stall_T_43)
+  val _dis_hazards_T = eq(rob.io.ready, 0.U(1.W))
+  val _dis_hazards_T_1 = or(_dis_hazards_T, 0.U(1.W))
+  val _dis_hazards_T_2 = or(_dis_hazards_T_1, ren_stalls[0])
+  val _dis_hazards_T_3 = and(io.lsu.ldq_full[0], dis_uops[0].uses_ldq)
+  val _dis_hazards_T_4 = or(_dis_hazards_T_2, _dis_hazards_T_3)
+  val _dis_hazards_T_5 = and(io.lsu.stq_full[0], dis_uops[0].uses_stq)
+  val _dis_hazards_T_6 = or(_dis_hazards_T_4, _dis_hazards_T_5)
+  val _dis_hazards_T_7 = eq(dispatcher.io.ren_uops[0].ready, 0.U(1.W))
+  val _dis_hazards_T_8 = or(_dis_hazards_T_6, _dis_hazards_T_7)
+  val _dis_hazards_T_9 = or(_dis_hazards_T_8, wait_for_empty_pipeline_0)
+  val _dis_hazards_T_10 = or(_dis_hazards_T_9, wait_for_rocc_0)
+  val _dis_hazards_T_11 = or(_dis_hazards_T_10, 0.U(1.W))
+  val _dis_hazards_T_12 = or(_dis_hazards_T_11, 0.U(1.W))
+  val _dis_hazards_T_13 = neq(brupdate.b1.mispredict_mask, 0.U(1.W))
+  val _dis_hazards_T_14 = or(_dis_hazards_T_12, _dis_hazards_T_13)
+  val _dis_hazards_T_15 = or(_dis_hazards_T_14, brupdate.b2.mispredict)
+  val _dis_hazards_T_16 = or(_dis_hazards_T_15, io.ifu.redirect_flush)
+  val dis_hazards_0 = and(dis_valids[0], _dis_hazards_T_16)
+  val _dis_hazards_T_17 = eq(rob.io.ready, 0.U(1.W))
+  val _dis_hazards_T_18 = or(_dis_hazards_T_17, 0.U(1.W))
+  val _dis_hazards_T_19 = or(_dis_hazards_T_18, ren_stalls[1])
+  val _dis_hazards_T_20 = and(io.lsu.ldq_full[1], dis_uops[1].uses_ldq)
+  val _dis_hazards_T_21 = or(_dis_hazards_T_19, _dis_hazards_T_20)
+  val _dis_hazards_T_22 = and(io.lsu.stq_full[1], dis_uops[1].uses_stq)
+  val _dis_hazards_T_23 = or(_dis_hazards_T_21, _dis_hazards_T_22)
+  val _dis_hazards_T_24 = eq(dispatcher.io.ren_uops[1].ready, 0.U(1.W))
+  val _dis_hazards_T_25 = or(_dis_hazards_T_23, _dis_hazards_T_24)
+  val _dis_hazards_T_26 = or(_dis_hazards_T_25, wait_for_empty_pipeline_1)
+  val _dis_hazards_T_27 = or(_dis_hazards_T_26, wait_for_rocc_1)
+  val _dis_hazards_T_28 = or(_dis_hazards_T_27, dis_prior_slot_unique_1)
+  val _dis_hazards_T_29 = or(_dis_hazards_T_28, 0.U(1.W))
+  val _dis_hazards_T_30 = neq(brupdate.b1.mispredict_mask, 0.U(1.W))
+  val _dis_hazards_T_31 = or(_dis_hazards_T_29, _dis_hazards_T_30)
+  val _dis_hazards_T_32 = or(_dis_hazards_T_31, brupdate.b2.mispredict)
+  val _dis_hazards_T_33 = or(_dis_hazards_T_32, io.ifu.redirect_flush)
+  val dis_hazards_1 = and(dis_valids[1], _dis_hazards_T_33)
+  val _dis_hazards_T_34 = eq(rob.io.ready, 0.U(1.W))
+  val _dis_hazards_T_35 = or(_dis_hazards_T_34, 0.U(1.W))
+  val _dis_hazards_T_36 = or(_dis_hazards_T_35, ren_stalls[2])
+  val _dis_hazards_T_37 = and(io.lsu.ldq_full[2], dis_uops[2].uses_ldq)
+  val _dis_hazards_T_38 = or(_dis_hazards_T_36, _dis_hazards_T_37)
+  val _dis_hazards_T_39 = and(io.lsu.stq_full[2], dis_uops[2].uses_stq)
+  val _dis_hazards_T_40 = or(_dis_hazards_T_38, _dis_hazards_T_39)
+  val _dis_hazards_T_41 = eq(dispatcher.io.ren_uops[2].ready, 0.U(1.W))
+  val _dis_hazards_T_42 = or(_dis_hazards_T_40, _dis_hazards_T_41)
+  val _dis_hazards_T_43 = or(_dis_hazards_T_42, wait_for_empty_pipeline_2)
+  val _dis_hazards_T_44 = or(_dis_hazards_T_43, wait_for_rocc_2)
+  val _dis_hazards_T_45 = or(_dis_hazards_T_44, dis_prior_slot_unique_2)
+  val _dis_hazards_T_46 = or(_dis_hazards_T_45, 0.U(1.W))
+  val _dis_hazards_T_47 = neq(brupdate.b1.mispredict_mask, 0.U(1.W))
+  val _dis_hazards_T_48 = or(_dis_hazards_T_46, _dis_hazards_T_47)
+  val _dis_hazards_T_49 = or(_dis_hazards_T_48, brupdate.b2.mispredict)
+  val _dis_hazards_T_50 = or(_dis_hazards_T_49, io.ifu.redirect_flush)
+  val dis_hazards_2 = and(dis_valids[2], _dis_hazards_T_50)
+  val _io_lsu_fence_dmem_T = and(dis_valids[0], wait_for_empty_pipeline_0)
+  val _io_lsu_fence_dmem_T_1 = and(dis_valids[1], wait_for_empty_pipeline_1)
+  val _io_lsu_fence_dmem_T_2 = and(dis_valids[2], wait_for_empty_pipeline_2)
+  val _io_lsu_fence_dmem_T_3 = or(_io_lsu_fence_dmem_T, _io_lsu_fence_dmem_T_1)
+  val _io_lsu_fence_dmem_T_4 = or(_io_lsu_fence_dmem_T_3, _io_lsu_fence_dmem_T_2)
+  io.lsu.fence_dmem := _io_lsu_fence_dmem_T_4
+  val dis_stalls_0 = or(0.U(1.W), dis_hazards_0)
+  val dis_stalls_1 = or(dis_stalls_0, dis_hazards_1)
+  val dis_stalls_2 = or(dis_stalls_1, dis_hazards_2)
+  for i in 0 until 3 {
+    val _T_${i*2+157} = eq(dis_stalls_${i}, 0.U(1.W))
+    val _T_${i*2+158} = and(dis_valids[${i}], _T_${i*2+157})
+  }
+  for i in 0 until 3 {
+    dis_fire[${i}] := _T_${i*2+158}
+  }
+  val _dis_ready_T = eq(dis_stalls_2, 0.U(1.W))
+  dis_ready := _dis_ready_T
+  for i in 0 until 3 {
+    dis_uops[${i}].ldq_idx := io.lsu.dis_ldq_idx[${i}]
+    dis_uops[${i}].stq_idx := io.lsu.dis_stq_idx[${i}]
+  }
+  for i in 0 until 3 {
+    rob.io.enq_valids[${i}] := dis_fire[${i}]
+  }
+  for i in 0 until 3 {
+    connect(MicroOp, rob.io.enq_uops[${i}], dis_uops[${i}])
+  }
+  rob.io.enq_partial_stall := dis_stalls_2
+  rob.io.debug_tsc := debug_tsc_reg
+  rob.io.csr_stall := csr.io.csr_stall
+  val _T_163 = or(dis_fire[0], dis_fire[1])
+  val _T_164 = or(_T_163, dis_fire[2])
+  val _T_165 = mux(dis_fire[1], 1.U(1.W), 2.U(2.W))
+  val _T_166 = mux(dis_fire[0], 0.U(1.W), _T_165)
+  val _T_167 = and(_T_164, dis_uops[_T_166].is_sys_pc2epc)
+  val REG_2 = Reg(U1, clock)
+  REG_2 := _T_167
+  when (REG_2) {
+    io.ifu.commit.valid := 1.U(1.W)
+    val _io_ifu_commit_bits_T_1 = mux(dis_valids[1], 1.U(1.W), 2.U(2.W))
+    val _io_ifu_commit_bits_T_2 = mux(dis_valids[0], 0.U(1.W), _io_ifu_commit_bits_T_1)
+    val io_ifu_commit_bits_REG = Reg(U, clock)
+    io_ifu_commit_bits_REG := dis_uops[_io_ifu_commit_bits_T_2].ftq_idx
+    io.ifu.commit.bits := io_ifu_commit_bits_REG
+  }
+  for i in 0 until 3 {
+    val _dis_uops_${i}_rob_idx_T = dshr(rob.io.rob_tail_idx, 2.U(2.W))
+    val _dis_uops_${i}_rob_idx_T_1 = cat(_dis_uops_${i}_rob_idx_T, ${i}.U(2.W))
+    dis_uops[${i}].rob_idx := _dis_uops_${i}_rob_idx_T_1
+  }
+  for i in 0 until 3 {
+    dispatcher.io.ren_uops[${i}].valid := dis_fire[${i}]
+    connect(MicroOp, dispatcher.io.ren_uops[${i}].bits, dis_uops[${i}])
+  }
+  for i in 0 until 3 {
+    mem_iss_unit.io.dis_uops[${i}] := dispatcher.io.dis_uops.0[${i}]
+  }
+  for i in 0 until 3 {
+    unq_iss_unit.io.dis_uops[${i}] := dispatcher.io.dis_uops.1[${i}]
+  }
+  for i in 0 until 3 {
+    alu_iss_unit.io.dis_uops[${i}] := dispatcher.io.dis_uops.2[${i}]
+  }
+  for i in 0 until 3 {
+    fp_pipeline.io.dis_uops[${i}] := dispatcher.io.dis_uops.3[${i}]
+  }
+  val uop = Reg(MicroOp, clock)
+  uop := dis_uops[0]
+  val immregfile_io_write_ports_0_valid_REG = Reg(U1, clock)
+  immregfile_io_write_ports_0_valid_REG := dis_fire[0]
+  val _immregfile_io_write_ports_0_valid_T = eq(uop.imm_sel, 6.U(3.W))
+  val _immregfile_io_write_ports_0_valid_T_1 = eq(uop.imm_sel, 5.U(3.W))
+  val _immregfile_io_write_ports_0_valid_T_2 = or(_immregfile_io_write_ports_0_valid_T, _immregfile_io_write_ports_0_valid_T_1)
+  val _immregfile_io_write_ports_0_valid_T_3 = eq(_immregfile_io_write_ports_0_valid_T_2, 0.U(1.W))
+  val _immregfile_io_write_ports_0_valid_T_4 = and(immregfile_io_write_ports_0_valid_REG, _immregfile_io_write_ports_0_valid_T_3)
+  immregfile.io.write_ports[0].valid := _immregfile_io_write_ports_0_valid_T_4
+  immregfile.io.write_ports[0].bits.addr := uop.pimm
+  immregfile.io.write_ports[0].bits.data := uop.imm_packed
+  val bregfile_io_write_ports_0_valid_REG = Reg(U1, clock)
+  bregfile_io_write_ports_0_valid_REG := dis_fire[0]
+  val _bregfile_io_write_ports_0_valid_T = eq(uop.br_type, 1.U(4.W))
+  for i in 0 until 5 {
+    val _bregfile_io_write_ports_0_valid_T_${i+1} = eq(uop.br_type, ${i+2}.U(4.W))
+  }
+  val _bregfile_io_write_ports_0_valid_T_6 = or(_bregfile_io_write_ports_0_valid_T, _bregfile_io_write_ports_0_valid_T_1)
+  for i in 0 until 4 {
+    val _bregfile_io_write_ports_0_valid_T_${i+7} = or(_bregfile_io_write_ports_0_valid_T_${i+6}, _bregfile_io_write_ports_0_valid_T_${i+2})
+  }
+  val _bregfile_io_write_ports_0_valid_T_11 = eq(uop.is_sfb, 0.U(1.W))
+  val _bregfile_io_write_ports_0_valid_T_12 = and(_bregfile_io_write_ports_0_valid_T_10, _bregfile_io_write_ports_0_valid_T_11)
+  val _bregfile_io_write_ports_0_valid_T_13 = eq(uop.br_type, 8.U(4.W))
+  val _bregfile_io_write_ports_0_valid_T_14 = or(_bregfile_io_write_ports_0_valid_T_12, _bregfile_io_write_ports_0_valid_T_13)
+  val _bregfile_io_write_ports_0_valid_T_15 = and(bregfile_io_write_ports_0_valid_REG, _bregfile_io_write_ports_0_valid_T_14)
+  bregfile.io.write_ports[0].valid := _bregfile_io_write_ports_0_valid_T_15
+  bregfile.io.write_ports[0].bits.addr := uop.br_tag
+  bregfile.io.write_ports[0].bits.data.ldq_idx := uop.ldq_idx
+  bregfile.io.write_ports[0].bits.data.stq_idx := uop.stq_idx
+  bregfile.io.write_ports[0].bits.data.rxq_idx := uop.rxq_idx
+  val uop_1 = Reg(MicroOp, clock)
+  uop_1 := dis_uops[1]
+  val immregfile_io_write_ports_1_valid_REG = Reg(U1, clock)
+  immregfile_io_write_ports_1_valid_REG := dis_fire[1]
+  val _immregfile_io_write_ports_1_valid_T = eq(uop_1.imm_sel, 6.U(3.W))
+  val _immregfile_io_write_ports_1_valid_T_1 = eq(uop_1.imm_sel, 5.U(3.W))
+  val _immregfile_io_write_ports_1_valid_T_2 = or(_immregfile_io_write_ports_1_valid_T, _immregfile_io_write_ports_1_valid_T_1)
+  val _immregfile_io_write_ports_1_valid_T_3 = eq(_immregfile_io_write_ports_1_valid_T_2, 0.U(1.W))
+  val _immregfile_io_write_ports_1_valid_T_4 = and(immregfile_io_write_ports_1_valid_REG, _immregfile_io_write_ports_1_valid_T_3)
+  immregfile.io.write_ports[1].valid := _immregfile_io_write_ports_1_valid_T_4
+  immregfile.io.write_ports[1].bits.addr := uop_1.pimm
+  immregfile.io.write_ports[1].bits.data := uop_1.imm_packed
+  val bregfile_io_write_ports_1_valid_REG = Reg(U1, clock)
+  bregfile_io_write_ports_1_valid_REG := dis_fire[1]
+  val _bregfile_io_write_ports_1_valid_T = eq(uop_1.br_type, 1.U(4.W))
+  for i in 0 until 5 {
+    val _bregfile_io_write_ports_1_valid_T_${i+1} = eq(uop_1.br_type, ${i+2}.U(4.W))
+  }
+  val _bregfile_io_write_ports_1_valid_T_6 = or(_bregfile_io_write_ports_1_valid_T, _bregfile_io_write_ports_1_valid_T_1)
+  for i in 0 until 4 {
+    val _bregfile_io_write_ports_1_valid_T_${i+7} = or(_bregfile_io_write_ports_1_valid_T_${i+6}, _bregfile_io_write_ports_1_valid_T_${i+2})
+  }
+  val _bregfile_io_write_ports_1_valid_T_11 = eq(uop_1.is_sfb, 0.U(1.W))
+  val _bregfile_io_write_ports_1_valid_T_12 = and(_bregfile_io_write_ports_1_valid_T_10, _bregfile_io_write_ports_1_valid_T_11)
+  val _bregfile_io_write_ports_1_valid_T_13 = eq(uop_1.br_type, 8.U(4.W))
+  val _bregfile_io_write_ports_1_valid_T_14 = or(_bregfile_io_write_ports_1_valid_T_12, _bregfile_io_write_ports_1_valid_T_13)
+  val _bregfile_io_write_ports_1_valid_T_15 = and(bregfile_io_write_ports_1_valid_REG, _bregfile_io_write_ports_1_valid_T_14)
+  bregfile.io.write_ports[1].valid := _bregfile_io_write_ports_1_valid_T_15
+  bregfile.io.write_ports[1].bits.addr := uop_1.br_tag
+  bregfile.io.write_ports[1].bits.data.ldq_idx := uop_1.ldq_idx
+  bregfile.io.write_ports[1].bits.data.stq_idx := uop_1.stq_idx
+  bregfile.io.write_ports[1].bits.data.rxq_idx := uop_1.rxq_idx
+  val uop_2 = Reg(MicroOp, clock)
+  uop_2 := dis_uops[2]
+  val immregfile_io_write_ports_2_valid_REG = Reg(U1, clock)
+  immregfile_io_write_ports_2_valid_REG := dis_fire[2]
+  val _immregfile_io_write_ports_2_valid_T = eq(uop_2.imm_sel, 6.U(3.W))
+  val _immregfile_io_write_ports_2_valid_T_1 = eq(uop_2.imm_sel, 5.U(3.W))
+  val _immregfile_io_write_ports_2_valid_T_2 = or(_immregfile_io_write_ports_2_valid_T, _immregfile_io_write_ports_2_valid_T_1)
+  val _immregfile_io_write_ports_2_valid_T_3 = eq(_immregfile_io_write_ports_2_valid_T_2, 0.U(1.W))
+  val _immregfile_io_write_ports_2_valid_T_4 = and(immregfile_io_write_ports_2_valid_REG, _immregfile_io_write_ports_2_valid_T_3)
+  immregfile.io.write_ports[2].valid := _immregfile_io_write_ports_2_valid_T_4
+  immregfile.io.write_ports[2].bits.addr := uop_2.pimm
+  immregfile.io.write_ports[2].bits.data := uop_2.imm_packed
+  val bregfile_io_write_ports_2_valid_REG = Reg(U1, clock)
+  bregfile_io_write_ports_2_valid_REG := dis_fire[2]
+  val _bregfile_io_write_ports_2_valid_T = eq(uop_2.br_type, 1.U(4.W))
+  for i in 0 until 5 {
+    val _bregfile_io_write_ports_2_valid_T_${i+1} = eq(uop_2.br_type, ${i+2}.U(4.W))
+  }
+  val _bregfile_io_write_ports_2_valid_T_6 = or(_bregfile_io_write_ports_2_valid_T, _bregfile_io_write_ports_2_valid_T_1)
+  for i in 0 until 4 {
+    val _bregfile_io_write_ports_2_valid_T_${i+7} = or(_bregfile_io_write_ports_2_valid_T_${i+6}, _bregfile_io_write_ports_2_valid_T_${i+2})
+  }
+  val _bregfile_io_write_ports_2_valid_T_11 = eq(uop_2.is_sfb, 0.U(1.W))
+  val _bregfile_io_write_ports_2_valid_T_12 = and(_bregfile_io_write_ports_2_valid_T_10, _bregfile_io_write_ports_2_valid_T_11)
+  val _bregfile_io_write_ports_2_valid_T_13 = eq(uop_2.br_type, 8.U(4.W))
+  val _bregfile_io_write_ports_2_valid_T_14 = or(_bregfile_io_write_ports_2_valid_T_12, _bregfile_io_write_ports_2_valid_T_13)
+  val _bregfile_io_write_ports_2_valid_T_15 = and(bregfile_io_write_ports_2_valid_REG, _bregfile_io_write_ports_2_valid_T_14)
+  bregfile.io.write_ports[2].valid := _bregfile_io_write_ports_2_valid_T_15
+  bregfile.io.write_ports[2].bits.addr := uop_2.br_tag
+  bregfile.io.write_ports[2].bits.data.ldq_idx := uop_2.ldq_idx
+  bregfile.io.write_ports[2].bits.data.stq_idx := uop_2.stq_idx
+  bregfile.io.write_ports[2].bits.data.rxq_idx := uop_2.rxq_idx
+  int_wakeups[0] := io.lsu.iwakeups[0]
+  val rob_io_wb_resps_0_REG = Reg(U1, clock)
+  rob_io_wb_resps_0_REG := rob.io.flush.valid
+  val rob_io_wb_resps_0_out = Wire(Valid_ExeUnitResp_2)
+  rob_io_wb_resps_0_out := io.lsu.iresp[0]
+  val _rob_io_wb_resps_0_out_bits_uop_br_mask_T = not(brupdate.b1.resolve_mask)
+  val _rob_io_wb_resps_0_out_bits_uop_br_mask_T_1 = and(io.lsu.iresp[0].bits.uop.br_mask, _rob_io_wb_resps_0_out_bits_uop_br_mask_T)
+  rob_io_wb_resps_0_out.bits.uop.br_mask := _rob_io_wb_resps_0_out_bits_uop_br_mask_T_1
+  val _rob_io_wb_resps_0_out_valid_T = and(brupdate.b1.mispredict_mask, io.lsu.iresp[0].bits.uop.br_mask)
+  val _rob_io_wb_resps_0_out_valid_T_1 = neq(_rob_io_wb_resps_0_out_valid_T, 0.U(1.W))
+  val _rob_io_wb_resps_0_out_valid_T_2 = or(_rob_io_wb_resps_0_out_valid_T_1, rob_io_wb_resps_0_REG)
+  val _rob_io_wb_resps_0_out_valid_T_3 = eq(_rob_io_wb_resps_0_out_valid_T_2, 0.U(1.W))
+  val _rob_io_wb_resps_0_out_valid_T_4 = and(io.lsu.iresp[0].valid, _rob_io_wb_resps_0_out_valid_T_3)
+  rob_io_wb_resps_0_out.valid := _rob_io_wb_resps_0_out_valid_T_4
+  val rob_io_wb_resps_0_REG_1 = Reg(Valid_ExeUnitResp_2, clock)
+  rob_io_wb_resps_0_REG_1 := rob_io_wb_resps_0_out
+  connect(Valid_ExeUnitResp, rob.io.wb_resps[0], rob_io_wb_resps_0_REG_1)
+  val iregfile_io_write_ports_0_valid_REG = Reg(U1, clock)
+  iregfile_io_write_ports_0_valid_REG := io.lsu.iresp[0].valid
+  iregfile.io.write_ports[0].valid := iregfile_io_write_ports_0_valid_REG
+  val iregfile_io_write_ports_0_bits_addr_REG = Reg(U, clock)
+  iregfile_io_write_ports_0_bits_addr_REG := io.lsu.iresp[0].bits.uop.pdst
+  iregfile.io.write_ports[0].bits.addr := iregfile_io_write_ports_0_bits_addr_REG
+  val iregfile_io_write_ports_0_bits_data_REG = Reg(U, clock)
+  iregfile_io_write_ports_0_bits_data_REG := io.lsu.iresp[0].bits.data
+  iregfile.io.write_ports[0].bits.data := iregfile_io_write_ports_0_bits_data_REG
+  val int_bypasses_0_valid_REG = Reg(U1, clock)
+  int_bypasses_0_valid_REG := io.lsu.iresp[0].valid
+  int_bypasses[0].valid := int_bypasses_0_valid_REG
+  val int_bypasses_0_bits_REG = Reg(ExeUnitResp_2, clock)
+  int_bypasses_0_bits_REG := io.lsu.iresp[0].bits
+  int_bypasses[0].bits := int_bypasses_0_bits_REG
+  val ll_arb = Module(Arbiter4_ExeUnitResp)
+  ll_arb.clock := clock
+  ll_arb.reset := reset
+  ll_arb.io.in[0].valid := unique_exe_unit_0.io_mul_resp.valid
+  connect(ExeUnitResp, ll_arb.io.in[0].bits, unique_exe_unit_0.io_mul_resp.bits)
+  ll_arb.io.in[1] := fp_pipeline.io.to_int
+  ll_arb.io.in[2] := unique_exe_unit_0.io_div_resp
+  ll_arb.io.in[3].valid := unique_exe_unit_0.io_csr_resp.valid
+  connect(MicroOp, ll_arb.io.in[3].bits.uop, unique_exe_unit_0.io_csr_resp.bits.uop)
+  val rdata = Wire(U)
+  rdata := csr.io.rw.rdata
+  ll_arb.io.in[3].bits.data := rdata
+  ll_arb.io.in[3].bits.predicated := 0.U(1.W)
+  ll_arb.io.in[3].bits.fflags.valid := 0.U(1.W)
+  ll_arb.io.in[3].bits.fflags.bits := 0.U(1.W)
+  val _T_168 = eq(ll_arb.io.in[3].ready, 0.U(1.W))
+  val _T_169 = and(ll_arb.io.in[3].valid, _T_168)
+  val _T_170 = eq(_T_169, 0.U(1.W))
+  val _T_171 = asUInt(reset)
+  val _T_172 = eq(_T_171, 0.U(1.W))
+  when (_T_172) {
+    val _T_173 = eq(_T_170, 0.U(1.W))
+    when (_T_173) {
+      val printf_3 = printf(clock, "Assertion failed\n    at core.scala:930 assert(!(ll_arb.io.in(arb_idx).valid && !ll_arb.io.in(arb_idx).ready))\n")
+    }
+    val assert_3 = assert(clock, _T_170, "")
+  }
+  ll_arb.io.out.ready := 1.U(1.W)
+  val _int_wakeups_1_valid_T = eq(ll_arb.io.out.bits.uop.dst_rtype, 0.U(2.W))
+  val _int_wakeups_1_valid_T_1 = and(ll_arb.io.out.valid, _int_wakeups_1_valid_T)
+  int_wakeups[1].valid := _int_wakeups_1_valid_T_1
+  int_wakeups[1].bits.uop := ll_arb.io.out.bits.uop
+  int_wakeups[1].bits.speculative_mask := 0.U(1.W)
+  int_wakeups[1].bits.rebusy := 0.U(1.W)
+  int_wakeups[1].bits.bypassable := 0.U(1.W)
+  val rob_io_wb_resps_1_valid_REG = Reg(U1, clock)
+  rob_io_wb_resps_1_valid_REG := rob.io.flush.valid
+  val _rob_io_wb_resps_1_valid_T = and(brupdate.b1.mispredict_mask, ll_arb.io.out.bits.uop.br_mask)
+  val _rob_io_wb_resps_1_valid_T_1 = neq(_rob_io_wb_resps_1_valid_T, 0.U(1.W))
+  val _rob_io_wb_resps_1_valid_T_2 = or(_rob_io_wb_resps_1_valid_T_1, rob_io_wb_resps_1_valid_REG)
+  val _rob_io_wb_resps_1_valid_T_3 = eq(_rob_io_wb_resps_1_valid_T_2, 0.U(1.W))
+  val _rob_io_wb_resps_1_valid_T_4 = and(ll_arb.io.out.valid, _rob_io_wb_resps_1_valid_T_3)
+  val rob_io_wb_resps_1_valid_REG_1 = Reg(U1, clock)
+  rob_io_wb_resps_1_valid_REG_1 := _rob_io_wb_resps_1_valid_T_4
+  rob.io.wb_resps[1].valid := rob_io_wb_resps_1_valid_REG_1
+  val rob_io_wb_resps_1_bits_REG = Reg(ExeUnitResp_2, clock)
+  rob_io_wb_resps_1_bits_REG := ll_arb.io.out.bits
+  connect(ExeUnitResp, rob.io.wb_resps[1].bits, rob_io_wb_resps_1_bits_REG)
+  val _iregfile_io_write_ports_1_valid_T = eq(ll_arb.io.out.bits.uop.dst_rtype, 0.U(2.W))
+  val _iregfile_io_write_ports_1_valid_T_1 = and(ll_arb.io.out.valid, _iregfile_io_write_ports_1_valid_T)
+  iregfile.io.write_ports[1].valid := _iregfile_io_write_ports_1_valid_T_1
+  iregfile.io.write_ports[1].bits.addr := ll_arb.io.out.bits.uop.pdst
+  iregfile.io.write_ports[1].bits.data := ll_arb.io.out.bits.data
+  for i in 0 until 3 {
+    val _int_bypasses_${i+1}_valid_T = eq(alu_exe_unit_${i}.io_alu_resp.bits.uop.dst_rtype, 0.U(2.W))
+    val _int_bypasses_${i+1}_valid_T_1 = and(alu_exe_unit_${i}.io_alu_resp.valid, _int_bypasses_${i+1}_valid_T)
+    int_bypasses[${i+1}].valid := _int_bypasses_${i+1}_valid_T_1
+    int_bypasses[${i+1}].bits := alu_exe_unit_${i}.io_alu_resp.bits
+    int_wakeups[${i+2}] := alu_exe_unit_${i}.io_fast_wakeup
+    val rob_io_wb_resps_${i+2}_valid_REG = Reg(U1, clock)
+    rob_io_wb_resps_${i+2}_valid_REG := rob.io.flush.valid
+    val _rob_io_wb_resps_${i+2}_valid_T = and(brupdate.b1.mispredict_mask, alu_exe_unit_${i}.io_alu_resp.bits.uop.br_mask)
+    val _rob_io_wb_resps_${i+2}_valid_T_1 = neq(_rob_io_wb_resps_${i+2}_valid_T, 0.U(1.W))
+    val _rob_io_wb_resps_${i+2}_valid_T_2 = or(_rob_io_wb_resps_${i+2}_valid_T_1, rob_io_wb_resps_${i+2}_valid_REG)
+    val _rob_io_wb_resps_${i+2}_valid_T_3 = eq(_rob_io_wb_resps_${i+2}_valid_T_2, 0.U(1.W))
+    val _rob_io_wb_resps_${i+2}_valid_T_4 = and(alu_exe_unit_${i}.io_alu_resp.valid, _rob_io_wb_resps_${i+2}_valid_T_3)
+    val rob_io_wb_resps_${i+2}_valid_REG_1 = Reg(U1, clock)
+    rob_io_wb_resps_${i+2}_valid_REG_1 := _rob_io_wb_resps_${i+2}_valid_T_4
+    rob.io.wb_resps[${i+2}].valid := rob_io_wb_resps_${i+2}_valid_REG_1
+    val rob_io_wb_resps_${i+2}_bits_REG = Reg(ExeUnitResp_2, clock)
+    rob_io_wb_resps_${i+2}_bits_REG := alu_exe_unit_${i}.io_alu_resp.bits
+    connect(ExeUnitResp, rob.io.wb_resps[${i+2}].bits, rob_io_wb_resps_${i+2}_bits_REG)
+    val _iregfile_io_write_ports_${i+2}_valid_T = eq(alu_exe_unit_${i}.io_alu_resp.bits.uop.dst_rtype, 0.U(2.W))
+    val _iregfile_io_write_ports_${i+2}_valid_T_1 = and(alu_exe_unit_${i}.io_alu_resp.valid, _iregfile_io_write_ports_${i+2}_valid_T)
+    iregfile.io.write_ports[${i+2}].valid := _iregfile_io_write_ports_${i+2}_valid_T_1
+    iregfile.io.write_ports[${i+2}].bits.addr := alu_exe_unit_${i}.io_alu_resp.bits.uop.pdst
+    iregfile.io.write_ports[${i+2}].bits.data := alu_exe_unit_${i}.io_alu_resp.bits.data
+    pred_wakeups[${i}] := alu_exe_unit_${i}.io_fast_pred_wakeup
+  }
+  val _pregfile_write_valids_T = neq(alu_exe_unit_0.io_alu_resp.bits.uop.br_type, 0.U(4.W))
+  val _pregfile_write_valids_T_1 = and(_pregfile_write_valids_T, alu_exe_unit_0.io_alu_resp.bits.uop.is_sfb)
+  val _pregfile_write_valids_T_2 = and(_pregfile_write_valids_T_1, 1.U(1.W))
+  val pregfile_write_valids_0 = and(alu_exe_unit_0.io_alu_resp.valid, _pregfile_write_valids_T_2)
+  val _pregfile_write_valids_T_3 = neq(alu_exe_unit_1.io_alu_resp.bits.uop.br_type, 0.U(4.W))
+  val _pregfile_write_valids_T_4 = and(_pregfile_write_valids_T_3, alu_exe_unit_1.io_alu_resp.bits.uop.is_sfb)
+  val _pregfile_write_valids_T_5 = and(_pregfile_write_valids_T_4, 1.U(1.W))
+  val pregfile_write_valids_1 = and(alu_exe_unit_1.io_alu_resp.valid, _pregfile_write_valids_T_5)
+  val _pregfile_write_valids_T_6 = neq(alu_exe_unit_2.io_alu_resp.bits.uop.br_type, 0.U(4.W))
+  val _pregfile_write_valids_T_7 = and(_pregfile_write_valids_T_6, alu_exe_unit_2.io_alu_resp.bits.uop.is_sfb)
+  val _pregfile_write_valids_T_8 = and(_pregfile_write_valids_T_7, 1.U(1.W))
+  val pregfile_write_valids_2 = and(alu_exe_unit_2.io_alu_resp.valid, _pregfile_write_valids_T_8)
+  val _T_174 = add(pregfile_write_valids_1, pregfile_write_valids_2)
+  val _T_175 = bits(_T_174, 1, 0)
+  val _T_176 = add(pregfile_write_valids_0, _T_175)
+  val _T_177 = bits(_T_176, 1, 0)
+  val _T_178 = leq(_T_177, 1.U(1.W))
+  val _T_179 = asUInt(reset)
+  val _T_180 = eq(_T_179, 0.U(1.W))
+  when (_T_180) {
+    val _T_181 = eq(_T_178, 0.U(1.W))
+    when (_T_181) {
+      val printf_4 = printf(clock, "Assertion failed\n    at core.scala:983 assert(PopCount(pregfile_write_valids) <= 1.U)\n")
+    }
+    val assert_4 = assert(clock, _T_178, "")
+  }
+  val _pregfile_io_write_ports_0_valid_T = or(pregfile_write_valids_0, pregfile_write_valids_1)
+  val _pregfile_io_write_ports_0_valid_T_1 = or(_pregfile_io_write_ports_0_valid_T, pregfile_write_valids_2)
+  pregfile.io.write_ports[0].valid := _pregfile_io_write_ports_0_valid_T_1
+  val _pregfile_io_write_ports_0_bits_addr_T = mux(pregfile_write_valids_0, alu_exe_unit_0.io_alu_resp.bits.uop.pdst, 0.U(1.W))
+  val _pregfile_io_write_ports_0_bits_addr_T_1 = mux(pregfile_write_valids_1, alu_exe_unit_1.io_alu_resp.bits.uop.pdst, 0.U(1.W))
+  val _pregfile_io_write_ports_0_bits_addr_T_2 = mux(pregfile_write_valids_2, alu_exe_unit_2.io_alu_resp.bits.uop.pdst, 0.U(1.W))
+  val _pregfile_io_write_ports_0_bits_addr_T_3 = or(_pregfile_io_write_ports_0_bits_addr_T, _pregfile_io_write_ports_0_bits_addr_T_1)
+  val _pregfile_io_write_ports_0_bits_addr_T_4 = or(_pregfile_io_write_ports_0_bits_addr_T_3, _pregfile_io_write_ports_0_bits_addr_T_2)
+  val _pregfile_io_write_ports_0_bits_addr_WIRE = Wire(U7)
+  _pregfile_io_write_ports_0_bits_addr_WIRE := _pregfile_io_write_ports_0_bits_addr_T_4
+  pregfile.io.write_ports[0].bits.addr := _pregfile_io_write_ports_0_bits_addr_WIRE
+  val _pregfile_io_write_ports_0_bits_data_T = mux(pregfile_write_valids_0, alu_exe_unit_0.io_alu_resp.bits.data, 0.U(1.W))
+  val _pregfile_io_write_ports_0_bits_data_T_1 = mux(pregfile_write_valids_1, alu_exe_unit_1.io_alu_resp.bits.data, 0.U(1.W))
+  val _pregfile_io_write_ports_0_bits_data_T_2 = mux(pregfile_write_valids_2, alu_exe_unit_2.io_alu_resp.bits.data, 0.U(1.W))
+  val _pregfile_io_write_ports_0_bits_data_T_3 = or(_pregfile_io_write_ports_0_bits_data_T, _pregfile_io_write_ports_0_bits_data_T_1)
+  val _pregfile_io_write_ports_0_bits_data_T_4 = or(_pregfile_io_write_ports_0_bits_data_T_3, _pregfile_io_write_ports_0_bits_data_T_2)
+  val _pregfile_io_write_ports_0_bits_data_WIRE = Wire(U64)
+  _pregfile_io_write_ports_0_bits_data_WIRE := _pregfile_io_write_ports_0_bits_data_T_4
+  pregfile.io.write_ports[0].bits.data := _pregfile_io_write_ports_0_bits_data_WIRE
+  alu_iss_unit.io.pred_wakeup_port.valid := pred_wakeup.valid
+  alu_iss_unit.io.pred_wakeup_port.bits := pred_wakeup.bits.uop.pdst
+  mem_iss_unit.io.pred_wakeup_port.valid := 0.U(1.W)
+  mem_iss_unit.io.pred_wakeup_port.bits := DontCare
+  unq_iss_unit.io.pred_wakeup_port.valid := 0.U(1.W)
+  unq_iss_unit.io.pred_wakeup_port.bits := DontCare
+  for i in 0 until 5 {
+    rename_stage.io.wakeups[${i}] := int_wakeups[${i}]
+  }
+  connect(Valid_Wakeup, fp_rename_stage.io.wakeups[0], fp_pipeline.io.wakeups[0])
+  connect(Valid_Wakeup, fp_rename_stage.io.wakeups[1], fp_pipeline.io.wakeups[1])
+  connect(Valid_Wakeup, pred_rename_stage.io.wakeups[0], pred_wakeup)
+  for i in 0 until 3 {
+    connect(Valid_Wakeup, imm_rename_stage.io.wakeups[${i}], alu_exe_unit_${i}.io_rrd_immrf_wakeup)
+  }
+  connect(Valid_Wakeup, imm_rename_stage.io.wakeups[3], mem_exe_unit_0.io_rrd_immrf_wakeup)
+  connect(Valid_Wakeup, imm_rename_stage.io.wakeups[4], mem_exe_unit_1.io_rrd_immrf_wakeup)
+  connect(Valid_Wakeup, imm_rename_stage.io.wakeups[5], unique_exe_unit_0.io_rrd_immrf_wakeup)
+  val _rename_stage_io_child_rebusys_T = or(alu_exe_unit_0.io_child_rebusy, alu_exe_unit_1.io_child_rebusy)
+  val _rename_stage_io_child_rebusys_T_1 = or(_rename_stage_io_child_rebusys_T, alu_exe_unit_2.io_child_rebusy)
+  rename_stage.io.child_rebusys := _rename_stage_io_child_rebusys_T_1
+  imm_rename_stage.io.child_rebusys := 0.U(1.W)
+  pred_rename_stage.io.child_rebusys := 0.U(1.W)
+  fp_rename_stage.io.child_rebusys := 0.U(1.W)
+  for i in 0 until 10 {
+    mem_iss_unit.io.fu_types[0][${i}] := mem_exe_unit_0.io_ready_fu_types[${i}]
+  }
+  for i in 0 until 10 {
+    mem_iss_unit.io.fu_types[1][${i}] := mem_exe_unit_1.io_ready_fu_types[${i}]
+  }
+  for i in 0 until 3 {
+    alu_iss_unit.io.fu_types[${i}][0] := alu_exe_unit_${i}.io_ready_fu_types[0]
+    alu_iss_unit.io.fu_types[${i}][1] := alu_exe_unit_${i}.io_ready_fu_types[1]
+    alu_iss_unit.io.fu_types[${i}][2] := alu_exe_unit_${i}.io_ready_fu_types[2]
+    alu_iss_unit.io.fu_types[${i}][3] := alu_exe_unit_${i}.io_ready_fu_types[3]
+    alu_iss_unit.io.fu_types[${i}][4] := alu_exe_unit_${i}.io_ready_fu_types[4]
+    alu_iss_unit.io.fu_types[${i}][5] := alu_exe_unit_${i}.io_ready_fu_types[5]
+    alu_iss_unit.io.fu_types[${i}][6] := alu_exe_unit_${i}.io_ready_fu_types[6]
+    alu_iss_unit.io.fu_types[${i}][7] := alu_exe_unit_${i}.io_ready_fu_types[7]
+    alu_iss_unit.io.fu_types[${i}][8] := alu_exe_unit_${i}.io_ready_fu_types[8]
+    alu_iss_unit.io.fu_types[${i}][9] := alu_exe_unit_${i}.io_ready_fu_types[9]
+  }
+  for i in 0 until 10 {
+    unq_iss_unit.io.fu_types[0][${i}] := unique_exe_unit_0.io_ready_fu_types[${i}]
+  }
+  mem_iss_unit.io.tsc_reg := debug_tsc_reg
+  connect(BrUpdateInfo, mem_iss_unit.io.brupdate, brupdate)
+  val mem_iss_unit_io_flush_pipeline_REG = Reg(U1, clock)
+  mem_iss_unit_io_flush_pipeline_REG := rob.io.flush.valid
+  mem_iss_unit.io.flush_pipeline := mem_iss_unit_io_flush_pipeline_REG
+  val _mem_iss_unit_io_child_rebusys_T = or(alu_exe_unit_0.io_child_rebusy, alu_exe_unit_1.io_child_rebusy)
+  val _mem_iss_unit_io_child_rebusys_T_1 = or(_mem_iss_unit_io_child_rebusys_T, alu_exe_unit_2.io_child_rebusy)
+  mem_iss_unit.io.child_rebusys := _mem_iss_unit_io_child_rebusys_T_1
+  for i in 0 until 5 {
+    connect(Valid_Wakeup, mem_iss_unit.io.wakeup_ports[${i}], int_wakeups[${i}])
+  }
+  mem_iss_unit.io.rob_pnr_idx := rob.io.rob_pnr_idx
+  mem_iss_unit.io.rob_head := rob.io.rob_head_idx
+  alu_iss_unit.io.tsc_reg := debug_tsc_reg
+  connect(BrUpdateInfo, alu_iss_unit.io.brupdate, brupdate)
+  val alu_iss_unit_io_flush_pipeline_REG = Reg(U1, clock)
+  alu_iss_unit_io_flush_pipeline_REG := rob.io.flush.valid
+  alu_iss_unit.io.flush_pipeline := alu_iss_unit_io_flush_pipeline_REG
+  val _alu_iss_unit_io_child_rebusys_T = or(alu_exe_unit_0.io_child_rebusy, alu_exe_unit_1.io_child_rebusy)
+  val _alu_iss_unit_io_child_rebusys_T_1 = or(_alu_iss_unit_io_child_rebusys_T, alu_exe_unit_2.io_child_rebusy)
+  alu_iss_unit.io.child_rebusys := _alu_iss_unit_io_child_rebusys_T_1
+  for i in 0 until 5 {
+    connect(Valid_Wakeup, alu_iss_unit.io.wakeup_ports[${i}], int_wakeups[${i}])
+  }
+  alu_iss_unit.io.rob_pnr_idx := rob.io.rob_pnr_idx
+  alu_iss_unit.io.rob_head := rob.io.rob_head_idx
+  unq_iss_unit.io.tsc_reg := debug_tsc_reg
+  connect(BrUpdateInfo, unq_iss_unit.io.brupdate, brupdate)
+  val unq_iss_unit_io_flush_pipeline_REG = Reg(U1, clock)
+  unq_iss_unit_io_flush_pipeline_REG := rob.io.flush.valid
+  unq_iss_unit.io.flush_pipeline := unq_iss_unit_io_flush_pipeline_REG
+  val _unq_iss_unit_io_child_rebusys_T = or(alu_exe_unit_0.io_child_rebusy, alu_exe_unit_1.io_child_rebusy)
+  val _unq_iss_unit_io_child_rebusys_T_1 = or(_unq_iss_unit_io_child_rebusys_T, alu_exe_unit_2.io_child_rebusy)
+  unq_iss_unit.io.child_rebusys := _unq_iss_unit_io_child_rebusys_T_1
+  for i in 0 until 5 {
+    connect(Valid_Wakeup, unq_iss_unit.io.wakeup_ports[${i}], int_wakeups[${i}])
+  }
+  unq_iss_unit.io.rob_pnr_idx := rob.io.rob_pnr_idx
+  unq_iss_unit.io.rob_head := rob.io.rob_head_idx
+  val _mem_iss_unit_io_squash_grant_T = or(mem_exe_unit_0.io_squash_iss, mem_exe_unit_1.io_squash_iss)
+  val _mem_iss_unit_io_squash_grant_T_1 = or(alu_exe_unit_0.io_squash_iss, alu_exe_unit_1.io_squash_iss)
+  val _mem_iss_unit_io_squash_grant_T_2 = or(_mem_iss_unit_io_squash_grant_T_1, alu_exe_unit_2.io_squash_iss)
+  val _mem_iss_unit_io_squash_grant_T_3 = or(_mem_iss_unit_io_squash_grant_T, _mem_iss_unit_io_squash_grant_T_2)
+  val _mem_iss_unit_io_squash_grant_T_4 = or(_mem_iss_unit_io_squash_grant_T_3, io.lsu.iwakeups[0].bits.rebusy)
+  mem_iss_unit.io.squash_grant := _mem_iss_unit_io_squash_grant_T_4
+  val _unq_iss_unit_io_squash_grant_T = or(alu_exe_unit_0.io_squash_iss, alu_exe_unit_1.io_squash_iss)
+  val _unq_iss_unit_io_squash_grant_T_1 = or(_unq_iss_unit_io_squash_grant_T, alu_exe_unit_2.io_squash_iss)
+  val _unq_iss_unit_io_squash_grant_T_2 = or(unique_exe_unit_0.io_squash_iss, _unq_iss_unit_io_squash_grant_T_1)
+  val _unq_iss_unit_io_squash_grant_T_3 = or(_unq_iss_unit_io_squash_grant_T_2, io.lsu.iwakeups[0].bits.rebusy)
+  unq_iss_unit.io.squash_grant := _unq_iss_unit_io_squash_grant_T_3
+  val _alu_iss_unit_io_squash_grant_T = or(alu_exe_unit_0.io_squash_iss, alu_exe_unit_1.io_squash_iss)
+  val _alu_iss_unit_io_squash_grant_T_1 = or(_alu_iss_unit_io_squash_grant_T, alu_exe_unit_2.io_squash_iss)
+  val _alu_iss_unit_io_squash_grant_T_2 = or(_alu_iss_unit_io_squash_grant_T_1, io.lsu.iwakeups[0].bits.rebusy)
+  alu_iss_unit.io.squash_grant := _alu_iss_unit_io_squash_grant_T_2
+  connect(Valid_MicroOp, mem_exe_unit_0.io_iss_uop, mem_iss_unit.io.iss_uops[0])
+  connect(Valid_MicroOp, mem_exe_unit_1.io_iss_uop, mem_iss_unit.io.iss_uops[1])
+  for i in 0 until 3 {
+    connect(Valid_MicroOp, alu_exe_unit_${i}.io_iss_uop, alu_iss_unit.io.iss_uops[${i}])
+  }
+  connect(Valid_MicroOp, unique_exe_unit_0.io_iss_uop, unq_iss_unit.io.iss_uops[0])
+  for i in 0 until 3 {
+    iregfile.io.arb_read_reqs[${i*2}] := alu_exe_unit_${i}.io_arb_irf_reqs[0]
+    iregfile.io.arb_read_reqs[${i*2+1}] := alu_exe_unit_${i}.io_arb_irf_reqs[1]
+    immregfile.io.arb_read_reqs[${i}] := alu_exe_unit_${i}.io_arb_immrf_req
+    connect(Valid_Wakeup, alu_exe_unit_${i}.io_arb_rebusys[0], io.lsu.iwakeups[0])
+  }
+  iregfile.io.arb_read_reqs[6] := mem_exe_unit_0.io_arb_irf_reqs[0]
+  immregfile.io.arb_read_reqs[3] := mem_exe_unit_0.io_arb_immrf_req
+  connect(Valid_Wakeup, mem_exe_unit_0.io_arb_rebusys[0], io.lsu.iwakeups[0])
+  iregfile.io.arb_read_reqs[7] := mem_exe_unit_1.io_arb_irf_reqs[0]
+  immregfile.io.arb_read_reqs[4] := mem_exe_unit_1.io_arb_immrf_req
+  connect(Valid_Wakeup, mem_exe_unit_1.io_arb_rebusys[0], io.lsu.iwakeups[0])
+  iregfile.io.arb_read_reqs[8] := unique_exe_unit_0.io_arb_irf_reqs[0]
+  iregfile.io.arb_read_reqs[9] := unique_exe_unit_0.io_arb_irf_reqs[1]
+  immregfile.io.arb_read_reqs[5] := unique_exe_unit_0.io_arb_immrf_req
+  connect(Valid_Wakeup, unique_exe_unit_0.io_arb_rebusys[0], io.lsu.iwakeups[0])
+  for i in 0 until 3 {
+    pregfile.io.arb_read_reqs[${i}] := alu_exe_unit_${i}.io_arb_prf_req
+    bregfile.io.arb_read_reqs[${i}] := alu_exe_unit_${i}.io_arb_brf_req
+  }
+  for i in 0 until 3 {
+    alu_exe_unit_${i}.io_rrd_irf_resps[0] := iregfile.io.rrd_read_resps[${i*2}]
+    alu_exe_unit_${i}.io_rrd_irf_resps[1] := iregfile.io.rrd_read_resps[${i*2+1}]
+    alu_exe_unit_${i}.io_rrd_immrf_resp := immregfile.io.rrd_read_resps[${i}]
+    connect(Valid_ExeUnitResp, alu_exe_unit_${i}.io_rrd_irf_bypasses[0], int_bypasses[0])
+    connect(Valid_ExeUnitResp, alu_exe_unit_${i}.io_rrd_irf_bypasses[1], int_bypasses[1])
+    connect(Valid_ExeUnitResp, alu_exe_unit_${i}.io_rrd_irf_bypasses[2], int_bypasses[2])
+    connect(Valid_ExeUnitResp, alu_exe_unit_${i}.io_rrd_irf_bypasses[3], int_bypasses[3])
+  }
+  mem_exe_unit_0.io_rrd_irf_resps[0] := iregfile.io.rrd_read_resps[6]
+  mem_exe_unit_0.io_rrd_immrf_resp := immregfile.io.rrd_read_resps[3]
+  for i in 0 until 4 {
+    connect(Valid_ExeUnitResp, mem_exe_unit_0.io_rrd_irf_bypasses[${i}], int_bypasses[${i}])
+  }
+  mem_exe_unit_1.io_rrd_irf_resps[0] := iregfile.io.rrd_read_resps[7]
+  mem_exe_unit_1.io_rrd_immrf_resp := immregfile.io.rrd_read_resps[4]
+  for i in 0 until 4 {
+    connect(Valid_ExeUnitResp, mem_exe_unit_1.io_rrd_irf_bypasses[${i}], int_bypasses[${i}])
+  }
+  unique_exe_unit_0.io_rrd_irf_resps[0] := iregfile.io.rrd_read_resps[8]
+  unique_exe_unit_0.io_rrd_irf_resps[1] := iregfile.io.rrd_read_resps[9]
+  unique_exe_unit_0.io_rrd_immrf_resp := immregfile.io.rrd_read_resps[5]
+  for i in 0 until 4 {
+    connect(Valid_ExeUnitResp, unique_exe_unit_0.io_rrd_irf_bypasses[${i}], int_bypasses[${i}])
+  }
+  for i in 0 until 3 {
+    alu_exe_unit_${i}.io_rrd_prf_resp := pregfile.io.rrd_read_resps[${i}]
+    connect(BrInfoBundle, alu_exe_unit_${i}.io_rrd_brf_resp, bregfile.io.rrd_read_resps[${i}])
+  }
+  io.lsu.sfence := unique_exe_unit_0.io_sfence
+  io.ifu.sfence := unique_exe_unit_0.io_sfence
+  csr.io.rw.addr := unique_exe_unit_0.io_csr_resp.bits.addr
+  val _csr_io_rw_cmd_T = mux(unique_exe_unit_0.io_csr_resp.valid, 0.U(1.W), 4.U(3.W))
+  val _csr_io_rw_cmd_T_1 = not(_csr_io_rw_cmd_T)
+  val _csr_io_rw_cmd_T_2 = and(unique_exe_unit_0.io_csr_resp.bits.uop.csr_cmd, _csr_io_rw_cmd_T_1)
+  csr.io.rw.cmd := _csr_io_rw_cmd_T_2
+  csr.io.rw.wdata := unique_exe_unit_0.io_csr_resp.bits.data
+  val _rob_io_csr_replay_valid_T = and(unique_exe_unit_0.io_csr_resp.valid, csr.io.rw_stall)
+  rob.io.csr_replay.valid := _rob_io_csr_replay_valid_T
+  connect(MicroOp, rob.io.csr_replay.bits.uop, unique_exe_unit_0.io_csr_resp.bits.uop)
+  rob.io.csr_replay.bits.cause := 17.U(5.W)
+  rob.io.csr_replay.bits.badvaddr := DontCare
+  val csr_io_retire_hi = cat(rob.io.commit.arch_valids[2], rob.io.commit.arch_valids[1])
+  val _csr_io_retire_T = cat(csr_io_retire_hi, rob.io.commit.arch_valids[0])
+  for i in 0 until 3 {
+    val _csr_io_retire_T_${i+1} = bits(_csr_io_retire_T, ${i}, ${i})
+  }
+  val _csr_io_retire_T_4 = add(_csr_io_retire_T_2, _csr_io_retire_T_3)
+  val _csr_io_retire_T_5 = bits(_csr_io_retire_T_4, 1, 0)
+  val _csr_io_retire_T_6 = add(_csr_io_retire_T_1, _csr_io_retire_T_5)
+  val _csr_io_retire_T_7 = bits(_csr_io_retire_T_6, 1, 0)
+  val csr_io_retire_REG = Reg(U, clock)
+  csr_io_retire_REG := _csr_io_retire_T_7
+  csr.io.retire := csr_io_retire_REG
+  val csr_io_exception_REG = Reg(U1, clock)
+  csr_io_exception_REG := rob.io.com_xcpt.valid
+  csr.io.exception := csr_io_exception_REG
+  val _csr_io_pc_T = not(io.ifu.com_pc)
+  val _csr_io_pc_T_1 = or(_csr_io_pc_T, 63.U(6.W))
+  val _csr_io_pc_T_2 = not(_csr_io_pc_T_1)
+  val csr_io_pc_REG = Reg(U, clock)
+  csr_io_pc_REG := rob.io.com_xcpt.bits.pc_lob
+  val _csr_io_pc_T_3 = add(_csr_io_pc_T_2, csr_io_pc_REG)
+  val _csr_io_pc_T_4 = tail(_csr_io_pc_T_3, 1)
+  val csr_io_pc_REG_1 = Reg(U1, clock)
+  csr_io_pc_REG_1 := rob.io.com_xcpt.bits.edge_inst
+  val _csr_io_pc_T_5 = mux(csr_io_pc_REG_1, 2.U(2.W), 0.U(1.W))
+  val _csr_io_pc_T_6 = sub(_csr_io_pc_T_4, _csr_io_pc_T_5)
+  val _csr_io_pc_T_7 = tail(_csr_io_pc_T_6, 1)
+  csr.io.pc := _csr_io_pc_T_7
+  val csr_io_cause_REG = Reg(U, clock)
+  csr_io_cause_REG := rob.io.com_xcpt.bits.cause
+  csr.io.cause := csr_io_cause_REG
+  csr.io.ungated_clock := clock
+  val _tval_valid_T = eq(csr.io.cause, 3.U(2.W))
+  val _tval_valid_T_1 = eq(csr.io.cause, 4.U(3.W))
+  val _tval_valid_T_2 = eq(csr.io.cause, 6.U(3.W))
+  val _tval_valid_T_3 = eq(csr.io.cause, 5.U(3.W))
+  val _tval_valid_T_4 = eq(csr.io.cause, 7.U(3.W))
+  val _tval_valid_T_5 = eq(csr.io.cause, 1.U(1.W))
+  val _tval_valid_T_6 = eq(csr.io.cause, 13.U(4.W))
+  val _tval_valid_T_7 = eq(csr.io.cause, 15.U(4.W))
+  val _tval_valid_T_8 = eq(csr.io.cause, 12.U(4.W))
+  val _tval_valid_T_9 = or(_tval_valid_T, _tval_valid_T_1)
+  for i in 0 until 7 {
+    val _tval_valid_T_${i+10} = or(_tval_valid_T_${i+9}, _tval_valid_T_${i+2})
+  }
+  val tval_valid = and(csr.io.exception, _tval_valid_T_16)
+  val _csr_io_tval_a_T = asSInt(rob.io.com_xcpt.bits.badvaddr)
+  val csr_io_tval_a = shr(_csr_io_tval_a_T, 39)
+  val _csr_io_tval_msb_T = eq(csr_io_tval_a, (0).S(1.W))
+  val _csr_io_tval_msb_T_1 = eq(csr_io_tval_a, (-1).S(1.W))
+  val _csr_io_tval_msb_T_2 = or(_csr_io_tval_msb_T, _csr_io_tval_msb_T_1)
+  val _csr_io_tval_msb_T_3 = bits(rob.io.com_xcpt.bits.badvaddr, 39, 39)
+  val _csr_io_tval_msb_T_4 = bits(rob.io.com_xcpt.bits.badvaddr, 38, 38)
+  val _csr_io_tval_msb_T_5 = eq(_csr_io_tval_msb_T_4, 0.U(1.W))
+  val csr_io_tval_msb = mux(_csr_io_tval_msb_T_2, _csr_io_tval_msb_T_3, _csr_io_tval_msb_T_5)
+  val _csr_io_tval_T = bits(rob.io.com_xcpt.bits.badvaddr, 38, 0)
+  val _csr_io_tval_T_1 = cat(csr_io_tval_msb, _csr_io_tval_T)
+  val csr_io_tval_REG = Reg(U, clock)
+  csr_io_tval_REG := _csr_io_tval_T_1
+  val _csr_io_tval_T_2 = mux(tval_valid, csr_io_tval_REG, 0.U(1.W))
+  csr.io.tval := _csr_io_tval_T_2
+  csr.io.fcsr_flags.valid := rob.io.commit.fflags.valid
+  csr.io.fcsr_flags.bits := rob.io.commit.fflags.bits
+  csr.io.set_fs_dirty := rob.io.commit.fflags.valid
+  for i in 0 until 3 {
+    alu_exe_unit_${i}.io_fcsr_rm := csr.io.fcsr_rm
+  }
+  mem_exe_unit_0.io_fcsr_rm := csr.io.fcsr_rm
+  mem_exe_unit_1.io_fcsr_rm := csr.io.fcsr_rm
+  unique_exe_unit_0.io_fcsr_rm := csr.io.fcsr_rm
+  io.fcsr_rm := csr.io.fcsr_rm
+  fp_pipeline.io.fcsr_rm := csr.io.fcsr_rm
+  csr.io.hartid := io.hartid
+  connect(CoreInterrupts, csr.io.interrupts, io.interrupts)
+  csr.io.htval := DontCare
+  csr.io.gva := DontCare
+  for i in 0 until 3 {
+    io.lsu.dis_uops[${i}].valid := dis_fire[${i}]
+    io.lsu.dis_uops[${i}].bits := dis_uops[${i}]
+  }
+  io.lsu.commit := rob.io.commit
+  io.lsu.commit_load_at_rob_head := rob.io.com_load_is_at_rob_head
+  val io_lsu_exception_REG = Reg(U1, clock)
+  io_lsu_exception_REG := rob.io.flush.valid
+  io.lsu.exception := io_lsu_exception_REG
+  io.lsu.brupdate := brupdate
+  io.lsu.rob_head_idx := rob.io.rob_head_idx
+  io.lsu.rob_pnr_idx := rob.io.rob_pnr_idx
+  io.lsu.tsc_reg := debug_tsc_reg
+  fp_pipeline.io.from_int := unique_exe_unit_0.io_ifpu_resp
+  fp_pipeline.io.ll_wports := io.lsu.fresp
+  connect(Valid_ExeUnitResp, rob.io.wb_resps[5], fp_pipeline.io.wb[0])
+  val rob_io_wb_resps_5_bits_data_unrecoded_rawIn_exp = bits(fp_pipeline.io.wb[0].bits.data, 63, 52)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_isZero_T = bits(rob_io_wb_resps_5_bits_data_unrecoded_rawIn_exp, 11, 9)
+  val rob_io_wb_resps_5_bits_data_unrecoded_rawIn_isZero = eq(_rob_io_wb_resps_5_bits_data_unrecoded_rawIn_isZero_T, 0.U(1.W))
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_isSpecial_T = bits(rob_io_wb_resps_5_bits_data_unrecoded_rawIn_exp, 11, 10)
+  val rob_io_wb_resps_5_bits_data_unrecoded_rawIn_isSpecial = eq(_rob_io_wb_resps_5_bits_data_unrecoded_rawIn_isSpecial_T, 3.U(2.W))
+  val rob_io_wb_resps_5_bits_data_unrecoded_rawIn = Wire(RawFloat_2)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_isNaN_T = bits(rob_io_wb_resps_5_bits_data_unrecoded_rawIn_exp, 9, 9)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_isNaN_T_1 = and(rob_io_wb_resps_5_bits_data_unrecoded_rawIn_isSpecial, _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_isNaN_T)
+  rob_io_wb_resps_5_bits_data_unrecoded_rawIn.isNaN := _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_isNaN_T_1
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_isInf_T = bits(rob_io_wb_resps_5_bits_data_unrecoded_rawIn_exp, 9, 9)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_isInf_T_1 = eq(_rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_isInf_T, 0.U(1.W))
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_isInf_T_2 = and(rob_io_wb_resps_5_bits_data_unrecoded_rawIn_isSpecial, _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_isInf_T_1)
+  rob_io_wb_resps_5_bits_data_unrecoded_rawIn.isInf := _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_isInf_T_2
+  rob_io_wb_resps_5_bits_data_unrecoded_rawIn.isZero := rob_io_wb_resps_5_bits_data_unrecoded_rawIn_isZero
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sign_T = bits(fp_pipeline.io.wb[0].bits.data, 64, 64)
+  rob_io_wb_resps_5_bits_data_unrecoded_rawIn.sign := _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sign_T
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sExp_T = cvt(rob_io_wb_resps_5_bits_data_unrecoded_rawIn_exp)
+  rob_io_wb_resps_5_bits_data_unrecoded_rawIn.sExp := _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sExp_T
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sig_T = eq(rob_io_wb_resps_5_bits_data_unrecoded_rawIn_isZero, 0.U(1.W))
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sig_T_1 = cat(0.U(1.W), _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sig_T)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sig_T_2 = bits(fp_pipeline.io.wb[0].bits.data, 51, 0)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sig_T_3 = cat(_rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sig_T_1, _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sig_T_2)
+  rob_io_wb_resps_5_bits_data_unrecoded_rawIn.sig := _rob_io_wb_resps_5_bits_data_unrecoded_rawIn_out_sig_T_3
+  val rob_io_wb_resps_5_bits_data_unrecoded_isSubnormal = lt(rob_io_wb_resps_5_bits_data_unrecoded_rawIn.sExp, (1026).S(12.W))
+  val _rob_io_wb_resps_5_bits_data_unrecoded_denormShiftDist_T = bits(rob_io_wb_resps_5_bits_data_unrecoded_rawIn.sExp, 5, 0)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_denormShiftDist_T_1 = sub(1.U(1.W), _rob_io_wb_resps_5_bits_data_unrecoded_denormShiftDist_T)
+  val rob_io_wb_resps_5_bits_data_unrecoded_denormShiftDist = tail(_rob_io_wb_resps_5_bits_data_unrecoded_denormShiftDist_T_1, 1)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_denormFract_T = shr(rob_io_wb_resps_5_bits_data_unrecoded_rawIn.sig, 1)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_denormFract_T_1 = dshr(_rob_io_wb_resps_5_bits_data_unrecoded_denormFract_T, rob_io_wb_resps_5_bits_data_unrecoded_denormShiftDist)
+  val rob_io_wb_resps_5_bits_data_unrecoded_denormFract = bits(_rob_io_wb_resps_5_bits_data_unrecoded_denormFract_T_1, 51, 0)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_expOut_T = bits(rob_io_wb_resps_5_bits_data_unrecoded_rawIn.sExp, 10, 0)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_expOut_T_1 = sub(_rob_io_wb_resps_5_bits_data_unrecoded_expOut_T, 1025.U(11.W))
+  val _rob_io_wb_resps_5_bits_data_unrecoded_expOut_T_2 = tail(_rob_io_wb_resps_5_bits_data_unrecoded_expOut_T_1, 1)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_expOut_T_3 = mux(rob_io_wb_resps_5_bits_data_unrecoded_isSubnormal, 0.U(1.W), _rob_io_wb_resps_5_bits_data_unrecoded_expOut_T_2)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_expOut_T_4 = or(rob_io_wb_resps_5_bits_data_unrecoded_rawIn.isNaN, rob_io_wb_resps_5_bits_data_unrecoded_rawIn.isInf)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_expOut_T_5 = mux(_rob_io_wb_resps_5_bits_data_unrecoded_expOut_T_4, 2047.U(11.W), 0.U(11.W))
+  val rob_io_wb_resps_5_bits_data_unrecoded_expOut = or(_rob_io_wb_resps_5_bits_data_unrecoded_expOut_T_3, _rob_io_wb_resps_5_bits_data_unrecoded_expOut_T_5)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_fractOut_T = bits(rob_io_wb_resps_5_bits_data_unrecoded_rawIn.sig, 51, 0)
+  val _rob_io_wb_resps_5_bits_data_unrecoded_fractOut_T_1 = mux(rob_io_wb_resps_5_bits_data_unrecoded_rawIn.isInf, 0.U(1.W), _rob_io_wb_resps_5_bits_data_unrecoded_fractOut_T)
+  val rob_io_wb_resps_5_bits_data_unrecoded_fractOut = mux(rob_io_wb_resps_5_bits_data_unrecoded_isSubnormal, rob_io_wb_resps_5_bits_data_unrecoded_denormFract, _rob_io_wb_resps_5_bits_data_unrecoded_fractOut_T_1)
+  val rob_io_wb_resps_5_bits_data_unrecoded_hi = cat(rob_io_wb_resps_5_bits_data_unrecoded_rawIn.sign, rob_io_wb_resps_5_bits_data_unrecoded_expOut)
+  val rob_io_wb_resps_5_bits_data_unrecoded = cat(rob_io_wb_resps_5_bits_data_unrecoded_hi, rob_io_wb_resps_5_bits_data_unrecoded_fractOut)
+  val _rob_io_wb_resps_5_bits_data_prevRecoded_T = bits(fp_pipeline.io.wb[0].bits.data, 31, 31)
+  val _rob_io_wb_resps_5_bits_data_prevRecoded_T_1 = bits(fp_pipeline.io.wb[0].bits.data, 52, 52)
+  val _rob_io_wb_resps_5_bits_data_prevRecoded_T_2 = bits(fp_pipeline.io.wb[0].bits.data, 30, 0)
+  val rob_io_wb_resps_5_bits_data_prevRecoded_hi = cat(_rob_io_wb_resps_5_bits_data_prevRecoded_T, _rob_io_wb_resps_5_bits_data_prevRecoded_T_1)
+  val rob_io_wb_resps_5_bits_data_prevRecoded = cat(rob_io_wb_resps_5_bits_data_prevRecoded_hi, _rob_io_wb_resps_5_bits_data_prevRecoded_T_2)
+  val rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_exp = bits(rob_io_wb_resps_5_bits_data_prevRecoded, 31, 23)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_isZero_T = bits(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_exp, 8, 6)
+  val rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_isZero = eq(_rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_isZero_T, 0.U(1.W))
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_isSpecial_T = bits(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_exp, 8, 7)
+  val rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_isSpecial = eq(_rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_isSpecial_T, 3.U(2.W))
+  val rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn = Wire(RawFloat_3)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_isNaN_T = bits(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_exp, 6, 6)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_isNaN_T_1 = and(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_isSpecial, _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_isNaN_T)
+  rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.isNaN := _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_isNaN_T_1
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_isInf_T = bits(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_exp, 6, 6)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_isInf_T_1 = eq(_rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_isInf_T, 0.U(1.W))
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_isInf_T_2 = and(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_isSpecial, _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_isInf_T_1)
+  rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.isInf := _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_isInf_T_2
+  rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.isZero := rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_isZero
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sign_T = bits(rob_io_wb_resps_5_bits_data_prevRecoded, 32, 32)
+  rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.sign := _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sign_T
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sExp_T = cvt(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_exp)
+  rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.sExp := _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sExp_T
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sig_T = eq(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_isZero, 0.U(1.W))
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sig_T_1 = cat(0.U(1.W), _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sig_T)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sig_T_2 = bits(rob_io_wb_resps_5_bits_data_prevRecoded, 22, 0)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sig_T_3 = cat(_rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sig_T_1, _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sig_T_2)
+  rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.sig := _rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn_out_sig_T_3
+  val rob_io_wb_resps_5_bits_data_prevUnrecoded_isSubnormal = lt(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.sExp, (130).S(9.W))
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_denormShiftDist_T = bits(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.sExp, 4, 0)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_denormShiftDist_T_1 = sub(1.U(1.W), _rob_io_wb_resps_5_bits_data_prevUnrecoded_denormShiftDist_T)
+  val rob_io_wb_resps_5_bits_data_prevUnrecoded_denormShiftDist = tail(_rob_io_wb_resps_5_bits_data_prevUnrecoded_denormShiftDist_T_1, 1)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_denormFract_T = shr(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.sig, 1)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_denormFract_T_1 = dshr(_rob_io_wb_resps_5_bits_data_prevUnrecoded_denormFract_T, rob_io_wb_resps_5_bits_data_prevUnrecoded_denormShiftDist)
+  val rob_io_wb_resps_5_bits_data_prevUnrecoded_denormFract = bits(_rob_io_wb_resps_5_bits_data_prevUnrecoded_denormFract_T_1, 22, 0)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T = bits(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.sExp, 7, 0)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T_1 = sub(_rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T, 129.U(8.W))
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T_2 = tail(_rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T_1, 1)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T_3 = mux(rob_io_wb_resps_5_bits_data_prevUnrecoded_isSubnormal, 0.U(1.W), _rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T_2)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T_4 = or(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.isNaN, rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.isInf)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T_5 = mux(_rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T_4, 255.U(8.W), 0.U(8.W))
+  val rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut = or(_rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T_3, _rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut_T_5)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_fractOut_T = bits(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.sig, 22, 0)
+  val _rob_io_wb_resps_5_bits_data_prevUnrecoded_fractOut_T_1 = mux(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.isInf, 0.U(1.W), _rob_io_wb_resps_5_bits_data_prevUnrecoded_fractOut_T)
+  val rob_io_wb_resps_5_bits_data_prevUnrecoded_fractOut = mux(rob_io_wb_resps_5_bits_data_prevUnrecoded_isSubnormal, rob_io_wb_resps_5_bits_data_prevUnrecoded_denormFract, _rob_io_wb_resps_5_bits_data_prevUnrecoded_fractOut_T_1)
+  val rob_io_wb_resps_5_bits_data_prevUnrecoded_hi = cat(rob_io_wb_resps_5_bits_data_prevUnrecoded_rawIn.sign, rob_io_wb_resps_5_bits_data_prevUnrecoded_expOut)
+  val rob_io_wb_resps_5_bits_data_prevUnrecoded = cat(rob_io_wb_resps_5_bits_data_prevUnrecoded_hi, rob_io_wb_resps_5_bits_data_prevUnrecoded_fractOut)
+  val _rob_io_wb_resps_5_bits_data_T = shr(rob_io_wb_resps_5_bits_data_unrecoded, 32)
+  val _rob_io_wb_resps_5_bits_data_T_1 = bits(fp_pipeline.io.wb[0].bits.data, 63, 61)
+  val _rob_io_wb_resps_5_bits_data_T_2 = andr(_rob_io_wb_resps_5_bits_data_T_1)
+  val _rob_io_wb_resps_5_bits_data_T_3 = bits(rob_io_wb_resps_5_bits_data_unrecoded, 31, 0)
+  val _rob_io_wb_resps_5_bits_data_T_4 = mux(_rob_io_wb_resps_5_bits_data_T_2, rob_io_wb_resps_5_bits_data_prevUnrecoded, _rob_io_wb_resps_5_bits_data_T_3)
+  val _rob_io_wb_resps_5_bits_data_T_5 = cat(_rob_io_wb_resps_5_bits_data_T, _rob_io_wb_resps_5_bits_data_T_4)
+  rob.io.wb_resps[5].bits.data := _rob_io_wb_resps_5_bits_data_T_5
+  connect(Valid_ExeUnitResp, rob.io.wb_resps[6], fp_pipeline.io.wb[1])
+  val rob_io_wb_resps_6_bits_data_unrecoded_rawIn_exp = bits(fp_pipeline.io.wb[1].bits.data, 63, 52)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_isZero_T = bits(rob_io_wb_resps_6_bits_data_unrecoded_rawIn_exp, 11, 9)
+  val rob_io_wb_resps_6_bits_data_unrecoded_rawIn_isZero = eq(_rob_io_wb_resps_6_bits_data_unrecoded_rawIn_isZero_T, 0.U(1.W))
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_isSpecial_T = bits(rob_io_wb_resps_6_bits_data_unrecoded_rawIn_exp, 11, 10)
+  val rob_io_wb_resps_6_bits_data_unrecoded_rawIn_isSpecial = eq(_rob_io_wb_resps_6_bits_data_unrecoded_rawIn_isSpecial_T, 3.U(2.W))
+  val rob_io_wb_resps_6_bits_data_unrecoded_rawIn = Wire(RawFloat_2)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_isNaN_T = bits(rob_io_wb_resps_6_bits_data_unrecoded_rawIn_exp, 9, 9)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_isNaN_T_1 = and(rob_io_wb_resps_6_bits_data_unrecoded_rawIn_isSpecial, _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_isNaN_T)
+  rob_io_wb_resps_6_bits_data_unrecoded_rawIn.isNaN := _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_isNaN_T_1
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_isInf_T = bits(rob_io_wb_resps_6_bits_data_unrecoded_rawIn_exp, 9, 9)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_isInf_T_1 = eq(_rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_isInf_T, 0.U(1.W))
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_isInf_T_2 = and(rob_io_wb_resps_6_bits_data_unrecoded_rawIn_isSpecial, _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_isInf_T_1)
+  rob_io_wb_resps_6_bits_data_unrecoded_rawIn.isInf := _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_isInf_T_2
+  rob_io_wb_resps_6_bits_data_unrecoded_rawIn.isZero := rob_io_wb_resps_6_bits_data_unrecoded_rawIn_isZero
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sign_T = bits(fp_pipeline.io.wb[1].bits.data, 64, 64)
+  rob_io_wb_resps_6_bits_data_unrecoded_rawIn.sign := _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sign_T
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sExp_T = cvt(rob_io_wb_resps_6_bits_data_unrecoded_rawIn_exp)
+  rob_io_wb_resps_6_bits_data_unrecoded_rawIn.sExp := _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sExp_T
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sig_T = eq(rob_io_wb_resps_6_bits_data_unrecoded_rawIn_isZero, 0.U(1.W))
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sig_T_1 = cat(0.U(1.W), _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sig_T)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sig_T_2 = bits(fp_pipeline.io.wb[1].bits.data, 51, 0)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sig_T_3 = cat(_rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sig_T_1, _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sig_T_2)
+  rob_io_wb_resps_6_bits_data_unrecoded_rawIn.sig := _rob_io_wb_resps_6_bits_data_unrecoded_rawIn_out_sig_T_3
+  val rob_io_wb_resps_6_bits_data_unrecoded_isSubnormal = lt(rob_io_wb_resps_6_bits_data_unrecoded_rawIn.sExp, (1026).S(12.W))
+  val _rob_io_wb_resps_6_bits_data_unrecoded_denormShiftDist_T = bits(rob_io_wb_resps_6_bits_data_unrecoded_rawIn.sExp, 5, 0)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_denormShiftDist_T_1 = sub(1.U(1.W), _rob_io_wb_resps_6_bits_data_unrecoded_denormShiftDist_T)
+  val rob_io_wb_resps_6_bits_data_unrecoded_denormShiftDist = tail(_rob_io_wb_resps_6_bits_data_unrecoded_denormShiftDist_T_1, 1)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_denormFract_T = shr(rob_io_wb_resps_6_bits_data_unrecoded_rawIn.sig, 1)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_denormFract_T_1 = dshr(_rob_io_wb_resps_6_bits_data_unrecoded_denormFract_T, rob_io_wb_resps_6_bits_data_unrecoded_denormShiftDist)
+  val rob_io_wb_resps_6_bits_data_unrecoded_denormFract = bits(_rob_io_wb_resps_6_bits_data_unrecoded_denormFract_T_1, 51, 0)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_expOut_T = bits(rob_io_wb_resps_6_bits_data_unrecoded_rawIn.sExp, 10, 0)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_expOut_T_1 = sub(_rob_io_wb_resps_6_bits_data_unrecoded_expOut_T, 1025.U(11.W))
+  val _rob_io_wb_resps_6_bits_data_unrecoded_expOut_T_2 = tail(_rob_io_wb_resps_6_bits_data_unrecoded_expOut_T_1, 1)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_expOut_T_3 = mux(rob_io_wb_resps_6_bits_data_unrecoded_isSubnormal, 0.U(1.W), _rob_io_wb_resps_6_bits_data_unrecoded_expOut_T_2)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_expOut_T_4 = or(rob_io_wb_resps_6_bits_data_unrecoded_rawIn.isNaN, rob_io_wb_resps_6_bits_data_unrecoded_rawIn.isInf)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_expOut_T_5 = mux(_rob_io_wb_resps_6_bits_data_unrecoded_expOut_T_4, 2047.U(11.W), 0.U(11.W))
+  val rob_io_wb_resps_6_bits_data_unrecoded_expOut = or(_rob_io_wb_resps_6_bits_data_unrecoded_expOut_T_3, _rob_io_wb_resps_6_bits_data_unrecoded_expOut_T_5)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_fractOut_T = bits(rob_io_wb_resps_6_bits_data_unrecoded_rawIn.sig, 51, 0)
+  val _rob_io_wb_resps_6_bits_data_unrecoded_fractOut_T_1 = mux(rob_io_wb_resps_6_bits_data_unrecoded_rawIn.isInf, 0.U(1.W), _rob_io_wb_resps_6_bits_data_unrecoded_fractOut_T)
+  val rob_io_wb_resps_6_bits_data_unrecoded_fractOut = mux(rob_io_wb_resps_6_bits_data_unrecoded_isSubnormal, rob_io_wb_resps_6_bits_data_unrecoded_denormFract, _rob_io_wb_resps_6_bits_data_unrecoded_fractOut_T_1)
+  val rob_io_wb_resps_6_bits_data_unrecoded_hi = cat(rob_io_wb_resps_6_bits_data_unrecoded_rawIn.sign, rob_io_wb_resps_6_bits_data_unrecoded_expOut)
+  val rob_io_wb_resps_6_bits_data_unrecoded = cat(rob_io_wb_resps_6_bits_data_unrecoded_hi, rob_io_wb_resps_6_bits_data_unrecoded_fractOut)
+  val _rob_io_wb_resps_6_bits_data_prevRecoded_T = bits(fp_pipeline.io.wb[1].bits.data, 31, 31)
+  val _rob_io_wb_resps_6_bits_data_prevRecoded_T_1 = bits(fp_pipeline.io.wb[1].bits.data, 52, 52)
+  val _rob_io_wb_resps_6_bits_data_prevRecoded_T_2 = bits(fp_pipeline.io.wb[1].bits.data, 30, 0)
+  val rob_io_wb_resps_6_bits_data_prevRecoded_hi = cat(_rob_io_wb_resps_6_bits_data_prevRecoded_T, _rob_io_wb_resps_6_bits_data_prevRecoded_T_1)
+  val rob_io_wb_resps_6_bits_data_prevRecoded = cat(rob_io_wb_resps_6_bits_data_prevRecoded_hi, _rob_io_wb_resps_6_bits_data_prevRecoded_T_2)
+  val rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_exp = bits(rob_io_wb_resps_6_bits_data_prevRecoded, 31, 23)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_isZero_T = bits(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_exp, 8, 6)
+  val rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_isZero = eq(_rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_isZero_T, 0.U(1.W))
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_isSpecial_T = bits(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_exp, 8, 7)
+  val rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_isSpecial = eq(_rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_isSpecial_T, 3.U(2.W))
+  val rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn = Wire(RawFloat_3)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_isNaN_T = bits(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_exp, 6, 6)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_isNaN_T_1 = and(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_isSpecial, _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_isNaN_T)
+  rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.isNaN := _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_isNaN_T_1
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_isInf_T = bits(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_exp, 6, 6)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_isInf_T_1 = eq(_rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_isInf_T, 0.U(1.W))
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_isInf_T_2 = and(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_isSpecial, _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_isInf_T_1)
+  rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.isInf := _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_isInf_T_2
+  rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.isZero := rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_isZero
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sign_T = bits(rob_io_wb_resps_6_bits_data_prevRecoded, 32, 32)
+  rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.sign := _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sign_T
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sExp_T = cvt(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_exp)
+  rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.sExp := _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sExp_T
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sig_T = eq(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_isZero, 0.U(1.W))
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sig_T_1 = cat(0.U(1.W), _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sig_T)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sig_T_2 = bits(rob_io_wb_resps_6_bits_data_prevRecoded, 22, 0)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sig_T_3 = cat(_rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sig_T_1, _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sig_T_2)
+  rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.sig := _rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn_out_sig_T_3
+  val rob_io_wb_resps_6_bits_data_prevUnrecoded_isSubnormal = lt(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.sExp, (130).S(9.W))
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_denormShiftDist_T = bits(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.sExp, 4, 0)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_denormShiftDist_T_1 = sub(1.U(1.W), _rob_io_wb_resps_6_bits_data_prevUnrecoded_denormShiftDist_T)
+  val rob_io_wb_resps_6_bits_data_prevUnrecoded_denormShiftDist = tail(_rob_io_wb_resps_6_bits_data_prevUnrecoded_denormShiftDist_T_1, 1)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_denormFract_T = shr(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.sig, 1)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_denormFract_T_1 = dshr(_rob_io_wb_resps_6_bits_data_prevUnrecoded_denormFract_T, rob_io_wb_resps_6_bits_data_prevUnrecoded_denormShiftDist)
+  val rob_io_wb_resps_6_bits_data_prevUnrecoded_denormFract = bits(_rob_io_wb_resps_6_bits_data_prevUnrecoded_denormFract_T_1, 22, 0)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T = bits(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.sExp, 7, 0)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T_1 = sub(_rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T, 129.U(8.W))
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T_2 = tail(_rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T_1, 1)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T_3 = mux(rob_io_wb_resps_6_bits_data_prevUnrecoded_isSubnormal, 0.U(1.W), _rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T_2)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T_4 = or(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.isNaN, rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.isInf)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T_5 = mux(_rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T_4, 255.U(8.W), 0.U(8.W))
+  val rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut = or(_rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T_3, _rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut_T_5)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_fractOut_T = bits(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.sig, 22, 0)
+  val _rob_io_wb_resps_6_bits_data_prevUnrecoded_fractOut_T_1 = mux(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.isInf, 0.U(1.W), _rob_io_wb_resps_6_bits_data_prevUnrecoded_fractOut_T)
+  val rob_io_wb_resps_6_bits_data_prevUnrecoded_fractOut = mux(rob_io_wb_resps_6_bits_data_prevUnrecoded_isSubnormal, rob_io_wb_resps_6_bits_data_prevUnrecoded_denormFract, _rob_io_wb_resps_6_bits_data_prevUnrecoded_fractOut_T_1)
+  val rob_io_wb_resps_6_bits_data_prevUnrecoded_hi = cat(rob_io_wb_resps_6_bits_data_prevUnrecoded_rawIn.sign, rob_io_wb_resps_6_bits_data_prevUnrecoded_expOut)
+  val rob_io_wb_resps_6_bits_data_prevUnrecoded = cat(rob_io_wb_resps_6_bits_data_prevUnrecoded_hi, rob_io_wb_resps_6_bits_data_prevUnrecoded_fractOut)
+  val _rob_io_wb_resps_6_bits_data_T = shr(rob_io_wb_resps_6_bits_data_unrecoded, 32)
+  val _rob_io_wb_resps_6_bits_data_T_1 = bits(fp_pipeline.io.wb[1].bits.data, 63, 61)
+  val _rob_io_wb_resps_6_bits_data_T_2 = andr(_rob_io_wb_resps_6_bits_data_T_1)
+  val _rob_io_wb_resps_6_bits_data_T_3 = bits(rob_io_wb_resps_6_bits_data_unrecoded, 31, 0)
+  val _rob_io_wb_resps_6_bits_data_T_4 = mux(_rob_io_wb_resps_6_bits_data_T_2, rob_io_wb_resps_6_bits_data_prevUnrecoded, _rob_io_wb_resps_6_bits_data_T_3)
+  val _rob_io_wb_resps_6_bits_data_T_5 = cat(_rob_io_wb_resps_6_bits_data_T, _rob_io_wb_resps_6_bits_data_T_4)
+  rob.io.wb_resps[6].bits.data := _rob_io_wb_resps_6_bits_data_T_5
+  rob.io.brupdate := brupdate
+  io.lsu.status := csr.io.status
+  io.lsu.bp := csr.io.bp
+  io.lsu.mcontext := csr.io.mcontext
+  io.lsu.scontext := csr.io.scontext
+  for i in 0 until 3 {
+    connect(MStatus, alu_exe_unit_${i}.io_status, csr.io.status)
+  }
+  connect(MStatus, mem_exe_unit_0.io_status, csr.io.status)
+  connect(MStatus, mem_exe_unit_1.io_status, csr.io.status)
+  connect(MStatus, unique_exe_unit_0.io_status, csr.io.status)
+  connect(MStatus, fp_pipeline.io.status, csr.io.status)
+  for i in 0 until 3 {
+    rob.io.lsu_clr_bsy[${i}].bits := io.lsu.clr_bsy[${i}].bits
+    rob.io.lsu_clr_bsy[${i}].valid := io.lsu.clr_bsy[${i}].valid
+  }
+  rob.io.lsu_clr_unsafe[0].bits := io.lsu.clr_unsafe[0].bits
+  rob.io.lsu_clr_unsafe[0].valid := io.lsu.clr_unsafe[0].valid
+  rob.io.lxcpt := io.lsu.lxcpt
+  val _T_182 = eq(csr.io.singleStep, 0.U(1.W))
+  val _T_183 = asUInt(reset)
+  val _T_184 = eq(_T_183, 0.U(1.W))
+  when (_T_184) {
+    val _T_185 = eq(_T_182, 0.U(1.W))
+    when (_T_185) {
+      val printf_5 = printf(clock, "Assertion failed: [core] single-step is unsupported.\n    at core.scala:1246 assert (!(csr.io.singleStep), \"[core] single-step is unsupported.\")\n")
+    }
+    val assert_5 = assert(clock, _T_182, "")
+  }
+  val fp_pipeline_io_flush_pipeline_REG = Reg(U1, clock)
+  fp_pipeline_io_flush_pipeline_REG := rob.io.flush.valid
+  fp_pipeline.io.flush_pipeline := fp_pipeline_io_flush_pipeline_REG
+  for i in 0 until 3 {
+    val alu_exe_unit_${i}_io_kill_REG = Reg(U1, clock)
+    alu_exe_unit_${i}_io_kill_REG := rob.io.flush.valid
+    alu_exe_unit_${i}.io_kill := alu_exe_unit_${i}_io_kill_REG
+  }
+  val mem_exe_unit_0_io_kill_REG = Reg(U1, clock)
+  mem_exe_unit_0_io_kill_REG := rob.io.flush.valid
+  mem_exe_unit_0.io_kill := mem_exe_unit_0_io_kill_REG
+  val mem_exe_unit_1_io_kill_REG = Reg(U1, clock)
+  mem_exe_unit_1_io_kill_REG := rob.io.flush.valid
+  mem_exe_unit_1.io_kill := mem_exe_unit_1_io_kill_REG
+  val unique_exe_unit_0_io_kill_REG = Reg(U1, clock)
+  unique_exe_unit_0_io_kill_REG := rob.io.flush.valid
+  unique_exe_unit_0.io_kill := unique_exe_unit_0_io_kill_REG
+  val _T_186 = eq(rob.io.flush.valid, 0.U(1.W))
+  val _T_187 = and(rob.io.com_xcpt.valid, _T_186)
+  val _T_188 = eq(_T_187, 0.U(1.W))
+  val _T_189 = asUInt(reset)
+  val _T_190 = eq(_T_189, 0.U(1.W))
+  when (_T_190) {
+    val _T_191 = eq(_T_188, 0.U(1.W))
+    when (_T_191) {
+      val printf_6 = printf(clock, "Assertion failed: [core] exception occurred, but pipeline flush signal not set!\n    at core.scala:1260 assert (!(rob.io.com_xcpt.valid && !rob.io.flush.valid),\n")
+    }
+    val assert_6 = assert(clock, _T_188, "")
+  }
+  val small = RegInit(U5, clock, reset, 0.U(5.W))
+  val nextSmall = add(small, 1.U(1.W))
+  val _T_192 = eq(0.U(1.W), 0.U(1.W))
+  when (_T_192) {
+    small := nextSmall
+  }
+  val large = RegInit(U27, clock, reset, 0.U(27.W))
+  val _large_T = bits(nextSmall, 5, 5)
+  val _large_T_1 = eq(0.U(1.W), 0.U(1.W))
+  val _large_T_2 = and(_large_T, _large_T_1)
+  when (_large_T_2) {
+    val _large_r_T = add(large, 1.U(1.W))
+    val _large_r_T_1 = tail(_large_r_T, 1)
+    large := _large_r_T_1
+  }
+  val value = cat(large, small)
+  val hi = cat(rob.io.commit.valids[2], rob.io.commit.valids[1])
+  val _T_193 = cat(hi, rob.io.commit.valids[0])
+  val _T_194 = orr(_T_193)
+  val _T_195 = or(_T_194, csr.io.csr_stall)
+  val _T_196 = or(_T_195, io.rocc.busy)
+  val _T_197 = asUInt(reset)
+  val _T_198 = or(_T_196, _T_197)
+  when (_T_198) {
+    small := 0.U(1.W)
+    val _large_T_3 = shr(0.U(1.W), 5)
+    large := _large_T_3
+  }
+  val plusarg_reader = Module(plusarg_reader)
+  val _T_199 = dshr(value, plusarg_reader.out)
+  val _T_200 = bits(_T_199, 0, 0)
+  val _T_201 = eq(_T_200, 0.U(1.W))
+  val _T_202 = asUInt(reset)
+  val _T_203 = eq(_T_202, 0.U(1.W))
+  when (_T_203) {
+    val _T_204 = eq(_T_201, 0.U(1.W))
+    when (_T_204) {
+      val printf_7 = printf(clock, "Assertion failed: Pipeline has hung.\n    at core.scala:1277 assert (!(idle_cycles.value(PlusArg(\"boom_timeout\", 13, width=5))), \"Pipeline has hung.\")\n")
+    }
+    val assert_7 = assert(clock, _T_201, "")
+  }
+  fp_pipeline.io.debug_tsc_reg := debug_tsc_reg
+  val coreMonitorBundle = Wire(CoreMonitorBundle)
+  invalidate(CoreMonitorBundle, coreMonitorBundle)
+  coreMonitorBundle.clock := clock
+  coreMonitorBundle.reset := reset
+  io.ptw.ptbr := csr.io.ptbr
+  io.ptw.status := csr.io.status
+  io.ptw.pmp := csr.io.pmp
+  connect(Valid_SFenceReq, io.ptw.sfence, io.ifu.sfence)
+  invalidate(RoCCCoreIO, io.rocc)
+  val _io_rocc_exception_T = orr(csr.io.status.xs)
+  val _io_rocc_exception_T_1 = and(csr.io.exception, _io_rocc_exception_T)
+  io.rocc.exception := _io_rocc_exception_T_1
+  invalidate(TraceBundle, io.trace)
+  io.trace.time := csr.io.time
+  for i in 0 until 3 {
+    io.trace.insns[${i}].valid := 0.U(1.W)
+  }
+  io.trace.custom.rob_empty := rob.io.empty
+  for i in 0 until 3 {
+    io.ifu.debug_ftq_idx[${i}] := DontCare
+  }
+}

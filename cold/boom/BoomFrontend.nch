@@ -1,0 +1,2526 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/ifu/frontend.scala 317:7
+class BoomFrontend as BoomFrontend {
+  input clock: Clock
+  input reset: Reset
+  output auto: AutoBundle_12
+  output io: BoomFrontendBundle
+  val icache = Module(ICache)
+  icache.clock := clock
+  icache.reset := reset
+  val resetVectorSinkNodeIn = Wire(U32)
+  resetVectorSinkNodeIn := DontCare
+  resetVectorSinkNodeIn := auto.reset_vector_sink_in
+  icache.auto.master_out.d := auto.icache_master_out.d
+  connect(DecoupledIO_U5, auto.icache_master_out.a, icache.auto.master_out.a)
+  io.errors.bus.bits := DontCare
+  io.errors.bus.valid := DontCare
+  val bpd = Module(BranchPredictor)
+  bpd.clock := clock
+  bpd.reset := reset
+  bpd.io.f3_fire := 0.U(1.W)
+  val ras = Module(BoomRAS)
+  ras.clock := clock
+  ras.reset := reset
+  icache.io.invalidate := io.cpu.flush_icache
+  val tlb = Module(ITLB)
+  tlb.clock := clock
+  tlb.reset := reset
+  tlb.io.ptw.customCSRs := io.ptw.customCSRs
+  for i in 0 until 8 {
+    tlb.io.ptw.pmp[${i}] := io.ptw.pmp[${i}]
+  }
+  tlb.io.ptw.gstatus := io.ptw.gstatus
+  tlb.io.ptw.hstatus := io.ptw.hstatus
+  tlb.io.ptw.status := io.ptw.status
+  tlb.io.ptw.vsatp := io.ptw.vsatp
+  tlb.io.ptw.hgatp := io.ptw.hgatp
+  tlb.io.ptw.ptbr := io.ptw.ptbr
+  tlb.io.ptw.resp := io.ptw.resp
+  connect(DecoupledIO_U5, io.ptw.req, tlb.io.ptw.req)
+  val _io_cpu_perf_tlbMiss_T = and(io.ptw.req.ready, io.ptw.req.valid)
+  io.cpu.perf.tlbMiss := _io_cpu_perf_tlbMiss_T
+  io.cpu.perf.acquire := icache.io.perf.acquire
+  val s0_vpc = Wire(U40)
+  s0_vpc := 0.U(40.W)
+  val _s0_ghist_WIRE = Wire(GlobalHistory)
+  _s0_ghist_WIRE.ras_idx := 0.U(5.W)
+  _s0_ghist_WIRE.new_saw_branch_taken := 0.U(1.W)
+  _s0_ghist_WIRE.new_saw_branch_not_taken := 0.U(1.W)
+  _s0_ghist_WIRE.current_saw_branch_not_taken := 0.U(1.W)
+  _s0_ghist_WIRE.old_history := 0.U(64.W)
+  val s0_ghist = Wire(GlobalHistory)
+  s0_ghist := _s0_ghist_WIRE
+  val s0_tsrc = Wire(U3)
+  s0_tsrc := 0.U(3.W)
+  val s0_valid = Wire(U1)
+  s0_valid := 0.U(1.W)
+  val s0_is_replay = Wire(U1)
+  s0_is_replay := 0.U(1.W)
+  val s0_is_sfence = Wire(U1)
+  s0_is_sfence := 0.U(1.W)
+  val s0_replay_resp = Wire(TLBResp)
+  val s0_replay_ppc = Wire(U)
+  icache.io.req.valid := s0_valid
+  icache.io.req.bits.addr := s0_vpc
+  val _bpd_io_f0_req_valid_T = and(s0_valid, io.cpu.enable_bpd)
+  bpd.io.f0_req.valid := _bpd_io_f0_req_valid_T
+  val _bpd_io_f0_req_bits_pc_T = mux(io.cpu.enable_bpd, s0_vpc, 0.U(1.W))
+  bpd.io.f0_req.bits.pc := _bpd_io_f0_req_bits_pc_T
+  val _bpd_io_f0_req_bits_ghist_WIRE = Wire(GlobalHistory)
+  _bpd_io_f0_req_bits_ghist_WIRE.ras_idx := 0.U(5.W)
+  _bpd_io_f0_req_bits_ghist_WIRE.new_saw_branch_taken := 0.U(1.W)
+  _bpd_io_f0_req_bits_ghist_WIRE.new_saw_branch_not_taken := 0.U(1.W)
+  _bpd_io_f0_req_bits_ghist_WIRE.current_saw_branch_not_taken := 0.U(1.W)
+  _bpd_io_f0_req_bits_ghist_WIRE.old_history := 0.U(64.W)
+  val _bpd_io_f0_req_bits_ghist_T = mux(io.cpu.enable_bpd, s0_ghist, _bpd_io_f0_req_bits_ghist_WIRE)
+  connect(GlobalHistory, bpd.io.f0_req.bits.ghist, _bpd_io_f0_req_bits_ghist_T)
+  val s1_vpc = Reg(U, clock)
+  s1_vpc := s0_vpc
+  val s1_valid = RegInit(U1, clock, reset, 0.U(1.W))
+  s1_valid := s0_valid
+  val s1_ghist = Reg(GlobalHistory, clock)
+  s1_ghist := s0_ghist
+  val s1_is_replay = Reg(U1, clock)
+  s1_is_replay := s0_is_replay
+  val s1_is_sfence = Reg(U1, clock)
+  s1_is_sfence := s0_is_sfence
+  val f1_clear = Wire(U1)
+  f1_clear := 0.U(1.W)
+  val s1_tsrc = Reg(U, clock)
+  s1_tsrc := s0_tsrc
+  val _tlb_io_req_valid_T = eq(s1_is_replay, 0.U(1.W))
+  val _tlb_io_req_valid_T_1 = and(s1_valid, _tlb_io_req_valid_T)
+  val _tlb_io_req_valid_T_2 = eq(f1_clear, 0.U(1.W))
+  val _tlb_io_req_valid_T_3 = and(_tlb_io_req_valid_T_1, _tlb_io_req_valid_T_2)
+  val _tlb_io_req_valid_T_4 = or(_tlb_io_req_valid_T_3, s1_is_sfence)
+  tlb.io.req.valid := _tlb_io_req_valid_T_4
+  tlb.io.req.bits.cmd := DontCare
+  tlb.io.req.bits.vaddr := s1_vpc
+  tlb.io.req.bits.passthrough := 0.U(1.W)
+  tlb.io.req.bits.size := 4.U(3.W)
+  tlb.io.req.bits.prv := io.ptw.status.prv
+  tlb.io.req.bits.v := io.ptw.status.v
+  val tlb_io_sfence_REG = Reg(Valid_SFenceReq, clock)
+  tlb_io_sfence_REG := io.cpu.sfence
+  connect(Valid_SFenceReq, tlb.io.sfence, tlb_io_sfence_REG)
+  tlb.io.kill := 0.U(1.W)
+  val _s1_tlb_miss_T = eq(s1_is_replay, 0.U(1.W))
+  val s1_tlb_miss = and(_s1_tlb_miss_T, tlb.io.resp.miss)
+  val s1_tlb_resp_REG = Reg(TLBResp, clock)
+  s1_tlb_resp_REG := s0_replay_resp
+  val s1_tlb_resp = mux(s1_is_replay, s1_tlb_resp_REG, tlb.io.resp)
+  val s1_ppc_REG = Reg(U, clock)
+  s1_ppc_REG := s0_replay_ppc
+  val s1_ppc = mux(s1_is_replay, s1_ppc_REG, tlb.io.resp.paddr)
+  icache.io.s1_paddr := s1_ppc
+  val _icache_io_s1_kill_T = or(tlb.io.resp.miss, f1_clear)
+  icache.io.s1_kill := _icache_io_s1_kill_T
+  val f1_mask_idx = bits(s1_vpc, 3, 1)
+  val f1_mask_shamt = bits(f1_mask_idx, 1, 0)
+  val _f1_mask_end_mask_T = bits(s1_vpc, 5, 3)
+  val _f1_mask_end_mask_T_1 = eq(_f1_mask_end_mask_T, 7.U(3.W))
+  val _f1_mask_end_mask_T_2 = and(1.U(1.W), _f1_mask_end_mask_T_1)
+  val _f1_mask_end_mask_T_3 = mux(1.U(1.W), 15.U(4.W), 0.U(4.W))
+  val _f1_mask_end_mask_T_4 = mux(1.U(1.W), 255.U(8.W), 0.U(8.W))
+  val f1_mask_end_mask = mux(_f1_mask_end_mask_T_2, _f1_mask_end_mask_T_3, _f1_mask_end_mask_T_4)
+  val _f1_mask_T = dshl(255.U(8.W), f1_mask_shamt)
+  val f1_mask = and(_f1_mask_T, f1_mask_end_mask)
+  val _f1_redirects_T = bits(f1_mask, 0, 0)
+  val _f1_redirects_T_1 = and(_f1_redirects_T, bpd.io.resp.f1.preds[0].predicted_pc.valid)
+  for i in 0 until 7 {
+    val f1_redirects_${i} = and(_f1_redirects_T_${i*2+1}, bpd.io.resp.f1.preds[${i}].taken)
+    val _f1_redirects_T_${i*2+2} = bits(f1_mask, ${i+1}, ${i+1})
+    val _f1_redirects_T_${i*2+3} = and(_f1_redirects_T_${i*2+2}, bpd.io.resp.f1.preds[${i+1}].predicted_pc.valid)
+  }
+  val f1_redirects_7 = and(_f1_redirects_T_15, bpd.io.resp.f1.preds[7].taken)
+  val _f1_do_redirect_T = or(f1_redirects_0, f1_redirects_1)
+  val _f1_do_redirect_T_1 = or(_f1_do_redirect_T, f1_redirects_2)
+  for i in 0 until 5 {
+    val _f1_do_redirect_T_${i+2} = or(_f1_do_redirect_T_${i+1}, f1_redirects_${i+3})
+  }
+  val f1_do_redirect = and(_f1_do_redirect_T_6, 1.U(1.W))
+  val _f1_targ_T = or(f1_redirects_0, f1_redirects_1)
+  val _f1_targ_T_1 = or(_f1_targ_T, f1_redirects_2)
+  val _f1_targ_T_2 = or(_f1_targ_T_1, f1_redirects_3)
+  for i in 0 until 4 {
+    val _f1_targ_T_${i+3} = mux(f1_redirects_${i}, bpd.io.resp.f1.preds[${i}].predicted_pc.bits, 0.U(1.W))
+  }
+  val _f1_targ_T_7 = or(_f1_targ_T_3, _f1_targ_T_4)
+  val _f1_targ_T_8 = or(_f1_targ_T_7, _f1_targ_T_5)
+  val _f1_targ_T_9 = or(_f1_targ_T_8, _f1_targ_T_6)
+  val _f1_targ_WIRE = Wire(U40)
+  _f1_targ_WIRE := _f1_targ_T_9
+  for i in 0 until 4 {
+    val _f1_targ_T_${i+10} = mux(f1_redirects_${i+4}, bpd.io.resp.f1.preds[${i+4}].predicted_pc.bits, 0.U(1.W))
+  }
+  val _f1_targ_T_14 = or(_f1_targ_T_10, _f1_targ_T_11)
+  val _f1_targ_T_15 = or(_f1_targ_T_14, _f1_targ_T_12)
+  val _f1_targ_T_16 = or(_f1_targ_T_15, _f1_targ_T_13)
+  val _f1_targ_WIRE_1 = Wire(U40)
+  _f1_targ_WIRE_1 := _f1_targ_T_16
+  val f1_targ = mux(_f1_targ_T_2, _f1_targ_WIRE, _f1_targ_WIRE_1)
+  val _f1_next_fetch_T = not(s1_vpc)
+  val _f1_next_fetch_T_1 = or(_f1_next_fetch_T, 7.U(3.W))
+  val _f1_next_fetch_T_2 = not(_f1_next_fetch_T_1)
+  val _f1_next_fetch_T_3 = bits(s1_vpc, 5, 3)
+  val _f1_next_fetch_T_4 = eq(_f1_next_fetch_T_3, 7.U(3.W))
+  val _f1_next_fetch_T_5 = and(1.U(1.W), _f1_next_fetch_T_4)
+  val _f1_next_fetch_T_6 = mux(_f1_next_fetch_T_5, 8.U(4.W), 16.U(5.W))
+  val _f1_next_fetch_T_7 = add(_f1_next_fetch_T_2, _f1_next_fetch_T_6)
+  val f1_next_fetch = tail(_f1_next_fetch_T_7, 1)
+  val f1_predicted_target = mux(f1_do_redirect, f1_targ, f1_next_fetch)
+  val f1_predicted_ghist_lo_lo = cat(bpd.io.resp.f1.preds[1].is_br, bpd.io.resp.f1.preds[0].is_br)
+  val f1_predicted_ghist_lo_hi = cat(bpd.io.resp.f1.preds[3].is_br, bpd.io.resp.f1.preds[2].is_br)
+  val f1_predicted_ghist_lo = cat(f1_predicted_ghist_lo_hi, f1_predicted_ghist_lo_lo)
+  val f1_predicted_ghist_hi_lo = cat(bpd.io.resp.f1.preds[5].is_br, bpd.io.resp.f1.preds[4].is_br)
+  val f1_predicted_ghist_hi_hi = cat(bpd.io.resp.f1.preds[7].is_br, bpd.io.resp.f1.preds[6].is_br)
+  val f1_predicted_ghist_hi = cat(f1_predicted_ghist_hi_hi, f1_predicted_ghist_hi_lo)
+  val _f1_predicted_ghist_T = cat(f1_predicted_ghist_hi, f1_predicted_ghist_lo)
+  val _f1_predicted_ghist_T_1 = and(_f1_predicted_ghist_T, f1_mask)
+  val _f1_predicted_ghist_T_2 = mux(f1_redirects_6, bpd.io.resp.f1.preds[6], bpd.io.resp.f1.preds[7])
+  for i in 0 until 6 {
+    val _f1_predicted_ghist_T_${i+3} = mux(f1_redirects_${i*-1+5}, bpd.io.resp.f1.preds[${i*-1+5}], _f1_predicted_ghist_T_${i+2})
+  }
+  val _f1_predicted_ghist_T_9 = and(_f1_predicted_ghist_T_8.taken, f1_do_redirect)
+  val _f1_predicted_ghist_T_10 = mux(f1_redirects_6, bpd.io.resp.f1.preds[6], bpd.io.resp.f1.preds[7])
+  for i in 0 until 6 {
+    val _f1_predicted_ghist_T_${i+11} = mux(f1_redirects_${i*-1+5}, bpd.io.resp.f1.preds[${i*-1+5}], _f1_predicted_ghist_T_${i+10})
+  }
+  val _f1_predicted_ghist_T_17 = mux(f1_redirects_6, 6.U(3.W), 7.U(3.W))
+  for i in 0 until 3 {
+    val _f1_predicted_ghist_T_${i*2+18} = mux(f1_redirects_${i*-2+5}, ${i*-2+5}.U(${i*-1+3}.W), _f1_predicted_ghist_T_${i*2+17})
+    val _f1_predicted_ghist_T_${i*2+19} = mux(f1_redirects_${i*-2+4}, ${i*-2+4}.U(${i*-1+3}.W), _f1_predicted_ghist_T_${i*2+18})
+  }
+  val f1_predicted_ghist_cfi_idx_fixed = bits(_f1_predicted_ghist_T_23, 2, 0)
+  val f1_predicted_ghist_cfi_idx_oh = dshl(1.U(1.W), f1_predicted_ghist_cfi_idx_fixed)
+  val f1_predicted_ghist = Wire(GlobalHistory)
+  val _f1_predicted_ghist_not_taken_branches_T = dshr(f1_predicted_ghist_cfi_idx_oh, 0.U(1.W))
+  val _f1_predicted_ghist_not_taken_branches_T_1 = dshr(f1_predicted_ghist_cfi_idx_oh, 1.U(1.W))
+  val _f1_predicted_ghist_not_taken_branches_T_2 = dshr(f1_predicted_ghist_cfi_idx_oh, 2.U(2.W))
+  val _f1_predicted_ghist_not_taken_branches_T_3 = dshr(f1_predicted_ghist_cfi_idx_oh, 3.U(2.W))
+  for i in 0 until 4 {
+    val _f1_predicted_ghist_not_taken_branches_T_${i+4} = dshr(f1_predicted_ghist_cfi_idx_oh, ${i+4}.U(3.W))
+  }
+  val _f1_predicted_ghist_not_taken_branches_T_8 = or(_f1_predicted_ghist_not_taken_branches_T, _f1_predicted_ghist_not_taken_branches_T_1)
+  for i in 0 until 6 {
+    val _f1_predicted_ghist_not_taken_branches_T_${i+9} = or(_f1_predicted_ghist_not_taken_branches_T_${i+8}, _f1_predicted_ghist_not_taken_branches_T_${i+2})
+  }
+  val _f1_predicted_ghist_not_taken_branches_T_15 = and(_f1_predicted_ghist_T_16.is_br, _f1_predicted_ghist_T_9)
+  val _f1_predicted_ghist_not_taken_branches_T_16 = mux(_f1_predicted_ghist_not_taken_branches_T_15, f1_predicted_ghist_cfi_idx_oh, 0.U(8.W))
+  val _f1_predicted_ghist_not_taken_branches_T_17 = not(_f1_predicted_ghist_not_taken_branches_T_16)
+  val _f1_predicted_ghist_not_taken_branches_T_18 = and(_f1_predicted_ghist_not_taken_branches_T_14, _f1_predicted_ghist_not_taken_branches_T_17)
+  val _f1_predicted_ghist_not_taken_branches_T_19 = not(0.U(8.W))
+  val _f1_predicted_ghist_not_taken_branches_T_20 = mux(f1_do_redirect, _f1_predicted_ghist_not_taken_branches_T_18, _f1_predicted_ghist_not_taken_branches_T_19)
+  val f1_predicted_ghist_not_taken_branches = and(_f1_predicted_ghist_T_1, _f1_predicted_ghist_not_taken_branches_T_20)
+  val _f1_predicted_ghist_base_T = shl(s1_ghist.old_history, 1)
+  val _f1_predicted_ghist_base_T_1 = or(_f1_predicted_ghist_base_T, 1.U(1.W))
+  val _f1_predicted_ghist_base_T_2 = shl(s1_ghist.old_history, 1)
+  val _f1_predicted_ghist_base_T_3 = mux(s1_ghist.new_saw_branch_not_taken, _f1_predicted_ghist_base_T_2, s1_ghist.old_history)
+  val f1_predicted_ghist_base = mux(s1_ghist.new_saw_branch_taken, _f1_predicted_ghist_base_T_1, _f1_predicted_ghist_base_T_3)
+  val _f1_predicted_ghist_cfi_in_bank_0_T = and(f1_do_redirect, _f1_predicted_ghist_T_9)
+  val _f1_predicted_ghist_cfi_in_bank_0_T_1 = lt(f1_predicted_ghist_cfi_idx_fixed, 4.U(3.W))
+  val f1_predicted_ghist_cfi_in_bank_0 = and(_f1_predicted_ghist_cfi_in_bank_0_T, _f1_predicted_ghist_cfi_in_bank_0_T_1)
+  val _f1_predicted_ghist_ignore_second_bank_T = bits(s1_vpc, 5, 3)
+  val _f1_predicted_ghist_ignore_second_bank_T_1 = eq(_f1_predicted_ghist_ignore_second_bank_T, 7.U(3.W))
+  val _f1_predicted_ghist_ignore_second_bank_T_2 = and(1.U(1.W), _f1_predicted_ghist_ignore_second_bank_T_1)
+  val f1_predicted_ghist_ignore_second_bank = or(f1_predicted_ghist_cfi_in_bank_0, _f1_predicted_ghist_ignore_second_bank_T_2)
+  val _f1_predicted_ghist_first_bank_saw_not_taken_T = bits(f1_predicted_ghist_not_taken_branches, 3, 0)
+  val _f1_predicted_ghist_first_bank_saw_not_taken_T_1 = neq(_f1_predicted_ghist_first_bank_saw_not_taken_T, 0.U(1.W))
+  val f1_predicted_ghist_first_bank_saw_not_taken = or(_f1_predicted_ghist_first_bank_saw_not_taken_T_1, s1_ghist.current_saw_branch_not_taken)
+  f1_predicted_ghist.current_saw_branch_not_taken := 0.U(1.W)
+  when (f1_predicted_ghist_ignore_second_bank) {
+    val _f1_predicted_ghist_new_history_old_history_T = shl(s1_ghist.old_history, 1)
+    val _f1_predicted_ghist_new_history_old_history_T_1 = or(_f1_predicted_ghist_new_history_old_history_T, 1.U(1.W))
+    val _f1_predicted_ghist_new_history_old_history_T_2 = shl(s1_ghist.old_history, 1)
+    val _f1_predicted_ghist_new_history_old_history_T_3 = mux(s1_ghist.new_saw_branch_not_taken, _f1_predicted_ghist_new_history_old_history_T_2, s1_ghist.old_history)
+    val _f1_predicted_ghist_new_history_old_history_T_4 = mux(s1_ghist.new_saw_branch_taken, _f1_predicted_ghist_new_history_old_history_T_1, _f1_predicted_ghist_new_history_old_history_T_3)
+    f1_predicted_ghist.old_history := _f1_predicted_ghist_new_history_old_history_T_4
+    f1_predicted_ghist.new_saw_branch_not_taken := f1_predicted_ghist_first_bank_saw_not_taken
+    val _f1_predicted_ghist_new_history_new_saw_branch_taken_T = and(_f1_predicted_ghist_T_16.is_br, f1_predicted_ghist_cfi_in_bank_0)
+    f1_predicted_ghist.new_saw_branch_taken := _f1_predicted_ghist_new_history_new_saw_branch_taken_T
+  } else {
+    val _f1_predicted_ghist_new_history_old_history_T_5 = and(_f1_predicted_ghist_T_16.is_br, f1_predicted_ghist_cfi_in_bank_0)
+    val _f1_predicted_ghist_new_history_old_history_T_6 = shl(s1_ghist.old_history, 1)
+    val _f1_predicted_ghist_new_history_old_history_T_7 = or(_f1_predicted_ghist_new_history_old_history_T_6, 1.U(1.W))
+    val _f1_predicted_ghist_new_history_old_history_T_8 = shl(s1_ghist.old_history, 1)
+    val _f1_predicted_ghist_new_history_old_history_T_9 = mux(s1_ghist.new_saw_branch_not_taken, _f1_predicted_ghist_new_history_old_history_T_8, s1_ghist.old_history)
+    val _f1_predicted_ghist_new_history_old_history_T_10 = mux(s1_ghist.new_saw_branch_taken, _f1_predicted_ghist_new_history_old_history_T_7, _f1_predicted_ghist_new_history_old_history_T_9)
+    val _f1_predicted_ghist_new_history_old_history_T_11 = shl(_f1_predicted_ghist_new_history_old_history_T_10, 1)
+    val _f1_predicted_ghist_new_history_old_history_T_12 = or(_f1_predicted_ghist_new_history_old_history_T_11, 1.U(1.W))
+    val _f1_predicted_ghist_new_history_old_history_T_13 = shl(s1_ghist.old_history, 1)
+    val _f1_predicted_ghist_new_history_old_history_T_14 = or(_f1_predicted_ghist_new_history_old_history_T_13, 1.U(1.W))
+    val _f1_predicted_ghist_new_history_old_history_T_15 = shl(s1_ghist.old_history, 1)
+    val _f1_predicted_ghist_new_history_old_history_T_16 = mux(s1_ghist.new_saw_branch_not_taken, _f1_predicted_ghist_new_history_old_history_T_15, s1_ghist.old_history)
+    val _f1_predicted_ghist_new_history_old_history_T_17 = mux(s1_ghist.new_saw_branch_taken, _f1_predicted_ghist_new_history_old_history_T_14, _f1_predicted_ghist_new_history_old_history_T_16)
+    val _f1_predicted_ghist_new_history_old_history_T_18 = shl(_f1_predicted_ghist_new_history_old_history_T_17, 1)
+    val _f1_predicted_ghist_new_history_old_history_T_19 = shl(s1_ghist.old_history, 1)
+    val _f1_predicted_ghist_new_history_old_history_T_20 = or(_f1_predicted_ghist_new_history_old_history_T_19, 1.U(1.W))
+    val _f1_predicted_ghist_new_history_old_history_T_21 = shl(s1_ghist.old_history, 1)
+    val _f1_predicted_ghist_new_history_old_history_T_22 = mux(s1_ghist.new_saw_branch_not_taken, _f1_predicted_ghist_new_history_old_history_T_21, s1_ghist.old_history)
+    val _f1_predicted_ghist_new_history_old_history_T_23 = mux(s1_ghist.new_saw_branch_taken, _f1_predicted_ghist_new_history_old_history_T_20, _f1_predicted_ghist_new_history_old_history_T_22)
+    val _f1_predicted_ghist_new_history_old_history_T_24 = mux(f1_predicted_ghist_first_bank_saw_not_taken, _f1_predicted_ghist_new_history_old_history_T_18, _f1_predicted_ghist_new_history_old_history_T_23)
+    val _f1_predicted_ghist_new_history_old_history_T_25 = mux(_f1_predicted_ghist_new_history_old_history_T_5, _f1_predicted_ghist_new_history_old_history_T_12, _f1_predicted_ghist_new_history_old_history_T_24)
+    f1_predicted_ghist.old_history := _f1_predicted_ghist_new_history_old_history_T_25
+    val _f1_predicted_ghist_new_history_new_saw_branch_not_taken_T = bits(f1_predicted_ghist_not_taken_branches, 7, 4)
+    val _f1_predicted_ghist_new_history_new_saw_branch_not_taken_T_1 = neq(_f1_predicted_ghist_new_history_new_saw_branch_not_taken_T, 0.U(1.W))
+    f1_predicted_ghist.new_saw_branch_not_taken := _f1_predicted_ghist_new_history_new_saw_branch_not_taken_T_1
+    val _f1_predicted_ghist_new_history_new_saw_branch_taken_T_1 = and(f1_do_redirect, _f1_predicted_ghist_T_9)
+    val _f1_predicted_ghist_new_history_new_saw_branch_taken_T_2 = and(_f1_predicted_ghist_new_history_new_saw_branch_taken_T_1, _f1_predicted_ghist_T_16.is_br)
+    val _f1_predicted_ghist_new_history_new_saw_branch_taken_T_3 = eq(f1_predicted_ghist_cfi_in_bank_0, 0.U(1.W))
+    val _f1_predicted_ghist_new_history_new_saw_branch_taken_T_4 = and(_f1_predicted_ghist_new_history_new_saw_branch_taken_T_2, _f1_predicted_ghist_new_history_new_saw_branch_taken_T_3)
+    f1_predicted_ghist.new_saw_branch_taken := _f1_predicted_ghist_new_history_new_saw_branch_taken_T_4
+  }
+  val _f1_predicted_ghist_new_history_ras_idx_T = and(f1_do_redirect, 0.U(1.W))
+  val _f1_predicted_ghist_new_history_ras_idx_T_1 = add(s1_ghist.ras_idx, 1.U(1.W))
+  val _f1_predicted_ghist_new_history_ras_idx_T_2 = tail(_f1_predicted_ghist_new_history_ras_idx_T_1, 1)
+  val _f1_predicted_ghist_new_history_ras_idx_T_3 = bits(_f1_predicted_ghist_new_history_ras_idx_T_2, 4, 0)
+  val _f1_predicted_ghist_new_history_ras_idx_T_4 = and(f1_do_redirect, 0.U(1.W))
+  val _f1_predicted_ghist_new_history_ras_idx_T_5 = sub(s1_ghist.ras_idx, 1.U(1.W))
+  val _f1_predicted_ghist_new_history_ras_idx_T_6 = tail(_f1_predicted_ghist_new_history_ras_idx_T_5, 1)
+  val _f1_predicted_ghist_new_history_ras_idx_T_7 = bits(_f1_predicted_ghist_new_history_ras_idx_T_6, 4, 0)
+  val _f1_predicted_ghist_new_history_ras_idx_T_8 = mux(_f1_predicted_ghist_new_history_ras_idx_T_4, _f1_predicted_ghist_new_history_ras_idx_T_7, s1_ghist.ras_idx)
+  val _f1_predicted_ghist_new_history_ras_idx_T_9 = mux(_f1_predicted_ghist_new_history_ras_idx_T, _f1_predicted_ghist_new_history_ras_idx_T_3, _f1_predicted_ghist_new_history_ras_idx_T_8)
+  f1_predicted_ghist.ras_idx := _f1_predicted_ghist_new_history_ras_idx_T_9
+  when (s1_valid) {
+    s0_valid := 1.U(1.W)
+    s0_tsrc := 0.U(3.W)
+    s0_vpc := f1_predicted_target
+    s0_ghist := f1_predicted_ghist
+    s0_is_replay := 0.U(1.W)
+  }
+  val _s2_valid_T = eq(f1_clear, 0.U(1.W))
+  val _s2_valid_T_1 = and(s1_valid, _s2_valid_T)
+  val s2_valid = RegInit(U1, clock, reset, 0.U(1.W))
+  s2_valid := _s2_valid_T_1
+  val s2_vpc = Reg(U, clock)
+  s2_vpc := s1_vpc
+  val s2_ghist = Reg(GlobalHistory, clock)
+  s2_ghist := s1_ghist
+  val s2_ppc = Reg(U, clock)
+  s2_ppc := s1_ppc
+  val s2_tsrc = Reg(U, clock)
+  s2_tsrc := s1_tsrc
+  val s2_fsrc = Wire(U3)
+  s2_fsrc := 0.U(3.W)
+  val f2_clear = Wire(U1)
+  f2_clear := 0.U(1.W)
+  val s2_tlb_resp = Reg(TLBResp, clock)
+  s2_tlb_resp := s1_tlb_resp
+  val s2_tlb_miss = Reg(U1, clock)
+  s2_tlb_miss := s1_tlb_miss
+  val s2_is_replay_REG = Reg(U1, clock)
+  s2_is_replay_REG := s1_is_replay
+  val s2_is_replay = and(s2_is_replay_REG, s2_valid)
+  val _s2_xcpt_T = or(s2_tlb_resp.ae.inst, s2_tlb_resp.pf.inst)
+  val _s2_xcpt_T_1 = and(s2_valid, _s2_xcpt_T)
+  val _s2_xcpt_T_2 = eq(s2_is_replay, 0.U(1.W))
+  val s2_xcpt = and(_s2_xcpt_T_1, _s2_xcpt_T_2)
+  val f3_ready = Wire(U1)
+  icache.io.s2_kill := s2_xcpt
+  icache.io.s2_prefetch := 0.U(1.W)
+  val f2_fetch_mask_idx = bits(s2_vpc, 3, 1)
+  val f2_fetch_mask_shamt = bits(f2_fetch_mask_idx, 1, 0)
+  val _f2_fetch_mask_end_mask_T = bits(s2_vpc, 5, 3)
+  val _f2_fetch_mask_end_mask_T_1 = eq(_f2_fetch_mask_end_mask_T, 7.U(3.W))
+  val _f2_fetch_mask_end_mask_T_2 = and(1.U(1.W), _f2_fetch_mask_end_mask_T_1)
+  val _f2_fetch_mask_end_mask_T_3 = mux(1.U(1.W), 15.U(4.W), 0.U(4.W))
+  val _f2_fetch_mask_end_mask_T_4 = mux(1.U(1.W), 255.U(8.W), 0.U(8.W))
+  val f2_fetch_mask_end_mask = mux(_f2_fetch_mask_end_mask_T_2, _f2_fetch_mask_end_mask_T_3, _f2_fetch_mask_end_mask_T_4)
+  val _f2_fetch_mask_T = dshl(255.U(8.W), f2_fetch_mask_shamt)
+  val f2_fetch_mask = and(_f2_fetch_mask_T, f2_fetch_mask_end_mask)
+  val _f2_redirects_T = bits(f2_fetch_mask, 0, 0)
+  val _f2_redirects_T_1 = and(_f2_redirects_T, bpd.io.resp.f2.preds[0].predicted_pc.valid)
+  for i in 0 until 7 {
+    val f2_redirects_${i} = and(_f2_redirects_T_${i*2+1}, bpd.io.resp.f2.preds[${i}].taken)
+    val _f2_redirects_T_${i*2+2} = bits(f2_fetch_mask, ${i+1}, ${i+1})
+    val _f2_redirects_T_${i*2+3} = and(_f2_redirects_T_${i*2+2}, bpd.io.resp.f2.preds[${i+1}].predicted_pc.valid)
+  }
+  val f2_redirects_7 = and(_f2_redirects_T_15, bpd.io.resp.f2.preds[7].taken)
+  val _f2_do_redirect_T = or(f2_redirects_0, f2_redirects_1)
+  val _f2_do_redirect_T_1 = or(_f2_do_redirect_T, f2_redirects_2)
+  for i in 0 until 5 {
+    val _f2_do_redirect_T_${i+2} = or(_f2_do_redirect_T_${i+1}, f2_redirects_${i+3})
+  }
+  val f2_do_redirect = and(_f2_do_redirect_T_6, 1.U(1.W))
+  val f2_next_fetch = Reg(U, clock)
+  f2_next_fetch := f1_next_fetch
+  val _f2_predicted_target_T = mux(f2_redirects_6, bpd.io.resp.f2.preds[6].predicted_pc.bits, bpd.io.resp.f2.preds[7].predicted_pc.bits)
+  val _f2_predicted_target_T_1 = mux(f2_redirects_5, bpd.io.resp.f2.preds[5].predicted_pc.bits, _f2_predicted_target_T)
+  for i in 0 until 5 {
+    val _f2_predicted_target_T_${i+2} = mux(f2_redirects_${i*-1+4}, bpd.io.resp.f2.preds[${i*-1+4}].predicted_pc.bits, _f2_predicted_target_T_${i+1})
+  }
+  val f2_predicted_target = mux(f2_do_redirect, _f2_predicted_target_T_6, f2_next_fetch)
+  val _f2_predicted_ghist_T = and(bpd.io.resp.f2.preds[0].is_br, bpd.io.resp.f2.preds[0].predicted_pc.valid)
+  for i in 0 until 7 {
+    val _f2_predicted_ghist_T_${i+1} = and(bpd.io.resp.f2.preds[${i+1}].is_br, bpd.io.resp.f2.preds[${i+1}].predicted_pc.valid)
+  }
+  val f2_predicted_ghist_lo_lo = cat(_f2_predicted_ghist_T_1, _f2_predicted_ghist_T)
+  val f2_predicted_ghist_lo_hi = cat(_f2_predicted_ghist_T_3, _f2_predicted_ghist_T_2)
+  val f2_predicted_ghist_lo = cat(f2_predicted_ghist_lo_hi, f2_predicted_ghist_lo_lo)
+  val f2_predicted_ghist_hi_lo = cat(_f2_predicted_ghist_T_5, _f2_predicted_ghist_T_4)
+  val f2_predicted_ghist_hi_hi = cat(_f2_predicted_ghist_T_7, _f2_predicted_ghist_T_6)
+  val f2_predicted_ghist_hi = cat(f2_predicted_ghist_hi_hi, f2_predicted_ghist_hi_lo)
+  val _f2_predicted_ghist_T_8 = cat(f2_predicted_ghist_hi, f2_predicted_ghist_lo)
+  val _f2_predicted_ghist_T_9 = and(_f2_predicted_ghist_T_8, f2_fetch_mask)
+  val _f2_predicted_ghist_T_10 = mux(f2_redirects_6, bpd.io.resp.f2.preds[6], bpd.io.resp.f2.preds[7])
+  for i in 0 until 6 {
+    val _f2_predicted_ghist_T_${i+11} = mux(f2_redirects_${i*-1+5}, bpd.io.resp.f2.preds[${i*-1+5}], _f2_predicted_ghist_T_${i+10})
+  }
+  val _f2_predicted_ghist_T_17 = and(_f2_predicted_ghist_T_16.taken, f2_do_redirect)
+  val _f2_predicted_ghist_T_18 = mux(f2_redirects_6, bpd.io.resp.f2.preds[6], bpd.io.resp.f2.preds[7])
+  for i in 0 until 6 {
+    val _f2_predicted_ghist_T_${i+19} = mux(f2_redirects_${i*-1+5}, bpd.io.resp.f2.preds[${i*-1+5}], _f2_predicted_ghist_T_${i+18})
+  }
+  val _f2_predicted_ghist_T_25 = mux(f2_redirects_6, 6.U(3.W), 7.U(3.W))
+  for i in 0 until 3 {
+    val _f2_predicted_ghist_T_${i*2+26} = mux(f2_redirects_${i*-2+5}, ${i*-2+5}.U(${i*-1+3}.W), _f2_predicted_ghist_T_${i*2+25})
+    val _f2_predicted_ghist_T_${i*2+27} = mux(f2_redirects_${i*-2+4}, ${i*-2+4}.U(${i*-1+3}.W), _f2_predicted_ghist_T_${i*2+26})
+  }
+  val f2_predicted_ghist_cfi_idx_fixed = bits(_f2_predicted_ghist_T_31, 2, 0)
+  val f2_predicted_ghist_cfi_idx_oh = dshl(1.U(1.W), f2_predicted_ghist_cfi_idx_fixed)
+  val f2_predicted_ghist = Wire(GlobalHistory)
+  val _f2_predicted_ghist_not_taken_branches_T = dshr(f2_predicted_ghist_cfi_idx_oh, 0.U(1.W))
+  val _f2_predicted_ghist_not_taken_branches_T_1 = dshr(f2_predicted_ghist_cfi_idx_oh, 1.U(1.W))
+  val _f2_predicted_ghist_not_taken_branches_T_2 = dshr(f2_predicted_ghist_cfi_idx_oh, 2.U(2.W))
+  val _f2_predicted_ghist_not_taken_branches_T_3 = dshr(f2_predicted_ghist_cfi_idx_oh, 3.U(2.W))
+  for i in 0 until 4 {
+    val _f2_predicted_ghist_not_taken_branches_T_${i+4} = dshr(f2_predicted_ghist_cfi_idx_oh, ${i+4}.U(3.W))
+  }
+  val _f2_predicted_ghist_not_taken_branches_T_8 = or(_f2_predicted_ghist_not_taken_branches_T, _f2_predicted_ghist_not_taken_branches_T_1)
+  for i in 0 until 6 {
+    val _f2_predicted_ghist_not_taken_branches_T_${i+9} = or(_f2_predicted_ghist_not_taken_branches_T_${i+8}, _f2_predicted_ghist_not_taken_branches_T_${i+2})
+  }
+  val _f2_predicted_ghist_not_taken_branches_T_15 = and(_f2_predicted_ghist_T_24.is_br, _f2_predicted_ghist_T_17)
+  val _f2_predicted_ghist_not_taken_branches_T_16 = mux(_f2_predicted_ghist_not_taken_branches_T_15, f2_predicted_ghist_cfi_idx_oh, 0.U(8.W))
+  val _f2_predicted_ghist_not_taken_branches_T_17 = not(_f2_predicted_ghist_not_taken_branches_T_16)
+  val _f2_predicted_ghist_not_taken_branches_T_18 = and(_f2_predicted_ghist_not_taken_branches_T_14, _f2_predicted_ghist_not_taken_branches_T_17)
+  val _f2_predicted_ghist_not_taken_branches_T_19 = not(0.U(8.W))
+  val _f2_predicted_ghist_not_taken_branches_T_20 = mux(f2_do_redirect, _f2_predicted_ghist_not_taken_branches_T_18, _f2_predicted_ghist_not_taken_branches_T_19)
+  val f2_predicted_ghist_not_taken_branches = and(_f2_predicted_ghist_T_9, _f2_predicted_ghist_not_taken_branches_T_20)
+  val _f2_predicted_ghist_base_T = shl(s2_ghist.old_history, 1)
+  val _f2_predicted_ghist_base_T_1 = or(_f2_predicted_ghist_base_T, 1.U(1.W))
+  val _f2_predicted_ghist_base_T_2 = shl(s2_ghist.old_history, 1)
+  val _f2_predicted_ghist_base_T_3 = mux(s2_ghist.new_saw_branch_not_taken, _f2_predicted_ghist_base_T_2, s2_ghist.old_history)
+  val f2_predicted_ghist_base = mux(s2_ghist.new_saw_branch_taken, _f2_predicted_ghist_base_T_1, _f2_predicted_ghist_base_T_3)
+  val _f2_predicted_ghist_cfi_in_bank_0_T = and(f2_do_redirect, _f2_predicted_ghist_T_17)
+  val _f2_predicted_ghist_cfi_in_bank_0_T_1 = lt(f2_predicted_ghist_cfi_idx_fixed, 4.U(3.W))
+  val f2_predicted_ghist_cfi_in_bank_0 = and(_f2_predicted_ghist_cfi_in_bank_0_T, _f2_predicted_ghist_cfi_in_bank_0_T_1)
+  val _f2_predicted_ghist_ignore_second_bank_T = bits(s2_vpc, 5, 3)
+  val _f2_predicted_ghist_ignore_second_bank_T_1 = eq(_f2_predicted_ghist_ignore_second_bank_T, 7.U(3.W))
+  val _f2_predicted_ghist_ignore_second_bank_T_2 = and(1.U(1.W), _f2_predicted_ghist_ignore_second_bank_T_1)
+  val f2_predicted_ghist_ignore_second_bank = or(f2_predicted_ghist_cfi_in_bank_0, _f2_predicted_ghist_ignore_second_bank_T_2)
+  val _f2_predicted_ghist_first_bank_saw_not_taken_T = bits(f2_predicted_ghist_not_taken_branches, 3, 0)
+  val _f2_predicted_ghist_first_bank_saw_not_taken_T_1 = neq(_f2_predicted_ghist_first_bank_saw_not_taken_T, 0.U(1.W))
+  val f2_predicted_ghist_first_bank_saw_not_taken = or(_f2_predicted_ghist_first_bank_saw_not_taken_T_1, s2_ghist.current_saw_branch_not_taken)
+  f2_predicted_ghist.current_saw_branch_not_taken := 0.U(1.W)
+  when (f2_predicted_ghist_ignore_second_bank) {
+    val _f2_predicted_ghist_new_history_old_history_T = shl(s2_ghist.old_history, 1)
+    val _f2_predicted_ghist_new_history_old_history_T_1 = or(_f2_predicted_ghist_new_history_old_history_T, 1.U(1.W))
+    val _f2_predicted_ghist_new_history_old_history_T_2 = shl(s2_ghist.old_history, 1)
+    val _f2_predicted_ghist_new_history_old_history_T_3 = mux(s2_ghist.new_saw_branch_not_taken, _f2_predicted_ghist_new_history_old_history_T_2, s2_ghist.old_history)
+    val _f2_predicted_ghist_new_history_old_history_T_4 = mux(s2_ghist.new_saw_branch_taken, _f2_predicted_ghist_new_history_old_history_T_1, _f2_predicted_ghist_new_history_old_history_T_3)
+    f2_predicted_ghist.old_history := _f2_predicted_ghist_new_history_old_history_T_4
+    f2_predicted_ghist.new_saw_branch_not_taken := f2_predicted_ghist_first_bank_saw_not_taken
+    val _f2_predicted_ghist_new_history_new_saw_branch_taken_T = and(_f2_predicted_ghist_T_24.is_br, f2_predicted_ghist_cfi_in_bank_0)
+    f2_predicted_ghist.new_saw_branch_taken := _f2_predicted_ghist_new_history_new_saw_branch_taken_T
+  } else {
+    val _f2_predicted_ghist_new_history_old_history_T_5 = and(_f2_predicted_ghist_T_24.is_br, f2_predicted_ghist_cfi_in_bank_0)
+    val _f2_predicted_ghist_new_history_old_history_T_6 = shl(s2_ghist.old_history, 1)
+    val _f2_predicted_ghist_new_history_old_history_T_7 = or(_f2_predicted_ghist_new_history_old_history_T_6, 1.U(1.W))
+    val _f2_predicted_ghist_new_history_old_history_T_8 = shl(s2_ghist.old_history, 1)
+    val _f2_predicted_ghist_new_history_old_history_T_9 = mux(s2_ghist.new_saw_branch_not_taken, _f2_predicted_ghist_new_history_old_history_T_8, s2_ghist.old_history)
+    val _f2_predicted_ghist_new_history_old_history_T_10 = mux(s2_ghist.new_saw_branch_taken, _f2_predicted_ghist_new_history_old_history_T_7, _f2_predicted_ghist_new_history_old_history_T_9)
+    val _f2_predicted_ghist_new_history_old_history_T_11 = shl(_f2_predicted_ghist_new_history_old_history_T_10, 1)
+    val _f2_predicted_ghist_new_history_old_history_T_12 = or(_f2_predicted_ghist_new_history_old_history_T_11, 1.U(1.W))
+    val _f2_predicted_ghist_new_history_old_history_T_13 = shl(s2_ghist.old_history, 1)
+    val _f2_predicted_ghist_new_history_old_history_T_14 = or(_f2_predicted_ghist_new_history_old_history_T_13, 1.U(1.W))
+    val _f2_predicted_ghist_new_history_old_history_T_15 = shl(s2_ghist.old_history, 1)
+    val _f2_predicted_ghist_new_history_old_history_T_16 = mux(s2_ghist.new_saw_branch_not_taken, _f2_predicted_ghist_new_history_old_history_T_15, s2_ghist.old_history)
+    val _f2_predicted_ghist_new_history_old_history_T_17 = mux(s2_ghist.new_saw_branch_taken, _f2_predicted_ghist_new_history_old_history_T_14, _f2_predicted_ghist_new_history_old_history_T_16)
+    val _f2_predicted_ghist_new_history_old_history_T_18 = shl(_f2_predicted_ghist_new_history_old_history_T_17, 1)
+    val _f2_predicted_ghist_new_history_old_history_T_19 = shl(s2_ghist.old_history, 1)
+    val _f2_predicted_ghist_new_history_old_history_T_20 = or(_f2_predicted_ghist_new_history_old_history_T_19, 1.U(1.W))
+    val _f2_predicted_ghist_new_history_old_history_T_21 = shl(s2_ghist.old_history, 1)
+    val _f2_predicted_ghist_new_history_old_history_T_22 = mux(s2_ghist.new_saw_branch_not_taken, _f2_predicted_ghist_new_history_old_history_T_21, s2_ghist.old_history)
+    val _f2_predicted_ghist_new_history_old_history_T_23 = mux(s2_ghist.new_saw_branch_taken, _f2_predicted_ghist_new_history_old_history_T_20, _f2_predicted_ghist_new_history_old_history_T_22)
+    val _f2_predicted_ghist_new_history_old_history_T_24 = mux(f2_predicted_ghist_first_bank_saw_not_taken, _f2_predicted_ghist_new_history_old_history_T_18, _f2_predicted_ghist_new_history_old_history_T_23)
+    val _f2_predicted_ghist_new_history_old_history_T_25 = mux(_f2_predicted_ghist_new_history_old_history_T_5, _f2_predicted_ghist_new_history_old_history_T_12, _f2_predicted_ghist_new_history_old_history_T_24)
+    f2_predicted_ghist.old_history := _f2_predicted_ghist_new_history_old_history_T_25
+    val _f2_predicted_ghist_new_history_new_saw_branch_not_taken_T = bits(f2_predicted_ghist_not_taken_branches, 7, 4)
+    val _f2_predicted_ghist_new_history_new_saw_branch_not_taken_T_1 = neq(_f2_predicted_ghist_new_history_new_saw_branch_not_taken_T, 0.U(1.W))
+    f2_predicted_ghist.new_saw_branch_not_taken := _f2_predicted_ghist_new_history_new_saw_branch_not_taken_T_1
+    val _f2_predicted_ghist_new_history_new_saw_branch_taken_T_1 = and(f2_do_redirect, _f2_predicted_ghist_T_17)
+    val _f2_predicted_ghist_new_history_new_saw_branch_taken_T_2 = and(_f2_predicted_ghist_new_history_new_saw_branch_taken_T_1, _f2_predicted_ghist_T_24.is_br)
+    val _f2_predicted_ghist_new_history_new_saw_branch_taken_T_3 = eq(f2_predicted_ghist_cfi_in_bank_0, 0.U(1.W))
+    val _f2_predicted_ghist_new_history_new_saw_branch_taken_T_4 = and(_f2_predicted_ghist_new_history_new_saw_branch_taken_T_2, _f2_predicted_ghist_new_history_new_saw_branch_taken_T_3)
+    f2_predicted_ghist.new_saw_branch_taken := _f2_predicted_ghist_new_history_new_saw_branch_taken_T_4
+  }
+  val _f2_predicted_ghist_new_history_ras_idx_T = and(f2_do_redirect, 0.U(1.W))
+  val _f2_predicted_ghist_new_history_ras_idx_T_1 = add(s2_ghist.ras_idx, 1.U(1.W))
+  val _f2_predicted_ghist_new_history_ras_idx_T_2 = tail(_f2_predicted_ghist_new_history_ras_idx_T_1, 1)
+  val _f2_predicted_ghist_new_history_ras_idx_T_3 = bits(_f2_predicted_ghist_new_history_ras_idx_T_2, 4, 0)
+  val _f2_predicted_ghist_new_history_ras_idx_T_4 = and(f2_do_redirect, 0.U(1.W))
+  val _f2_predicted_ghist_new_history_ras_idx_T_5 = sub(s2_ghist.ras_idx, 1.U(1.W))
+  val _f2_predicted_ghist_new_history_ras_idx_T_6 = tail(_f2_predicted_ghist_new_history_ras_idx_T_5, 1)
+  val _f2_predicted_ghist_new_history_ras_idx_T_7 = bits(_f2_predicted_ghist_new_history_ras_idx_T_6, 4, 0)
+  val _f2_predicted_ghist_new_history_ras_idx_T_8 = mux(_f2_predicted_ghist_new_history_ras_idx_T_4, _f2_predicted_ghist_new_history_ras_idx_T_7, s2_ghist.ras_idx)
+  val _f2_predicted_ghist_new_history_ras_idx_T_9 = mux(_f2_predicted_ghist_new_history_ras_idx_T, _f2_predicted_ghist_new_history_ras_idx_T_3, _f2_predicted_ghist_new_history_ras_idx_T_8)
+  f2_predicted_ghist.ras_idx := _f2_predicted_ghist_new_history_ras_idx_T_9
+  val _f2_aligned_pc_T = not(s2_vpc)
+  val _f2_aligned_pc_T_1 = or(_f2_aligned_pc_T, 7.U(3.W))
+  val f2_aligned_pc = not(_f2_aligned_pc_T_1)
+  val f2_bank_mask_idx = bits(s2_vpc, 3, 1)
+  val _f2_bank_mask_T = bits(s2_vpc, 5, 3)
+  val _f2_bank_mask_T_1 = eq(_f2_bank_mask_T, 7.U(3.W))
+  val _f2_bank_mask_T_2 = and(1.U(1.W), _f2_bank_mask_T_1)
+  val f2_bank_mask = mux(_f2_bank_mask_T_2, 1.U(2.W), 3.U(2.W))
+  val f2_inst_mask = Wire(Vec(8, U1))
+  val f2_prev_half = Reg(U16, clock)
+  val f2_prev_is_half = RegInit(U1, clock, reset, 0.U(1.W))
+  val f2_fetch_bundle = Wire(FetchBundle)
+  invalidate(FetchBundle, f2_fetch_bundle)
+  f2_fetch_bundle.pc := s2_vpc
+  val _f2_fetch_bundle_next_pc_T = mux(f2_redirects_6, bpd.io.resp.f2.preds[6].predicted_pc.bits, bpd.io.resp.f2.preds[7].predicted_pc.bits)
+  val _f2_fetch_bundle_next_pc_T_1 = mux(f2_redirects_5, bpd.io.resp.f2.preds[5].predicted_pc.bits, _f2_fetch_bundle_next_pc_T)
+  for i in 0 until 5 {
+    val _f2_fetch_bundle_next_pc_T_${i+2} = mux(f2_redirects_${i*-1+4}, bpd.io.resp.f2.preds[${i*-1+4}].predicted_pc.bits, _f2_fetch_bundle_next_pc_T_${i+1})
+  }
+  val _f2_fetch_bundle_next_pc_T_7 = mux(f2_do_redirect, _f2_fetch_bundle_next_pc_T_6, f2_next_fetch)
+  f2_fetch_bundle.next_pc := _f2_fetch_bundle_next_pc_T_7
+  f2_fetch_bundle.next_fetch := f2_next_fetch
+  f2_fetch_bundle.xcpt_pf_if := s2_tlb_resp.pf.inst
+  f2_fetch_bundle.xcpt_ae_if := s2_tlb_resp.ae.inst
+  f2_fetch_bundle.fsrc := s2_fsrc
+  f2_fetch_bundle.tsrc := s2_tsrc
+  f2_fetch_bundle.ghist := s2_ghist
+  val f2_fetch_bundle_mask_lo_lo = cat(f2_inst_mask[1], f2_inst_mask[0])
+  val f2_fetch_bundle_mask_lo_hi = cat(f2_inst_mask[3], f2_inst_mask[2])
+  val f2_fetch_bundle_mask_lo = cat(f2_fetch_bundle_mask_lo_hi, f2_fetch_bundle_mask_lo_lo)
+  val f2_fetch_bundle_mask_hi_lo = cat(f2_inst_mask[5], f2_inst_mask[4])
+  val f2_fetch_bundle_mask_hi_hi = cat(f2_inst_mask[7], f2_inst_mask[6])
+  val f2_fetch_bundle_mask_hi = cat(f2_fetch_bundle_mask_hi_hi, f2_fetch_bundle_mask_hi_lo)
+  val _f2_fetch_bundle_mask_T = cat(f2_fetch_bundle_mask_hi, f2_fetch_bundle_mask_lo)
+  f2_fetch_bundle.mask := _f2_fetch_bundle_mask_T
+  val _f2_fetch_bundle_cfi_idx_valid_T = or(f2_redirects_0, f2_redirects_1)
+  val _f2_fetch_bundle_cfi_idx_valid_T_1 = or(_f2_fetch_bundle_cfi_idx_valid_T, f2_redirects_2)
+  for i in 0 until 5 {
+    val _f2_fetch_bundle_cfi_idx_valid_T_${i+2} = or(_f2_fetch_bundle_cfi_idx_valid_T_${i+1}, f2_redirects_${i+3})
+  }
+  f2_fetch_bundle.cfi_idx.valid := _f2_fetch_bundle_cfi_idx_valid_T_6
+  val _f2_fetch_bundle_cfi_idx_bits_T = mux(f2_redirects_6, 6.U(3.W), 7.U(3.W))
+  val _f2_fetch_bundle_cfi_idx_bits_T_1 = mux(f2_redirects_5, 5.U(3.W), _f2_fetch_bundle_cfi_idx_bits_T)
+  val _f2_fetch_bundle_cfi_idx_bits_T_2 = mux(f2_redirects_4, 4.U(3.W), _f2_fetch_bundle_cfi_idx_bits_T_1)
+  val _f2_fetch_bundle_cfi_idx_bits_T_3 = mux(f2_redirects_3, 3.U(2.W), _f2_fetch_bundle_cfi_idx_bits_T_2)
+  val _f2_fetch_bundle_cfi_idx_bits_T_4 = mux(f2_redirects_2, 2.U(2.W), _f2_fetch_bundle_cfi_idx_bits_T_3)
+  val _f2_fetch_bundle_cfi_idx_bits_T_5 = mux(f2_redirects_1, 1.U(1.W), _f2_fetch_bundle_cfi_idx_bits_T_4)
+  val _f2_fetch_bundle_cfi_idx_bits_T_6 = mux(f2_redirects_0, 0.U(1.W), _f2_fetch_bundle_cfi_idx_bits_T_5)
+  f2_fetch_bundle.cfi_idx.bits := _f2_fetch_bundle_cfi_idx_bits_T_6
+  f2_fetch_bundle.bpd_meta[0] := 0.U(1.W)
+  val bank_data = bits(icache.io.resp.bits.data, 63, 0)
+  val valid = Wire(U1)
+  val _f2_inst_mask_0_T = bits(f2_fetch_mask, 0, 0)
+  val _f2_inst_mask_0_T_1 = and(s2_valid, _f2_inst_mask_0_T)
+  val _f2_inst_mask_0_T_2 = and(_f2_inst_mask_0_T_1, valid)
+  f2_inst_mask[0] := _f2_inst_mask_0_T_2
+  val _f2_fetch_bundle_pcs_0_T = add(f2_aligned_pc, 0.U(1.W))
+  val _f2_fetch_bundle_pcs_0_T_1 = tail(_f2_fetch_bundle_pcs_0_T, 1)
+  val _f2_fetch_bundle_pcs_0_T_2 = and(f2_fetch_bundle.edge_inst[0], 1.U(1.W))
+  val _f2_fetch_bundle_pcs_0_T_3 = shl(_f2_fetch_bundle_pcs_0_T_2, 1)
+  val _f2_fetch_bundle_pcs_0_T_4 = sub(_f2_fetch_bundle_pcs_0_T_1, _f2_fetch_bundle_pcs_0_T_3)
+  val _f2_fetch_bundle_pcs_0_T_5 = tail(_f2_fetch_bundle_pcs_0_T_4, 1)
+  f2_fetch_bundle.pcs[0] := _f2_fetch_bundle_pcs_0_T_5
+  valid := 1.U(1.W)
+  when (f2_prev_is_half) {
+    val _f2_fetch_bundle_insts_0_T = bits(bank_data, 15, 0)
+    val _f2_fetch_bundle_insts_0_T_1 = cat(_f2_fetch_bundle_insts_0_T, f2_prev_half)
+    f2_fetch_bundle.insts[0] := _f2_fetch_bundle_insts_0_T_1
+    val _f2_fetch_bundle_exp_insts_0_T = bits(bank_data, 15, 0)
+    val _f2_fetch_bundle_exp_insts_0_T_1 = cat(_f2_fetch_bundle_exp_insts_0_T, f2_prev_half)
+    val f2_fetch_bundle_exp_insts_0_rvc_exp = Module(RVCExpander)
+    f2_fetch_bundle_exp_insts_0_rvc_exp.clock := clock
+    f2_fetch_bundle_exp_insts_0_rvc_exp.reset := reset
+    f2_fetch_bundle_exp_insts_0_rvc_exp.io.in := _f2_fetch_bundle_exp_insts_0_T_1
+    val _f2_fetch_bundle_exp_insts_0_T_2 = mux(f2_fetch_bundle_exp_insts_0_rvc_exp.io.rvc, f2_fetch_bundle_exp_insts_0_rvc_exp.io.out.bits, _f2_fetch_bundle_exp_insts_0_T_1)
+    f2_fetch_bundle.exp_insts[0] := _f2_fetch_bundle_exp_insts_0_T_2
+    f2_fetch_bundle.edge_inst[0] := 1.U(1.W)
+  } else {
+    val _f2_fetch_bundle_insts_0_T_2 = bits(bank_data, 31, 0)
+    f2_fetch_bundle.insts[0] := _f2_fetch_bundle_insts_0_T_2
+    val _f2_fetch_bundle_exp_insts_0_T_3 = bits(bank_data, 31, 0)
+    val f2_fetch_bundle_exp_insts_0_rvc_exp_1 = Module(RVCExpander)
+    f2_fetch_bundle_exp_insts_0_rvc_exp_1.clock := clock
+    f2_fetch_bundle_exp_insts_0_rvc_exp_1.reset := reset
+    f2_fetch_bundle_exp_insts_0_rvc_exp_1.io.in := _f2_fetch_bundle_exp_insts_0_T_3
+    val _f2_fetch_bundle_exp_insts_0_T_4 = mux(f2_fetch_bundle_exp_insts_0_rvc_exp_1.io.rvc, f2_fetch_bundle_exp_insts_0_rvc_exp_1.io.out.bits, _f2_fetch_bundle_exp_insts_0_T_3)
+    f2_fetch_bundle.exp_insts[0] := _f2_fetch_bundle_exp_insts_0_T_4
+    f2_fetch_bundle.edge_inst[0] := 0.U(1.W)
+  }
+  val valid_1 = Wire(U1)
+  val _f2_inst_mask_1_T = bits(f2_fetch_mask, 1, 1)
+  val _f2_inst_mask_1_T_1 = and(s2_valid, _f2_inst_mask_1_T)
+  val _f2_inst_mask_1_T_2 = and(_f2_inst_mask_1_T_1, valid_1)
+  f2_inst_mask[1] := _f2_inst_mask_1_T_2
+  val _f2_fetch_bundle_pcs_1_T = add(f2_aligned_pc, 2.U(2.W))
+  val _f2_fetch_bundle_pcs_1_T_1 = tail(_f2_fetch_bundle_pcs_1_T, 1)
+  val _f2_fetch_bundle_pcs_1_T_2 = and(f2_fetch_bundle.edge_inst[0], 0.U(1.W))
+  val _f2_fetch_bundle_pcs_1_T_3 = shl(_f2_fetch_bundle_pcs_1_T_2, 1)
+  val _f2_fetch_bundle_pcs_1_T_4 = sub(_f2_fetch_bundle_pcs_1_T_1, _f2_fetch_bundle_pcs_1_T_3)
+  val _f2_fetch_bundle_pcs_1_T_5 = tail(_f2_fetch_bundle_pcs_1_T_4, 1)
+  f2_fetch_bundle.pcs[1] := _f2_fetch_bundle_pcs_1_T_5
+  val inst = bits(bank_data, 47, 16)
+  f2_fetch_bundle.insts[1] := inst
+  val f2_fetch_bundle_exp_insts_1_rvc_exp = Module(RVCExpander)
+  f2_fetch_bundle_exp_insts_1_rvc_exp.clock := clock
+  f2_fetch_bundle_exp_insts_1_rvc_exp.reset := reset
+  f2_fetch_bundle_exp_insts_1_rvc_exp.io.in := inst
+  val _f2_fetch_bundle_exp_insts_1_T = mux(f2_fetch_bundle_exp_insts_1_rvc_exp.io.rvc, f2_fetch_bundle_exp_insts_1_rvc_exp.io.out.bits, inst)
+  f2_fetch_bundle.exp_insts[1] := _f2_fetch_bundle_exp_insts_1_T
+  val _valid_T = bits(f2_fetch_bundle.insts[0], 1, 0)
+  val _valid_T_1 = neq(_valid_T, 3.U(2.W))
+  val _valid_T_2 = eq(_valid_T_1, 0.U(1.W))
+  val _valid_T_3 = and(f2_inst_mask[0], _valid_T_2)
+  val _valid_T_4 = eq(_valid_T_3, 0.U(1.W))
+  val _valid_T_5 = or(f2_prev_is_half, _valid_T_4)
+  valid_1 := _valid_T_5
+  val valid_2 = Wire(U1)
+  val _f2_inst_mask_2_T = bits(f2_fetch_mask, 2, 2)
+  val _f2_inst_mask_2_T_1 = and(s2_valid, _f2_inst_mask_2_T)
+  val _f2_inst_mask_2_T_2 = and(_f2_inst_mask_2_T_1, valid_2)
+  f2_inst_mask[2] := _f2_inst_mask_2_T_2
+  val _f2_fetch_bundle_pcs_2_T = add(f2_aligned_pc, 4.U(3.W))
+  val _f2_fetch_bundle_pcs_2_T_1 = tail(_f2_fetch_bundle_pcs_2_T, 1)
+  val _f2_fetch_bundle_pcs_2_T_2 = and(f2_fetch_bundle.edge_inst[0], 0.U(1.W))
+  val _f2_fetch_bundle_pcs_2_T_3 = shl(_f2_fetch_bundle_pcs_2_T_2, 1)
+  val _f2_fetch_bundle_pcs_2_T_4 = sub(_f2_fetch_bundle_pcs_2_T_1, _f2_fetch_bundle_pcs_2_T_3)
+  val _f2_fetch_bundle_pcs_2_T_5 = tail(_f2_fetch_bundle_pcs_2_T_4, 1)
+  f2_fetch_bundle.pcs[2] := _f2_fetch_bundle_pcs_2_T_5
+  val inst_1 = bits(bank_data, 63, 32)
+  f2_fetch_bundle.insts[2] := inst_1
+  val f2_fetch_bundle_exp_insts_2_rvc_exp = Module(RVCExpander)
+  f2_fetch_bundle_exp_insts_2_rvc_exp.clock := clock
+  f2_fetch_bundle_exp_insts_2_rvc_exp.reset := reset
+  f2_fetch_bundle_exp_insts_2_rvc_exp.io.in := inst_1
+  val _f2_fetch_bundle_exp_insts_2_T = mux(f2_fetch_bundle_exp_insts_2_rvc_exp.io.rvc, f2_fetch_bundle_exp_insts_2_rvc_exp.io.out.bits, inst_1)
+  f2_fetch_bundle.exp_insts[2] := _f2_fetch_bundle_exp_insts_2_T
+  val _valid_T_6 = bits(f2_fetch_bundle.insts[1], 1, 0)
+  val _valid_T_7 = neq(_valid_T_6, 3.U(2.W))
+  val _valid_T_8 = eq(_valid_T_7, 0.U(1.W))
+  val _valid_T_9 = and(f2_inst_mask[1], _valid_T_8)
+  val _valid_T_10 = eq(_valid_T_9, 0.U(1.W))
+  valid_2 := _valid_T_10
+  val valid_3 = Wire(U1)
+  val _f2_inst_mask_3_T = bits(f2_fetch_mask, 3, 3)
+  val _f2_inst_mask_3_T_1 = and(s2_valid, _f2_inst_mask_3_T)
+  val _f2_inst_mask_3_T_2 = and(_f2_inst_mask_3_T_1, valid_3)
+  f2_inst_mask[3] := _f2_inst_mask_3_T_2
+  val _f2_fetch_bundle_pcs_3_T = add(f2_aligned_pc, 6.U(3.W))
+  val _f2_fetch_bundle_pcs_3_T_1 = tail(_f2_fetch_bundle_pcs_3_T, 1)
+  val _f2_fetch_bundle_pcs_3_T_2 = and(f2_fetch_bundle.edge_inst[0], 0.U(1.W))
+  val _f2_fetch_bundle_pcs_3_T_3 = shl(_f2_fetch_bundle_pcs_3_T_2, 1)
+  val _f2_fetch_bundle_pcs_3_T_4 = sub(_f2_fetch_bundle_pcs_3_T_1, _f2_fetch_bundle_pcs_3_T_3)
+  val _f2_fetch_bundle_pcs_3_T_5 = tail(_f2_fetch_bundle_pcs_3_T_4, 1)
+  f2_fetch_bundle.pcs[3] := _f2_fetch_bundle_pcs_3_T_5
+  val _inst_T = bits(bank_data, 63, 48)
+  val inst_2 = cat(0.U(16.W), _inst_T)
+  f2_fetch_bundle.insts[3] := inst_2
+  val f2_fetch_bundle_exp_insts_3_rvc_exp = Module(RVCExpander)
+  f2_fetch_bundle_exp_insts_3_rvc_exp.clock := clock
+  f2_fetch_bundle_exp_insts_3_rvc_exp.reset := reset
+  f2_fetch_bundle_exp_insts_3_rvc_exp.io.in := inst_2
+  val _f2_fetch_bundle_exp_insts_3_T = mux(f2_fetch_bundle_exp_insts_3_rvc_exp.io.rvc, f2_fetch_bundle_exp_insts_3_rvc_exp.io.out.bits, inst_2)
+  f2_fetch_bundle.exp_insts[3] := _f2_fetch_bundle_exp_insts_3_T
+  val _valid_T_11 = bits(f2_fetch_bundle.insts[2], 1, 0)
+  val _valid_T_12 = neq(_valid_T_11, 3.U(2.W))
+  val _valid_T_13 = eq(_valid_T_12, 0.U(1.W))
+  val _valid_T_14 = and(f2_inst_mask[2], _valid_T_13)
+  val _valid_T_15 = bits(inst_2, 1, 0)
+  val _valid_T_16 = neq(_valid_T_15, 3.U(2.W))
+  val _valid_T_17 = eq(_valid_T_16, 0.U(1.W))
+  val _valid_T_18 = or(_valid_T_14, _valid_T_17)
+  val _valid_T_19 = eq(_valid_T_18, 0.U(1.W))
+  valid_3 := _valid_T_19
+  val _T = bits(f2_fetch_bundle.insts[3], 15, 0)
+  val _T_1 = bits(f2_bank_mask, 0, 0)
+  val _T_2 = bits(f2_fetch_bundle.insts[2], 1, 0)
+  val _T_3 = neq(_T_2, 3.U(2.W))
+  val _T_4 = eq(_T_3, 0.U(1.W))
+  val _T_5 = and(f2_inst_mask[2], _T_4)
+  val _T_6 = eq(_T_5, 0.U(1.W))
+  val _T_7 = bits(_T, 1, 0)
+  val _T_8 = neq(_T_7, 3.U(2.W))
+  val _T_9 = eq(_T_8, 0.U(1.W))
+  val _T_10 = and(_T_6, _T_9)
+  val _T_11 = mux(_T_1, _T_10, f2_prev_is_half)
+  val _T_12 = bits(f2_bank_mask, 0, 0)
+  val _T_13 = bits(_T, 15, 0)
+  val _T_14 = mux(_T_12, _T_13, f2_prev_half)
+  f2_fetch_bundle.bpd_meta[1] := 0.U(1.W)
+  val bank_data_1 = bits(icache.io.resp.bits.data, 127, 64)
+  val valid_4 = Wire(U1)
+  val _f2_inst_mask_4_T = bits(f2_fetch_mask, 4, 4)
+  val _f2_inst_mask_4_T_1 = and(s2_valid, _f2_inst_mask_4_T)
+  val _f2_inst_mask_4_T_2 = and(_f2_inst_mask_4_T_1, valid_4)
+  f2_inst_mask[4] := _f2_inst_mask_4_T_2
+  val _f2_fetch_bundle_pcs_4_T = add(f2_aligned_pc, 8.U(4.W))
+  val _f2_fetch_bundle_pcs_4_T_1 = tail(_f2_fetch_bundle_pcs_4_T, 1)
+  val _f2_fetch_bundle_pcs_4_T_2 = and(f2_fetch_bundle.edge_inst[1], 1.U(1.W))
+  val _f2_fetch_bundle_pcs_4_T_3 = shl(_f2_fetch_bundle_pcs_4_T_2, 1)
+  val _f2_fetch_bundle_pcs_4_T_4 = sub(_f2_fetch_bundle_pcs_4_T_1, _f2_fetch_bundle_pcs_4_T_3)
+  val _f2_fetch_bundle_pcs_4_T_5 = tail(_f2_fetch_bundle_pcs_4_T_4, 1)
+  f2_fetch_bundle.pcs[4] := _f2_fetch_bundle_pcs_4_T_5
+  valid_4 := 1.U(1.W)
+  when (_T_11) {
+    val _f2_fetch_bundle_insts_4_T = bits(bank_data_1, 15, 0)
+    val _f2_fetch_bundle_insts_4_T_1 = cat(_f2_fetch_bundle_insts_4_T, f2_prev_half)
+    f2_fetch_bundle.insts[4] := _f2_fetch_bundle_insts_4_T_1
+    val _f2_fetch_bundle_exp_insts_4_T = bits(bank_data_1, 15, 0)
+    val _f2_fetch_bundle_exp_insts_4_T_1 = cat(_f2_fetch_bundle_exp_insts_4_T, f2_prev_half)
+    val f2_fetch_bundle_exp_insts_4_rvc_exp = Module(RVCExpander)
+    f2_fetch_bundle_exp_insts_4_rvc_exp.clock := clock
+    f2_fetch_bundle_exp_insts_4_rvc_exp.reset := reset
+    f2_fetch_bundle_exp_insts_4_rvc_exp.io.in := _f2_fetch_bundle_exp_insts_4_T_1
+    val _f2_fetch_bundle_exp_insts_4_T_2 = mux(f2_fetch_bundle_exp_insts_4_rvc_exp.io.rvc, f2_fetch_bundle_exp_insts_4_rvc_exp.io.out.bits, _f2_fetch_bundle_exp_insts_4_T_1)
+    f2_fetch_bundle.exp_insts[4] := _f2_fetch_bundle_exp_insts_4_T_2
+    f2_fetch_bundle.edge_inst[1] := 1.U(1.W)
+    val _T_15 = bits(f2_bank_mask, 0, 0)
+    when (_T_15) {
+      val _f2_fetch_bundle_insts_4_T_2 = bits(bank_data_1, 15, 0)
+      val _f2_fetch_bundle_insts_4_T_3 = cat(_f2_fetch_bundle_insts_4_T_2, _T)
+      f2_fetch_bundle.insts[4] := _f2_fetch_bundle_insts_4_T_3
+      val _f2_fetch_bundle_exp_insts_4_T_3 = bits(bank_data_1, 15, 0)
+      val _f2_fetch_bundle_exp_insts_4_T_4 = cat(_f2_fetch_bundle_exp_insts_4_T_3, _T)
+      val f2_fetch_bundle_exp_insts_4_rvc_exp_1 = Module(RVCExpander)
+      f2_fetch_bundle_exp_insts_4_rvc_exp_1.clock := clock
+      f2_fetch_bundle_exp_insts_4_rvc_exp_1.reset := reset
+      f2_fetch_bundle_exp_insts_4_rvc_exp_1.io.in := _f2_fetch_bundle_exp_insts_4_T_4
+      val _f2_fetch_bundle_exp_insts_4_T_5 = mux(f2_fetch_bundle_exp_insts_4_rvc_exp_1.io.rvc, f2_fetch_bundle_exp_insts_4_rvc_exp_1.io.out.bits, _f2_fetch_bundle_exp_insts_4_T_4)
+      f2_fetch_bundle.exp_insts[4] := _f2_fetch_bundle_exp_insts_4_T_5
+    }
+  } else {
+    val _f2_fetch_bundle_insts_4_T_4 = bits(bank_data_1, 31, 0)
+    f2_fetch_bundle.insts[4] := _f2_fetch_bundle_insts_4_T_4
+    val _f2_fetch_bundle_exp_insts_4_T_6 = bits(bank_data_1, 31, 0)
+    val f2_fetch_bundle_exp_insts_4_rvc_exp_2 = Module(RVCExpander)
+    f2_fetch_bundle_exp_insts_4_rvc_exp_2.clock := clock
+    f2_fetch_bundle_exp_insts_4_rvc_exp_2.reset := reset
+    f2_fetch_bundle_exp_insts_4_rvc_exp_2.io.in := _f2_fetch_bundle_exp_insts_4_T_6
+    val _f2_fetch_bundle_exp_insts_4_T_7 = mux(f2_fetch_bundle_exp_insts_4_rvc_exp_2.io.rvc, f2_fetch_bundle_exp_insts_4_rvc_exp_2.io.out.bits, _f2_fetch_bundle_exp_insts_4_T_6)
+    f2_fetch_bundle.exp_insts[4] := _f2_fetch_bundle_exp_insts_4_T_7
+    f2_fetch_bundle.edge_inst[1] := 0.U(1.W)
+  }
+  val valid_5 = Wire(U1)
+  val _f2_inst_mask_5_T = bits(f2_fetch_mask, 5, 5)
+  val _f2_inst_mask_5_T_1 = and(s2_valid, _f2_inst_mask_5_T)
+  val _f2_inst_mask_5_T_2 = and(_f2_inst_mask_5_T_1, valid_5)
+  f2_inst_mask[5] := _f2_inst_mask_5_T_2
+  val _f2_fetch_bundle_pcs_5_T = add(f2_aligned_pc, 10.U(4.W))
+  val _f2_fetch_bundle_pcs_5_T_1 = tail(_f2_fetch_bundle_pcs_5_T, 1)
+  val _f2_fetch_bundle_pcs_5_T_2 = and(f2_fetch_bundle.edge_inst[1], 0.U(1.W))
+  val _f2_fetch_bundle_pcs_5_T_3 = shl(_f2_fetch_bundle_pcs_5_T_2, 1)
+  val _f2_fetch_bundle_pcs_5_T_4 = sub(_f2_fetch_bundle_pcs_5_T_1, _f2_fetch_bundle_pcs_5_T_3)
+  val _f2_fetch_bundle_pcs_5_T_5 = tail(_f2_fetch_bundle_pcs_5_T_4, 1)
+  f2_fetch_bundle.pcs[5] := _f2_fetch_bundle_pcs_5_T_5
+  val inst_3 = bits(bank_data_1, 47, 16)
+  f2_fetch_bundle.insts[5] := inst_3
+  val f2_fetch_bundle_exp_insts_5_rvc_exp = Module(RVCExpander)
+  f2_fetch_bundle_exp_insts_5_rvc_exp.clock := clock
+  f2_fetch_bundle_exp_insts_5_rvc_exp.reset := reset
+  f2_fetch_bundle_exp_insts_5_rvc_exp.io.in := inst_3
+  val _f2_fetch_bundle_exp_insts_5_T = mux(f2_fetch_bundle_exp_insts_5_rvc_exp.io.rvc, f2_fetch_bundle_exp_insts_5_rvc_exp.io.out.bits, inst_3)
+  f2_fetch_bundle.exp_insts[5] := _f2_fetch_bundle_exp_insts_5_T
+  val _valid_T_20 = bits(f2_fetch_bundle.insts[4], 1, 0)
+  val _valid_T_21 = neq(_valid_T_20, 3.U(2.W))
+  val _valid_T_22 = eq(_valid_T_21, 0.U(1.W))
+  val _valid_T_23 = and(f2_inst_mask[4], _valid_T_22)
+  val _valid_T_24 = eq(_valid_T_23, 0.U(1.W))
+  val _valid_T_25 = or(_T_11, _valid_T_24)
+  valid_5 := _valid_T_25
+  val valid_6 = Wire(U1)
+  val _f2_inst_mask_6_T = bits(f2_fetch_mask, 6, 6)
+  val _f2_inst_mask_6_T_1 = and(s2_valid, _f2_inst_mask_6_T)
+  val _f2_inst_mask_6_T_2 = and(_f2_inst_mask_6_T_1, valid_6)
+  f2_inst_mask[6] := _f2_inst_mask_6_T_2
+  val _f2_fetch_bundle_pcs_6_T = add(f2_aligned_pc, 12.U(4.W))
+  val _f2_fetch_bundle_pcs_6_T_1 = tail(_f2_fetch_bundle_pcs_6_T, 1)
+  val _f2_fetch_bundle_pcs_6_T_2 = and(f2_fetch_bundle.edge_inst[1], 0.U(1.W))
+  val _f2_fetch_bundle_pcs_6_T_3 = shl(_f2_fetch_bundle_pcs_6_T_2, 1)
+  val _f2_fetch_bundle_pcs_6_T_4 = sub(_f2_fetch_bundle_pcs_6_T_1, _f2_fetch_bundle_pcs_6_T_3)
+  val _f2_fetch_bundle_pcs_6_T_5 = tail(_f2_fetch_bundle_pcs_6_T_4, 1)
+  f2_fetch_bundle.pcs[6] := _f2_fetch_bundle_pcs_6_T_5
+  val inst_4 = bits(bank_data_1, 63, 32)
+  f2_fetch_bundle.insts[6] := inst_4
+  val f2_fetch_bundle_exp_insts_6_rvc_exp = Module(RVCExpander)
+  f2_fetch_bundle_exp_insts_6_rvc_exp.clock := clock
+  f2_fetch_bundle_exp_insts_6_rvc_exp.reset := reset
+  f2_fetch_bundle_exp_insts_6_rvc_exp.io.in := inst_4
+  val _f2_fetch_bundle_exp_insts_6_T = mux(f2_fetch_bundle_exp_insts_6_rvc_exp.io.rvc, f2_fetch_bundle_exp_insts_6_rvc_exp.io.out.bits, inst_4)
+  f2_fetch_bundle.exp_insts[6] := _f2_fetch_bundle_exp_insts_6_T
+  val _valid_T_26 = bits(f2_fetch_bundle.insts[5], 1, 0)
+  val _valid_T_27 = neq(_valid_T_26, 3.U(2.W))
+  val _valid_T_28 = eq(_valid_T_27, 0.U(1.W))
+  val _valid_T_29 = and(f2_inst_mask[5], _valid_T_28)
+  val _valid_T_30 = eq(_valid_T_29, 0.U(1.W))
+  valid_6 := _valid_T_30
+  val valid_7 = Wire(U1)
+  val _f2_inst_mask_7_T = bits(f2_fetch_mask, 7, 7)
+  val _f2_inst_mask_7_T_1 = and(s2_valid, _f2_inst_mask_7_T)
+  val _f2_inst_mask_7_T_2 = and(_f2_inst_mask_7_T_1, valid_7)
+  f2_inst_mask[7] := _f2_inst_mask_7_T_2
+  val _f2_fetch_bundle_pcs_7_T = add(f2_aligned_pc, 14.U(4.W))
+  val _f2_fetch_bundle_pcs_7_T_1 = tail(_f2_fetch_bundle_pcs_7_T, 1)
+  val _f2_fetch_bundle_pcs_7_T_2 = and(f2_fetch_bundle.edge_inst[1], 0.U(1.W))
+  val _f2_fetch_bundle_pcs_7_T_3 = shl(_f2_fetch_bundle_pcs_7_T_2, 1)
+  val _f2_fetch_bundle_pcs_7_T_4 = sub(_f2_fetch_bundle_pcs_7_T_1, _f2_fetch_bundle_pcs_7_T_3)
+  val _f2_fetch_bundle_pcs_7_T_5 = tail(_f2_fetch_bundle_pcs_7_T_4, 1)
+  f2_fetch_bundle.pcs[7] := _f2_fetch_bundle_pcs_7_T_5
+  val _inst_T_1 = bits(bank_data_1, 63, 48)
+  val inst_5 = cat(0.U(16.W), _inst_T_1)
+  f2_fetch_bundle.insts[7] := inst_5
+  val f2_fetch_bundle_exp_insts_7_rvc_exp = Module(RVCExpander)
+  f2_fetch_bundle_exp_insts_7_rvc_exp.clock := clock
+  f2_fetch_bundle_exp_insts_7_rvc_exp.reset := reset
+  f2_fetch_bundle_exp_insts_7_rvc_exp.io.in := inst_5
+  val _f2_fetch_bundle_exp_insts_7_T = mux(f2_fetch_bundle_exp_insts_7_rvc_exp.io.rvc, f2_fetch_bundle_exp_insts_7_rvc_exp.io.out.bits, inst_5)
+  f2_fetch_bundle.exp_insts[7] := _f2_fetch_bundle_exp_insts_7_T
+  val _valid_T_31 = bits(f2_fetch_bundle.insts[6], 1, 0)
+  val _valid_T_32 = neq(_valid_T_31, 3.U(2.W))
+  val _valid_T_33 = eq(_valid_T_32, 0.U(1.W))
+  val _valid_T_34 = and(f2_inst_mask[6], _valid_T_33)
+  val _valid_T_35 = bits(inst_5, 1, 0)
+  val _valid_T_36 = neq(_valid_T_35, 3.U(2.W))
+  val _valid_T_37 = eq(_valid_T_36, 0.U(1.W))
+  val _valid_T_38 = or(_valid_T_34, _valid_T_37)
+  val _valid_T_39 = eq(_valid_T_38, 0.U(1.W))
+  valid_7 := _valid_T_39
+  val _T_16 = bits(f2_fetch_bundle.insts[7], 15, 0)
+  val _T_17 = bits(f2_bank_mask, 1, 1)
+  val _T_18 = bits(f2_fetch_bundle.insts[6], 1, 0)
+  val _T_19 = neq(_T_18, 3.U(2.W))
+  val _T_20 = eq(_T_19, 0.U(1.W))
+  val _T_21 = and(f2_inst_mask[6], _T_20)
+  val _T_22 = eq(_T_21, 0.U(1.W))
+  val _T_23 = bits(_T_16, 1, 0)
+  val _T_24 = neq(_T_23, 3.U(2.W))
+  val _T_25 = eq(_T_24, 0.U(1.W))
+  val _T_26 = and(_T_22, _T_25)
+  val _T_27 = mux(_T_17, _T_26, _T_11)
+  val _T_28 = bits(f2_bank_mask, 1, 1)
+  val _T_29 = bits(_T_16, 15, 0)
+  val _T_30 = mux(_T_28, _T_29, _T_14)
+  f2_fetch_bundle.end_half.valid := _T_27
+  f2_fetch_bundle.end_half.bits := _T_30
+  val _f2_correct_f1_ghist_T = eq(s1_ghist.old_history, f2_predicted_ghist.old_history)
+  val _f2_correct_f1_ghist_T_1 = eq(s1_ghist.new_saw_branch_taken, f2_predicted_ghist.new_saw_branch_taken)
+  val _f2_correct_f1_ghist_T_2 = and(_f2_correct_f1_ghist_T, _f2_correct_f1_ghist_T_1)
+  val _f2_correct_f1_ghist_T_3 = eq(s1_ghist.new_saw_branch_not_taken, f2_predicted_ghist.new_saw_branch_not_taken)
+  val _f2_correct_f1_ghist_T_4 = or(s1_ghist.new_saw_branch_taken, _f2_correct_f1_ghist_T_3)
+  val _f2_correct_f1_ghist_T_5 = and(_f2_correct_f1_ghist_T_2, _f2_correct_f1_ghist_T_4)
+  val _f2_correct_f1_ghist_T_6 = eq(_f2_correct_f1_ghist_T_5, 0.U(1.W))
+  val f2_correct_f1_ghist = and(_f2_correct_f1_ghist_T_6, 1.U(1.W))
+  val _T_31 = eq(icache.io.resp.valid, 0.U(1.W))
+  val _T_32 = and(s2_valid, _T_31)
+  val _T_33 = and(s2_valid, icache.io.resp.valid)
+  val _T_34 = eq(f3_ready, 0.U(1.W))
+  val _T_35 = and(_T_33, _T_34)
+  val _T_36 = or(_T_32, _T_35)
+  when (_T_36) {
+    val _s0_valid_T = eq(s2_tlb_resp.ae.inst, 0.U(1.W))
+    val _s0_valid_T_1 = eq(s2_tlb_resp.pf.inst, 0.U(1.W))
+    val _s0_valid_T_2 = and(_s0_valid_T, _s0_valid_T_1)
+    val _s0_valid_T_3 = or(_s0_valid_T_2, s2_is_replay)
+    val _s0_valid_T_4 = or(_s0_valid_T_3, s2_tlb_miss)
+    s0_valid := _s0_valid_T_4
+    s0_vpc := s2_vpc
+    val _s0_is_replay_T = and(s2_valid, icache.io.resp.valid)
+    s0_is_replay := _s0_is_replay_T
+    s0_ghist := s2_ghist
+    s0_tsrc := s2_tsrc
+    f1_clear := 1.U(1.W)
+  } else {
+    val _T_37 = and(s2_valid, f3_ready)
+    when (_T_37) {
+      val _T_38 = eq(s1_vpc, f2_predicted_target)
+      val _T_39 = and(s1_valid, _T_38)
+      val _T_40 = eq(f2_correct_f1_ghist, 0.U(1.W))
+      val _T_41 = and(_T_39, _T_40)
+      when (_T_41) {
+        s2_ghist := f2_predicted_ghist
+      }
+      val _f2_prev_is_half_T = eq(f2_do_redirect, 0.U(1.W))
+      val _f2_prev_is_half_T_1 = and(_T_27, _f2_prev_is_half_T)
+      f2_prev_is_half := _f2_prev_is_half_T_1
+      f2_prev_half := _T_30
+      val _T_42 = neq(s1_vpc, f2_predicted_target)
+      val _T_43 = or(_T_42, f2_correct_f1_ghist)
+      val _T_44 = and(s1_valid, _T_43)
+      val _T_45 = eq(s1_valid, 0.U(1.W))
+      val _T_46 = or(_T_44, _T_45)
+      when (_T_46) {
+        f1_clear := 1.U(1.W)
+        val _s0_valid_T_5 = or(s2_tlb_resp.ae.inst, s2_tlb_resp.pf.inst)
+        val _s0_valid_T_6 = eq(s2_is_replay, 0.U(1.W))
+        val _s0_valid_T_7 = and(_s0_valid_T_5, _s0_valid_T_6)
+        val _s0_valid_T_8 = eq(_s0_valid_T_7, 0.U(1.W))
+        s0_valid := _s0_valid_T_8
+        s0_vpc := f2_predicted_target
+        s0_is_replay := 0.U(1.W)
+        s0_ghist := f2_predicted_ghist
+        s2_fsrc := 1.U(3.W)
+        s0_tsrc := 1.U(3.W)
+      }
+    }
+  }
+  s0_replay_resp := s2_tlb_resp
+  s0_replay_ppc := s2_ppc
+  val f3_clear = Wire(U1)
+  f3_clear := 0.U(1.W)
+  val _T_47 = asUInt(reset)
+  val _T_48 = or(_T_47, f3_clear)
+  val f3 = Module(Queue1_FetchBundle)
+  f3.clock := clock
+  f3.reset := _T_48
+  val _T_49 = asUInt(reset)
+  val _T_50 = or(_T_49, f3_clear)
+  val f3_bpd_queue = Module(Queue1_BranchPredictionBundle)
+  f3_bpd_queue.clock := clock
+  f3_bpd_queue.reset := _T_50
+  val f4_ready = Wire(U1)
+  f3_ready := f3.io.enq.ready
+  val _f3_io_enq_valid_T = eq(f2_clear, 0.U(1.W))
+  val _f3_io_enq_valid_T_1 = and(s2_valid, _f3_io_enq_valid_T)
+  val _f3_io_enq_valid_T_2 = or(s2_tlb_resp.ae.inst, s2_tlb_resp.pf.inst)
+  val _f3_io_enq_valid_T_3 = eq(s2_tlb_miss, 0.U(1.W))
+  val _f3_io_enq_valid_T_4 = and(_f3_io_enq_valid_T_2, _f3_io_enq_valid_T_3)
+  val _f3_io_enq_valid_T_5 = or(icache.io.resp.valid, _f3_io_enq_valid_T_4)
+  val _f3_io_enq_valid_T_6 = and(_f3_io_enq_valid_T_1, _f3_io_enq_valid_T_5)
+  f3.io.enq.valid := _f3_io_enq_valid_T_6
+  connect(FetchBundle, f3.io.enq.bits, f2_fetch_bundle)
+  val f3_bpd_queue_io_enq_valid_REG = Reg(U1, clock)
+  f3_bpd_queue_io_enq_valid_REG := f3.io.enq.ready
+  val _f3_bpd_queue_io_enq_valid_T = and(f3.io.deq.valid, f3_bpd_queue_io_enq_valid_REG)
+  f3_bpd_queue.io.enq.valid := _f3_bpd_queue_io_enq_valid_T
+  connect(BranchPredictionBundle, f3_bpd_queue.io.enq.bits, bpd.io.resp.f3)
+  val _T_51 = and(f3_bpd_queue.io.enq.ready, f3_bpd_queue.io.enq.valid)
+  when (_T_51) {
+    bpd.io.f3_fire := 1.U(1.W)
+  }
+  f3.io.deq.ready := f4_ready
+  f3_bpd_queue.io.deq.ready := f4_ready
+  val f3_bank_mask_idx = bits(f3.io.deq.bits.pc, 3, 1)
+  val _f3_bank_mask_T = bits(f3.io.deq.bits.pc, 5, 3)
+  val _f3_bank_mask_T_1 = eq(_f3_bank_mask_T, 7.U(3.W))
+  val _f3_bank_mask_T_2 = and(1.U(1.W), _f3_bank_mask_T_1)
+  val f3_bank_mask = mux(_f3_bank_mask_T_2, 1.U(2.W), 3.U(2.W))
+  val _f3_aligned_pc_T = not(f3.io.deq.bits.pc)
+  val _f3_aligned_pc_T_1 = or(_f3_aligned_pc_T, 7.U(3.W))
+  val f3_aligned_pc = not(_f3_aligned_pc_T_1)
+  val _f3_is_last_bank_in_block_T = bits(f3_aligned_pc, 5, 3)
+  val _f3_is_last_bank_in_block_T_1 = eq(_f3_is_last_bank_in_block_T, 7.U(3.W))
+  val f3_is_last_bank_in_block = and(1.U(1.W), _f3_is_last_bank_in_block_T_1)
+  val f3_is_rvc = Wire(Vec(8, U1))
+  val f3_redirects = Wire(Vec(8, U1))
+  val f3_targs = Wire(Vec(8, U40))
+  val f3_cfi_types = Wire(Vec(8, U3))
+  val f3_shadowed_mask = Wire(Vec(8, U1))
+  val f3_fetch_bundle = Wire(FetchBundle)
+  f3_fetch_bundle := f3.io.deq.bits
+  val f3_mask = Wire(Vec(8, U1))
+  val f3_br_mask = Wire(Vec(8, U1))
+  val f3_call_mask = Wire(Vec(8, U1))
+  val f3_ret_mask = Wire(Vec(8, U1))
+  val f3_npc_plus4_mask = Wire(Vec(8, U1))
+  val f3_btb_mispredicts = Wire(Vec(8, U1))
+  val f3_fetch_bundle_mask_lo_lo = cat(f3_mask[1], f3_mask[0])
+  val f3_fetch_bundle_mask_lo_hi = cat(f3_mask[3], f3_mask[2])
+  val f3_fetch_bundle_mask_lo = cat(f3_fetch_bundle_mask_lo_hi, f3_fetch_bundle_mask_lo_lo)
+  val f3_fetch_bundle_mask_hi_lo = cat(f3_mask[5], f3_mask[4])
+  val f3_fetch_bundle_mask_hi_hi = cat(f3_mask[7], f3_mask[6])
+  val f3_fetch_bundle_mask_hi = cat(f3_fetch_bundle_mask_hi_hi, f3_fetch_bundle_mask_hi_lo)
+  val _f3_fetch_bundle_mask_T = cat(f3_fetch_bundle_mask_hi, f3_fetch_bundle_mask_lo)
+  f3_fetch_bundle.mask := _f3_fetch_bundle_mask_T
+  val f3_fetch_bundle_br_mask_lo_lo = cat(f3_br_mask[1], f3_br_mask[0])
+  val f3_fetch_bundle_br_mask_lo_hi = cat(f3_br_mask[3], f3_br_mask[2])
+  val f3_fetch_bundle_br_mask_lo = cat(f3_fetch_bundle_br_mask_lo_hi, f3_fetch_bundle_br_mask_lo_lo)
+  val f3_fetch_bundle_br_mask_hi_lo = cat(f3_br_mask[5], f3_br_mask[4])
+  val f3_fetch_bundle_br_mask_hi_hi = cat(f3_br_mask[7], f3_br_mask[6])
+  val f3_fetch_bundle_br_mask_hi = cat(f3_fetch_bundle_br_mask_hi_hi, f3_fetch_bundle_br_mask_hi_lo)
+  val _f3_fetch_bundle_br_mask_T = cat(f3_fetch_bundle_br_mask_hi, f3_fetch_bundle_br_mask_lo)
+  f3_fetch_bundle.br_mask := _f3_fetch_bundle_br_mask_T
+  f3_fetch_bundle.ftq_idx := 0.U(1.W)
+  f3_fetch_bundle.shadowed_mask := f3_shadowed_mask
+  val bpu = Module(BreakpointUnit)
+  bpu.clock := clock
+  bpu.reset := reset
+  connect(MStatus, bpu.io.status, io.cpu.status)
+  bpu.io.ea := DontCare
+  bpu.io.pc := f3_fetch_bundle.pcs[0]
+  bpu.io.mcontext := io.cpu.mcontext
+  bpu.io.scontext := io.cpu.scontext
+  val bpd_decoder = Module(BranchDecode)
+  bpd_decoder.clock := clock
+  bpd_decoder.reset := reset
+  bpd_decoder.io.inst := f3_fetch_bundle.exp_insts[0]
+  bpd_decoder.io.pc := f3_fetch_bundle.pcs[0]
+  val _f3_is_rvc_0_T = bits(f3_fetch_bundle.insts[0], 1, 0)
+  val _f3_is_rvc_0_T_1 = neq(_f3_is_rvc_0_T, 3.U(2.W))
+  f3_is_rvc[0] := _f3_is_rvc_0_T_1
+  val _f3_mask_0_T = bits(f3.io.deq.bits.mask, 0, 0)
+  val _f3_mask_0_T_1 = and(f3.io.deq.valid, _f3_mask_0_T)
+  val _f3_mask_0_T_2 = eq(0.U(1.W), 0.U(1.W))
+  val _f3_mask_0_T_3 = and(_f3_mask_0_T_1, _f3_mask_0_T_2)
+  f3_mask[0] := _f3_mask_0_T_3
+  val _f3_targs_0_T = eq(bpd_decoder.io.out.cfi_type, 3.U(3.W))
+  val _f3_targs_0_T_1 = mux(_f3_targs_0_T, f3_bpd_queue.io.deq.bits.preds[0].predicted_pc.bits, bpd_decoder.io.out.target)
+  f3_targs[0] := _f3_targs_0_T_1
+  val _f3_btb_mispredicts_0_T = eq(bpd_decoder.io.out.cfi_type, 2.U(3.W))
+  val _f3_btb_mispredicts_0_T_1 = bits(f3.io.deq.bits.mask, 0, 0)
+  val _f3_btb_mispredicts_0_T_2 = and(_f3_btb_mispredicts_0_T, _f3_btb_mispredicts_0_T_1)
+  val _f3_btb_mispredicts_0_T_3 = and(_f3_btb_mispredicts_0_T_2, f3_bpd_queue.io.deq.bits.preds[0].predicted_pc.valid)
+  val _f3_btb_mispredicts_0_T_4 = neq(f3_bpd_queue.io.deq.bits.preds[0].predicted_pc.bits, bpd_decoder.io.out.target)
+  val _f3_btb_mispredicts_0_T_5 = and(_f3_btb_mispredicts_0_T_3, _f3_btb_mispredicts_0_T_4)
+  f3_btb_mispredicts[0] := _f3_btb_mispredicts_0_T_5
+  val _f3_npc_plus4_mask_0_T = eq(f3_is_rvc[0], 0.U(1.W))
+  val _f3_npc_plus4_mask_0_T_1 = eq(f3_fetch_bundle.edge_inst[0], 0.U(1.W))
+  val _f3_npc_plus4_mask_0_T_2 = and(_f3_npc_plus4_mask_0_T, _f3_npc_plus4_mask_0_T_1)
+  f3_npc_plus4_mask[0] := _f3_npc_plus4_mask_0_T_2
+  val _offset_from_aligned_pc_T = add(0.U(7.W), bpd_decoder.io.out.sfb_offset.bits)
+  val _offset_from_aligned_pc_T_1 = tail(_offset_from_aligned_pc_T, 1)
+  val _offset_from_aligned_pc_T_2 = and(f3_fetch_bundle.edge_inst[0], 1.U(1.W))
+  val _offset_from_aligned_pc_T_3 = mux(_offset_from_aligned_pc_T_2, 2.U(2.W), 0.U(1.W))
+  val _offset_from_aligned_pc_T_4 = sub(_offset_from_aligned_pc_T_1, _offset_from_aligned_pc_T_3)
+  val offset_from_aligned_pc = tail(_offset_from_aligned_pc_T_4, 1)
+  val lower_mask = Wire(U16)
+  val upper_mask = Wire(U16)
+  val _lower_mask_T = dshl(1.U(1.W), 0.U(1.W))
+  lower_mask := _lower_mask_T
+  val _upper_mask_T = bits(offset_from_aligned_pc, 5, 1)
+  val _upper_mask_T_1 = dshl(1.U(1.W), _upper_mask_T)
+  val _upper_mask_T_2 = mux(f3_is_last_bank_in_block, 4.U(3.W), 0.U(1.W))
+  val _upper_mask_T_3 = dshl(_upper_mask_T_1, _upper_mask_T_2)
+  upper_mask := _upper_mask_T_3
+  val _f3_fetch_bundle_sfbs_0_T = and(f3_mask[0], bpd_decoder.io.out.sfb_offset.valid)
+  val _f3_fetch_bundle_sfbs_0_T_1 = mux(f3_is_last_bank_in_block, 24.U(5.W), 32.U(6.W))
+  val _f3_fetch_bundle_sfbs_0_T_2 = leq(offset_from_aligned_pc, _f3_fetch_bundle_sfbs_0_T_1)
+  val _f3_fetch_bundle_sfbs_0_T_3 = and(_f3_fetch_bundle_sfbs_0_T, _f3_fetch_bundle_sfbs_0_T_2)
+  f3_fetch_bundle.sfbs[0] := _f3_fetch_bundle_sfbs_0_T_3
+  val _f3_fetch_bundle_sfb_masks_0_T = dshr(lower_mask, 0.U(1.W))
+  val _f3_fetch_bundle_sfb_masks_0_T_1 = dshr(lower_mask, 1.U(1.W))
+  val _f3_fetch_bundle_sfb_masks_0_T_2 = dshr(lower_mask, 2.U(2.W))
+  val _f3_fetch_bundle_sfb_masks_0_T_3 = dshr(lower_mask, 3.U(2.W))
+  for i in 0 until 4 {
+    val _f3_fetch_bundle_sfb_masks_0_T_${i+4} = dshr(lower_mask, ${i+4}.U(3.W))
+  }
+  for i in 0 until 8 {
+    val _f3_fetch_bundle_sfb_masks_0_T_${i+8} = dshr(lower_mask, ${i+8}.U(4.W))
+  }
+  val _f3_fetch_bundle_sfb_masks_0_T_16 = or(_f3_fetch_bundle_sfb_masks_0_T, _f3_fetch_bundle_sfb_masks_0_T_1)
+  for i in 0 until 14 {
+    val _f3_fetch_bundle_sfb_masks_0_T_${i+17} = or(_f3_fetch_bundle_sfb_masks_0_T_${i+16}, _f3_fetch_bundle_sfb_masks_0_T_${i+2})
+  }
+  val _f3_fetch_bundle_sfb_masks_0_T_31 = not(_f3_fetch_bundle_sfb_masks_0_T_30)
+  for i in 0 until 3 {
+    val _f3_fetch_bundle_sfb_masks_0_T_${i*4+32} = dshl(upper_mask, ${i*2}.U(${i+1}.W))
+    val _f3_fetch_bundle_sfb_masks_0_T_${i*4+33} = bits(_f3_fetch_bundle_sfb_masks_0_T_${i*4+32}, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_0_T_${i*4+34} = dshl(upper_mask, ${i*2+1}.U(${i+1}.W))
+    val _f3_fetch_bundle_sfb_masks_0_T_${i*4+35} = bits(_f3_fetch_bundle_sfb_masks_0_T_${i*4+34}, 15, 0)
+  }
+  val _f3_fetch_bundle_sfb_masks_0_T_44 = dshl(upper_mask, 6.U(3.W))
+  val _f3_fetch_bundle_sfb_masks_0_T_45 = bits(_f3_fetch_bundle_sfb_masks_0_T_44, 15, 0)
+  val _f3_fetch_bundle_sfb_masks_0_T_46 = dshl(upper_mask, 7.U(3.W))
+  for i in 0 until 8 {
+    val _f3_fetch_bundle_sfb_masks_0_T_${i*2+47} = bits(_f3_fetch_bundle_sfb_masks_0_T_${i*2+46}, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_0_T_${i*2+48} = dshl(upper_mask, ${i+8}.U(4.W))
+  }
+  val _f3_fetch_bundle_sfb_masks_0_T_63 = bits(_f3_fetch_bundle_sfb_masks_0_T_62, 15, 0)
+  val _f3_fetch_bundle_sfb_masks_0_T_64 = or(_f3_fetch_bundle_sfb_masks_0_T_33, _f3_fetch_bundle_sfb_masks_0_T_35)
+  for i in 0 until 14 {
+    val _f3_fetch_bundle_sfb_masks_0_T_${i+65} = or(_f3_fetch_bundle_sfb_masks_0_T_${i+64}, _f3_fetch_bundle_sfb_masks_0_T_${i*2+37})
+  }
+  val _f3_fetch_bundle_sfb_masks_0_T_79 = not(_f3_fetch_bundle_sfb_masks_0_T_78)
+  val _f3_fetch_bundle_sfb_masks_0_T_80 = and(_f3_fetch_bundle_sfb_masks_0_T_31, _f3_fetch_bundle_sfb_masks_0_T_79)
+  f3_fetch_bundle.sfb_masks[0] := _f3_fetch_bundle_sfb_masks_0_T_80
+  val _f3_fetch_bundle_shadowable_mask_0_T = or(f3_fetch_bundle.xcpt_pf_if, f3_fetch_bundle.xcpt_ae_if)
+  val _f3_fetch_bundle_shadowable_mask_0_T_1 = or(_f3_fetch_bundle_shadowable_mask_0_T, bpu.io.debug_if)
+  val _f3_fetch_bundle_shadowable_mask_0_T_2 = or(_f3_fetch_bundle_shadowable_mask_0_T_1, bpu.io.xcpt_if)
+  val _f3_fetch_bundle_shadowable_mask_0_T_3 = eq(_f3_fetch_bundle_shadowable_mask_0_T_2, 0.U(1.W))
+  val _f3_fetch_bundle_shadowable_mask_0_T_4 = bits(f3_bank_mask, 0, 0)
+  val _f3_fetch_bundle_shadowable_mask_0_T_5 = and(_f3_fetch_bundle_shadowable_mask_0_T_3, _f3_fetch_bundle_shadowable_mask_0_T_4)
+  val _f3_fetch_bundle_shadowable_mask_0_T_6 = eq(f3_mask[0], 0.U(1.W))
+  val _f3_fetch_bundle_shadowable_mask_0_T_7 = or(bpd_decoder.io.out.shadowable, _f3_fetch_bundle_shadowable_mask_0_T_6)
+  val _f3_fetch_bundle_shadowable_mask_0_T_8 = and(_f3_fetch_bundle_shadowable_mask_0_T_5, _f3_fetch_bundle_shadowable_mask_0_T_7)
+  f3_fetch_bundle.shadowable_mask[0] := _f3_fetch_bundle_shadowable_mask_0_T_8
+  f3_fetch_bundle.sfb_dests[0] := offset_from_aligned_pc
+  val _f3_redirects_0_T = eq(bpd_decoder.io.out.cfi_type, 2.U(3.W))
+  val _f3_redirects_0_T_1 = eq(bpd_decoder.io.out.cfi_type, 3.U(3.W))
+  val _f3_redirects_0_T_2 = or(_f3_redirects_0_T, _f3_redirects_0_T_1)
+  val _f3_redirects_0_T_3 = eq(bpd_decoder.io.out.cfi_type, 1.U(3.W))
+  val _f3_redirects_0_T_4 = and(_f3_redirects_0_T_3, f3_bpd_queue.io.deq.bits.preds[0].taken)
+  val _f3_redirects_0_T_5 = and(_f3_redirects_0_T_4, 1.U(1.W))
+  val _f3_redirects_0_T_6 = or(_f3_redirects_0_T_2, _f3_redirects_0_T_5)
+  val _f3_redirects_0_T_7 = and(f3_mask[0], _f3_redirects_0_T_6)
+  f3_redirects[0] := _f3_redirects_0_T_7
+  val _f3_br_mask_0_T = eq(bpd_decoder.io.out.cfi_type, 1.U(3.W))
+  val _f3_br_mask_0_T_1 = and(f3_mask[0], _f3_br_mask_0_T)
+  f3_br_mask[0] := _f3_br_mask_0_T_1
+  f3_cfi_types[0] := bpd_decoder.io.out.cfi_type
+  f3_call_mask[0] := bpd_decoder.io.out.is_call
+  f3_ret_mask[0] := bpd_decoder.io.out.is_ret
+  f3_fetch_bundle.bp_debug_if_oh[0] := bpu.io.debug_if
+  f3_fetch_bundle.bp_xcpt_if_oh[0] := bpu.io.xcpt_if
+  val _T_52 = or(0.U(1.W), f3_redirects[0])
+  val bpu_1 = Module(BreakpointUnit)
+  bpu_1.clock := clock
+  bpu_1.reset := reset
+  connect(MStatus, bpu_1.io.status, io.cpu.status)
+  bpu_1.io.ea := DontCare
+  bpu_1.io.pc := f3_fetch_bundle.pcs[1]
+  bpu_1.io.mcontext := io.cpu.mcontext
+  bpu_1.io.scontext := io.cpu.scontext
+  val bpd_decoder_1 = Module(BranchDecode)
+  bpd_decoder_1.clock := clock
+  bpd_decoder_1.reset := reset
+  bpd_decoder_1.io.inst := f3_fetch_bundle.exp_insts[1]
+  bpd_decoder_1.io.pc := f3_fetch_bundle.pcs[1]
+  val _f3_is_rvc_1_T = bits(f3_fetch_bundle.insts[1], 1, 0)
+  val _f3_is_rvc_1_T_1 = neq(_f3_is_rvc_1_T, 3.U(2.W))
+  f3_is_rvc[1] := _f3_is_rvc_1_T_1
+  val _f3_mask_1_T = bits(f3.io.deq.bits.mask, 1, 1)
+  val _f3_mask_1_T_1 = and(f3.io.deq.valid, _f3_mask_1_T)
+  val _f3_mask_1_T_2 = eq(_T_52, 0.U(1.W))
+  val _f3_mask_1_T_3 = and(_f3_mask_1_T_1, _f3_mask_1_T_2)
+  f3_mask[1] := _f3_mask_1_T_3
+  val _f3_targs_1_T = eq(bpd_decoder_1.io.out.cfi_type, 3.U(3.W))
+  val _f3_targs_1_T_1 = mux(_f3_targs_1_T, f3_bpd_queue.io.deq.bits.preds[1].predicted_pc.bits, bpd_decoder_1.io.out.target)
+  f3_targs[1] := _f3_targs_1_T_1
+  val _f3_btb_mispredicts_1_T = eq(bpd_decoder_1.io.out.cfi_type, 2.U(3.W))
+  val _f3_btb_mispredicts_1_T_1 = bits(f3.io.deq.bits.mask, 1, 1)
+  val _f3_btb_mispredicts_1_T_2 = and(_f3_btb_mispredicts_1_T, _f3_btb_mispredicts_1_T_1)
+  val _f3_btb_mispredicts_1_T_3 = and(_f3_btb_mispredicts_1_T_2, f3_bpd_queue.io.deq.bits.preds[1].predicted_pc.valid)
+  val _f3_btb_mispredicts_1_T_4 = neq(f3_bpd_queue.io.deq.bits.preds[1].predicted_pc.bits, bpd_decoder_1.io.out.target)
+  val _f3_btb_mispredicts_1_T_5 = and(_f3_btb_mispredicts_1_T_3, _f3_btb_mispredicts_1_T_4)
+  f3_btb_mispredicts[1] := _f3_btb_mispredicts_1_T_5
+  val _f3_npc_plus4_mask_1_T = eq(f3_is_rvc[1], 0.U(1.W))
+  f3_npc_plus4_mask[1] := _f3_npc_plus4_mask_1_T
+  val _offset_from_aligned_pc_T_5 = add(2.U(7.W), bpd_decoder_1.io.out.sfb_offset.bits)
+  val _offset_from_aligned_pc_T_6 = tail(_offset_from_aligned_pc_T_5, 1)
+  val _offset_from_aligned_pc_T_7 = and(f3_fetch_bundle.edge_inst[0], 0.U(1.W))
+  val _offset_from_aligned_pc_T_8 = mux(_offset_from_aligned_pc_T_7, 2.U(2.W), 0.U(1.W))
+  val _offset_from_aligned_pc_T_9 = sub(_offset_from_aligned_pc_T_6, _offset_from_aligned_pc_T_8)
+  val offset_from_aligned_pc_1 = tail(_offset_from_aligned_pc_T_9, 1)
+  val lower_mask_1 = Wire(U16)
+  val upper_mask_1 = Wire(U16)
+  val _lower_mask_T_1 = dshl(1.U(1.W), 1.U(1.W))
+  lower_mask_1 := _lower_mask_T_1
+  val _upper_mask_T_4 = bits(offset_from_aligned_pc_1, 5, 1)
+  val _upper_mask_T_5 = dshl(1.U(1.W), _upper_mask_T_4)
+  val _upper_mask_T_6 = mux(f3_is_last_bank_in_block, 4.U(3.W), 0.U(1.W))
+  val _upper_mask_T_7 = dshl(_upper_mask_T_5, _upper_mask_T_6)
+  upper_mask_1 := _upper_mask_T_7
+  val _f3_fetch_bundle_sfbs_1_T = and(f3_mask[1], bpd_decoder_1.io.out.sfb_offset.valid)
+  val _f3_fetch_bundle_sfbs_1_T_1 = mux(f3_is_last_bank_in_block, 24.U(5.W), 32.U(6.W))
+  val _f3_fetch_bundle_sfbs_1_T_2 = leq(offset_from_aligned_pc_1, _f3_fetch_bundle_sfbs_1_T_1)
+  val _f3_fetch_bundle_sfbs_1_T_3 = and(_f3_fetch_bundle_sfbs_1_T, _f3_fetch_bundle_sfbs_1_T_2)
+  f3_fetch_bundle.sfbs[1] := _f3_fetch_bundle_sfbs_1_T_3
+  val _f3_fetch_bundle_sfb_masks_1_T = dshr(lower_mask_1, 0.U(1.W))
+  val _f3_fetch_bundle_sfb_masks_1_T_1 = dshr(lower_mask_1, 1.U(1.W))
+  val _f3_fetch_bundle_sfb_masks_1_T_2 = dshr(lower_mask_1, 2.U(2.W))
+  val _f3_fetch_bundle_sfb_masks_1_T_3 = dshr(lower_mask_1, 3.U(2.W))
+  for i in 0 until 4 {
+    val _f3_fetch_bundle_sfb_masks_1_T_${i+4} = dshr(lower_mask_1, ${i+4}.U(3.W))
+  }
+  for i in 0 until 8 {
+    val _f3_fetch_bundle_sfb_masks_1_T_${i+8} = dshr(lower_mask_1, ${i+8}.U(4.W))
+  }
+  val _f3_fetch_bundle_sfb_masks_1_T_16 = or(_f3_fetch_bundle_sfb_masks_1_T, _f3_fetch_bundle_sfb_masks_1_T_1)
+  for i in 0 until 14 {
+    val _f3_fetch_bundle_sfb_masks_1_T_${i+17} = or(_f3_fetch_bundle_sfb_masks_1_T_${i+16}, _f3_fetch_bundle_sfb_masks_1_T_${i+2})
+  }
+  val _f3_fetch_bundle_sfb_masks_1_T_31 = not(_f3_fetch_bundle_sfb_masks_1_T_30)
+  for i in 0 until 3 {
+    val _f3_fetch_bundle_sfb_masks_1_T_${i*4+32} = dshl(upper_mask_1, ${i*2}.U(${i+1}.W))
+    val _f3_fetch_bundle_sfb_masks_1_T_${i*4+33} = bits(_f3_fetch_bundle_sfb_masks_1_T_${i*4+32}, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_1_T_${i*4+34} = dshl(upper_mask_1, ${i*2+1}.U(${i+1}.W))
+    val _f3_fetch_bundle_sfb_masks_1_T_${i*4+35} = bits(_f3_fetch_bundle_sfb_masks_1_T_${i*4+34}, 15, 0)
+  }
+  val _f3_fetch_bundle_sfb_masks_1_T_44 = dshl(upper_mask_1, 6.U(3.W))
+  val _f3_fetch_bundle_sfb_masks_1_T_45 = bits(_f3_fetch_bundle_sfb_masks_1_T_44, 15, 0)
+  val _f3_fetch_bundle_sfb_masks_1_T_46 = dshl(upper_mask_1, 7.U(3.W))
+  for i in 0 until 8 {
+    val _f3_fetch_bundle_sfb_masks_1_T_${i*2+47} = bits(_f3_fetch_bundle_sfb_masks_1_T_${i*2+46}, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_1_T_${i*2+48} = dshl(upper_mask_1, ${i+8}.U(4.W))
+  }
+  val _f3_fetch_bundle_sfb_masks_1_T_63 = bits(_f3_fetch_bundle_sfb_masks_1_T_62, 15, 0)
+  val _f3_fetch_bundle_sfb_masks_1_T_64 = or(_f3_fetch_bundle_sfb_masks_1_T_33, _f3_fetch_bundle_sfb_masks_1_T_35)
+  for i in 0 until 14 {
+    val _f3_fetch_bundle_sfb_masks_1_T_${i+65} = or(_f3_fetch_bundle_sfb_masks_1_T_${i+64}, _f3_fetch_bundle_sfb_masks_1_T_${i*2+37})
+  }
+  val _f3_fetch_bundle_sfb_masks_1_T_79 = not(_f3_fetch_bundle_sfb_masks_1_T_78)
+  val _f3_fetch_bundle_sfb_masks_1_T_80 = and(_f3_fetch_bundle_sfb_masks_1_T_31, _f3_fetch_bundle_sfb_masks_1_T_79)
+  f3_fetch_bundle.sfb_masks[1] := _f3_fetch_bundle_sfb_masks_1_T_80
+  val _f3_fetch_bundle_shadowable_mask_1_T = or(f3_fetch_bundle.xcpt_pf_if, f3_fetch_bundle.xcpt_ae_if)
+  val _f3_fetch_bundle_shadowable_mask_1_T_1 = or(_f3_fetch_bundle_shadowable_mask_1_T, bpu_1.io.debug_if)
+  val _f3_fetch_bundle_shadowable_mask_1_T_2 = or(_f3_fetch_bundle_shadowable_mask_1_T_1, bpu_1.io.xcpt_if)
+  val _f3_fetch_bundle_shadowable_mask_1_T_3 = eq(_f3_fetch_bundle_shadowable_mask_1_T_2, 0.U(1.W))
+  val _f3_fetch_bundle_shadowable_mask_1_T_4 = bits(f3_bank_mask, 0, 0)
+  val _f3_fetch_bundle_shadowable_mask_1_T_5 = and(_f3_fetch_bundle_shadowable_mask_1_T_3, _f3_fetch_bundle_shadowable_mask_1_T_4)
+  val _f3_fetch_bundle_shadowable_mask_1_T_6 = eq(f3_mask[1], 0.U(1.W))
+  val _f3_fetch_bundle_shadowable_mask_1_T_7 = or(bpd_decoder_1.io.out.shadowable, _f3_fetch_bundle_shadowable_mask_1_T_6)
+  val _f3_fetch_bundle_shadowable_mask_1_T_8 = and(_f3_fetch_bundle_shadowable_mask_1_T_5, _f3_fetch_bundle_shadowable_mask_1_T_7)
+  f3_fetch_bundle.shadowable_mask[1] := _f3_fetch_bundle_shadowable_mask_1_T_8
+  f3_fetch_bundle.sfb_dests[1] := offset_from_aligned_pc_1
+  val _f3_redirects_1_T = eq(bpd_decoder_1.io.out.cfi_type, 2.U(3.W))
+  val _f3_redirects_1_T_1 = eq(bpd_decoder_1.io.out.cfi_type, 3.U(3.W))
+  val _f3_redirects_1_T_2 = or(_f3_redirects_1_T, _f3_redirects_1_T_1)
+  val _f3_redirects_1_T_3 = eq(bpd_decoder_1.io.out.cfi_type, 1.U(3.W))
+  val _f3_redirects_1_T_4 = and(_f3_redirects_1_T_3, f3_bpd_queue.io.deq.bits.preds[1].taken)
+  val _f3_redirects_1_T_5 = and(_f3_redirects_1_T_4, 1.U(1.W))
+  val _f3_redirects_1_T_6 = or(_f3_redirects_1_T_2, _f3_redirects_1_T_5)
+  val _f3_redirects_1_T_7 = and(f3_mask[1], _f3_redirects_1_T_6)
+  f3_redirects[1] := _f3_redirects_1_T_7
+  val _f3_br_mask_1_T = eq(bpd_decoder_1.io.out.cfi_type, 1.U(3.W))
+  val _f3_br_mask_1_T_1 = and(f3_mask[1], _f3_br_mask_1_T)
+  f3_br_mask[1] := _f3_br_mask_1_T_1
+  f3_cfi_types[1] := bpd_decoder_1.io.out.cfi_type
+  f3_call_mask[1] := bpd_decoder_1.io.out.is_call
+  f3_ret_mask[1] := bpd_decoder_1.io.out.is_ret
+  f3_fetch_bundle.bp_debug_if_oh[1] := bpu_1.io.debug_if
+  f3_fetch_bundle.bp_xcpt_if_oh[1] := bpu_1.io.xcpt_if
+  val _T_53 = or(_T_52, f3_redirects[1])
+  val bpu_2 = Module(BreakpointUnit)
+  bpu_2.clock := clock
+  bpu_2.reset := reset
+  connect(MStatus, bpu_2.io.status, io.cpu.status)
+  bpu_2.io.ea := DontCare
+  bpu_2.io.pc := f3_fetch_bundle.pcs[2]
+  bpu_2.io.mcontext := io.cpu.mcontext
+  bpu_2.io.scontext := io.cpu.scontext
+  val bpd_decoder_2 = Module(BranchDecode)
+  bpd_decoder_2.clock := clock
+  bpd_decoder_2.reset := reset
+  bpd_decoder_2.io.inst := f3_fetch_bundle.exp_insts[2]
+  bpd_decoder_2.io.pc := f3_fetch_bundle.pcs[2]
+  val _f3_is_rvc_2_T = bits(f3_fetch_bundle.insts[2], 1, 0)
+  val _f3_is_rvc_2_T_1 = neq(_f3_is_rvc_2_T, 3.U(2.W))
+  f3_is_rvc[2] := _f3_is_rvc_2_T_1
+  val _f3_mask_2_T = bits(f3.io.deq.bits.mask, 2, 2)
+  val _f3_mask_2_T_1 = and(f3.io.deq.valid, _f3_mask_2_T)
+  val _f3_mask_2_T_2 = eq(_T_53, 0.U(1.W))
+  val _f3_mask_2_T_3 = and(_f3_mask_2_T_1, _f3_mask_2_T_2)
+  f3_mask[2] := _f3_mask_2_T_3
+  val _f3_targs_2_T = eq(bpd_decoder_2.io.out.cfi_type, 3.U(3.W))
+  val _f3_targs_2_T_1 = mux(_f3_targs_2_T, f3_bpd_queue.io.deq.bits.preds[2].predicted_pc.bits, bpd_decoder_2.io.out.target)
+  f3_targs[2] := _f3_targs_2_T_1
+  val _f3_btb_mispredicts_2_T = eq(bpd_decoder_2.io.out.cfi_type, 2.U(3.W))
+  val _f3_btb_mispredicts_2_T_1 = bits(f3.io.deq.bits.mask, 2, 2)
+  val _f3_btb_mispredicts_2_T_2 = and(_f3_btb_mispredicts_2_T, _f3_btb_mispredicts_2_T_1)
+  val _f3_btb_mispredicts_2_T_3 = and(_f3_btb_mispredicts_2_T_2, f3_bpd_queue.io.deq.bits.preds[2].predicted_pc.valid)
+  val _f3_btb_mispredicts_2_T_4 = neq(f3_bpd_queue.io.deq.bits.preds[2].predicted_pc.bits, bpd_decoder_2.io.out.target)
+  val _f3_btb_mispredicts_2_T_5 = and(_f3_btb_mispredicts_2_T_3, _f3_btb_mispredicts_2_T_4)
+  f3_btb_mispredicts[2] := _f3_btb_mispredicts_2_T_5
+  val _f3_npc_plus4_mask_2_T = eq(f3_is_rvc[2], 0.U(1.W))
+  f3_npc_plus4_mask[2] := _f3_npc_plus4_mask_2_T
+  val _offset_from_aligned_pc_T_10 = add(4.U(7.W), bpd_decoder_2.io.out.sfb_offset.bits)
+  val _offset_from_aligned_pc_T_11 = tail(_offset_from_aligned_pc_T_10, 1)
+  val _offset_from_aligned_pc_T_12 = and(f3_fetch_bundle.edge_inst[0], 0.U(1.W))
+  val _offset_from_aligned_pc_T_13 = mux(_offset_from_aligned_pc_T_12, 2.U(2.W), 0.U(1.W))
+  val _offset_from_aligned_pc_T_14 = sub(_offset_from_aligned_pc_T_11, _offset_from_aligned_pc_T_13)
+  val offset_from_aligned_pc_2 = tail(_offset_from_aligned_pc_T_14, 1)
+  val lower_mask_2 = Wire(U16)
+  val upper_mask_2 = Wire(U16)
+  val _lower_mask_T_2 = dshl(1.U(1.W), 2.U(2.W))
+  lower_mask_2 := _lower_mask_T_2
+  val _upper_mask_T_8 = bits(offset_from_aligned_pc_2, 5, 1)
+  val _upper_mask_T_9 = dshl(1.U(1.W), _upper_mask_T_8)
+  val _upper_mask_T_10 = mux(f3_is_last_bank_in_block, 4.U(3.W), 0.U(1.W))
+  val _upper_mask_T_11 = dshl(_upper_mask_T_9, _upper_mask_T_10)
+  upper_mask_2 := _upper_mask_T_11
+  val _f3_fetch_bundle_sfbs_2_T = and(f3_mask[2], bpd_decoder_2.io.out.sfb_offset.valid)
+  val _f3_fetch_bundle_sfbs_2_T_1 = mux(f3_is_last_bank_in_block, 24.U(5.W), 32.U(6.W))
+  val _f3_fetch_bundle_sfbs_2_T_2 = leq(offset_from_aligned_pc_2, _f3_fetch_bundle_sfbs_2_T_1)
+  val _f3_fetch_bundle_sfbs_2_T_3 = and(_f3_fetch_bundle_sfbs_2_T, _f3_fetch_bundle_sfbs_2_T_2)
+  f3_fetch_bundle.sfbs[2] := _f3_fetch_bundle_sfbs_2_T_3
+  val _f3_fetch_bundle_sfb_masks_2_T = dshr(lower_mask_2, 0.U(1.W))
+  val _f3_fetch_bundle_sfb_masks_2_T_1 = dshr(lower_mask_2, 1.U(1.W))
+  val _f3_fetch_bundle_sfb_masks_2_T_2 = dshr(lower_mask_2, 2.U(2.W))
+  val _f3_fetch_bundle_sfb_masks_2_T_3 = dshr(lower_mask_2, 3.U(2.W))
+  for i in 0 until 4 {
+    val _f3_fetch_bundle_sfb_masks_2_T_${i+4} = dshr(lower_mask_2, ${i+4}.U(3.W))
+  }
+  for i in 0 until 8 {
+    val _f3_fetch_bundle_sfb_masks_2_T_${i+8} = dshr(lower_mask_2, ${i+8}.U(4.W))
+  }
+  val _f3_fetch_bundle_sfb_masks_2_T_16 = or(_f3_fetch_bundle_sfb_masks_2_T, _f3_fetch_bundle_sfb_masks_2_T_1)
+  for i in 0 until 14 {
+    val _f3_fetch_bundle_sfb_masks_2_T_${i+17} = or(_f3_fetch_bundle_sfb_masks_2_T_${i+16}, _f3_fetch_bundle_sfb_masks_2_T_${i+2})
+  }
+  val _f3_fetch_bundle_sfb_masks_2_T_31 = not(_f3_fetch_bundle_sfb_masks_2_T_30)
+  for i in 0 until 3 {
+    val _f3_fetch_bundle_sfb_masks_2_T_${i*4+32} = dshl(upper_mask_2, ${i*2}.U(${i+1}.W))
+    val _f3_fetch_bundle_sfb_masks_2_T_${i*4+33} = bits(_f3_fetch_bundle_sfb_masks_2_T_${i*4+32}, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_2_T_${i*4+34} = dshl(upper_mask_2, ${i*2+1}.U(${i+1}.W))
+    val _f3_fetch_bundle_sfb_masks_2_T_${i*4+35} = bits(_f3_fetch_bundle_sfb_masks_2_T_${i*4+34}, 15, 0)
+  }
+  val _f3_fetch_bundle_sfb_masks_2_T_44 = dshl(upper_mask_2, 6.U(3.W))
+  val _f3_fetch_bundle_sfb_masks_2_T_45 = bits(_f3_fetch_bundle_sfb_masks_2_T_44, 15, 0)
+  val _f3_fetch_bundle_sfb_masks_2_T_46 = dshl(upper_mask_2, 7.U(3.W))
+  for i in 0 until 8 {
+    val _f3_fetch_bundle_sfb_masks_2_T_${i*2+47} = bits(_f3_fetch_bundle_sfb_masks_2_T_${i*2+46}, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_2_T_${i*2+48} = dshl(upper_mask_2, ${i+8}.U(4.W))
+  }
+  val _f3_fetch_bundle_sfb_masks_2_T_63 = bits(_f3_fetch_bundle_sfb_masks_2_T_62, 15, 0)
+  val _f3_fetch_bundle_sfb_masks_2_T_64 = or(_f3_fetch_bundle_sfb_masks_2_T_33, _f3_fetch_bundle_sfb_masks_2_T_35)
+  for i in 0 until 14 {
+    val _f3_fetch_bundle_sfb_masks_2_T_${i+65} = or(_f3_fetch_bundle_sfb_masks_2_T_${i+64}, _f3_fetch_bundle_sfb_masks_2_T_${i*2+37})
+  }
+  val _f3_fetch_bundle_sfb_masks_2_T_79 = not(_f3_fetch_bundle_sfb_masks_2_T_78)
+  val _f3_fetch_bundle_sfb_masks_2_T_80 = and(_f3_fetch_bundle_sfb_masks_2_T_31, _f3_fetch_bundle_sfb_masks_2_T_79)
+  f3_fetch_bundle.sfb_masks[2] := _f3_fetch_bundle_sfb_masks_2_T_80
+  val _f3_fetch_bundle_shadowable_mask_2_T = or(f3_fetch_bundle.xcpt_pf_if, f3_fetch_bundle.xcpt_ae_if)
+  val _f3_fetch_bundle_shadowable_mask_2_T_1 = or(_f3_fetch_bundle_shadowable_mask_2_T, bpu_2.io.debug_if)
+  val _f3_fetch_bundle_shadowable_mask_2_T_2 = or(_f3_fetch_bundle_shadowable_mask_2_T_1, bpu_2.io.xcpt_if)
+  val _f3_fetch_bundle_shadowable_mask_2_T_3 = eq(_f3_fetch_bundle_shadowable_mask_2_T_2, 0.U(1.W))
+  val _f3_fetch_bundle_shadowable_mask_2_T_4 = bits(f3_bank_mask, 0, 0)
+  val _f3_fetch_bundle_shadowable_mask_2_T_5 = and(_f3_fetch_bundle_shadowable_mask_2_T_3, _f3_fetch_bundle_shadowable_mask_2_T_4)
+  val _f3_fetch_bundle_shadowable_mask_2_T_6 = eq(f3_mask[2], 0.U(1.W))
+  val _f3_fetch_bundle_shadowable_mask_2_T_7 = or(bpd_decoder_2.io.out.shadowable, _f3_fetch_bundle_shadowable_mask_2_T_6)
+  val _f3_fetch_bundle_shadowable_mask_2_T_8 = and(_f3_fetch_bundle_shadowable_mask_2_T_5, _f3_fetch_bundle_shadowable_mask_2_T_7)
+  f3_fetch_bundle.shadowable_mask[2] := _f3_fetch_bundle_shadowable_mask_2_T_8
+  f3_fetch_bundle.sfb_dests[2] := offset_from_aligned_pc_2
+  val _f3_redirects_2_T = eq(bpd_decoder_2.io.out.cfi_type, 2.U(3.W))
+  val _f3_redirects_2_T_1 = eq(bpd_decoder_2.io.out.cfi_type, 3.U(3.W))
+  val _f3_redirects_2_T_2 = or(_f3_redirects_2_T, _f3_redirects_2_T_1)
+  val _f3_redirects_2_T_3 = eq(bpd_decoder_2.io.out.cfi_type, 1.U(3.W))
+  val _f3_redirects_2_T_4 = and(_f3_redirects_2_T_3, f3_bpd_queue.io.deq.bits.preds[2].taken)
+  val _f3_redirects_2_T_5 = and(_f3_redirects_2_T_4, 1.U(1.W))
+  val _f3_redirects_2_T_6 = or(_f3_redirects_2_T_2, _f3_redirects_2_T_5)
+  val _f3_redirects_2_T_7 = and(f3_mask[2], _f3_redirects_2_T_6)
+  f3_redirects[2] := _f3_redirects_2_T_7
+  val _f3_br_mask_2_T = eq(bpd_decoder_2.io.out.cfi_type, 1.U(3.W))
+  val _f3_br_mask_2_T_1 = and(f3_mask[2], _f3_br_mask_2_T)
+  f3_br_mask[2] := _f3_br_mask_2_T_1
+  f3_cfi_types[2] := bpd_decoder_2.io.out.cfi_type
+  f3_call_mask[2] := bpd_decoder_2.io.out.is_call
+  f3_ret_mask[2] := bpd_decoder_2.io.out.is_ret
+  f3_fetch_bundle.bp_debug_if_oh[2] := bpu_2.io.debug_if
+  f3_fetch_bundle.bp_xcpt_if_oh[2] := bpu_2.io.xcpt_if
+  val _T_54 = or(_T_53, f3_redirects[2])
+  val bpu_3 = Module(BreakpointUnit)
+  bpu_3.clock := clock
+  bpu_3.reset := reset
+  connect(MStatus, bpu_3.io.status, io.cpu.status)
+  bpu_3.io.ea := DontCare
+  bpu_3.io.pc := f3_fetch_bundle.pcs[3]
+  bpu_3.io.mcontext := io.cpu.mcontext
+  bpu_3.io.scontext := io.cpu.scontext
+  val bpd_decoder_3 = Module(BranchDecode)
+  bpd_decoder_3.clock := clock
+  bpd_decoder_3.reset := reset
+  bpd_decoder_3.io.inst := f3_fetch_bundle.exp_insts[3]
+  bpd_decoder_3.io.pc := f3_fetch_bundle.pcs[3]
+  val _f3_is_rvc_3_T = bits(f3_fetch_bundle.insts[3], 1, 0)
+  val _f3_is_rvc_3_T_1 = neq(_f3_is_rvc_3_T, 3.U(2.W))
+  f3_is_rvc[3] := _f3_is_rvc_3_T_1
+  val _f3_mask_3_T = bits(f3.io.deq.bits.mask, 3, 3)
+  val _f3_mask_3_T_1 = and(f3.io.deq.valid, _f3_mask_3_T)
+  val _f3_mask_3_T_2 = eq(_T_54, 0.U(1.W))
+  val _f3_mask_3_T_3 = and(_f3_mask_3_T_1, _f3_mask_3_T_2)
+  f3_mask[3] := _f3_mask_3_T_3
+  val _f3_targs_3_T = eq(bpd_decoder_3.io.out.cfi_type, 3.U(3.W))
+  val _f3_targs_3_T_1 = mux(_f3_targs_3_T, f3_bpd_queue.io.deq.bits.preds[3].predicted_pc.bits, bpd_decoder_3.io.out.target)
+  f3_targs[3] := _f3_targs_3_T_1
+  val _f3_btb_mispredicts_3_T = eq(bpd_decoder_3.io.out.cfi_type, 2.U(3.W))
+  val _f3_btb_mispredicts_3_T_1 = bits(f3.io.deq.bits.mask, 3, 3)
+  val _f3_btb_mispredicts_3_T_2 = and(_f3_btb_mispredicts_3_T, _f3_btb_mispredicts_3_T_1)
+  val _f3_btb_mispredicts_3_T_3 = and(_f3_btb_mispredicts_3_T_2, f3_bpd_queue.io.deq.bits.preds[3].predicted_pc.valid)
+  val _f3_btb_mispredicts_3_T_4 = neq(f3_bpd_queue.io.deq.bits.preds[3].predicted_pc.bits, bpd_decoder_3.io.out.target)
+  val _f3_btb_mispredicts_3_T_5 = and(_f3_btb_mispredicts_3_T_3, _f3_btb_mispredicts_3_T_4)
+  f3_btb_mispredicts[3] := _f3_btb_mispredicts_3_T_5
+  val _f3_npc_plus4_mask_3_T = eq(f3_is_rvc[3], 0.U(1.W))
+  f3_npc_plus4_mask[3] := _f3_npc_plus4_mask_3_T
+  val _offset_from_aligned_pc_T_15 = add(6.U(7.W), bpd_decoder_3.io.out.sfb_offset.bits)
+  val _offset_from_aligned_pc_T_16 = tail(_offset_from_aligned_pc_T_15, 1)
+  val _offset_from_aligned_pc_T_17 = and(f3_fetch_bundle.edge_inst[0], 0.U(1.W))
+  val _offset_from_aligned_pc_T_18 = mux(_offset_from_aligned_pc_T_17, 2.U(2.W), 0.U(1.W))
+  val _offset_from_aligned_pc_T_19 = sub(_offset_from_aligned_pc_T_16, _offset_from_aligned_pc_T_18)
+  val offset_from_aligned_pc_3 = tail(_offset_from_aligned_pc_T_19, 1)
+  val lower_mask_3 = Wire(U16)
+  val upper_mask_3 = Wire(U16)
+  val _lower_mask_T_3 = dshl(1.U(1.W), 3.U(2.W))
+  lower_mask_3 := _lower_mask_T_3
+  val _upper_mask_T_12 = bits(offset_from_aligned_pc_3, 5, 1)
+  val _upper_mask_T_13 = dshl(1.U(1.W), _upper_mask_T_12)
+  val _upper_mask_T_14 = mux(f3_is_last_bank_in_block, 4.U(3.W), 0.U(1.W))
+  val _upper_mask_T_15 = dshl(_upper_mask_T_13, _upper_mask_T_14)
+  upper_mask_3 := _upper_mask_T_15
+  val _f3_fetch_bundle_sfbs_3_T = and(f3_mask[3], bpd_decoder_3.io.out.sfb_offset.valid)
+  val _f3_fetch_bundle_sfbs_3_T_1 = mux(f3_is_last_bank_in_block, 24.U(5.W), 32.U(6.W))
+  val _f3_fetch_bundle_sfbs_3_T_2 = leq(offset_from_aligned_pc_3, _f3_fetch_bundle_sfbs_3_T_1)
+  val _f3_fetch_bundle_sfbs_3_T_3 = and(_f3_fetch_bundle_sfbs_3_T, _f3_fetch_bundle_sfbs_3_T_2)
+  f3_fetch_bundle.sfbs[3] := _f3_fetch_bundle_sfbs_3_T_3
+  val _f3_fetch_bundle_sfb_masks_3_T = dshr(lower_mask_3, 0.U(1.W))
+  val _f3_fetch_bundle_sfb_masks_3_T_1 = dshr(lower_mask_3, 1.U(1.W))
+  val _f3_fetch_bundle_sfb_masks_3_T_2 = dshr(lower_mask_3, 2.U(2.W))
+  val _f3_fetch_bundle_sfb_masks_3_T_3 = dshr(lower_mask_3, 3.U(2.W))
+  for i in 0 until 4 {
+    val _f3_fetch_bundle_sfb_masks_3_T_${i+4} = dshr(lower_mask_3, ${i+4}.U(3.W))
+  }
+  for i in 0 until 8 {
+    val _f3_fetch_bundle_sfb_masks_3_T_${i+8} = dshr(lower_mask_3, ${i+8}.U(4.W))
+  }
+  val _f3_fetch_bundle_sfb_masks_3_T_16 = or(_f3_fetch_bundle_sfb_masks_3_T, _f3_fetch_bundle_sfb_masks_3_T_1)
+  for i in 0 until 14 {
+    val _f3_fetch_bundle_sfb_masks_3_T_${i+17} = or(_f3_fetch_bundle_sfb_masks_3_T_${i+16}, _f3_fetch_bundle_sfb_masks_3_T_${i+2})
+  }
+  val _f3_fetch_bundle_sfb_masks_3_T_31 = not(_f3_fetch_bundle_sfb_masks_3_T_30)
+  for i in 0 until 3 {
+    val _f3_fetch_bundle_sfb_masks_3_T_${i*4+32} = dshl(upper_mask_3, ${i*2}.U(${i+1}.W))
+    val _f3_fetch_bundle_sfb_masks_3_T_${i*4+33} = bits(_f3_fetch_bundle_sfb_masks_3_T_${i*4+32}, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_3_T_${i*4+34} = dshl(upper_mask_3, ${i*2+1}.U(${i+1}.W))
+    val _f3_fetch_bundle_sfb_masks_3_T_${i*4+35} = bits(_f3_fetch_bundle_sfb_masks_3_T_${i*4+34}, 15, 0)
+  }
+  val _f3_fetch_bundle_sfb_masks_3_T_44 = dshl(upper_mask_3, 6.U(3.W))
+  val _f3_fetch_bundle_sfb_masks_3_T_45 = bits(_f3_fetch_bundle_sfb_masks_3_T_44, 15, 0)
+  val _f3_fetch_bundle_sfb_masks_3_T_46 = dshl(upper_mask_3, 7.U(3.W))
+  for i in 0 until 8 {
+    val _f3_fetch_bundle_sfb_masks_3_T_${i*2+47} = bits(_f3_fetch_bundle_sfb_masks_3_T_${i*2+46}, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_3_T_${i*2+48} = dshl(upper_mask_3, ${i+8}.U(4.W))
+  }
+  val _f3_fetch_bundle_sfb_masks_3_T_63 = bits(_f3_fetch_bundle_sfb_masks_3_T_62, 15, 0)
+  val _f3_fetch_bundle_sfb_masks_3_T_64 = or(_f3_fetch_bundle_sfb_masks_3_T_33, _f3_fetch_bundle_sfb_masks_3_T_35)
+  for i in 0 until 14 {
+    val _f3_fetch_bundle_sfb_masks_3_T_${i+65} = or(_f3_fetch_bundle_sfb_masks_3_T_${i+64}, _f3_fetch_bundle_sfb_masks_3_T_${i*2+37})
+  }
+  val _f3_fetch_bundle_sfb_masks_3_T_79 = not(_f3_fetch_bundle_sfb_masks_3_T_78)
+  val _f3_fetch_bundle_sfb_masks_3_T_80 = and(_f3_fetch_bundle_sfb_masks_3_T_31, _f3_fetch_bundle_sfb_masks_3_T_79)
+  f3_fetch_bundle.sfb_masks[3] := _f3_fetch_bundle_sfb_masks_3_T_80
+  val _f3_fetch_bundle_shadowable_mask_3_T = or(f3_fetch_bundle.xcpt_pf_if, f3_fetch_bundle.xcpt_ae_if)
+  val _f3_fetch_bundle_shadowable_mask_3_T_1 = or(_f3_fetch_bundle_shadowable_mask_3_T, bpu_3.io.debug_if)
+  val _f3_fetch_bundle_shadowable_mask_3_T_2 = or(_f3_fetch_bundle_shadowable_mask_3_T_1, bpu_3.io.xcpt_if)
+  val _f3_fetch_bundle_shadowable_mask_3_T_3 = eq(_f3_fetch_bundle_shadowable_mask_3_T_2, 0.U(1.W))
+  val _f3_fetch_bundle_shadowable_mask_3_T_4 = bits(f3_bank_mask, 0, 0)
+  val _f3_fetch_bundle_shadowable_mask_3_T_5 = and(_f3_fetch_bundle_shadowable_mask_3_T_3, _f3_fetch_bundle_shadowable_mask_3_T_4)
+  val _f3_fetch_bundle_shadowable_mask_3_T_6 = eq(f3_mask[3], 0.U(1.W))
+  val _f3_fetch_bundle_shadowable_mask_3_T_7 = or(bpd_decoder_3.io.out.shadowable, _f3_fetch_bundle_shadowable_mask_3_T_6)
+  val _f3_fetch_bundle_shadowable_mask_3_T_8 = and(_f3_fetch_bundle_shadowable_mask_3_T_5, _f3_fetch_bundle_shadowable_mask_3_T_7)
+  f3_fetch_bundle.shadowable_mask[3] := _f3_fetch_bundle_shadowable_mask_3_T_8
+  f3_fetch_bundle.sfb_dests[3] := offset_from_aligned_pc_3
+  val _f3_redirects_3_T = eq(bpd_decoder_3.io.out.cfi_type, 2.U(3.W))
+  val _f3_redirects_3_T_1 = eq(bpd_decoder_3.io.out.cfi_type, 3.U(3.W))
+  val _f3_redirects_3_T_2 = or(_f3_redirects_3_T, _f3_redirects_3_T_1)
+  val _f3_redirects_3_T_3 = eq(bpd_decoder_3.io.out.cfi_type, 1.U(3.W))
+  val _f3_redirects_3_T_4 = and(_f3_redirects_3_T_3, f3_bpd_queue.io.deq.bits.preds[3].taken)
+  val _f3_redirects_3_T_5 = and(_f3_redirects_3_T_4, 1.U(1.W))
+  val _f3_redirects_3_T_6 = or(_f3_redirects_3_T_2, _f3_redirects_3_T_5)
+  val _f3_redirects_3_T_7 = and(f3_mask[3], _f3_redirects_3_T_6)
+  f3_redirects[3] := _f3_redirects_3_T_7
+  val _f3_br_mask_3_T = eq(bpd_decoder_3.io.out.cfi_type, 1.U(3.W))
+  val _f3_br_mask_3_T_1 = and(f3_mask[3], _f3_br_mask_3_T)
+  f3_br_mask[3] := _f3_br_mask_3_T_1
+  f3_cfi_types[3] := bpd_decoder_3.io.out.cfi_type
+  f3_call_mask[3] := bpd_decoder_3.io.out.is_call
+  f3_ret_mask[3] := bpd_decoder_3.io.out.is_ret
+  f3_fetch_bundle.bp_debug_if_oh[3] := bpu_3.io.debug_if
+  f3_fetch_bundle.bp_xcpt_if_oh[3] := bpu_3.io.xcpt_if
+  val _T_55 = or(_T_54, f3_redirects[3])
+  val bpu_4 = Module(BreakpointUnit)
+  bpu_4.clock := clock
+  bpu_4.reset := reset
+  connect(MStatus, bpu_4.io.status, io.cpu.status)
+  bpu_4.io.ea := DontCare
+  bpu_4.io.pc := f3_fetch_bundle.pcs[4]
+  bpu_4.io.mcontext := io.cpu.mcontext
+  bpu_4.io.scontext := io.cpu.scontext
+  val bpd_decoder_4 = Module(BranchDecode)
+  bpd_decoder_4.clock := clock
+  bpd_decoder_4.reset := reset
+  bpd_decoder_4.io.inst := f3_fetch_bundle.exp_insts[4]
+  bpd_decoder_4.io.pc := f3_fetch_bundle.pcs[4]
+  val _f3_is_rvc_4_T = bits(f3_fetch_bundle.insts[4], 1, 0)
+  val _f3_is_rvc_4_T_1 = neq(_f3_is_rvc_4_T, 3.U(2.W))
+  f3_is_rvc[4] := _f3_is_rvc_4_T_1
+  val _f3_mask_4_T = bits(f3.io.deq.bits.mask, 4, 4)
+  val _f3_mask_4_T_1 = and(f3.io.deq.valid, _f3_mask_4_T)
+  val _f3_mask_4_T_2 = eq(_T_55, 0.U(1.W))
+  val _f3_mask_4_T_3 = and(_f3_mask_4_T_1, _f3_mask_4_T_2)
+  f3_mask[4] := _f3_mask_4_T_3
+  val _f3_targs_4_T = eq(bpd_decoder_4.io.out.cfi_type, 3.U(3.W))
+  val _f3_targs_4_T_1 = mux(_f3_targs_4_T, f3_bpd_queue.io.deq.bits.preds[4].predicted_pc.bits, bpd_decoder_4.io.out.target)
+  f3_targs[4] := _f3_targs_4_T_1
+  val _f3_btb_mispredicts_4_T = eq(bpd_decoder_4.io.out.cfi_type, 2.U(3.W))
+  val _f3_btb_mispredicts_4_T_1 = bits(f3.io.deq.bits.mask, 4, 4)
+  val _f3_btb_mispredicts_4_T_2 = and(_f3_btb_mispredicts_4_T, _f3_btb_mispredicts_4_T_1)
+  val _f3_btb_mispredicts_4_T_3 = and(_f3_btb_mispredicts_4_T_2, f3_bpd_queue.io.deq.bits.preds[4].predicted_pc.valid)
+  val _f3_btb_mispredicts_4_T_4 = neq(f3_bpd_queue.io.deq.bits.preds[4].predicted_pc.bits, bpd_decoder_4.io.out.target)
+  val _f3_btb_mispredicts_4_T_5 = and(_f3_btb_mispredicts_4_T_3, _f3_btb_mispredicts_4_T_4)
+  f3_btb_mispredicts[4] := _f3_btb_mispredicts_4_T_5
+  val _f3_npc_plus4_mask_4_T = eq(f3_is_rvc[4], 0.U(1.W))
+  val _f3_npc_plus4_mask_4_T_1 = eq(f3_fetch_bundle.edge_inst[1], 0.U(1.W))
+  val _f3_npc_plus4_mask_4_T_2 = and(_f3_npc_plus4_mask_4_T, _f3_npc_plus4_mask_4_T_1)
+  f3_npc_plus4_mask[4] := _f3_npc_plus4_mask_4_T_2
+  val _offset_from_aligned_pc_T_20 = add(8.U(7.W), bpd_decoder_4.io.out.sfb_offset.bits)
+  val _offset_from_aligned_pc_T_21 = tail(_offset_from_aligned_pc_T_20, 1)
+  val _offset_from_aligned_pc_T_22 = and(f3_fetch_bundle.edge_inst[1], 1.U(1.W))
+  for i in 0 until 3 {
+    val _offset_from_aligned_pc_T_${i*5+23} = mux(_offset_from_aligned_pc_T_${i*5+22}, 2.U(2.W), 0.U(1.W))
+    val _offset_from_aligned_pc_T_${i*5+24} = sub(_offset_from_aligned_pc_T_${i*5+21}, _offset_from_aligned_pc_T_${i*5+23})
+    val offset_from_aligned_pc_${i+4} = tail(_offset_from_aligned_pc_T_${i*5+24}, 1)
+    val lower_mask_${i+4} = Wire(U16)
+    val upper_mask_${i+4} = Wire(U16)
+    val _lower_mask_T_${i+4} = dshl(1.U(1.W), ${i+4}.U(3.W))
+    lower_mask_${i+4} := _lower_mask_T_${i+4}
+    val _upper_mask_T_${i*4+16} = bits(offset_from_aligned_pc_${i+4}, 5, 1)
+    val _upper_mask_T_${i*4+17} = dshl(1.U(1.W), _upper_mask_T_${i*4+16})
+    val _upper_mask_T_${i*4+18} = mux(f3_is_last_bank_in_block, 4.U(3.W), 0.U(1.W))
+    val _upper_mask_T_${i*4+19} = dshl(_upper_mask_T_${i*4+17}, _upper_mask_T_${i*4+18})
+    upper_mask_${i+4} := _upper_mask_T_${i*4+19}
+    val _f3_fetch_bundle_sfbs_${i+4}_T = and(f3_mask[${i+4}], bpd_decoder_${i+4}.io.out.sfb_offset.valid)
+    val _f3_fetch_bundle_sfbs_${i+4}_T_1 = mux(f3_is_last_bank_in_block, 24.U(5.W), 32.U(6.W))
+    val _f3_fetch_bundle_sfbs_${i+4}_T_2 = leq(offset_from_aligned_pc_${i+4}, _f3_fetch_bundle_sfbs_${i+4}_T_1)
+    val _f3_fetch_bundle_sfbs_${i+4}_T_3 = and(_f3_fetch_bundle_sfbs_${i+4}_T, _f3_fetch_bundle_sfbs_${i+4}_T_2)
+    f3_fetch_bundle.sfbs[${i+4}] := _f3_fetch_bundle_sfbs_${i+4}_T_3
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T = dshr(lower_mask_${i+4}, 0.U(1.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_1 = dshr(lower_mask_${i+4}, 1.U(1.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_2 = dshr(lower_mask_${i+4}, 2.U(2.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_3 = dshr(lower_mask_${i+4}, 3.U(2.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_4 = dshr(lower_mask_${i+4}, 4.U(3.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_5 = dshr(lower_mask_${i+4}, 5.U(3.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_6 = dshr(lower_mask_${i+4}, 6.U(3.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_7 = dshr(lower_mask_${i+4}, 7.U(3.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_8 = dshr(lower_mask_${i+4}, 8.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_9 = dshr(lower_mask_${i+4}, 9.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_10 = dshr(lower_mask_${i+4}, 10.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_11 = dshr(lower_mask_${i+4}, 11.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_12 = dshr(lower_mask_${i+4}, 12.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_13 = dshr(lower_mask_${i+4}, 13.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_14 = dshr(lower_mask_${i+4}, 14.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_15 = dshr(lower_mask_${i+4}, 15.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_16 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T, _f3_fetch_bundle_sfb_masks_${i+4}_T_1)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_17 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_16, _f3_fetch_bundle_sfb_masks_${i+4}_T_2)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_18 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_17, _f3_fetch_bundle_sfb_masks_${i+4}_T_3)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_19 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_18, _f3_fetch_bundle_sfb_masks_${i+4}_T_4)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_20 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_19, _f3_fetch_bundle_sfb_masks_${i+4}_T_5)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_21 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_20, _f3_fetch_bundle_sfb_masks_${i+4}_T_6)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_22 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_21, _f3_fetch_bundle_sfb_masks_${i+4}_T_7)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_23 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_22, _f3_fetch_bundle_sfb_masks_${i+4}_T_8)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_24 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_23, _f3_fetch_bundle_sfb_masks_${i+4}_T_9)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_25 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_24, _f3_fetch_bundle_sfb_masks_${i+4}_T_10)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_26 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_25, _f3_fetch_bundle_sfb_masks_${i+4}_T_11)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_27 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_26, _f3_fetch_bundle_sfb_masks_${i+4}_T_12)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_28 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_27, _f3_fetch_bundle_sfb_masks_${i+4}_T_13)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_29 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_28, _f3_fetch_bundle_sfb_masks_${i+4}_T_14)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_30 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_29, _f3_fetch_bundle_sfb_masks_${i+4}_T_15)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_31 = not(_f3_fetch_bundle_sfb_masks_${i+4}_T_30)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_32 = dshl(upper_mask_${i+4}, 0.U(1.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_33 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_32, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_34 = dshl(upper_mask_${i+4}, 1.U(1.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_35 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_34, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_36 = dshl(upper_mask_${i+4}, 2.U(2.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_37 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_36, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_38 = dshl(upper_mask_${i+4}, 3.U(2.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_39 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_38, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_40 = dshl(upper_mask_${i+4}, 4.U(3.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_41 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_40, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_42 = dshl(upper_mask_${i+4}, 5.U(3.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_43 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_42, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_44 = dshl(upper_mask_${i+4}, 6.U(3.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_45 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_44, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_46 = dshl(upper_mask_${i+4}, 7.U(3.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_47 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_46, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_48 = dshl(upper_mask_${i+4}, 8.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_49 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_48, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_50 = dshl(upper_mask_${i+4}, 9.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_51 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_50, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_52 = dshl(upper_mask_${i+4}, 10.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_53 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_52, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_54 = dshl(upper_mask_${i+4}, 11.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_55 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_54, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_56 = dshl(upper_mask_${i+4}, 12.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_57 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_56, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_58 = dshl(upper_mask_${i+4}, 13.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_59 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_58, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_60 = dshl(upper_mask_${i+4}, 14.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_61 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_60, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_62 = dshl(upper_mask_${i+4}, 15.U(4.W))
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_63 = bits(_f3_fetch_bundle_sfb_masks_${i+4}_T_62, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_64 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_33, _f3_fetch_bundle_sfb_masks_${i+4}_T_35)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_65 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_64, _f3_fetch_bundle_sfb_masks_${i+4}_T_37)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_66 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_65, _f3_fetch_bundle_sfb_masks_${i+4}_T_39)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_67 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_66, _f3_fetch_bundle_sfb_masks_${i+4}_T_41)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_68 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_67, _f3_fetch_bundle_sfb_masks_${i+4}_T_43)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_69 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_68, _f3_fetch_bundle_sfb_masks_${i+4}_T_45)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_70 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_69, _f3_fetch_bundle_sfb_masks_${i+4}_T_47)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_71 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_70, _f3_fetch_bundle_sfb_masks_${i+4}_T_49)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_72 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_71, _f3_fetch_bundle_sfb_masks_${i+4}_T_51)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_73 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_72, _f3_fetch_bundle_sfb_masks_${i+4}_T_53)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_74 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_73, _f3_fetch_bundle_sfb_masks_${i+4}_T_55)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_75 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_74, _f3_fetch_bundle_sfb_masks_${i+4}_T_57)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_76 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_75, _f3_fetch_bundle_sfb_masks_${i+4}_T_59)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_77 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_76, _f3_fetch_bundle_sfb_masks_${i+4}_T_61)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_78 = or(_f3_fetch_bundle_sfb_masks_${i+4}_T_77, _f3_fetch_bundle_sfb_masks_${i+4}_T_63)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_79 = not(_f3_fetch_bundle_sfb_masks_${i+4}_T_78)
+    val _f3_fetch_bundle_sfb_masks_${i+4}_T_80 = and(_f3_fetch_bundle_sfb_masks_${i+4}_T_31, _f3_fetch_bundle_sfb_masks_${i+4}_T_79)
+    f3_fetch_bundle.sfb_masks[${i+4}] := _f3_fetch_bundle_sfb_masks_${i+4}_T_80
+    val _f3_fetch_bundle_shadowable_mask_${i+4}_T = or(f3_fetch_bundle.xcpt_pf_if, f3_fetch_bundle.xcpt_ae_if)
+    val _f3_fetch_bundle_shadowable_mask_${i+4}_T_1 = or(_f3_fetch_bundle_shadowable_mask_${i+4}_T, bpu_${i+4}.io.debug_if)
+    val _f3_fetch_bundle_shadowable_mask_${i+4}_T_2 = or(_f3_fetch_bundle_shadowable_mask_${i+4}_T_1, bpu_${i+4}.io.xcpt_if)
+    val _f3_fetch_bundle_shadowable_mask_${i+4}_T_3 = eq(_f3_fetch_bundle_shadowable_mask_${i+4}_T_2, 0.U(1.W))
+    val _f3_fetch_bundle_shadowable_mask_${i+4}_T_4 = bits(f3_bank_mask, 1, 1)
+    val _f3_fetch_bundle_shadowable_mask_${i+4}_T_5 = and(_f3_fetch_bundle_shadowable_mask_${i+4}_T_3, _f3_fetch_bundle_shadowable_mask_${i+4}_T_4)
+    val _f3_fetch_bundle_shadowable_mask_${i+4}_T_6 = eq(f3_mask[${i+4}], 0.U(1.W))
+    val _f3_fetch_bundle_shadowable_mask_${i+4}_T_7 = or(bpd_decoder_${i+4}.io.out.shadowable, _f3_fetch_bundle_shadowable_mask_${i+4}_T_6)
+    val _f3_fetch_bundle_shadowable_mask_${i+4}_T_8 = and(_f3_fetch_bundle_shadowable_mask_${i+4}_T_5, _f3_fetch_bundle_shadowable_mask_${i+4}_T_7)
+    f3_fetch_bundle.shadowable_mask[${i+4}] := _f3_fetch_bundle_shadowable_mask_${i+4}_T_8
+    f3_fetch_bundle.sfb_dests[${i+4}] := offset_from_aligned_pc_${i+4}
+    val _f3_redirects_${i+4}_T = eq(bpd_decoder_${i+4}.io.out.cfi_type, 2.U(3.W))
+    val _f3_redirects_${i+4}_T_1 = eq(bpd_decoder_${i+4}.io.out.cfi_type, 3.U(3.W))
+    val _f3_redirects_${i+4}_T_2 = or(_f3_redirects_${i+4}_T, _f3_redirects_${i+4}_T_1)
+    val _f3_redirects_${i+4}_T_3 = eq(bpd_decoder_${i+4}.io.out.cfi_type, 1.U(3.W))
+    val _f3_redirects_${i+4}_T_4 = and(_f3_redirects_${i+4}_T_3, f3_bpd_queue.io.deq.bits.preds[${i+4}].taken)
+    val _f3_redirects_${i+4}_T_5 = and(_f3_redirects_${i+4}_T_4, 1.U(1.W))
+    val _f3_redirects_${i+4}_T_6 = or(_f3_redirects_${i+4}_T_2, _f3_redirects_${i+4}_T_5)
+    val _f3_redirects_${i+4}_T_7 = and(f3_mask[${i+4}], _f3_redirects_${i+4}_T_6)
+    f3_redirects[${i+4}] := _f3_redirects_${i+4}_T_7
+    val _f3_br_mask_${i+4}_T = eq(bpd_decoder_${i+4}.io.out.cfi_type, 1.U(3.W))
+    val _f3_br_mask_${i+4}_T_1 = and(f3_mask[${i+4}], _f3_br_mask_${i+4}_T)
+    f3_br_mask[${i+4}] := _f3_br_mask_${i+4}_T_1
+    f3_cfi_types[${i+4}] := bpd_decoder_${i+4}.io.out.cfi_type
+    f3_call_mask[${i+4}] := bpd_decoder_${i+4}.io.out.is_call
+    f3_ret_mask[${i+4}] := bpd_decoder_${i+4}.io.out.is_ret
+    f3_fetch_bundle.bp_debug_if_oh[${i+4}] := bpu_${i+4}.io.debug_if
+    f3_fetch_bundle.bp_xcpt_if_oh[${i+4}] := bpu_${i+4}.io.xcpt_if
+    val _T_${i+56} = or(_T_${i+55}, f3_redirects[${i+4}])
+    val bpu_${i+5} = Module(BreakpointUnit)
+    bpu_${i+5}.clock := clock
+    bpu_${i+5}.reset := reset
+    connect(MStatus, bpu_${i+5}.io.status, io.cpu.status)
+    bpu_${i+5}.io.ea := DontCare
+    bpu_${i+5}.io.pc := f3_fetch_bundle.pcs[${i+5}]
+    bpu_${i+5}.io.mcontext := io.cpu.mcontext
+    bpu_${i+5}.io.scontext := io.cpu.scontext
+    val bpd_decoder_${i+5} = Module(BranchDecode)
+    bpd_decoder_${i+5}.clock := clock
+    bpd_decoder_${i+5}.reset := reset
+    bpd_decoder_${i+5}.io.inst := f3_fetch_bundle.exp_insts[${i+5}]
+    bpd_decoder_${i+5}.io.pc := f3_fetch_bundle.pcs[${i+5}]
+    val _f3_is_rvc_${i+5}_T = bits(f3_fetch_bundle.insts[${i+5}], 1, 0)
+    val _f3_is_rvc_${i+5}_T_1 = neq(_f3_is_rvc_${i+5}_T, 3.U(2.W))
+    f3_is_rvc[${i+5}] := _f3_is_rvc_${i+5}_T_1
+    val _f3_mask_${i+5}_T = bits(f3.io.deq.bits.mask, ${i+5}, ${i+5})
+    val _f3_mask_${i+5}_T_1 = and(f3.io.deq.valid, _f3_mask_${i+5}_T)
+    val _f3_mask_${i+5}_T_2 = eq(_T_${i+56}, 0.U(1.W))
+    val _f3_mask_${i+5}_T_3 = and(_f3_mask_${i+5}_T_1, _f3_mask_${i+5}_T_2)
+    f3_mask[${i+5}] := _f3_mask_${i+5}_T_3
+    val _f3_targs_${i+5}_T = eq(bpd_decoder_${i+5}.io.out.cfi_type, 3.U(3.W))
+    val _f3_targs_${i+5}_T_1 = mux(_f3_targs_${i+5}_T, f3_bpd_queue.io.deq.bits.preds[${i+5}].predicted_pc.bits, bpd_decoder_${i+5}.io.out.target)
+    f3_targs[${i+5}] := _f3_targs_${i+5}_T_1
+    val _f3_btb_mispredicts_${i+5}_T = eq(bpd_decoder_${i+5}.io.out.cfi_type, 2.U(3.W))
+    val _f3_btb_mispredicts_${i+5}_T_1 = bits(f3.io.deq.bits.mask, ${i+5}, ${i+5})
+    val _f3_btb_mispredicts_${i+5}_T_2 = and(_f3_btb_mispredicts_${i+5}_T, _f3_btb_mispredicts_${i+5}_T_1)
+    val _f3_btb_mispredicts_${i+5}_T_3 = and(_f3_btb_mispredicts_${i+5}_T_2, f3_bpd_queue.io.deq.bits.preds[${i+5}].predicted_pc.valid)
+    val _f3_btb_mispredicts_${i+5}_T_4 = neq(f3_bpd_queue.io.deq.bits.preds[${i+5}].predicted_pc.bits, bpd_decoder_${i+5}.io.out.target)
+    val _f3_btb_mispredicts_${i+5}_T_5 = and(_f3_btb_mispredicts_${i+5}_T_3, _f3_btb_mispredicts_${i+5}_T_4)
+    f3_btb_mispredicts[${i+5}] := _f3_btb_mispredicts_${i+5}_T_5
+    val _f3_npc_plus4_mask_${i+5}_T = eq(f3_is_rvc[${i+5}], 0.U(1.W))
+    f3_npc_plus4_mask[${i+5}] := _f3_npc_plus4_mask_${i+5}_T
+    val _offset_from_aligned_pc_T_${i*5+25} = add(${i*2+10}.U(7.W), bpd_decoder_${i+5}.io.out.sfb_offset.bits)
+    val _offset_from_aligned_pc_T_${i*5+26} = tail(_offset_from_aligned_pc_T_${i*5+25}, 1)
+    val _offset_from_aligned_pc_T_${i*5+27} = and(f3_fetch_bundle.edge_inst[1], 0.U(1.W))
+  }
+  val _offset_from_aligned_pc_T_38 = mux(_offset_from_aligned_pc_T_37, 2.U(2.W), 0.U(1.W))
+  val _offset_from_aligned_pc_T_39 = sub(_offset_from_aligned_pc_T_36, _offset_from_aligned_pc_T_38)
+  val offset_from_aligned_pc_7 = tail(_offset_from_aligned_pc_T_39, 1)
+  val lower_mask_7 = Wire(U16)
+  val upper_mask_7 = Wire(U16)
+  val _lower_mask_T_7 = dshl(1.U(1.W), 7.U(3.W))
+  lower_mask_7 := _lower_mask_T_7
+  val _upper_mask_T_28 = bits(offset_from_aligned_pc_7, 5, 1)
+  val _upper_mask_T_29 = dshl(1.U(1.W), _upper_mask_T_28)
+  val _upper_mask_T_30 = mux(f3_is_last_bank_in_block, 4.U(3.W), 0.U(1.W))
+  val _upper_mask_T_31 = dshl(_upper_mask_T_29, _upper_mask_T_30)
+  upper_mask_7 := _upper_mask_T_31
+  val _f3_fetch_bundle_sfbs_7_T = and(f3_mask[7], bpd_decoder_7.io.out.sfb_offset.valid)
+  val _f3_fetch_bundle_sfbs_7_T_1 = mux(f3_is_last_bank_in_block, 24.U(5.W), 32.U(6.W))
+  val _f3_fetch_bundle_sfbs_7_T_2 = leq(offset_from_aligned_pc_7, _f3_fetch_bundle_sfbs_7_T_1)
+  val _f3_fetch_bundle_sfbs_7_T_3 = and(_f3_fetch_bundle_sfbs_7_T, _f3_fetch_bundle_sfbs_7_T_2)
+  f3_fetch_bundle.sfbs[7] := _f3_fetch_bundle_sfbs_7_T_3
+  val _f3_fetch_bundle_sfb_masks_7_T = dshr(lower_mask_7, 0.U(1.W))
+  val _f3_fetch_bundle_sfb_masks_7_T_1 = dshr(lower_mask_7, 1.U(1.W))
+  val _f3_fetch_bundle_sfb_masks_7_T_2 = dshr(lower_mask_7, 2.U(2.W))
+  val _f3_fetch_bundle_sfb_masks_7_T_3 = dshr(lower_mask_7, 3.U(2.W))
+  for i in 0 until 4 {
+    val _f3_fetch_bundle_sfb_masks_7_T_${i+4} = dshr(lower_mask_7, ${i+4}.U(3.W))
+  }
+  for i in 0 until 8 {
+    val _f3_fetch_bundle_sfb_masks_7_T_${i+8} = dshr(lower_mask_7, ${i+8}.U(4.W))
+  }
+  val _f3_fetch_bundle_sfb_masks_7_T_16 = or(_f3_fetch_bundle_sfb_masks_7_T, _f3_fetch_bundle_sfb_masks_7_T_1)
+  for i in 0 until 14 {
+    val _f3_fetch_bundle_sfb_masks_7_T_${i+17} = or(_f3_fetch_bundle_sfb_masks_7_T_${i+16}, _f3_fetch_bundle_sfb_masks_7_T_${i+2})
+  }
+  val _f3_fetch_bundle_sfb_masks_7_T_31 = not(_f3_fetch_bundle_sfb_masks_7_T_30)
+  for i in 0 until 3 {
+    val _f3_fetch_bundle_sfb_masks_7_T_${i*4+32} = dshl(upper_mask_7, ${i*2}.U(${i+1}.W))
+    val _f3_fetch_bundle_sfb_masks_7_T_${i*4+33} = bits(_f3_fetch_bundle_sfb_masks_7_T_${i*4+32}, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_7_T_${i*4+34} = dshl(upper_mask_7, ${i*2+1}.U(${i+1}.W))
+    val _f3_fetch_bundle_sfb_masks_7_T_${i*4+35} = bits(_f3_fetch_bundle_sfb_masks_7_T_${i*4+34}, 15, 0)
+  }
+  val _f3_fetch_bundle_sfb_masks_7_T_44 = dshl(upper_mask_7, 6.U(3.W))
+  val _f3_fetch_bundle_sfb_masks_7_T_45 = bits(_f3_fetch_bundle_sfb_masks_7_T_44, 15, 0)
+  val _f3_fetch_bundle_sfb_masks_7_T_46 = dshl(upper_mask_7, 7.U(3.W))
+  for i in 0 until 8 {
+    val _f3_fetch_bundle_sfb_masks_7_T_${i*2+47} = bits(_f3_fetch_bundle_sfb_masks_7_T_${i*2+46}, 15, 0)
+    val _f3_fetch_bundle_sfb_masks_7_T_${i*2+48} = dshl(upper_mask_7, ${i+8}.U(4.W))
+  }
+  val _f3_fetch_bundle_sfb_masks_7_T_63 = bits(_f3_fetch_bundle_sfb_masks_7_T_62, 15, 0)
+  val _f3_fetch_bundle_sfb_masks_7_T_64 = or(_f3_fetch_bundle_sfb_masks_7_T_33, _f3_fetch_bundle_sfb_masks_7_T_35)
+  for i in 0 until 14 {
+    val _f3_fetch_bundle_sfb_masks_7_T_${i+65} = or(_f3_fetch_bundle_sfb_masks_7_T_${i+64}, _f3_fetch_bundle_sfb_masks_7_T_${i*2+37})
+  }
+  val _f3_fetch_bundle_sfb_masks_7_T_79 = not(_f3_fetch_bundle_sfb_masks_7_T_78)
+  val _f3_fetch_bundle_sfb_masks_7_T_80 = and(_f3_fetch_bundle_sfb_masks_7_T_31, _f3_fetch_bundle_sfb_masks_7_T_79)
+  f3_fetch_bundle.sfb_masks[7] := _f3_fetch_bundle_sfb_masks_7_T_80
+  val _f3_fetch_bundle_shadowable_mask_7_T = or(f3_fetch_bundle.xcpt_pf_if, f3_fetch_bundle.xcpt_ae_if)
+  val _f3_fetch_bundle_shadowable_mask_7_T_1 = or(_f3_fetch_bundle_shadowable_mask_7_T, bpu_7.io.debug_if)
+  val _f3_fetch_bundle_shadowable_mask_7_T_2 = or(_f3_fetch_bundle_shadowable_mask_7_T_1, bpu_7.io.xcpt_if)
+  val _f3_fetch_bundle_shadowable_mask_7_T_3 = eq(_f3_fetch_bundle_shadowable_mask_7_T_2, 0.U(1.W))
+  val _f3_fetch_bundle_shadowable_mask_7_T_4 = bits(f3_bank_mask, 1, 1)
+  val _f3_fetch_bundle_shadowable_mask_7_T_5 = and(_f3_fetch_bundle_shadowable_mask_7_T_3, _f3_fetch_bundle_shadowable_mask_7_T_4)
+  val _f3_fetch_bundle_shadowable_mask_7_T_6 = eq(f3_mask[7], 0.U(1.W))
+  val _f3_fetch_bundle_shadowable_mask_7_T_7 = or(bpd_decoder_7.io.out.shadowable, _f3_fetch_bundle_shadowable_mask_7_T_6)
+  val _f3_fetch_bundle_shadowable_mask_7_T_8 = and(_f3_fetch_bundle_shadowable_mask_7_T_5, _f3_fetch_bundle_shadowable_mask_7_T_7)
+  f3_fetch_bundle.shadowable_mask[7] := _f3_fetch_bundle_shadowable_mask_7_T_8
+  f3_fetch_bundle.sfb_dests[7] := offset_from_aligned_pc_7
+  val _f3_redirects_7_T = eq(bpd_decoder_7.io.out.cfi_type, 2.U(3.W))
+  val _f3_redirects_7_T_1 = eq(bpd_decoder_7.io.out.cfi_type, 3.U(3.W))
+  val _f3_redirects_7_T_2 = or(_f3_redirects_7_T, _f3_redirects_7_T_1)
+  val _f3_redirects_7_T_3 = eq(bpd_decoder_7.io.out.cfi_type, 1.U(3.W))
+  val _f3_redirects_7_T_4 = and(_f3_redirects_7_T_3, f3_bpd_queue.io.deq.bits.preds[7].taken)
+  val _f3_redirects_7_T_5 = and(_f3_redirects_7_T_4, 1.U(1.W))
+  val _f3_redirects_7_T_6 = or(_f3_redirects_7_T_2, _f3_redirects_7_T_5)
+  val _f3_redirects_7_T_7 = and(f3_mask[7], _f3_redirects_7_T_6)
+  f3_redirects[7] := _f3_redirects_7_T_7
+  val _f3_br_mask_7_T = eq(bpd_decoder_7.io.out.cfi_type, 1.U(3.W))
+  val _f3_br_mask_7_T_1 = and(f3_mask[7], _f3_br_mask_7_T)
+  f3_br_mask[7] := _f3_br_mask_7_T_1
+  f3_cfi_types[7] := bpd_decoder_7.io.out.cfi_type
+  f3_call_mask[7] := bpd_decoder_7.io.out.is_call
+  f3_ret_mask[7] := bpd_decoder_7.io.out.is_ret
+  f3_fetch_bundle.bp_debug_if_oh[7] := bpu_7.io.debug_if
+  f3_fetch_bundle.bp_xcpt_if_oh[7] := bpu_7.io.xcpt_if
+  val _T_59 = or(_T_58, f3_redirects[7])
+  f3_fetch_bundle.cfi_type := f3_cfi_types[f3_fetch_bundle.cfi_idx.bits]
+  f3_fetch_bundle.cfi_is_call := f3_call_mask[f3_fetch_bundle.cfi_idx.bits]
+  f3_fetch_bundle.cfi_is_ret := f3_ret_mask[f3_fetch_bundle.cfi_idx.bits]
+  f3_fetch_bundle.cfi_npc_plus4 := f3_npc_plus4_mask[f3_fetch_bundle.cfi_idx.bits]
+  f3_fetch_bundle.lhist := f3_bpd_queue.io.deq.bits.lhist
+  f3_fetch_bundle.bpd_meta := f3_bpd_queue.io.deq.bits.meta
+  val _T_60 = and(f3.io.deq.ready, f3.io.deq.valid)
+  when (_T_60) {
+    val _T_61 = eq(f3_bpd_queue.io.deq.bits.pc, f3_fetch_bundle.pc)
+    val _T_62 = asUInt(reset)
+    val _T_63 = eq(_T_62, 0.U(1.W))
+    when (_T_63) {
+      val _T_64 = eq(_T_61, 0.U(1.W))
+      when (_T_64) {
+        val printf = printf(clock, "Assertion failed\n    at frontend.scala:727 assert(f3_bpd_resp.pc === f3_fetch_bundle.pc)\n")
+      }
+      val assert = assert(clock, _T_61, "")
+    }
+  }
+  val _f3_fetch_bundle_cfi_idx_valid_T = or(f3_redirects[0], f3_redirects[1])
+  val _f3_fetch_bundle_cfi_idx_valid_T_1 = or(_f3_fetch_bundle_cfi_idx_valid_T, f3_redirects[2])
+  for i in 0 until 5 {
+    val _f3_fetch_bundle_cfi_idx_valid_T_${i+2} = or(_f3_fetch_bundle_cfi_idx_valid_T_${i+1}, f3_redirects[${i+3}])
+  }
+  f3_fetch_bundle.cfi_idx.valid := _f3_fetch_bundle_cfi_idx_valid_T_6
+  val _f3_fetch_bundle_cfi_idx_bits_T = mux(f3_redirects[6], 6.U(3.W), 7.U(3.W))
+  val _f3_fetch_bundle_cfi_idx_bits_T_1 = mux(f3_redirects[5], 5.U(3.W), _f3_fetch_bundle_cfi_idx_bits_T)
+  val _f3_fetch_bundle_cfi_idx_bits_T_2 = mux(f3_redirects[4], 4.U(3.W), _f3_fetch_bundle_cfi_idx_bits_T_1)
+  val _f3_fetch_bundle_cfi_idx_bits_T_3 = mux(f3_redirects[3], 3.U(2.W), _f3_fetch_bundle_cfi_idx_bits_T_2)
+  val _f3_fetch_bundle_cfi_idx_bits_T_4 = mux(f3_redirects[2], 2.U(2.W), _f3_fetch_bundle_cfi_idx_bits_T_3)
+  val _f3_fetch_bundle_cfi_idx_bits_T_5 = mux(f3_redirects[1], 1.U(1.W), _f3_fetch_bundle_cfi_idx_bits_T_4)
+  val _f3_fetch_bundle_cfi_idx_bits_T_6 = mux(f3_redirects[0], 0.U(1.W), _f3_fetch_bundle_cfi_idx_bits_T_5)
+  f3_fetch_bundle.cfi_idx.bits := _f3_fetch_bundle_cfi_idx_bits_T_6
+  val _redirects_T = bits(f3.io.deq.bits.mask, 0, 0)
+  val _redirects_T_1 = and(_redirects_T, f3_bpd_queue.io.deq.bits.preds[0].predicted_pc.valid)
+  for i in 0 until 7 {
+    val _redirects_T_${i*3+2} = and(_redirects_T_${i*3+1}, f3_bpd_queue.io.deq.bits.preds[${i}].taken)
+    val _redirects_T_${i*3+3} = bits(f3.io.deq.bits.mask, ${i+1}, ${i+1})
+    val _redirects_T_${i*3+4} = and(_redirects_T_${i*3+3}, f3_bpd_queue.io.deq.bits.preds[${i+1}].predicted_pc.valid)
+  }
+  val _redirects_T_23 = and(_redirects_T_22, f3_bpd_queue.io.deq.bits.preds[7].taken)
+  val f3_predicted_redirects = Wire(Vec(8, U1))
+  for i in 0 until 8 {
+    f3_predicted_redirects[${i}] := _redirects_T_${i*3+2}
+  }
+  val _target_T = mux(f3_predicted_redirects[6], f3_bpd_queue.io.deq.bits.preds[6].predicted_pc.bits, f3_bpd_queue.io.deq.bits.preds[7].predicted_pc.bits)
+  val _target_T_1 = mux(f3_predicted_redirects[5], f3_bpd_queue.io.deq.bits.preds[5].predicted_pc.bits, _target_T)
+  for i in 0 until 4 {
+    val _target_T_${i+2} = mux(f3_predicted_redirects[${i*-1+4}], f3_bpd_queue.io.deq.bits.preds[${i*-1+4}].predicted_pc.bits, _target_T_${i+1})
+  }
+  val f3_redirect_target = mux(f3_predicted_redirects[0], f3_bpd_queue.io.deq.bits.preds[0].predicted_pc.bits, _target_T_5)
+  val _f3_predicted_do_redirect_T = or(f3_predicted_redirects[0], f3_predicted_redirects[1])
+  val _f3_predicted_do_redirect_T_1 = or(_f3_predicted_do_redirect_T, f3_predicted_redirects[2])
+  for i in 0 until 5 {
+    val _f3_predicted_do_redirect_T_${i+2} = or(_f3_predicted_do_redirect_T_${i+1}, f3_predicted_redirects[${i+3}])
+  }
+  val f3_predicted_do_redirect = and(_f3_predicted_do_redirect_T_6, 1.U(1.W))
+  val f3_predicted_target = mux(f3_predicted_do_redirect, f3_redirect_target, f3.io.deq.bits.next_fetch)
+  val _f3_predicted_ghist_T = and(f3_bpd_queue.io.deq.bits.preds[0].is_br, f3_bpd_queue.io.deq.bits.preds[0].predicted_pc.valid)
+  for i in 0 until 7 {
+    val _f3_predicted_ghist_T_${i+1} = and(f3_bpd_queue.io.deq.bits.preds[${i+1}].is_br, f3_bpd_queue.io.deq.bits.preds[${i+1}].predicted_pc.valid)
+  }
+  val f3_predicted_ghist_lo_lo = cat(_f3_predicted_ghist_T_1, _f3_predicted_ghist_T)
+  val f3_predicted_ghist_lo_hi = cat(_f3_predicted_ghist_T_3, _f3_predicted_ghist_T_2)
+  val f3_predicted_ghist_lo = cat(f3_predicted_ghist_lo_hi, f3_predicted_ghist_lo_lo)
+  val f3_predicted_ghist_hi_lo = cat(_f3_predicted_ghist_T_5, _f3_predicted_ghist_T_4)
+  val f3_predicted_ghist_hi_hi = cat(_f3_predicted_ghist_T_7, _f3_predicted_ghist_T_6)
+  val f3_predicted_ghist_hi = cat(f3_predicted_ghist_hi_hi, f3_predicted_ghist_hi_lo)
+  val _f3_predicted_ghist_T_8 = cat(f3_predicted_ghist_hi, f3_predicted_ghist_lo)
+  val _f3_predicted_ghist_T_9 = and(_f3_predicted_ghist_T_8, f3.io.deq.bits.mask)
+  val _f3_predicted_ghist_T_10 = mux(f3_predicted_redirects[6], f3_bpd_queue.io.deq.bits.preds[6], f3_bpd_queue.io.deq.bits.preds[7])
+  for i in 0 until 6 {
+    val _f3_predicted_ghist_T_${i+11} = mux(f3_predicted_redirects[${i*-1+5}], f3_bpd_queue.io.deq.bits.preds[${i*-1+5}], _f3_predicted_ghist_T_${i+10})
+  }
+  val _f3_predicted_ghist_T_17 = and(_f3_predicted_ghist_T_16.taken, f3_predicted_do_redirect)
+  val _f3_predicted_ghist_T_18 = mux(f3_predicted_redirects[6], f3_bpd_queue.io.deq.bits.preds[6], f3_bpd_queue.io.deq.bits.preds[7])
+  for i in 0 until 6 {
+    val _f3_predicted_ghist_T_${i+19} = mux(f3_predicted_redirects[${i*-1+5}], f3_bpd_queue.io.deq.bits.preds[${i*-1+5}], _f3_predicted_ghist_T_${i+18})
+  }
+  val _f3_predicted_ghist_T_25 = mux(f3_predicted_redirects[6], 6.U(3.W), 7.U(3.W))
+  for i in 0 until 3 {
+    val _f3_predicted_ghist_T_${i*2+26} = mux(f3_predicted_redirects[${i*-2+5}], ${i*-2+5}.U(${i*-1+3}.W), _f3_predicted_ghist_T_${i*2+25})
+    val _f3_predicted_ghist_T_${i*2+27} = mux(f3_predicted_redirects[${i*-2+4}], ${i*-2+4}.U(${i*-1+3}.W), _f3_predicted_ghist_T_${i*2+26})
+  }
+  val f3_predicted_ghist_cfi_idx_fixed = bits(_f3_predicted_ghist_T_31, 2, 0)
+  val f3_predicted_ghist_cfi_idx_oh = dshl(1.U(1.W), f3_predicted_ghist_cfi_idx_fixed)
+  val f3_predicted_ghist = Wire(GlobalHistory)
+  val _f3_predicted_ghist_not_taken_branches_T = dshr(f3_predicted_ghist_cfi_idx_oh, 0.U(1.W))
+  val _f3_predicted_ghist_not_taken_branches_T_1 = dshr(f3_predicted_ghist_cfi_idx_oh, 1.U(1.W))
+  val _f3_predicted_ghist_not_taken_branches_T_2 = dshr(f3_predicted_ghist_cfi_idx_oh, 2.U(2.W))
+  val _f3_predicted_ghist_not_taken_branches_T_3 = dshr(f3_predicted_ghist_cfi_idx_oh, 3.U(2.W))
+  for i in 0 until 4 {
+    val _f3_predicted_ghist_not_taken_branches_T_${i+4} = dshr(f3_predicted_ghist_cfi_idx_oh, ${i+4}.U(3.W))
+  }
+  val _f3_predicted_ghist_not_taken_branches_T_8 = or(_f3_predicted_ghist_not_taken_branches_T, _f3_predicted_ghist_not_taken_branches_T_1)
+  for i in 0 until 6 {
+    val _f3_predicted_ghist_not_taken_branches_T_${i+9} = or(_f3_predicted_ghist_not_taken_branches_T_${i+8}, _f3_predicted_ghist_not_taken_branches_T_${i+2})
+  }
+  val _f3_predicted_ghist_not_taken_branches_T_15 = and(_f3_predicted_ghist_T_24.is_br, _f3_predicted_ghist_T_17)
+  val _f3_predicted_ghist_not_taken_branches_T_16 = mux(_f3_predicted_ghist_not_taken_branches_T_15, f3_predicted_ghist_cfi_idx_oh, 0.U(8.W))
+  val _f3_predicted_ghist_not_taken_branches_T_17 = not(_f3_predicted_ghist_not_taken_branches_T_16)
+  val _f3_predicted_ghist_not_taken_branches_T_18 = and(_f3_predicted_ghist_not_taken_branches_T_14, _f3_predicted_ghist_not_taken_branches_T_17)
+  val _f3_predicted_ghist_not_taken_branches_T_19 = not(0.U(8.W))
+  val _f3_predicted_ghist_not_taken_branches_T_20 = mux(f3_predicted_do_redirect, _f3_predicted_ghist_not_taken_branches_T_18, _f3_predicted_ghist_not_taken_branches_T_19)
+  val f3_predicted_ghist_not_taken_branches = and(_f3_predicted_ghist_T_9, _f3_predicted_ghist_not_taken_branches_T_20)
+  val _f3_predicted_ghist_base_T = shl(f3_fetch_bundle.ghist.old_history, 1)
+  val _f3_predicted_ghist_base_T_1 = or(_f3_predicted_ghist_base_T, 1.U(1.W))
+  val _f3_predicted_ghist_base_T_2 = shl(f3_fetch_bundle.ghist.old_history, 1)
+  val _f3_predicted_ghist_base_T_3 = mux(f3_fetch_bundle.ghist.new_saw_branch_not_taken, _f3_predicted_ghist_base_T_2, f3_fetch_bundle.ghist.old_history)
+  val f3_predicted_ghist_base = mux(f3_fetch_bundle.ghist.new_saw_branch_taken, _f3_predicted_ghist_base_T_1, _f3_predicted_ghist_base_T_3)
+  val _f3_predicted_ghist_cfi_in_bank_0_T = and(f3_predicted_do_redirect, _f3_predicted_ghist_T_17)
+  val _f3_predicted_ghist_cfi_in_bank_0_T_1 = lt(f3_predicted_ghist_cfi_idx_fixed, 4.U(3.W))
+  val f3_predicted_ghist_cfi_in_bank_0 = and(_f3_predicted_ghist_cfi_in_bank_0_T, _f3_predicted_ghist_cfi_in_bank_0_T_1)
+  val _f3_predicted_ghist_ignore_second_bank_T = bits(f3.io.deq.bits.pc, 5, 3)
+  val _f3_predicted_ghist_ignore_second_bank_T_1 = eq(_f3_predicted_ghist_ignore_second_bank_T, 7.U(3.W))
+  val _f3_predicted_ghist_ignore_second_bank_T_2 = and(1.U(1.W), _f3_predicted_ghist_ignore_second_bank_T_1)
+  val f3_predicted_ghist_ignore_second_bank = or(f3_predicted_ghist_cfi_in_bank_0, _f3_predicted_ghist_ignore_second_bank_T_2)
+  val _f3_predicted_ghist_first_bank_saw_not_taken_T = bits(f3_predicted_ghist_not_taken_branches, 3, 0)
+  val _f3_predicted_ghist_first_bank_saw_not_taken_T_1 = neq(_f3_predicted_ghist_first_bank_saw_not_taken_T, 0.U(1.W))
+  val f3_predicted_ghist_first_bank_saw_not_taken = or(_f3_predicted_ghist_first_bank_saw_not_taken_T_1, f3_fetch_bundle.ghist.current_saw_branch_not_taken)
+  f3_predicted_ghist.current_saw_branch_not_taken := 0.U(1.W)
+  when (f3_predicted_ghist_ignore_second_bank) {
+    val _f3_predicted_ghist_new_history_old_history_T = shl(f3_fetch_bundle.ghist.old_history, 1)
+    val _f3_predicted_ghist_new_history_old_history_T_1 = or(_f3_predicted_ghist_new_history_old_history_T, 1.U(1.W))
+    val _f3_predicted_ghist_new_history_old_history_T_2 = shl(f3_fetch_bundle.ghist.old_history, 1)
+    val _f3_predicted_ghist_new_history_old_history_T_3 = mux(f3_fetch_bundle.ghist.new_saw_branch_not_taken, _f3_predicted_ghist_new_history_old_history_T_2, f3_fetch_bundle.ghist.old_history)
+    val _f3_predicted_ghist_new_history_old_history_T_4 = mux(f3_fetch_bundle.ghist.new_saw_branch_taken, _f3_predicted_ghist_new_history_old_history_T_1, _f3_predicted_ghist_new_history_old_history_T_3)
+    f3_predicted_ghist.old_history := _f3_predicted_ghist_new_history_old_history_T_4
+    f3_predicted_ghist.new_saw_branch_not_taken := f3_predicted_ghist_first_bank_saw_not_taken
+    val _f3_predicted_ghist_new_history_new_saw_branch_taken_T = and(_f3_predicted_ghist_T_24.is_br, f3_predicted_ghist_cfi_in_bank_0)
+    f3_predicted_ghist.new_saw_branch_taken := _f3_predicted_ghist_new_history_new_saw_branch_taken_T
+  } else {
+    val _f3_predicted_ghist_new_history_old_history_T_5 = and(_f3_predicted_ghist_T_24.is_br, f3_predicted_ghist_cfi_in_bank_0)
+    val _f3_predicted_ghist_new_history_old_history_T_6 = shl(f3_fetch_bundle.ghist.old_history, 1)
+    val _f3_predicted_ghist_new_history_old_history_T_7 = or(_f3_predicted_ghist_new_history_old_history_T_6, 1.U(1.W))
+    val _f3_predicted_ghist_new_history_old_history_T_8 = shl(f3_fetch_bundle.ghist.old_history, 1)
+    val _f3_predicted_ghist_new_history_old_history_T_9 = mux(f3_fetch_bundle.ghist.new_saw_branch_not_taken, _f3_predicted_ghist_new_history_old_history_T_8, f3_fetch_bundle.ghist.old_history)
+    val _f3_predicted_ghist_new_history_old_history_T_10 = mux(f3_fetch_bundle.ghist.new_saw_branch_taken, _f3_predicted_ghist_new_history_old_history_T_7, _f3_predicted_ghist_new_history_old_history_T_9)
+    val _f3_predicted_ghist_new_history_old_history_T_11 = shl(_f3_predicted_ghist_new_history_old_history_T_10, 1)
+    val _f3_predicted_ghist_new_history_old_history_T_12 = or(_f3_predicted_ghist_new_history_old_history_T_11, 1.U(1.W))
+    val _f3_predicted_ghist_new_history_old_history_T_13 = shl(f3_fetch_bundle.ghist.old_history, 1)
+    val _f3_predicted_ghist_new_history_old_history_T_14 = or(_f3_predicted_ghist_new_history_old_history_T_13, 1.U(1.W))
+    val _f3_predicted_ghist_new_history_old_history_T_15 = shl(f3_fetch_bundle.ghist.old_history, 1)
+    val _f3_predicted_ghist_new_history_old_history_T_16 = mux(f3_fetch_bundle.ghist.new_saw_branch_not_taken, _f3_predicted_ghist_new_history_old_history_T_15, f3_fetch_bundle.ghist.old_history)
+    val _f3_predicted_ghist_new_history_old_history_T_17 = mux(f3_fetch_bundle.ghist.new_saw_branch_taken, _f3_predicted_ghist_new_history_old_history_T_14, _f3_predicted_ghist_new_history_old_history_T_16)
+    val _f3_predicted_ghist_new_history_old_history_T_18 = shl(_f3_predicted_ghist_new_history_old_history_T_17, 1)
+    val _f3_predicted_ghist_new_history_old_history_T_19 = shl(f3_fetch_bundle.ghist.old_history, 1)
+    val _f3_predicted_ghist_new_history_old_history_T_20 = or(_f3_predicted_ghist_new_history_old_history_T_19, 1.U(1.W))
+    val _f3_predicted_ghist_new_history_old_history_T_21 = shl(f3_fetch_bundle.ghist.old_history, 1)
+    val _f3_predicted_ghist_new_history_old_history_T_22 = mux(f3_fetch_bundle.ghist.new_saw_branch_not_taken, _f3_predicted_ghist_new_history_old_history_T_21, f3_fetch_bundle.ghist.old_history)
+    val _f3_predicted_ghist_new_history_old_history_T_23 = mux(f3_fetch_bundle.ghist.new_saw_branch_taken, _f3_predicted_ghist_new_history_old_history_T_20, _f3_predicted_ghist_new_history_old_history_T_22)
+    val _f3_predicted_ghist_new_history_old_history_T_24 = mux(f3_predicted_ghist_first_bank_saw_not_taken, _f3_predicted_ghist_new_history_old_history_T_18, _f3_predicted_ghist_new_history_old_history_T_23)
+    val _f3_predicted_ghist_new_history_old_history_T_25 = mux(_f3_predicted_ghist_new_history_old_history_T_5, _f3_predicted_ghist_new_history_old_history_T_12, _f3_predicted_ghist_new_history_old_history_T_24)
+    f3_predicted_ghist.old_history := _f3_predicted_ghist_new_history_old_history_T_25
+    val _f3_predicted_ghist_new_history_new_saw_branch_not_taken_T = bits(f3_predicted_ghist_not_taken_branches, 7, 4)
+    val _f3_predicted_ghist_new_history_new_saw_branch_not_taken_T_1 = neq(_f3_predicted_ghist_new_history_new_saw_branch_not_taken_T, 0.U(1.W))
+    f3_predicted_ghist.new_saw_branch_not_taken := _f3_predicted_ghist_new_history_new_saw_branch_not_taken_T_1
+    val _f3_predicted_ghist_new_history_new_saw_branch_taken_T_1 = and(f3_predicted_do_redirect, _f3_predicted_ghist_T_17)
+    val _f3_predicted_ghist_new_history_new_saw_branch_taken_T_2 = and(_f3_predicted_ghist_new_history_new_saw_branch_taken_T_1, _f3_predicted_ghist_T_24.is_br)
+    val _f3_predicted_ghist_new_history_new_saw_branch_taken_T_3 = eq(f3_predicted_ghist_cfi_in_bank_0, 0.U(1.W))
+    val _f3_predicted_ghist_new_history_new_saw_branch_taken_T_4 = and(_f3_predicted_ghist_new_history_new_saw_branch_taken_T_2, _f3_predicted_ghist_new_history_new_saw_branch_taken_T_3)
+    f3_predicted_ghist.new_saw_branch_taken := _f3_predicted_ghist_new_history_new_saw_branch_taken_T_4
+  }
+  val _f3_predicted_ghist_new_history_ras_idx_T = and(f3_predicted_do_redirect, 0.U(1.W))
+  val _f3_predicted_ghist_new_history_ras_idx_T_1 = add(f3_fetch_bundle.ghist.ras_idx, 1.U(1.W))
+  val _f3_predicted_ghist_new_history_ras_idx_T_2 = tail(_f3_predicted_ghist_new_history_ras_idx_T_1, 1)
+  val _f3_predicted_ghist_new_history_ras_idx_T_3 = bits(_f3_predicted_ghist_new_history_ras_idx_T_2, 4, 0)
+  val _f3_predicted_ghist_new_history_ras_idx_T_4 = and(f3_predicted_do_redirect, 0.U(1.W))
+  val _f3_predicted_ghist_new_history_ras_idx_T_5 = sub(f3_fetch_bundle.ghist.ras_idx, 1.U(1.W))
+  val _f3_predicted_ghist_new_history_ras_idx_T_6 = tail(_f3_predicted_ghist_new_history_ras_idx_T_5, 1)
+  val _f3_predicted_ghist_new_history_ras_idx_T_7 = bits(_f3_predicted_ghist_new_history_ras_idx_T_6, 4, 0)
+  val _f3_predicted_ghist_new_history_ras_idx_T_8 = mux(_f3_predicted_ghist_new_history_ras_idx_T_4, _f3_predicted_ghist_new_history_ras_idx_T_7, f3_fetch_bundle.ghist.ras_idx)
+  val _f3_predicted_ghist_new_history_ras_idx_T_9 = mux(_f3_predicted_ghist_new_history_ras_idx_T, _f3_predicted_ghist_new_history_ras_idx_T_3, _f3_predicted_ghist_new_history_ras_idx_T_8)
+  f3_predicted_ghist.ras_idx := _f3_predicted_ghist_new_history_ras_idx_T_9
+  val _f3_decoded_target_T = or(f3_redirects[0], f3_redirects[1])
+  val _f3_decoded_target_T_1 = or(_f3_decoded_target_T, f3_redirects[2])
+  for i in 0 until 5 {
+    val _f3_decoded_target_T_${i+2} = or(_f3_decoded_target_T_${i+1}, f3_redirects[${i+3}])
+  }
+  val _f3_decoded_target_T_7 = mux(f3_redirects[6], f3_targs[6], f3_targs[7])
+  for i in 0 until 6 {
+    val _f3_decoded_target_T_${i+8} = mux(f3_redirects[${i*-1+5}], f3_targs[${i*-1+5}], _f3_decoded_target_T_${i+7})
+  }
+  val f3_decoded_target = mux(_f3_decoded_target_T_6, _f3_decoded_target_T_13, f3.io.deq.bits.next_fetch)
+  f3_fetch_bundle.next_pc := f3_decoded_target
+  val _f3_correct_f2_ghist_T = eq(s2_ghist.old_history, f3_predicted_ghist.old_history)
+  val _f3_correct_f2_ghist_T_1 = eq(s2_ghist.new_saw_branch_taken, f3_predicted_ghist.new_saw_branch_taken)
+  val _f3_correct_f2_ghist_T_2 = and(_f3_correct_f2_ghist_T, _f3_correct_f2_ghist_T_1)
+  val _f3_correct_f2_ghist_T_3 = eq(s2_ghist.new_saw_branch_not_taken, f3_predicted_ghist.new_saw_branch_not_taken)
+  val _f3_correct_f2_ghist_T_4 = or(s2_ghist.new_saw_branch_taken, _f3_correct_f2_ghist_T_3)
+  val _f3_correct_f2_ghist_T_5 = and(_f3_correct_f2_ghist_T_2, _f3_correct_f2_ghist_T_4)
+  val _f3_correct_f2_ghist_T_6 = eq(_f3_correct_f2_ghist_T_5, 0.U(1.W))
+  val f3_correct_f2_ghist = and(_f3_correct_f2_ghist_T_6, 1.U(1.W))
+  val _f3_correct_f1_ghist_T = eq(s1_ghist.old_history, f3_predicted_ghist.old_history)
+  val _f3_correct_f1_ghist_T_1 = eq(s1_ghist.new_saw_branch_taken, f3_predicted_ghist.new_saw_branch_taken)
+  val _f3_correct_f1_ghist_T_2 = and(_f3_correct_f1_ghist_T, _f3_correct_f1_ghist_T_1)
+  val _f3_correct_f1_ghist_T_3 = eq(s1_ghist.new_saw_branch_not_taken, f3_predicted_ghist.new_saw_branch_not_taken)
+  val _f3_correct_f1_ghist_T_4 = or(s1_ghist.new_saw_branch_taken, _f3_correct_f1_ghist_T_3)
+  val _f3_correct_f1_ghist_T_5 = and(_f3_correct_f1_ghist_T_2, _f3_correct_f1_ghist_T_4)
+  val _f3_correct_f1_ghist_T_6 = eq(_f3_correct_f1_ghist_T_5, 0.U(1.W))
+  val f3_correct_f1_ghist = and(_f3_correct_f1_ghist_T_6, 1.U(1.W))
+  val _T_65 = and(f3.io.deq.valid, f4_ready)
+  when (_T_65) {
+    val _T_66 = eq(s2_vpc, f3_predicted_target)
+    val _T_67 = and(s2_valid, _T_66)
+    val _T_68 = eq(f3_correct_f2_ghist, 0.U(1.W))
+    val _T_69 = and(_T_67, _T_68)
+    when (_T_69) {
+      connect(GlobalHistory, f3.io.enq.bits.ghist, f3_predicted_ghist)
+    } else {
+      val _T_70 = neq(s2_vpc, f3_predicted_target)
+      val _T_71 = or(_T_70, f3_correct_f2_ghist)
+      val _T_72 = and(s2_valid, _T_71)
+      val _T_73 = eq(s2_valid, 0.U(1.W))
+      val _T_74 = and(_T_73, s1_valid)
+      val _T_75 = neq(s1_vpc, f3_predicted_target)
+      val _T_76 = or(_T_75, f3_correct_f1_ghist)
+      val _T_77 = and(_T_74, _T_76)
+      val _T_78 = or(_T_72, _T_77)
+      val _T_79 = eq(s2_valid, 0.U(1.W))
+      val _T_80 = eq(s1_valid, 0.U(1.W))
+      val _T_81 = and(_T_79, _T_80)
+      val _T_82 = or(_T_78, _T_81)
+      when (_T_82) {
+        f2_clear := 1.U(1.W)
+        val _f2_prev_is_half_T_2 = eq(f3_predicted_do_redirect, 0.U(1.W))
+        val _f2_prev_is_half_T_3 = and(f3_fetch_bundle.end_half.valid, _f2_prev_is_half_T_2)
+        f2_prev_is_half := _f2_prev_is_half_T_3
+        f2_prev_half := f3_fetch_bundle.end_half.bits
+        f1_clear := 1.U(1.W)
+        val _s0_valid_T_9 = or(f3_fetch_bundle.xcpt_pf_if, f3_fetch_bundle.xcpt_ae_if)
+        val _s0_valid_T_10 = eq(_s0_valid_T_9, 0.U(1.W))
+        s0_valid := _s0_valid_T_10
+        s0_vpc := f3_predicted_target
+        s0_is_replay := 0.U(1.W)
+        s0_ghist := f3_predicted_ghist
+        s0_tsrc := 2.U(3.W)
+        f3_fetch_bundle.fsrc := 2.U(3.W)
+      }
+    }
+  }
+  val f4_btb_corrections = Module(Queue2_BranchPredictionUpdate)
+  f4_btb_corrections.clock := clock
+  f4_btb_corrections.reset := reset
+  val _f4_btb_corrections_io_enq_valid_T = and(f3.io.deq.ready, f3.io.deq.valid)
+  val _f4_btb_corrections_io_enq_valid_T_1 = or(f3_btb_mispredicts[0], f3_btb_mispredicts[1])
+  for i in 0 until 6 {
+    val _f4_btb_corrections_io_enq_valid_T_${i+2} = or(_f4_btb_corrections_io_enq_valid_T_${i+1}, f3_btb_mispredicts[${i+2}])
+  }
+  val _f4_btb_corrections_io_enq_valid_T_8 = and(_f4_btb_corrections_io_enq_valid_T, _f4_btb_corrections_io_enq_valid_T_7)
+  val _f4_btb_corrections_io_enq_valid_T_9 = and(_f4_btb_corrections_io_enq_valid_T_8, 1.U(1.W))
+  f4_btb_corrections.io.enq.valid := _f4_btb_corrections_io_enq_valid_T_9
+  invalidate(BranchPredictionUpdate, f4_btb_corrections.io.enq.bits)
+  f4_btb_corrections.io.enq.bits.is_mispredict_update := 0.U(1.W)
+  f4_btb_corrections.io.enq.bits.is_repair_update := 0.U(1.W)
+  val f4_btb_corrections_io_enq_bits_btb_mispredicts_lo_lo = cat(f3_btb_mispredicts[1], f3_btb_mispredicts[0])
+  val f4_btb_corrections_io_enq_bits_btb_mispredicts_lo_hi = cat(f3_btb_mispredicts[3], f3_btb_mispredicts[2])
+  val f4_btb_corrections_io_enq_bits_btb_mispredicts_lo = cat(f4_btb_corrections_io_enq_bits_btb_mispredicts_lo_hi, f4_btb_corrections_io_enq_bits_btb_mispredicts_lo_lo)
+  val f4_btb_corrections_io_enq_bits_btb_mispredicts_hi_lo = cat(f3_btb_mispredicts[5], f3_btb_mispredicts[4])
+  val f4_btb_corrections_io_enq_bits_btb_mispredicts_hi_hi = cat(f3_btb_mispredicts[7], f3_btb_mispredicts[6])
+  val f4_btb_corrections_io_enq_bits_btb_mispredicts_hi = cat(f4_btb_corrections_io_enq_bits_btb_mispredicts_hi_hi, f4_btb_corrections_io_enq_bits_btb_mispredicts_hi_lo)
+  val _f4_btb_corrections_io_enq_bits_btb_mispredicts_T = cat(f4_btb_corrections_io_enq_bits_btb_mispredicts_hi, f4_btb_corrections_io_enq_bits_btb_mispredicts_lo)
+  f4_btb_corrections.io.enq.bits.btb_mispredicts := _f4_btb_corrections_io_enq_bits_btb_mispredicts_T
+  f4_btb_corrections.io.enq.bits.pc := f3_fetch_bundle.pc
+  connect(GlobalHistory, f4_btb_corrections.io.enq.bits.ghist, f3_fetch_bundle.ghist)
+  f4_btb_corrections.io.enq.bits.lhist[0] := f3_fetch_bundle.lhist[0]
+  f4_btb_corrections.io.enq.bits.lhist[1] := f3_fetch_bundle.lhist[1]
+  f4_btb_corrections.io.enq.bits.meta[0] := f3_fetch_bundle.bpd_meta[0]
+  f4_btb_corrections.io.enq.bits.meta[1] := f3_fetch_bundle.bpd_meta[1]
+  val f4_clear = Wire(U1)
+  f4_clear := 0.U(1.W)
+  val _T_83 = asUInt(reset)
+  val _T_84 = or(_T_83, f4_clear)
+  val f4 = Module(Queue1_FetchBundle)
+  f4.clock := clock
+  f4.reset := _T_84
+  val _T_85 = asUInt(reset)
+  val _T_86 = or(_T_85, f3_clear)
+  val f4_bpd_queue = Module(Queue1_BranchPredictionBundle_Variant2)
+  f4_bpd_queue.clock := clock
+  f4_bpd_queue.reset := _T_86
+  val fb = Module(FetchBuffer)
+  fb.clock := clock
+  fb.reset := reset
+  val ftq = Module(FetchTargetQueue)
+  ftq.clock := clock
+  ftq.reset := reset
+  val ras_read_idx = RegInit(U5, clock, reset, 0.U(5.W))
+  ras.io.read_idx := ras_read_idx
+  val _T_87 = and(f3.io.deq.ready, f3.io.deq.valid)
+  when (_T_87) {
+    ras_read_idx := f4.io.enq.bits.ghist.ras_idx
+    ras.io.read_idx := f4.io.enq.bits.ghist.ras_idx
+  }
+  val f4_shadowable_masks_lo_lo = cat(f4.io.deq.bits.shadowable_mask[1], f4.io.deq.bits.shadowable_mask[0])
+  val f4_shadowable_masks_lo_hi = cat(f4.io.deq.bits.shadowable_mask[3], f4.io.deq.bits.shadowable_mask[2])
+  val f4_shadowable_masks_lo = cat(f4_shadowable_masks_lo_hi, f4_shadowable_masks_lo_lo)
+  val f4_shadowable_masks_hi_lo = cat(f4.io.deq.bits.shadowable_mask[5], f4.io.deq.bits.shadowable_mask[4])
+  val f4_shadowable_masks_hi_hi = cat(f4.io.deq.bits.shadowable_mask[7], f4.io.deq.bits.shadowable_mask[6])
+  val f4_shadowable_masks_hi = cat(f4_shadowable_masks_hi_hi, f4_shadowable_masks_hi_lo)
+  val _f4_shadowable_masks_T = cat(f4_shadowable_masks_hi, f4_shadowable_masks_lo)
+  val _f4_shadowable_masks_T_1 = bits(f4.io.deq.bits.sfb_masks[0], 7, 0)
+  val _f4_shadowable_masks_T_2 = not(_f4_shadowable_masks_T_1)
+  val _f4_shadowable_masks_T_3 = or(_f4_shadowable_masks_T, _f4_shadowable_masks_T_2)
+  for i in 0 until 7 {
+    val f4_shadowable_masks_lo_lo_${i+1} = cat(f4.io.deq.bits.shadowable_mask[1], f4.io.deq.bits.shadowable_mask[0])
+    val f4_shadowable_masks_lo_hi_${i+1} = cat(f4.io.deq.bits.shadowable_mask[3], f4.io.deq.bits.shadowable_mask[2])
+    val f4_shadowable_masks_lo_${i+1} = cat(f4_shadowable_masks_lo_hi_${i+1}, f4_shadowable_masks_lo_lo_${i+1})
+    val f4_shadowable_masks_hi_lo_${i+1} = cat(f4.io.deq.bits.shadowable_mask[5], f4.io.deq.bits.shadowable_mask[4])
+    val f4_shadowable_masks_hi_hi_${i+1} = cat(f4.io.deq.bits.shadowable_mask[7], f4.io.deq.bits.shadowable_mask[6])
+    val f4_shadowable_masks_hi_${i+1} = cat(f4_shadowable_masks_hi_hi_${i+1}, f4_shadowable_masks_hi_lo_${i+1})
+    val _f4_shadowable_masks_T_${i*4+4} = cat(f4_shadowable_masks_hi_${i+1}, f4_shadowable_masks_lo_${i+1})
+    val _f4_shadowable_masks_T_${i*4+5} = bits(f4.io.deq.bits.sfb_masks[${i+1}], 7, 0)
+    val _f4_shadowable_masks_T_${i*4+6} = not(_f4_shadowable_masks_T_${i*4+5})
+    val _f4_shadowable_masks_T_${i*4+7} = or(_f4_shadowable_masks_T_${i*4+4}, _f4_shadowable_masks_T_${i*4+6})
+  }
+  val f4_shadowable_masks = Wire(Vec(8, U8))
+  for i in 0 until 8 {
+    f4_shadowable_masks[${i}] := _f4_shadowable_masks_T_${i*4+3}
+  }
+  val f3_shadowable_masks_lo_lo = cat(f4.io.enq.bits.shadowable_mask[1], f4.io.enq.bits.shadowable_mask[0])
+  val f3_shadowable_masks_lo_hi = cat(f4.io.enq.bits.shadowable_mask[3], f4.io.enq.bits.shadowable_mask[2])
+  val f3_shadowable_masks_lo = cat(f3_shadowable_masks_lo_hi, f3_shadowable_masks_lo_lo)
+  val f3_shadowable_masks_hi_lo = cat(f4.io.enq.bits.shadowable_mask[5], f4.io.enq.bits.shadowable_mask[4])
+  val f3_shadowable_masks_hi_hi = cat(f4.io.enq.bits.shadowable_mask[7], f4.io.enq.bits.shadowable_mask[6])
+  val f3_shadowable_masks_hi = cat(f3_shadowable_masks_hi_hi, f3_shadowable_masks_hi_lo)
+  val _f3_shadowable_masks_T = cat(f3_shadowable_masks_hi, f3_shadowable_masks_lo)
+  val _f3_shadowable_masks_T_1 = mux(f4.io.enq.valid, _f3_shadowable_masks_T, 0.U(1.W))
+  for i in 0 until 7 {
+    val _f3_shadowable_masks_T_${i*5+2} = bits(f4.io.deq.bits.sfb_masks[${i}], 15, 8)
+    val _f3_shadowable_masks_T_${i*5+3} = not(_f3_shadowable_masks_T_${i*5+2})
+    val _f3_shadowable_masks_T_${i*5+4} = or(_f3_shadowable_masks_T_${i*5+1}, _f3_shadowable_masks_T_${i*5+3})
+    val f3_shadowable_masks_lo_lo_${i+1} = cat(f4.io.enq.bits.shadowable_mask[1], f4.io.enq.bits.shadowable_mask[0])
+    val f3_shadowable_masks_lo_hi_${i+1} = cat(f4.io.enq.bits.shadowable_mask[3], f4.io.enq.bits.shadowable_mask[2])
+    val f3_shadowable_masks_lo_${i+1} = cat(f3_shadowable_masks_lo_hi_${i+1}, f3_shadowable_masks_lo_lo_${i+1})
+    val f3_shadowable_masks_hi_lo_${i+1} = cat(f4.io.enq.bits.shadowable_mask[5], f4.io.enq.bits.shadowable_mask[4])
+    val f3_shadowable_masks_hi_hi_${i+1} = cat(f4.io.enq.bits.shadowable_mask[7], f4.io.enq.bits.shadowable_mask[6])
+    val f3_shadowable_masks_hi_${i+1} = cat(f3_shadowable_masks_hi_hi_${i+1}, f3_shadowable_masks_hi_lo_${i+1})
+    val _f3_shadowable_masks_T_${i*5+5} = cat(f3_shadowable_masks_hi_${i+1}, f3_shadowable_masks_lo_${i+1})
+    val _f3_shadowable_masks_T_${i*5+6} = mux(f4.io.enq.valid, _f3_shadowable_masks_T_${i*5+5}, 0.U(1.W))
+  }
+  val _f3_shadowable_masks_T_37 = bits(f4.io.deq.bits.sfb_masks[7], 15, 8)
+  val _f3_shadowable_masks_T_38 = not(_f3_shadowable_masks_T_37)
+  val _f3_shadowable_masks_T_39 = or(_f3_shadowable_masks_T_36, _f3_shadowable_masks_T_38)
+  val f3_shadowable_masks = Wire(Vec(8, U8))
+  for i in 0 until 8 {
+    f3_shadowable_masks[${i}] := _f3_shadowable_masks_T_${i*5+4}
+  }
+  val _f4_sfbs_T = not(f4_shadowable_masks[0])
+  val _f4_sfbs_T_1 = eq(_f4_sfbs_T, 0.U(1.W))
+  for i in 0 until 3 {
+    val _f4_sfbs_T_${i*36+2} = not(f3_shadowable_masks[${i*2}])
+    val _f4_sfbs_T_${i*36+3} = eq(_f4_sfbs_T_${i*36+2}, 0.U(1.W))
+    val _f4_sfbs_T_${i*36+4} = and(_f4_sfbs_T_${i*36+1}, _f4_sfbs_T_${i*36+3})
+    val _f4_sfbs_T_${i*36+5} = and(_f4_sfbs_T_${i*36+4}, f4.io.deq.bits.sfbs[${i*2}])
+    val _f4_sfbs_T_${i*36+6} = eq(f4.io.deq.bits.cfi_idx.bits, ${i*2}.U(${i+1}.W))
+    val _f4_sfbs_T_${i*36+7} = and(f4.io.deq.bits.cfi_idx.valid, _f4_sfbs_T_${i*36+6})
+    val _f4_sfbs_T_${i*36+8} = eq(_f4_sfbs_T_${i*36+7}, 0.U(1.W))
+    val _f4_sfbs_T_${i*36+9} = and(_f4_sfbs_T_${i*36+5}, _f4_sfbs_T_${i*36+8})
+    val _f4_sfbs_T_${i*36+10} = eq(f4.io.deq.bits.sfb_dests[${i*2}], 0.U(1.W))
+    val _f4_sfbs_T_${i*36+11} = eq(f3.io.deq.bits.end_half.valid, 0.U(1.W))
+    val _f4_sfbs_T_${i*36+12} = eq(f4.io.deq.bits.sfb_dests[${i*2}], 16.U(5.W))
+    val _f4_sfbs_T_${i*36+13} = eq(f4.io.deq.bits.end_half.valid, 0.U(1.W))
+    val _f4_sfbs_T_${i*36+14} = mux(_f4_sfbs_T_${i*36+12}, _f4_sfbs_T_${i*36+13}, 1.U(1.W))
+    val _f4_sfbs_T_${i*36+15} = mux(_f4_sfbs_T_${i*36+10}, _f4_sfbs_T_${i*36+11}, _f4_sfbs_T_${i*36+14})
+    val _f4_sfbs_T_${i*36+16} = and(_f4_sfbs_T_${i*36+9}, _f4_sfbs_T_${i*36+15})
+    val _f4_sfbs_T_${i*36+17} = and(1.U(1.W), _f4_sfbs_T_${i*36+16})
+    val _f4_sfbs_T_${i*36+18} = not(f4_shadowable_masks[${i*2+1}])
+    val _f4_sfbs_T_${i*36+19} = eq(_f4_sfbs_T_${i*36+18}, 0.U(1.W))
+    val _f4_sfbs_T_${i*36+20} = not(f3_shadowable_masks[${i*2+1}])
+    val _f4_sfbs_T_${i*36+21} = eq(_f4_sfbs_T_${i*36+20}, 0.U(1.W))
+    val _f4_sfbs_T_${i*36+22} = and(_f4_sfbs_T_${i*36+19}, _f4_sfbs_T_${i*36+21})
+    val _f4_sfbs_T_${i*36+23} = and(_f4_sfbs_T_${i*36+22}, f4.io.deq.bits.sfbs[${i*2+1}])
+    val _f4_sfbs_T_${i*36+24} = eq(f4.io.deq.bits.cfi_idx.bits, ${i*2+1}.U(${i+1}.W))
+    val _f4_sfbs_T_${i*36+25} = and(f4.io.deq.bits.cfi_idx.valid, _f4_sfbs_T_${i*36+24})
+    val _f4_sfbs_T_${i*36+26} = eq(_f4_sfbs_T_${i*36+25}, 0.U(1.W))
+    val _f4_sfbs_T_${i*36+27} = and(_f4_sfbs_T_${i*36+23}, _f4_sfbs_T_${i*36+26})
+    val _f4_sfbs_T_${i*36+28} = eq(f4.io.deq.bits.sfb_dests[${i*2+1}], 0.U(1.W))
+    val _f4_sfbs_T_${i*36+29} = eq(f3.io.deq.bits.end_half.valid, 0.U(1.W))
+    val _f4_sfbs_T_${i*36+30} = eq(f4.io.deq.bits.sfb_dests[${i*2+1}], 16.U(5.W))
+    val _f4_sfbs_T_${i*36+31} = eq(f4.io.deq.bits.end_half.valid, 0.U(1.W))
+    val _f4_sfbs_T_${i*36+32} = mux(_f4_sfbs_T_${i*36+30}, _f4_sfbs_T_${i*36+31}, 1.U(1.W))
+    val _f4_sfbs_T_${i*36+33} = mux(_f4_sfbs_T_${i*36+28}, _f4_sfbs_T_${i*36+29}, _f4_sfbs_T_${i*36+32})
+    val _f4_sfbs_T_${i*36+34} = and(_f4_sfbs_T_${i*36+27}, _f4_sfbs_T_${i*36+33})
+    val _f4_sfbs_T_${i*36+35} = and(1.U(1.W), _f4_sfbs_T_${i*36+34})
+    val _f4_sfbs_T_${i*36+36} = not(f4_shadowable_masks[${i*2+2}])
+    val _f4_sfbs_T_${i*36+37} = eq(_f4_sfbs_T_${i*36+36}, 0.U(1.W))
+  }
+  val _f4_sfbs_T_110 = not(f3_shadowable_masks[6])
+  val _f4_sfbs_T_111 = eq(_f4_sfbs_T_110, 0.U(1.W))
+  val _f4_sfbs_T_112 = and(_f4_sfbs_T_109, _f4_sfbs_T_111)
+  val _f4_sfbs_T_113 = and(_f4_sfbs_T_112, f4.io.deq.bits.sfbs[6])
+  val _f4_sfbs_T_114 = eq(f4.io.deq.bits.cfi_idx.bits, 6.U(3.W))
+  val _f4_sfbs_T_115 = and(f4.io.deq.bits.cfi_idx.valid, _f4_sfbs_T_114)
+  val _f4_sfbs_T_116 = eq(_f4_sfbs_T_115, 0.U(1.W))
+  val _f4_sfbs_T_117 = and(_f4_sfbs_T_113, _f4_sfbs_T_116)
+  val _f4_sfbs_T_118 = eq(f4.io.deq.bits.sfb_dests[6], 0.U(1.W))
+  val _f4_sfbs_T_119 = eq(f3.io.deq.bits.end_half.valid, 0.U(1.W))
+  val _f4_sfbs_T_120 = eq(f4.io.deq.bits.sfb_dests[6], 16.U(5.W))
+  val _f4_sfbs_T_121 = eq(f4.io.deq.bits.end_half.valid, 0.U(1.W))
+  val _f4_sfbs_T_122 = mux(_f4_sfbs_T_120, _f4_sfbs_T_121, 1.U(1.W))
+  val _f4_sfbs_T_123 = mux(_f4_sfbs_T_118, _f4_sfbs_T_119, _f4_sfbs_T_122)
+  val _f4_sfbs_T_124 = and(_f4_sfbs_T_117, _f4_sfbs_T_123)
+  val _f4_sfbs_T_125 = and(1.U(1.W), _f4_sfbs_T_124)
+  val _f4_sfbs_T_126 = not(f4_shadowable_masks[7])
+  val _f4_sfbs_T_127 = eq(_f4_sfbs_T_126, 0.U(1.W))
+  val _f4_sfbs_T_128 = not(f3_shadowable_masks[7])
+  val _f4_sfbs_T_129 = eq(_f4_sfbs_T_128, 0.U(1.W))
+  val _f4_sfbs_T_130 = and(_f4_sfbs_T_127, _f4_sfbs_T_129)
+  val _f4_sfbs_T_131 = and(_f4_sfbs_T_130, f4.io.deq.bits.sfbs[7])
+  val _f4_sfbs_T_132 = eq(f4.io.deq.bits.cfi_idx.bits, 7.U(3.W))
+  val _f4_sfbs_T_133 = and(f4.io.deq.bits.cfi_idx.valid, _f4_sfbs_T_132)
+  val _f4_sfbs_T_134 = eq(_f4_sfbs_T_133, 0.U(1.W))
+  val _f4_sfbs_T_135 = and(_f4_sfbs_T_131, _f4_sfbs_T_134)
+  val _f4_sfbs_T_136 = eq(f4.io.deq.bits.sfb_dests[7], 0.U(1.W))
+  val _f4_sfbs_T_137 = eq(f3.io.deq.bits.end_half.valid, 0.U(1.W))
+  val _f4_sfbs_T_138 = eq(f4.io.deq.bits.sfb_dests[7], 16.U(5.W))
+  val _f4_sfbs_T_139 = eq(f4.io.deq.bits.end_half.valid, 0.U(1.W))
+  val _f4_sfbs_T_140 = mux(_f4_sfbs_T_138, _f4_sfbs_T_139, 1.U(1.W))
+  val _f4_sfbs_T_141 = mux(_f4_sfbs_T_136, _f4_sfbs_T_137, _f4_sfbs_T_140)
+  val _f4_sfbs_T_142 = and(_f4_sfbs_T_135, _f4_sfbs_T_141)
+  val _f4_sfbs_T_143 = and(1.U(1.W), _f4_sfbs_T_142)
+  val f4_sfbs = Wire(Vec(8, U1))
+  for i in 0 until 8 {
+    f4_sfbs[${i}] := _f4_sfbs_T_${i*18+17}
+  }
+  val _f4_sfb_valid_T = or(f4_sfbs[0], f4_sfbs[1])
+  val _f4_sfb_valid_T_1 = or(_f4_sfb_valid_T, f4_sfbs[2])
+  for i in 0 until 5 {
+    val _f4_sfb_valid_T_${i+2} = or(_f4_sfb_valid_T_${i+1}, f4_sfbs[${i+3}])
+  }
+  val f4_sfb_valid = and(_f4_sfb_valid_T_6, f4.io.deq.valid)
+  val _f4_sfb_mask_T = mux(f4_sfbs[6], f4.io.deq.bits.sfb_masks[6], f4.io.deq.bits.sfb_masks[7])
+  val _f4_sfb_mask_T_1 = mux(f4_sfbs[5], f4.io.deq.bits.sfb_masks[5], _f4_sfb_mask_T)
+  for i in 0 until 4 {
+    val _f4_sfb_mask_T_${i+2} = mux(f4_sfbs[${i*-1+4}], f4.io.deq.bits.sfb_masks[${i*-1+4}], _f4_sfb_mask_T_${i+1})
+  }
+  val f4_sfb_mask = mux(f4_sfbs[0], f4.io.deq.bits.sfb_masks[0], _f4_sfb_mask_T_5)
+  val _f4_delay_T = or(f4.io.deq.bits.sfbs[0], f4.io.deq.bits.sfbs[1])
+  val _f4_delay_T_1 = or(_f4_delay_T, f4.io.deq.bits.sfbs[2])
+  for i in 0 until 5 {
+    val _f4_delay_T_${i+2} = or(_f4_delay_T_${i+1}, f4.io.deq.bits.sfbs[${i+3}])
+  }
+  val _f4_delay_T_7 = eq(f4.io.deq.bits.cfi_idx.valid, 0.U(1.W))
+  val _f4_delay_T_8 = and(_f4_delay_T_6, _f4_delay_T_7)
+  val _f4_delay_T_9 = eq(f4.io.enq.valid, 0.U(1.W))
+  val _f4_delay_T_10 = and(_f4_delay_T_8, _f4_delay_T_9)
+  val _f4_delay_T_11 = eq(f4.io.deq.bits.xcpt_pf_if, 0.U(1.W))
+  val _f4_delay_T_12 = and(_f4_delay_T_10, _f4_delay_T_11)
+  val _f4_delay_T_13 = eq(f4.io.deq.bits.xcpt_ae_if, 0.U(1.W))
+  val f4_delay = and(_f4_delay_T_12, _f4_delay_T_13)
+  when (f4_sfb_valid) {
+    val _T_88 = bits(f4_sfb_mask, 15, 8)
+    for i in 0 until 8 {
+      val _T_${i+89} = bits(_T_88, ${i}, ${i})
+    }
+    for i in 0 until 8 {
+      f3_shadowed_mask[${i}] := _T_${i+89}
+    }
+  } else {
+    val _WIRE = Wire(Vec(8, U1))
+    for i in 0 until 8 {
+      _WIRE[${i}] := 0.U(1.W)
+    }
+    f3_shadowed_mask := _WIRE
+  }
+  f4_ready := f4.io.enq.ready
+  val _f4_io_enq_valid_T = eq(f3_clear, 0.U(1.W))
+  val _f4_io_enq_valid_T_1 = and(f3.io.deq.valid, _f4_io_enq_valid_T)
+  f4.io.enq.valid := _f4_io_enq_valid_T_1
+  connect(FetchBundle, f4.io.enq.bits, f3_fetch_bundle)
+  val _f4_io_deq_ready_T = and(fb.io.enq.ready, ftq.io.enq.ready)
+  val _f4_io_deq_ready_T_1 = eq(f4_delay, 0.U(1.W))
+  val _f4_io_deq_ready_T_2 = and(_f4_io_deq_ready_T, _f4_io_deq_ready_T_1)
+  f4.io.deq.ready := _f4_io_deq_ready_T_2
+  f4_bpd_queue.io.enq.valid := f3.io.enq.valid
+  connect(BranchPredictionBundle, f4_bpd_queue.io.enq.bits, f3_bpd_queue.io.deq.bits)
+  f4_bpd_queue.io.deq.ready := f4.io.deq.ready
+  val _fb_io_enq_valid_T = and(f4.io.deq.valid, ftq.io.enq.ready)
+  val _fb_io_enq_valid_T_1 = eq(f4_delay, 0.U(1.W))
+  val _fb_io_enq_valid_T_2 = and(_fb_io_enq_valid_T, _fb_io_enq_valid_T_1)
+  fb.io.enq.valid := _fb_io_enq_valid_T_2
+  connect(FetchBundle, fb.io.enq.bits, f4.io.deq.bits)
+  fb.io.enq.bits.ftq_idx := ftq.io.enq_idx
+  val _T_97 = mux(f4_sfbs[6], 6.U(3.W), 7.U(3.W))
+  for i in 0 until 3 {
+    val _T_${i*2+98} = mux(f4_sfbs[${i*-2+5}], ${i*-2+5}.U(${i*-1+3}.W), _T_${i*2+97})
+    val _T_${i*2+99} = mux(f4_sfbs[${i*-2+4}], ${i*-2+4}.U(${i*-1+3}.W), _T_${i*2+98})
+  }
+  val _T_104 = dshl(1.U(1.W), _T_103)
+  val _T_105 = mux(f4_sfb_valid, _T_104, 0.U(8.W))
+  for i in 0 until 8 {
+    val _T_${i+106} = bits(_T_105, ${i}, ${i})
+  }
+  for i in 0 until 8 {
+    fb.io.enq.bits.sfbs[${i}] := _T_${i+106}
+  }
+  val _T_114 = bits(f4_sfb_mask, 7, 0)
+  val _T_115 = mux(f4_sfb_valid, _T_114, 0.U(8.W))
+  val lo_lo = cat(f4.io.deq.bits.shadowed_mask[1], f4.io.deq.bits.shadowed_mask[0])
+  val lo_hi = cat(f4.io.deq.bits.shadowed_mask[3], f4.io.deq.bits.shadowed_mask[2])
+  val lo = cat(lo_hi, lo_lo)
+  val hi_lo = cat(f4.io.deq.bits.shadowed_mask[5], f4.io.deq.bits.shadowed_mask[4])
+  val hi_hi = cat(f4.io.deq.bits.shadowed_mask[7], f4.io.deq.bits.shadowed_mask[6])
+  val hi = cat(hi_hi, hi_lo)
+  val _T_116 = cat(hi, lo)
+  val _T_117 = or(_T_115, _T_116)
+  for i in 0 until 8 {
+    val _T_${i+118} = bits(_T_117, ${i}, ${i})
+  }
+  for i in 0 until 8 {
+    fb.io.enq.bits.shadowed_mask[${i}] := _T_${i+118}
+  }
+  val _ftq_io_enq_valid_T = and(f4.io.deq.valid, fb.io.enq.ready)
+  val _ftq_io_enq_valid_T_1 = eq(f4_delay, 0.U(1.W))
+  val _ftq_io_enq_valid_T_2 = and(_ftq_io_enq_valid_T, _ftq_io_enq_valid_T_1)
+  ftq.io.enq.valid := _ftq_io_enq_valid_T_2
+  connect(FetchBundle, ftq.io.enq.bits, f4.io.deq.bits)
+  ftq.io.enq.bits.ras_top := ras.io.read_addr
+  val bpd_update_arbiter = Module(Arbiter2_BranchPredictionUpdate)
+  bpd_update_arbiter.clock := clock
+  bpd_update_arbiter.reset := reset
+  bpd_update_arbiter.io.in[0].valid := ftq.io.bpdupdate.valid
+  connect(BranchPredictionUpdate, bpd_update_arbiter.io.in[0].bits, ftq.io.bpdupdate.bits)
+  val _T_126 = asUInt(reset)
+  val _T_127 = eq(_T_126, 0.U(1.W))
+  when (_T_127) {
+    val _T_128 = eq(bpd_update_arbiter.io.in[0].ready, 0.U(1.W))
+    when (_T_128) {
+      val printf_1 = printf(clock, "Assertion failed\n    at frontend.scala:898 assert(bpd_update_arbiter.io.in(0).ready)\n")
+    }
+    val assert_1 = assert(clock, bpd_update_arbiter.io.in[0].ready, "")
+  }
+  bpd_update_arbiter.io.in[1] := f4_btb_corrections.io.deq
+  connect(Valid_BranchPredictionUpdate, bpd.io.update, bpd_update_arbiter.io.out)
+  bpd_update_arbiter.io.out.ready := 1.U(1.W)
+  val _f4_decoded_ghist_T = dshr(f4.io.deq.bits.br_mask, f4.io.deq.bits.cfi_idx.bits)
+  val _f4_decoded_ghist_T_1 = bits(_f4_decoded_ghist_T, 0, 0)
+  val f4_decoded_ghist_cfi_idx_fixed = bits(f4.io.deq.bits.cfi_idx.bits, 2, 0)
+  val f4_decoded_ghist_cfi_idx_oh = dshl(1.U(1.W), f4_decoded_ghist_cfi_idx_fixed)
+  val f4_decoded_ghist = Wire(GlobalHistory)
+  val _f4_decoded_ghist_not_taken_branches_T = dshr(f4_decoded_ghist_cfi_idx_oh, 0.U(1.W))
+  val _f4_decoded_ghist_not_taken_branches_T_1 = dshr(f4_decoded_ghist_cfi_idx_oh, 1.U(1.W))
+  val _f4_decoded_ghist_not_taken_branches_T_2 = dshr(f4_decoded_ghist_cfi_idx_oh, 2.U(2.W))
+  val _f4_decoded_ghist_not_taken_branches_T_3 = dshr(f4_decoded_ghist_cfi_idx_oh, 3.U(2.W))
+  for i in 0 until 4 {
+    val _f4_decoded_ghist_not_taken_branches_T_${i+4} = dshr(f4_decoded_ghist_cfi_idx_oh, ${i+4}.U(3.W))
+  }
+  val _f4_decoded_ghist_not_taken_branches_T_8 = or(_f4_decoded_ghist_not_taken_branches_T, _f4_decoded_ghist_not_taken_branches_T_1)
+  for i in 0 until 6 {
+    val _f4_decoded_ghist_not_taken_branches_T_${i+9} = or(_f4_decoded_ghist_not_taken_branches_T_${i+8}, _f4_decoded_ghist_not_taken_branches_T_${i+2})
+  }
+  val _f4_decoded_ghist_not_taken_branches_T_15 = and(_f4_decoded_ghist_T_1, f4.io.deq.bits.cfi_idx.valid)
+  val _f4_decoded_ghist_not_taken_branches_T_16 = mux(_f4_decoded_ghist_not_taken_branches_T_15, f4_decoded_ghist_cfi_idx_oh, 0.U(8.W))
+  val _f4_decoded_ghist_not_taken_branches_T_17 = not(_f4_decoded_ghist_not_taken_branches_T_16)
+  val _f4_decoded_ghist_not_taken_branches_T_18 = and(_f4_decoded_ghist_not_taken_branches_T_14, _f4_decoded_ghist_not_taken_branches_T_17)
+  val _f4_decoded_ghist_not_taken_branches_T_19 = not(0.U(8.W))
+  val _f4_decoded_ghist_not_taken_branches_T_20 = mux(f4.io.deq.bits.cfi_idx.valid, _f4_decoded_ghist_not_taken_branches_T_18, _f4_decoded_ghist_not_taken_branches_T_19)
+  val f4_decoded_ghist_not_taken_branches = and(f4.io.deq.bits.br_mask, _f4_decoded_ghist_not_taken_branches_T_20)
+  val _f4_decoded_ghist_base_T = shl(f4.io.deq.bits.ghist.old_history, 1)
+  val _f4_decoded_ghist_base_T_1 = or(_f4_decoded_ghist_base_T, 1.U(1.W))
+  val _f4_decoded_ghist_base_T_2 = shl(f4.io.deq.bits.ghist.old_history, 1)
+  val _f4_decoded_ghist_base_T_3 = mux(f4.io.deq.bits.ghist.new_saw_branch_not_taken, _f4_decoded_ghist_base_T_2, f4.io.deq.bits.ghist.old_history)
+  val f4_decoded_ghist_base = mux(f4.io.deq.bits.ghist.new_saw_branch_taken, _f4_decoded_ghist_base_T_1, _f4_decoded_ghist_base_T_3)
+  val _f4_decoded_ghist_cfi_in_bank_0_T = and(f4.io.deq.bits.cfi_idx.valid, f4.io.deq.bits.cfi_idx.valid)
+  val _f4_decoded_ghist_cfi_in_bank_0_T_1 = lt(f4_decoded_ghist_cfi_idx_fixed, 4.U(3.W))
+  val f4_decoded_ghist_cfi_in_bank_0 = and(_f4_decoded_ghist_cfi_in_bank_0_T, _f4_decoded_ghist_cfi_in_bank_0_T_1)
+  val _f4_decoded_ghist_ignore_second_bank_T = bits(f4.io.deq.bits.pc, 5, 3)
+  val _f4_decoded_ghist_ignore_second_bank_T_1 = eq(_f4_decoded_ghist_ignore_second_bank_T, 7.U(3.W))
+  val _f4_decoded_ghist_ignore_second_bank_T_2 = and(1.U(1.W), _f4_decoded_ghist_ignore_second_bank_T_1)
+  val f4_decoded_ghist_ignore_second_bank = or(f4_decoded_ghist_cfi_in_bank_0, _f4_decoded_ghist_ignore_second_bank_T_2)
+  val _f4_decoded_ghist_first_bank_saw_not_taken_T = bits(f4_decoded_ghist_not_taken_branches, 3, 0)
+  val _f4_decoded_ghist_first_bank_saw_not_taken_T_1 = neq(_f4_decoded_ghist_first_bank_saw_not_taken_T, 0.U(1.W))
+  val f4_decoded_ghist_first_bank_saw_not_taken = or(_f4_decoded_ghist_first_bank_saw_not_taken_T_1, f4.io.deq.bits.ghist.current_saw_branch_not_taken)
+  f4_decoded_ghist.current_saw_branch_not_taken := 0.U(1.W)
+  when (f4_decoded_ghist_ignore_second_bank) {
+    val _f4_decoded_ghist_new_history_old_history_T = shl(f4.io.deq.bits.ghist.old_history, 1)
+    val _f4_decoded_ghist_new_history_old_history_T_1 = or(_f4_decoded_ghist_new_history_old_history_T, 1.U(1.W))
+    val _f4_decoded_ghist_new_history_old_history_T_2 = shl(f4.io.deq.bits.ghist.old_history, 1)
+    val _f4_decoded_ghist_new_history_old_history_T_3 = mux(f4.io.deq.bits.ghist.new_saw_branch_not_taken, _f4_decoded_ghist_new_history_old_history_T_2, f4.io.deq.bits.ghist.old_history)
+    val _f4_decoded_ghist_new_history_old_history_T_4 = mux(f4.io.deq.bits.ghist.new_saw_branch_taken, _f4_decoded_ghist_new_history_old_history_T_1, _f4_decoded_ghist_new_history_old_history_T_3)
+    f4_decoded_ghist.old_history := _f4_decoded_ghist_new_history_old_history_T_4
+    f4_decoded_ghist.new_saw_branch_not_taken := f4_decoded_ghist_first_bank_saw_not_taken
+    val _f4_decoded_ghist_new_history_new_saw_branch_taken_T = and(_f4_decoded_ghist_T_1, f4_decoded_ghist_cfi_in_bank_0)
+    f4_decoded_ghist.new_saw_branch_taken := _f4_decoded_ghist_new_history_new_saw_branch_taken_T
+  } else {
+    val _f4_decoded_ghist_new_history_old_history_T_5 = and(_f4_decoded_ghist_T_1, f4_decoded_ghist_cfi_in_bank_0)
+    val _f4_decoded_ghist_new_history_old_history_T_6 = shl(f4.io.deq.bits.ghist.old_history, 1)
+    val _f4_decoded_ghist_new_history_old_history_T_7 = or(_f4_decoded_ghist_new_history_old_history_T_6, 1.U(1.W))
+    val _f4_decoded_ghist_new_history_old_history_T_8 = shl(f4.io.deq.bits.ghist.old_history, 1)
+    val _f4_decoded_ghist_new_history_old_history_T_9 = mux(f4.io.deq.bits.ghist.new_saw_branch_not_taken, _f4_decoded_ghist_new_history_old_history_T_8, f4.io.deq.bits.ghist.old_history)
+    val _f4_decoded_ghist_new_history_old_history_T_10 = mux(f4.io.deq.bits.ghist.new_saw_branch_taken, _f4_decoded_ghist_new_history_old_history_T_7, _f4_decoded_ghist_new_history_old_history_T_9)
+    val _f4_decoded_ghist_new_history_old_history_T_11 = shl(_f4_decoded_ghist_new_history_old_history_T_10, 1)
+    val _f4_decoded_ghist_new_history_old_history_T_12 = or(_f4_decoded_ghist_new_history_old_history_T_11, 1.U(1.W))
+    val _f4_decoded_ghist_new_history_old_history_T_13 = shl(f4.io.deq.bits.ghist.old_history, 1)
+    val _f4_decoded_ghist_new_history_old_history_T_14 = or(_f4_decoded_ghist_new_history_old_history_T_13, 1.U(1.W))
+    val _f4_decoded_ghist_new_history_old_history_T_15 = shl(f4.io.deq.bits.ghist.old_history, 1)
+    val _f4_decoded_ghist_new_history_old_history_T_16 = mux(f4.io.deq.bits.ghist.new_saw_branch_not_taken, _f4_decoded_ghist_new_history_old_history_T_15, f4.io.deq.bits.ghist.old_history)
+    val _f4_decoded_ghist_new_history_old_history_T_17 = mux(f4.io.deq.bits.ghist.new_saw_branch_taken, _f4_decoded_ghist_new_history_old_history_T_14, _f4_decoded_ghist_new_history_old_history_T_16)
+    val _f4_decoded_ghist_new_history_old_history_T_18 = shl(_f4_decoded_ghist_new_history_old_history_T_17, 1)
+    val _f4_decoded_ghist_new_history_old_history_T_19 = shl(f4.io.deq.bits.ghist.old_history, 1)
+    val _f4_decoded_ghist_new_history_old_history_T_20 = or(_f4_decoded_ghist_new_history_old_history_T_19, 1.U(1.W))
+    val _f4_decoded_ghist_new_history_old_history_T_21 = shl(f4.io.deq.bits.ghist.old_history, 1)
+    val _f4_decoded_ghist_new_history_old_history_T_22 = mux(f4.io.deq.bits.ghist.new_saw_branch_not_taken, _f4_decoded_ghist_new_history_old_history_T_21, f4.io.deq.bits.ghist.old_history)
+    val _f4_decoded_ghist_new_history_old_history_T_23 = mux(f4.io.deq.bits.ghist.new_saw_branch_taken, _f4_decoded_ghist_new_history_old_history_T_20, _f4_decoded_ghist_new_history_old_history_T_22)
+    val _f4_decoded_ghist_new_history_old_history_T_24 = mux(f4_decoded_ghist_first_bank_saw_not_taken, _f4_decoded_ghist_new_history_old_history_T_18, _f4_decoded_ghist_new_history_old_history_T_23)
+    val _f4_decoded_ghist_new_history_old_history_T_25 = mux(_f4_decoded_ghist_new_history_old_history_T_5, _f4_decoded_ghist_new_history_old_history_T_12, _f4_decoded_ghist_new_history_old_history_T_24)
+    f4_decoded_ghist.old_history := _f4_decoded_ghist_new_history_old_history_T_25
+    val _f4_decoded_ghist_new_history_new_saw_branch_not_taken_T = bits(f4_decoded_ghist_not_taken_branches, 7, 4)
+    val _f4_decoded_ghist_new_history_new_saw_branch_not_taken_T_1 = neq(_f4_decoded_ghist_new_history_new_saw_branch_not_taken_T, 0.U(1.W))
+    f4_decoded_ghist.new_saw_branch_not_taken := _f4_decoded_ghist_new_history_new_saw_branch_not_taken_T_1
+    val _f4_decoded_ghist_new_history_new_saw_branch_taken_T_1 = and(f4.io.deq.bits.cfi_idx.valid, f4.io.deq.bits.cfi_idx.valid)
+    val _f4_decoded_ghist_new_history_new_saw_branch_taken_T_2 = and(_f4_decoded_ghist_new_history_new_saw_branch_taken_T_1, _f4_decoded_ghist_T_1)
+    val _f4_decoded_ghist_new_history_new_saw_branch_taken_T_3 = eq(f4_decoded_ghist_cfi_in_bank_0, 0.U(1.W))
+    val _f4_decoded_ghist_new_history_new_saw_branch_taken_T_4 = and(_f4_decoded_ghist_new_history_new_saw_branch_taken_T_2, _f4_decoded_ghist_new_history_new_saw_branch_taken_T_3)
+    f4_decoded_ghist.new_saw_branch_taken := _f4_decoded_ghist_new_history_new_saw_branch_taken_T_4
+  }
+  val _f4_decoded_ghist_new_history_ras_idx_T = and(f4.io.deq.bits.cfi_idx.valid, f4.io.deq.bits.cfi_is_call)
+  val _f4_decoded_ghist_new_history_ras_idx_T_1 = add(f4.io.deq.bits.ghist.ras_idx, 1.U(1.W))
+  val _f4_decoded_ghist_new_history_ras_idx_T_2 = tail(_f4_decoded_ghist_new_history_ras_idx_T_1, 1)
+  val _f4_decoded_ghist_new_history_ras_idx_T_3 = bits(_f4_decoded_ghist_new_history_ras_idx_T_2, 4, 0)
+  val _f4_decoded_ghist_new_history_ras_idx_T_4 = and(f4.io.deq.bits.cfi_idx.valid, f4.io.deq.bits.cfi_is_ret)
+  val _f4_decoded_ghist_new_history_ras_idx_T_5 = sub(f4.io.deq.bits.ghist.ras_idx, 1.U(1.W))
+  val _f4_decoded_ghist_new_history_ras_idx_T_6 = tail(_f4_decoded_ghist_new_history_ras_idx_T_5, 1)
+  val _f4_decoded_ghist_new_history_ras_idx_T_7 = bits(_f4_decoded_ghist_new_history_ras_idx_T_6, 4, 0)
+  val _f4_decoded_ghist_new_history_ras_idx_T_8 = mux(_f4_decoded_ghist_new_history_ras_idx_T_4, _f4_decoded_ghist_new_history_ras_idx_T_7, f4.io.deq.bits.ghist.ras_idx)
+  val _f4_decoded_ghist_new_history_ras_idx_T_9 = mux(_f4_decoded_ghist_new_history_ras_idx_T, _f4_decoded_ghist_new_history_ras_idx_T_3, _f4_decoded_ghist_new_history_ras_idx_T_8)
+  f4_decoded_ghist.ras_idx := _f4_decoded_ghist_new_history_ras_idx_T_9
+  val _f4_decoded_target_T = and(f4.io.deq.bits.cfi_idx.valid, f4.io.deq.bits.cfi_is_ret)
+  val _f4_decoded_target_T_1 = and(_f4_decoded_target_T, 1.U(1.W))
+  val _f4_decoded_target_T_2 = and(_f4_decoded_target_T_1, 1.U(1.W))
+  val f4_decoded_target = mux(_f4_decoded_target_T_2, ras.io.read_addr, f4.io.deq.bits.next_pc)
+  val _f4_correct_f1_ghist_T = eq(s1_ghist.old_history, f4_decoded_ghist.old_history)
+  val _f4_correct_f1_ghist_T_1 = eq(s1_ghist.new_saw_branch_taken, f4_decoded_ghist.new_saw_branch_taken)
+  val _f4_correct_f1_ghist_T_2 = and(_f4_correct_f1_ghist_T, _f4_correct_f1_ghist_T_1)
+  val _f4_correct_f1_ghist_T_3 = eq(s1_ghist.new_saw_branch_not_taken, f4_decoded_ghist.new_saw_branch_not_taken)
+  val _f4_correct_f1_ghist_T_4 = or(s1_ghist.new_saw_branch_taken, _f4_correct_f1_ghist_T_3)
+  val _f4_correct_f1_ghist_T_5 = and(_f4_correct_f1_ghist_T_2, _f4_correct_f1_ghist_T_4)
+  val _f4_correct_f1_ghist_T_6 = eq(_f4_correct_f1_ghist_T_5, 0.U(1.W))
+  val f4_correct_f1_ghist = and(_f4_correct_f1_ghist_T_6, 1.U(1.W))
+  val _f4_correct_f2_ghist_T = eq(s2_ghist.old_history, f4_decoded_ghist.old_history)
+  val _f4_correct_f2_ghist_T_1 = eq(s2_ghist.new_saw_branch_taken, f4_decoded_ghist.new_saw_branch_taken)
+  val _f4_correct_f2_ghist_T_2 = and(_f4_correct_f2_ghist_T, _f4_correct_f2_ghist_T_1)
+  val _f4_correct_f2_ghist_T_3 = eq(s2_ghist.new_saw_branch_not_taken, f4_decoded_ghist.new_saw_branch_not_taken)
+  val _f4_correct_f2_ghist_T_4 = or(s2_ghist.new_saw_branch_taken, _f4_correct_f2_ghist_T_3)
+  val _f4_correct_f2_ghist_T_5 = and(_f4_correct_f2_ghist_T_2, _f4_correct_f2_ghist_T_4)
+  val _f4_correct_f2_ghist_T_6 = eq(_f4_correct_f2_ghist_T_5, 0.U(1.W))
+  val f4_correct_f2_ghist = and(_f4_correct_f2_ghist_T_6, 1.U(1.W))
+  val _f4_correct_f3_ghist_T = eq(f3.io.deq.bits.ghist.old_history, f4_decoded_ghist.old_history)
+  val _f4_correct_f3_ghist_T_1 = eq(f3.io.deq.bits.ghist.new_saw_branch_taken, f4_decoded_ghist.new_saw_branch_taken)
+  val _f4_correct_f3_ghist_T_2 = and(_f4_correct_f3_ghist_T, _f4_correct_f3_ghist_T_1)
+  val _f4_correct_f3_ghist_T_3 = eq(f3.io.deq.bits.ghist.new_saw_branch_not_taken, f4_decoded_ghist.new_saw_branch_not_taken)
+  val _f4_correct_f3_ghist_T_4 = or(f3.io.deq.bits.ghist.new_saw_branch_taken, _f4_correct_f3_ghist_T_3)
+  val _f4_correct_f3_ghist_T_5 = and(_f4_correct_f3_ghist_T_2, _f4_correct_f3_ghist_T_4)
+  val _f4_correct_f3_ghist_T_6 = eq(_f4_correct_f3_ghist_T_5, 0.U(1.W))
+  val f4_correct_f3_ghist = and(_f4_correct_f3_ghist_T_6, 1.U(1.W))
+  when (f4.io.deq.valid) {
+    val _T_129 = eq(f3.io.deq.bits.pc, f4_decoded_target)
+    val _T_130 = and(f3.io.deq.valid, _T_129)
+    val _T_131 = eq(f4_correct_f3_ghist, 0.U(1.W))
+    val _T_132 = and(_T_130, _T_131)
+    when (_T_132) {
+      connect(GlobalHistory, f4.io.enq.bits.ghist, f4_decoded_ghist)
+    } else {
+      val _T_133 = eq(f3.io.deq.valid, 0.U(1.W))
+      val _T_134 = and(_T_133, s2_valid)
+      val _T_135 = eq(s2_vpc, f4_decoded_target)
+      val _T_136 = and(_T_134, _T_135)
+      val _T_137 = eq(f4_correct_f2_ghist, 0.U(1.W))
+      val _T_138 = and(_T_136, _T_137)
+      when (_T_138) {
+        connect(GlobalHistory, f3.io.enq.bits.ghist, f4_decoded_ghist)
+      } else {
+        val _T_139 = eq(f3.io.deq.valid, 0.U(1.W))
+        val _T_140 = eq(s2_valid, 0.U(1.W))
+        val _T_141 = and(_T_139, _T_140)
+        val _T_142 = eq(s1_vpc, f4_decoded_target)
+        val _T_143 = and(_T_141, _T_142)
+        val _T_144 = eq(f4_correct_f1_ghist, 0.U(1.W))
+        val _T_145 = and(_T_143, _T_144)
+        when (_T_145) {
+          s2_ghist := f4_decoded_ghist
+        } else {
+          val _T_146 = neq(f3.io.deq.bits.pc, f4_decoded_target)
+          val _T_147 = or(_T_146, f4_correct_f3_ghist)
+          val _T_148 = and(f3.io.deq.valid, _T_147)
+          val _T_149 = eq(f3.io.deq.valid, 0.U(1.W))
+          val _T_150 = and(_T_149, s2_valid)
+          val _T_151 = neq(s2_vpc, f4_decoded_target)
+          val _T_152 = or(_T_151, f4_correct_f2_ghist)
+          val _T_153 = and(_T_150, _T_152)
+          val _T_154 = or(_T_148, _T_153)
+          val _T_155 = eq(f3.io.deq.valid, 0.U(1.W))
+          val _T_156 = eq(s2_valid, 0.U(1.W))
+          val _T_157 = and(_T_155, _T_156)
+          val _T_158 = and(_T_157, s1_valid)
+          val _T_159 = neq(s1_vpc, f4_decoded_target)
+          val _T_160 = or(_T_159, f4_correct_f1_ghist)
+          val _T_161 = and(_T_158, _T_160)
+          val _T_162 = or(_T_154, _T_161)
+          val _T_163 = eq(f3.io.deq.valid, 0.U(1.W))
+          val _T_164 = eq(s2_valid, 0.U(1.W))
+          val _T_165 = and(_T_163, _T_164)
+          val _T_166 = eq(s1_valid, 0.U(1.W))
+          val _T_167 = and(_T_165, _T_166)
+          val _T_168 = or(_T_162, _T_167)
+          when (_T_168) {
+            f3_clear := 1.U(1.W)
+            f2_clear := 1.U(1.W)
+            val _f2_prev_is_half_T_4 = eq(f4.io.deq.bits.cfi_idx.valid, 0.U(1.W))
+            val _f2_prev_is_half_T_5 = and(f4.io.deq.bits.end_half.valid, _f2_prev_is_half_T_4)
+            f2_prev_is_half := _f2_prev_is_half_T_5
+            f2_prev_half := f4.io.deq.bits.end_half.bits
+            f1_clear := 1.U(1.W)
+            val _s0_valid_T_11 = or(f4.io.deq.bits.xcpt_pf_if, f4.io.deq.bits.xcpt_ae_if)
+            val _s0_valid_T_12 = eq(_s0_valid_T_11, 0.U(1.W))
+            s0_valid := _s0_valid_T_12
+            s0_vpc := f4_decoded_target
+            s0_is_replay := 0.U(1.W)
+            s0_ghist := f4_decoded_ghist
+            s0_tsrc := 3.U(3.W)
+            fb.io.enq.bits.fsrc := 3.U(3.W)
+          }
+        }
+      }
+    }
+  }
+  val _ras_io_write_valid_T = and(f4.io.deq.valid, f4.io.deq.bits.cfi_is_call)
+  val _ras_io_write_valid_T_1 = and(_ras_io_write_valid_T, f4.io.deq.bits.cfi_idx.valid)
+  ras.io.write_valid := _ras_io_write_valid_T_1
+  val _ras_io_write_addr_T = not(f4.io.deq.bits.pc)
+  val _ras_io_write_addr_T_1 = or(_ras_io_write_addr_T, 7.U(3.W))
+  val _ras_io_write_addr_T_2 = not(_ras_io_write_addr_T_1)
+  val _ras_io_write_addr_T_3 = shl(f4.io.deq.bits.cfi_idx.bits, 1)
+  val _ras_io_write_addr_T_4 = add(_ras_io_write_addr_T_2, _ras_io_write_addr_T_3)
+  val _ras_io_write_addr_T_5 = tail(_ras_io_write_addr_T_4, 1)
+  val _ras_io_write_addr_T_6 = mux(f4.io.deq.bits.cfi_npc_plus4, 4.U(3.W), 2.U(2.W))
+  val _ras_io_write_addr_T_7 = add(_ras_io_write_addr_T_5, _ras_io_write_addr_T_6)
+  val _ras_io_write_addr_T_8 = tail(_ras_io_write_addr_T_7, 1)
+  ras.io.write_addr := _ras_io_write_addr_T_8
+  val _ras_io_write_idx_T = add(f4.io.deq.bits.ghist.ras_idx, 1.U(1.W))
+  val _ras_io_write_idx_T_1 = tail(_ras_io_write_idx_T, 1)
+  val _ras_io_write_idx_T_2 = bits(_ras_io_write_idx_T_1, 4, 0)
+  ras.io.write_idx := _ras_io_write_idx_T_2
+  val _T_169 = and(ftq.io.ras_update, 1.U(1.W))
+  when (_T_169) {
+    ras.io.write_valid := 1.U(1.W)
+    ras.io.write_idx := ftq.io.ras_update_idx
+    ras.io.write_addr := ftq.io.ras_update_pc
+  }
+  connect(DecoupledIO_U5, io.cpu.fetchpacket, fb.io.deq)
+  for i in 0 until 3 {
+    ftq.io.arb_ftq_reqs[${i}] := io.cpu.arb_ftq_reqs[${i}]
+  }
+  io.cpu.rrd_ftq_resps := ftq.io.rrd_ftq_resps
+  io.cpu.com_pc := ftq.io.com_pc
+  ftq.io.deq.bits := io.cpu.commit.bits
+  ftq.io.deq.valid := io.cpu.commit.valid
+  connect(BrUpdateInfo, ftq.io.brupdate, io.cpu.brupdate)
+  ftq.io.redirect.valid := io.cpu.redirect_val
+  ftq.io.redirect.bits := io.cpu.redirect_ftq_idx
+  fb.io.clear := 0.U(1.W)
+  when (io.cpu.sfence.valid) {
+    fb.io.clear := 1.U(1.W)
+    f4_clear := 1.U(1.W)
+    f3_clear := 1.U(1.W)
+    f2_clear := 1.U(1.W)
+    f2_prev_is_half := 0.U(1.W)
+    f1_clear := 1.U(1.W)
+    s0_valid := 0.U(1.W)
+    s0_vpc := io.cpu.sfence.bits.addr
+    s0_is_replay := 0.U(1.W)
+    s0_is_sfence := 1.U(1.W)
+  } else {
+    when (io.cpu.redirect_flush) {
+      fb.io.clear := 1.U(1.W)
+      f4_clear := 1.U(1.W)
+      f3_clear := 1.U(1.W)
+      f2_clear := 1.U(1.W)
+      f2_prev_is_half := 0.U(1.W)
+      f1_clear := 1.U(1.W)
+      s0_valid := io.cpu.redirect_val
+      s0_vpc := io.cpu.redirect_pc
+      s0_ghist := io.cpu.redirect_ghist
+      s0_tsrc := 4.U(3.W)
+      s0_is_replay := 0.U(1.W)
+      ftq.io.redirect.valid := io.cpu.redirect_val
+      ftq.io.redirect.bits := io.cpu.redirect_ftq_idx
+    }
+  }
+  for i in 0 until 3 {
+    ftq.io.debug_ftq_idx[${i}] := io.cpu.debug_ftq_idx[${i}]
+  }
+  io.cpu.debug_fetch_pc := ftq.io.debug_fetch_pc
+  val jump_to_reset = RegInit(U1, clock, reset, 1.U(1.W))
+  when (jump_to_reset) {
+    s0_valid := 1.U(1.W)
+    s0_vpc := resetVectorSinkNodeIn
+    val _s0_ghist_WIRE_1 = Wire(GlobalHistory)
+    _s0_ghist_WIRE_1.ras_idx := 0.U(5.W)
+    _s0_ghist_WIRE_1.new_saw_branch_taken := 0.U(1.W)
+    _s0_ghist_WIRE_1.new_saw_branch_not_taken := 0.U(1.W)
+    _s0_ghist_WIRE_1.current_saw_branch_not_taken := 0.U(1.W)
+    _s0_ghist_WIRE_1.old_history := 0.U(64.W)
+    s0_ghist := _s0_ghist_WIRE_1
+    s0_tsrc := 4.U(3.W)
+    fb.io.clear := 1.U(1.W)
+    f4_clear := 1.U(1.W)
+    f3_clear := 1.U(1.W)
+    f2_clear := 1.U(1.W)
+    f2_prev_is_half := 0.U(1.W)
+    f1_clear := 1.U(1.W)
+    jump_to_reset := 0.U(1.W)
+  }
+}

@@ -1,0 +1,6 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// rocket-chip/src/main/scala/util/PlusArg.scala 45:7
+class plusarg_reader as plusarg_reader {
+  output out: U5
+  blackbox plusarg_reader(DEFAULT=13, FORMAT="boom_timeout=%d", WIDTH=5)
+}

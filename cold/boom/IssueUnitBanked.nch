@@ -1,0 +1,77 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/issue-units/issue-unit-banked.scala 22:7
+class IssueUnitBanked as IssueUnitBanked {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_91
+  for i in 0 until 3 {
+    val col_${i} = Module(IssueUnitCollapsing_Variant4)
+    col_${i}.clock := clock
+    col_${i}.reset := reset
+    connect(Valid_Wakeup, col_${i}.io.wakeup_ports[0], io.wakeup_ports[0])
+    connect(Valid_Wakeup, col_${i}.io.wakeup_ports[1], io.wakeup_ports[1])
+    connect(Valid_Wakeup, col_${i}.io.wakeup_ports[2], io.wakeup_ports[2])
+    connect(Valid_Wakeup, col_${i}.io.wakeup_ports[3], io.wakeup_ports[3])
+    connect(Valid_Wakeup, col_${i}.io.wakeup_ports[4], io.wakeup_ports[4])
+    col_${i}.io.pred_wakeup_port.bits := io.pred_wakeup_port.bits
+    col_${i}.io.pred_wakeup_port.valid := io.pred_wakeup_port.valid
+    col_${i}.io.child_rebusys := io.child_rebusys
+    connect(BrUpdateInfo, col_${i}.io.brupdate, io.brupdate)
+    col_${i}.io.flush_pipeline := io.flush_pipeline
+    col_${i}.io.squash_grant := io.squash_grant
+    col_${i}.io.tsc_reg := io.tsc_reg
+    col_${i}.io.rob_head := io.rob_head
+    col_${i}.io.rob_pnr_idx := io.rob_pnr_idx
+    col_${i}.io.fu_types[0][0] := io.fu_types[${i}][0]
+    col_${i}.io.fu_types[0][1] := io.fu_types[${i}][1]
+    col_${i}.io.fu_types[0][2] := io.fu_types[${i}][2]
+    col_${i}.io.fu_types[0][3] := io.fu_types[${i}][3]
+    col_${i}.io.fu_types[0][4] := io.fu_types[${i}][4]
+    col_${i}.io.fu_types[0][5] := io.fu_types[${i}][5]
+    col_${i}.io.fu_types[0][6] := io.fu_types[${i}][6]
+    col_${i}.io.fu_types[0][7] := io.fu_types[${i}][7]
+    col_${i}.io.fu_types[0][8] := io.fu_types[${i}][8]
+    col_${i}.io.fu_types[0][9] := io.fu_types[${i}][9]
+  }
+  val col_sels_0 = RegInit(U3, clock, reset, 1.U(3.W))
+  val _col_sels_sel_T = shl(col_sels_0, 1)
+  val _col_sels_sel_T_1 = bits(col_sels_0, 2, 2)
+  val _col_sels_sel_T_2 = or(_col_sels_sel_T, _col_sels_sel_T_1)
+  col_sels_0 := _col_sels_sel_T_2
+  val col_sels_1 = RegInit(U3, clock, reset, 2.U(3.W))
+  val _col_sels_sel_T_3 = shl(col_sels_1, 1)
+  val _col_sels_sel_T_4 = bits(col_sels_1, 2, 2)
+  val _col_sels_sel_T_5 = or(_col_sels_sel_T_3, _col_sels_sel_T_4)
+  col_sels_1 := _col_sels_sel_T_5
+  val col_sels_2 = RegInit(U3, clock, reset, 4.U(3.W))
+  val _col_sels_sel_T_6 = shl(col_sels_2, 1)
+  val _col_sels_sel_T_7 = bits(col_sels_2, 2, 2)
+  val _col_sels_sel_T_8 = or(_col_sels_sel_T_6, _col_sels_sel_T_7)
+  col_sels_2 := _col_sels_sel_T_8
+  for i in 0 until 3 {
+    val _io_dis_uops_${i}_ready_WIRE = Wire(Vec(3, U1))
+    _io_dis_uops_${i}_ready_WIRE[0] := col_0.io.dis_uops[${i}].ready
+    _io_dis_uops_${i}_ready_WIRE[1] := col_1.io.dis_uops[${i}].ready
+    _io_dis_uops_${i}_ready_WIRE[2] := col_2.io.dis_uops[${i}].ready
+    val io_dis_uops_${i}_ready_hi = cat(_io_dis_uops_${i}_ready_WIRE[2], _io_dis_uops_${i}_ready_WIRE[1])
+    val _io_dis_uops_${i}_ready_T = cat(io_dis_uops_${i}_ready_hi, _io_dis_uops_${i}_ready_WIRE[0])
+    val _io_dis_uops_${i}_ready_T_1 = and(_io_dis_uops_${i}_ready_T, col_sels_${i})
+    val _io_dis_uops_${i}_ready_T_2 = neq(_io_dis_uops_${i}_ready_T_1, 0.U(1.W))
+    io.dis_uops[${i}].ready := _io_dis_uops_${i}_ready_T_2
+    val _col_0_io_dis_uops_${i}_valid_T = bits(col_sels_${i}, 0, 0)
+    val _col_0_io_dis_uops_${i}_valid_T_1 = and(_col_0_io_dis_uops_${i}_valid_T, io.dis_uops[${i}].valid)
+    col_0.io.dis_uops[${i}].valid := _col_0_io_dis_uops_${i}_valid_T_1
+    connect(MicroOp, col_0.io.dis_uops[${i}].bits, io.dis_uops[${i}].bits)
+    val _col_1_io_dis_uops_${i}_valid_T = bits(col_sels_${i}, 1, 1)
+    val _col_1_io_dis_uops_${i}_valid_T_1 = and(_col_1_io_dis_uops_${i}_valid_T, io.dis_uops[${i}].valid)
+    col_1.io.dis_uops[${i}].valid := _col_1_io_dis_uops_${i}_valid_T_1
+    connect(MicroOp, col_1.io.dis_uops[${i}].bits, io.dis_uops[${i}].bits)
+    val _col_2_io_dis_uops_${i}_valid_T = bits(col_sels_${i}, 2, 2)
+    val _col_2_io_dis_uops_${i}_valid_T_1 = and(_col_2_io_dis_uops_${i}_valid_T, io.dis_uops[${i}].valid)
+    col_2.io.dis_uops[${i}].valid := _col_2_io_dis_uops_${i}_valid_T_1
+    connect(MicroOp, col_2.io.dis_uops[${i}].bits, io.dis_uops[${i}].bits)
+  }
+  for i in 0 until 3 {
+    io.iss_uops[${i}] := col_${i}.io.iss_uops[0]
+  }
+}

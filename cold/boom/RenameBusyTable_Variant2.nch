@@ -1,0 +1,231 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/rename/rename-busytable.scala 27:7
+class RenameBusyTable_Variant2 as RenameBusyTable {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_84
+  val wakeups_0 = Wire(Valid_Wakeup)
+  val wakeups_wu_valid_REG = Reg(U1, clock)
+  wakeups_wu_valid_REG := io.wakeups[0].valid
+  val wakeups_wu_valid_REG_1 = Reg(U, clock)
+  wakeups_wu_valid_REG_1 := io.wakeups[0].bits.speculative_mask
+  val _wakeups_wu_valid_T = and(wakeups_wu_valid_REG_1, io.child_rebusys)
+  val _wakeups_wu_valid_T_1 = eq(_wakeups_wu_valid_T, 0.U(1.W))
+  val _wakeups_wu_valid_T_2 = and(wakeups_wu_valid_REG, _wakeups_wu_valid_T_1)
+  wakeups_0.valid := _wakeups_wu_valid_T_2
+  val wakeups_wu_bits_REG = Reg(Wakeup, clock)
+  wakeups_wu_bits_REG := io.wakeups[0].bits
+  wakeups_0.bits := wakeups_wu_bits_REG
+  val wakeups_1 = Wire(Valid_Wakeup)
+  val wakeups_wu_valid_REG_2 = Reg(U1, clock)
+  wakeups_wu_valid_REG_2 := io.wakeups[1].valid
+  val wakeups_wu_valid_REG_3 = Reg(U, clock)
+  wakeups_wu_valid_REG_3 := io.wakeups[1].bits.speculative_mask
+  val _wakeups_wu_valid_T_3 = and(wakeups_wu_valid_REG_3, io.child_rebusys)
+  val _wakeups_wu_valid_T_4 = eq(_wakeups_wu_valid_T_3, 0.U(1.W))
+  val _wakeups_wu_valid_T_5 = and(wakeups_wu_valid_REG_2, _wakeups_wu_valid_T_4)
+  wakeups_1.valid := _wakeups_wu_valid_T_5
+  val wakeups_wu_bits_REG_1 = Reg(Wakeup, clock)
+  wakeups_wu_bits_REG_1 := io.wakeups[1].bits
+  wakeups_1.bits := wakeups_wu_bits_REG_1
+  val busy_table = RegInit(U96, clock, reset, 0.U(96.W))
+  val _busy_table_wb_T = dshl(1.U(1.W), wakeups_0.bits.uop.pdst)
+  val _busy_table_wb_T_1 = eq(wakeups_0.bits.rebusy, 0.U(1.W))
+  val _busy_table_wb_T_2 = and(wakeups_0.valid, _busy_table_wb_T_1)
+  val _busy_table_wb_T_3 = mux(_busy_table_wb_T_2, 79228162514264337593543950335.U(96.W), 0.U(96.W))
+  val _busy_table_wb_T_4 = and(_busy_table_wb_T, _busy_table_wb_T_3)
+  val _busy_table_wb_T_5 = dshl(1.U(1.W), wakeups_1.bits.uop.pdst)
+  val _busy_table_wb_T_6 = eq(wakeups_1.bits.rebusy, 0.U(1.W))
+  val _busy_table_wb_T_7 = and(wakeups_1.valid, _busy_table_wb_T_6)
+  val _busy_table_wb_T_8 = mux(_busy_table_wb_T_7, 79228162514264337593543950335.U(96.W), 0.U(96.W))
+  val _busy_table_wb_T_9 = and(_busy_table_wb_T_5, _busy_table_wb_T_8)
+  val _busy_table_wb_T_10 = or(_busy_table_wb_T_4, _busy_table_wb_T_9)
+  val _busy_table_wb_T_11 = not(_busy_table_wb_T_10)
+  val busy_table_wb = and(busy_table, _busy_table_wb_T_11)
+  val _busy_table_next_T = dshl(1.U(1.W), io.ren_uops[0].pdst)
+  val _busy_table_next_T_1 = mux(io.rebusy_reqs[0], 79228162514264337593543950335.U(96.W), 0.U(96.W))
+  val _busy_table_next_T_2 = and(_busy_table_next_T, _busy_table_next_T_1)
+  val _busy_table_next_T_3 = dshl(1.U(1.W), io.ren_uops[1].pdst)
+  val _busy_table_next_T_4 = mux(io.rebusy_reqs[1], 79228162514264337593543950335.U(96.W), 0.U(96.W))
+  val _busy_table_next_T_5 = and(_busy_table_next_T_3, _busy_table_next_T_4)
+  val _busy_table_next_T_6 = dshl(1.U(1.W), io.ren_uops[2].pdst)
+  val _busy_table_next_T_7 = mux(io.rebusy_reqs[2], 79228162514264337593543950335.U(96.W), 0.U(96.W))
+  val _busy_table_next_T_8 = and(_busy_table_next_T_6, _busy_table_next_T_7)
+  val _busy_table_next_T_9 = or(_busy_table_next_T_2, _busy_table_next_T_5)
+  val _busy_table_next_T_10 = or(_busy_table_next_T_9, _busy_table_next_T_8)
+  val _busy_table_next_T_11 = or(busy_table_wb, _busy_table_next_T_10)
+  val _busy_table_next_T_12 = dshl(1.U(1.W), wakeups_0.bits.uop.pdst)
+  val _busy_table_next_T_13 = and(wakeups_0.valid, wakeups_0.bits.rebusy)
+  val _busy_table_next_T_14 = mux(_busy_table_next_T_13, 79228162514264337593543950335.U(96.W), 0.U(96.W))
+  val _busy_table_next_T_15 = and(_busy_table_next_T_12, _busy_table_next_T_14)
+  val _busy_table_next_T_16 = dshl(1.U(1.W), wakeups_1.bits.uop.pdst)
+  val _busy_table_next_T_17 = and(wakeups_1.valid, wakeups_1.bits.rebusy)
+  val _busy_table_next_T_18 = mux(_busy_table_next_T_17, 79228162514264337593543950335.U(96.W), 0.U(96.W))
+  val _busy_table_next_T_19 = and(_busy_table_next_T_16, _busy_table_next_T_18)
+  val _busy_table_next_T_20 = or(_busy_table_next_T_15, _busy_table_next_T_19)
+  val busy_table_next = or(_busy_table_next_T_11, _busy_table_next_T_20)
+  busy_table := busy_table_next
+  val _prs1_match_T = eq(wakeups_0.bits.uop.pdst, io.ren_uops[0].prs1)
+  val prs1_match_0 = and(wakeups_0.valid, _prs1_match_T)
+  val _prs1_match_T_1 = eq(wakeups_1.bits.uop.pdst, io.ren_uops[0].prs1)
+  val prs1_match_1 = and(wakeups_1.valid, _prs1_match_T_1)
+  val _prs2_match_T = eq(wakeups_0.bits.uop.pdst, io.ren_uops[0].prs2)
+  val prs2_match_0 = and(wakeups_0.valid, _prs2_match_T)
+  val _prs2_match_T_1 = eq(wakeups_1.bits.uop.pdst, io.ren_uops[0].prs2)
+  val prs2_match_1 = and(wakeups_1.valid, _prs2_match_T_1)
+  val _prs3_match_T = eq(wakeups_0.bits.uop.pdst, io.ren_uops[0].prs3)
+  val prs3_match_0 = and(wakeups_0.valid, _prs3_match_T)
+  val _prs3_match_T_1 = eq(wakeups_1.bits.uop.pdst, io.ren_uops[0].prs3)
+  val prs3_match_1 = and(wakeups_1.valid, _prs3_match_T_1)
+  val _io_busy_resps_0_prs1_busy_T = dshr(busy_table, io.ren_uops[0].prs1)
+  val _io_busy_resps_0_prs1_busy_T_1 = bits(_io_busy_resps_0_prs1_busy_T, 0, 0)
+  io.busy_resps[0].prs1_busy := _io_busy_resps_0_prs1_busy_T_1
+  val _io_busy_resps_0_prs2_busy_T = dshr(busy_table, io.ren_uops[0].prs2)
+  val _io_busy_resps_0_prs2_busy_T_1 = bits(_io_busy_resps_0_prs2_busy_T, 0, 0)
+  io.busy_resps[0].prs2_busy := _io_busy_resps_0_prs2_busy_T_1
+  val _io_busy_resps_0_prs3_busy_T = dshr(busy_table, io.ren_uops[0].prs3)
+  val _io_busy_resps_0_prs3_busy_T_1 = bits(_io_busy_resps_0_prs3_busy_T, 0, 0)
+  io.busy_resps[0].prs3_busy := _io_busy_resps_0_prs3_busy_T_1
+  val _T = or(prs1_match_0, prs1_match_1)
+  when (_T) {
+    val _io_busy_resps_0_prs1_busy_T_2 = and(wakeups_0.valid, wakeups_0.bits.rebusy)
+    val _io_busy_resps_0_prs1_busy_T_3 = and(wakeups_1.valid, wakeups_1.bits.rebusy)
+    val _io_busy_resps_0_prs1_busy_T_4 = mux(prs1_match_0, _io_busy_resps_0_prs1_busy_T_2, 0.U(1.W))
+    val _io_busy_resps_0_prs1_busy_T_5 = mux(prs1_match_1, _io_busy_resps_0_prs1_busy_T_3, 0.U(1.W))
+    val _io_busy_resps_0_prs1_busy_T_6 = or(_io_busy_resps_0_prs1_busy_T_4, _io_busy_resps_0_prs1_busy_T_5)
+    val _io_busy_resps_0_prs1_busy_WIRE = Wire(U1)
+    _io_busy_resps_0_prs1_busy_WIRE := _io_busy_resps_0_prs1_busy_T_6
+    io.busy_resps[0].prs1_busy := _io_busy_resps_0_prs1_busy_WIRE
+  }
+  val _T_1 = or(prs2_match_0, prs2_match_1)
+  when (_T_1) {
+    val _io_busy_resps_0_prs2_busy_T_2 = and(wakeups_0.valid, wakeups_0.bits.rebusy)
+    val _io_busy_resps_0_prs2_busy_T_3 = and(wakeups_1.valid, wakeups_1.bits.rebusy)
+    val _io_busy_resps_0_prs2_busy_T_4 = mux(prs2_match_0, _io_busy_resps_0_prs2_busy_T_2, 0.U(1.W))
+    val _io_busy_resps_0_prs2_busy_T_5 = mux(prs2_match_1, _io_busy_resps_0_prs2_busy_T_3, 0.U(1.W))
+    val _io_busy_resps_0_prs2_busy_T_6 = or(_io_busy_resps_0_prs2_busy_T_4, _io_busy_resps_0_prs2_busy_T_5)
+    val _io_busy_resps_0_prs2_busy_WIRE = Wire(U1)
+    _io_busy_resps_0_prs2_busy_WIRE := _io_busy_resps_0_prs2_busy_T_6
+    io.busy_resps[0].prs2_busy := _io_busy_resps_0_prs2_busy_WIRE
+  }
+  val _T_2 = or(prs3_match_0, prs3_match_1)
+  when (_T_2) {
+    val _io_busy_resps_0_prs3_busy_T_2 = and(wakeups_0.valid, wakeups_0.bits.rebusy)
+    val _io_busy_resps_0_prs3_busy_T_3 = and(wakeups_1.valid, wakeups_1.bits.rebusy)
+    val _io_busy_resps_0_prs3_busy_T_4 = mux(prs3_match_0, _io_busy_resps_0_prs3_busy_T_2, 0.U(1.W))
+    val _io_busy_resps_0_prs3_busy_T_5 = mux(prs3_match_1, _io_busy_resps_0_prs3_busy_T_3, 0.U(1.W))
+    val _io_busy_resps_0_prs3_busy_T_6 = or(_io_busy_resps_0_prs3_busy_T_4, _io_busy_resps_0_prs3_busy_T_5)
+    val _io_busy_resps_0_prs3_busy_WIRE = Wire(U1)
+    _io_busy_resps_0_prs3_busy_WIRE := _io_busy_resps_0_prs3_busy_T_6
+    io.busy_resps[0].prs3_busy := _io_busy_resps_0_prs3_busy_WIRE
+  }
+  val _prs1_match_T_2 = eq(wakeups_0.bits.uop.pdst, io.ren_uops[1].prs1)
+  val prs1_match_0_1 = and(wakeups_0.valid, _prs1_match_T_2)
+  val _prs1_match_T_3 = eq(wakeups_1.bits.uop.pdst, io.ren_uops[1].prs1)
+  val prs1_match_1_1 = and(wakeups_1.valid, _prs1_match_T_3)
+  val _prs2_match_T_2 = eq(wakeups_0.bits.uop.pdst, io.ren_uops[1].prs2)
+  val prs2_match_0_1 = and(wakeups_0.valid, _prs2_match_T_2)
+  val _prs2_match_T_3 = eq(wakeups_1.bits.uop.pdst, io.ren_uops[1].prs2)
+  val prs2_match_1_1 = and(wakeups_1.valid, _prs2_match_T_3)
+  val _prs3_match_T_2 = eq(wakeups_0.bits.uop.pdst, io.ren_uops[1].prs3)
+  val prs3_match_0_1 = and(wakeups_0.valid, _prs3_match_T_2)
+  val _prs3_match_T_3 = eq(wakeups_1.bits.uop.pdst, io.ren_uops[1].prs3)
+  val prs3_match_1_1 = and(wakeups_1.valid, _prs3_match_T_3)
+  val _io_busy_resps_1_prs1_busy_T = dshr(busy_table, io.ren_uops[1].prs1)
+  val _io_busy_resps_1_prs1_busy_T_1 = bits(_io_busy_resps_1_prs1_busy_T, 0, 0)
+  io.busy_resps[1].prs1_busy := _io_busy_resps_1_prs1_busy_T_1
+  val _io_busy_resps_1_prs2_busy_T = dshr(busy_table, io.ren_uops[1].prs2)
+  val _io_busy_resps_1_prs2_busy_T_1 = bits(_io_busy_resps_1_prs2_busy_T, 0, 0)
+  io.busy_resps[1].prs2_busy := _io_busy_resps_1_prs2_busy_T_1
+  val _io_busy_resps_1_prs3_busy_T = dshr(busy_table, io.ren_uops[1].prs3)
+  val _io_busy_resps_1_prs3_busy_T_1 = bits(_io_busy_resps_1_prs3_busy_T, 0, 0)
+  io.busy_resps[1].prs3_busy := _io_busy_resps_1_prs3_busy_T_1
+  val _T_3 = or(prs1_match_0_1, prs1_match_1_1)
+  when (_T_3) {
+    val _io_busy_resps_1_prs1_busy_T_2 = and(wakeups_0.valid, wakeups_0.bits.rebusy)
+    val _io_busy_resps_1_prs1_busy_T_3 = and(wakeups_1.valid, wakeups_1.bits.rebusy)
+    val _io_busy_resps_1_prs1_busy_T_4 = mux(prs1_match_0_1, _io_busy_resps_1_prs1_busy_T_2, 0.U(1.W))
+    val _io_busy_resps_1_prs1_busy_T_5 = mux(prs1_match_1_1, _io_busy_resps_1_prs1_busy_T_3, 0.U(1.W))
+    val _io_busy_resps_1_prs1_busy_T_6 = or(_io_busy_resps_1_prs1_busy_T_4, _io_busy_resps_1_prs1_busy_T_5)
+    val _io_busy_resps_1_prs1_busy_WIRE = Wire(U1)
+    _io_busy_resps_1_prs1_busy_WIRE := _io_busy_resps_1_prs1_busy_T_6
+    io.busy_resps[1].prs1_busy := _io_busy_resps_1_prs1_busy_WIRE
+  }
+  val _T_4 = or(prs2_match_0_1, prs2_match_1_1)
+  when (_T_4) {
+    val _io_busy_resps_1_prs2_busy_T_2 = and(wakeups_0.valid, wakeups_0.bits.rebusy)
+    val _io_busy_resps_1_prs2_busy_T_3 = and(wakeups_1.valid, wakeups_1.bits.rebusy)
+    val _io_busy_resps_1_prs2_busy_T_4 = mux(prs2_match_0_1, _io_busy_resps_1_prs2_busy_T_2, 0.U(1.W))
+    val _io_busy_resps_1_prs2_busy_T_5 = mux(prs2_match_1_1, _io_busy_resps_1_prs2_busy_T_3, 0.U(1.W))
+    val _io_busy_resps_1_prs2_busy_T_6 = or(_io_busy_resps_1_prs2_busy_T_4, _io_busy_resps_1_prs2_busy_T_5)
+    val _io_busy_resps_1_prs2_busy_WIRE = Wire(U1)
+    _io_busy_resps_1_prs2_busy_WIRE := _io_busy_resps_1_prs2_busy_T_6
+    io.busy_resps[1].prs2_busy := _io_busy_resps_1_prs2_busy_WIRE
+  }
+  val _T_5 = or(prs3_match_0_1, prs3_match_1_1)
+  when (_T_5) {
+    val _io_busy_resps_1_prs3_busy_T_2 = and(wakeups_0.valid, wakeups_0.bits.rebusy)
+    val _io_busy_resps_1_prs3_busy_T_3 = and(wakeups_1.valid, wakeups_1.bits.rebusy)
+    val _io_busy_resps_1_prs3_busy_T_4 = mux(prs3_match_0_1, _io_busy_resps_1_prs3_busy_T_2, 0.U(1.W))
+    val _io_busy_resps_1_prs3_busy_T_5 = mux(prs3_match_1_1, _io_busy_resps_1_prs3_busy_T_3, 0.U(1.W))
+    val _io_busy_resps_1_prs3_busy_T_6 = or(_io_busy_resps_1_prs3_busy_T_4, _io_busy_resps_1_prs3_busy_T_5)
+    val _io_busy_resps_1_prs3_busy_WIRE = Wire(U1)
+    _io_busy_resps_1_prs3_busy_WIRE := _io_busy_resps_1_prs3_busy_T_6
+    io.busy_resps[1].prs3_busy := _io_busy_resps_1_prs3_busy_WIRE
+  }
+  val _prs1_match_T_4 = eq(wakeups_0.bits.uop.pdst, io.ren_uops[2].prs1)
+  val prs1_match_0_2 = and(wakeups_0.valid, _prs1_match_T_4)
+  val _prs1_match_T_5 = eq(wakeups_1.bits.uop.pdst, io.ren_uops[2].prs1)
+  val prs1_match_1_2 = and(wakeups_1.valid, _prs1_match_T_5)
+  val _prs2_match_T_4 = eq(wakeups_0.bits.uop.pdst, io.ren_uops[2].prs2)
+  val prs2_match_0_2 = and(wakeups_0.valid, _prs2_match_T_4)
+  val _prs2_match_T_5 = eq(wakeups_1.bits.uop.pdst, io.ren_uops[2].prs2)
+  val prs2_match_1_2 = and(wakeups_1.valid, _prs2_match_T_5)
+  val _prs3_match_T_4 = eq(wakeups_0.bits.uop.pdst, io.ren_uops[2].prs3)
+  val prs3_match_0_2 = and(wakeups_0.valid, _prs3_match_T_4)
+  val _prs3_match_T_5 = eq(wakeups_1.bits.uop.pdst, io.ren_uops[2].prs3)
+  val prs3_match_1_2 = and(wakeups_1.valid, _prs3_match_T_5)
+  val _io_busy_resps_2_prs1_busy_T = dshr(busy_table, io.ren_uops[2].prs1)
+  val _io_busy_resps_2_prs1_busy_T_1 = bits(_io_busy_resps_2_prs1_busy_T, 0, 0)
+  io.busy_resps[2].prs1_busy := _io_busy_resps_2_prs1_busy_T_1
+  val _io_busy_resps_2_prs2_busy_T = dshr(busy_table, io.ren_uops[2].prs2)
+  val _io_busy_resps_2_prs2_busy_T_1 = bits(_io_busy_resps_2_prs2_busy_T, 0, 0)
+  io.busy_resps[2].prs2_busy := _io_busy_resps_2_prs2_busy_T_1
+  val _io_busy_resps_2_prs3_busy_T = dshr(busy_table, io.ren_uops[2].prs3)
+  val _io_busy_resps_2_prs3_busy_T_1 = bits(_io_busy_resps_2_prs3_busy_T, 0, 0)
+  io.busy_resps[2].prs3_busy := _io_busy_resps_2_prs3_busy_T_1
+  val _T_6 = or(prs1_match_0_2, prs1_match_1_2)
+  when (_T_6) {
+    val _io_busy_resps_2_prs1_busy_T_2 = and(wakeups_0.valid, wakeups_0.bits.rebusy)
+    val _io_busy_resps_2_prs1_busy_T_3 = and(wakeups_1.valid, wakeups_1.bits.rebusy)
+    val _io_busy_resps_2_prs1_busy_T_4 = mux(prs1_match_0_2, _io_busy_resps_2_prs1_busy_T_2, 0.U(1.W))
+    val _io_busy_resps_2_prs1_busy_T_5 = mux(prs1_match_1_2, _io_busy_resps_2_prs1_busy_T_3, 0.U(1.W))
+    val _io_busy_resps_2_prs1_busy_T_6 = or(_io_busy_resps_2_prs1_busy_T_4, _io_busy_resps_2_prs1_busy_T_5)
+    val _io_busy_resps_2_prs1_busy_WIRE = Wire(U1)
+    _io_busy_resps_2_prs1_busy_WIRE := _io_busy_resps_2_prs1_busy_T_6
+    io.busy_resps[2].prs1_busy := _io_busy_resps_2_prs1_busy_WIRE
+  }
+  val _T_7 = or(prs2_match_0_2, prs2_match_1_2)
+  when (_T_7) {
+    val _io_busy_resps_2_prs2_busy_T_2 = and(wakeups_0.valid, wakeups_0.bits.rebusy)
+    val _io_busy_resps_2_prs2_busy_T_3 = and(wakeups_1.valid, wakeups_1.bits.rebusy)
+    val _io_busy_resps_2_prs2_busy_T_4 = mux(prs2_match_0_2, _io_busy_resps_2_prs2_busy_T_2, 0.U(1.W))
+    val _io_busy_resps_2_prs2_busy_T_5 = mux(prs2_match_1_2, _io_busy_resps_2_prs2_busy_T_3, 0.U(1.W))
+    val _io_busy_resps_2_prs2_busy_T_6 = or(_io_busy_resps_2_prs2_busy_T_4, _io_busy_resps_2_prs2_busy_T_5)
+    val _io_busy_resps_2_prs2_busy_WIRE = Wire(U1)
+    _io_busy_resps_2_prs2_busy_WIRE := _io_busy_resps_2_prs2_busy_T_6
+    io.busy_resps[2].prs2_busy := _io_busy_resps_2_prs2_busy_WIRE
+  }
+  val _T_8 = or(prs3_match_0_2, prs3_match_1_2)
+  when (_T_8) {
+    val _io_busy_resps_2_prs3_busy_T_2 = and(wakeups_0.valid, wakeups_0.bits.rebusy)
+    val _io_busy_resps_2_prs3_busy_T_3 = and(wakeups_1.valid, wakeups_1.bits.rebusy)
+    val _io_busy_resps_2_prs3_busy_T_4 = mux(prs3_match_0_2, _io_busy_resps_2_prs3_busy_T_2, 0.U(1.W))
+    val _io_busy_resps_2_prs3_busy_T_5 = mux(prs3_match_1_2, _io_busy_resps_2_prs3_busy_T_3, 0.U(1.W))
+    val _io_busy_resps_2_prs3_busy_T_6 = or(_io_busy_resps_2_prs3_busy_T_4, _io_busy_resps_2_prs3_busy_T_5)
+    val _io_busy_resps_2_prs3_busy_WIRE = Wire(U1)
+    _io_busy_resps_2_prs3_busy_WIRE := _io_busy_resps_2_prs3_busy_T_6
+    io.busy_resps[2].prs3_busy := _io_busy_resps_2_prs3_busy_WIRE
+  }
+  io.debug.busytable := busy_table
+}

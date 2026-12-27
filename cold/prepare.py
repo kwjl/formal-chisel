@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Build a JVM program and a standalone executable from the same Chisel sources."""
+"""Prepare the optional Scala Chisel reference for the hardware comparison."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -16,13 +17,11 @@ TOOLS = ROOT / ".tools"
 GEN = TOOLS / "cold"
 ARCHIVES = TOOLS / "source"
 MAVEN = TOOLS / "scala/cache/https/repo.maven.apache.org/maven2"
-MAIN = "cold.Elaborate"
 SOURCE_DIR = GEN / "sources" / sha256((HERE / "sources.lock").read_bytes()).hexdigest()[:16]
 
 
 def input_digest():
-    files = [HERE / name for name in ("prepare.py", "graal.sh", "maven.lock", "sources.lock")]
-    files.extend(sorted((HERE / "metadata").glob("*.json")))
+    files = [HERE / name for name in ("prepare.py", "maven.lock", "sources.lock")]
     files.extend(sorted((HERE / "src").rglob("*.scala")))
     digest = sha256()
     for path in files:
@@ -77,25 +76,55 @@ def classpath(paths):
     return os.pathsep.join(map(str, paths))
 
 
+def reference_java():
+    # On macOS /usr/bin/java may be a launcher. Record the selected JDK's
+    # actual binary so the baseline and compiler use the same installation.
+    home = os.environ.get("JAVA_HOME")
+    requested = Path(home) / "bin/java" if home else shutil.which("java")
+    if not requested:
+        raise SystemExit("Set JAVA_HOME to an OpenJDK installation for the Scala reference")
+    try:
+        settings = subprocess.check_output([requested, "-XshowSettings:properties", "-version"],
+                                           text=True, stderr=subprocess.STDOUT)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"Cannot run {requested}. Set JAVA_HOME to an OpenJDK installation.") from exc
+    for line in settings.splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == "java.home":
+            directory = Path(value.strip()) / "bin"
+            if (directory / "java").is_file() and (directory / "javac").is_file():
+                return directory / "java"
+    raise SystemExit("Set JAVA_HOME to a full JDK installation for the Scala reference")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--jvm-only", action="store_true", help="compile Scala without building an image")
+    parser.add_argument("--force", action="store_true", help="recompile the reference into fresh directories")
     parser.add_argument("--fetch-only", action="store_true", help="provision and verify downloads")
     args = parser.parse_args()
     GEN.mkdir(parents=True, exist_ok=True)
-    home = Path(subprocess.check_output([HERE / "graal.sh"], text=True).strip())
-    java = home / "bin/java"
-    fingerprint = input_digest()
-    jars = inputs(args.fetch_only)
     if args.fetch_only:
+        inputs(True)
         return
+    java = reference_java()
+    fingerprint = input_digest()
+    report = GEN / "setup-jvm.json"
+    marker = GEN / "jvm.inputs"
+    if (not args.force and report.is_file() and marker.is_file() and marker.read_text() == fingerprint
+            and (GEN / "java").is_file() and (GEN / "java").read_text() == str(java)
+            and (GEN / "classpath").is_file()
+            and all(Path(p).exists() for p in (GEN / "classpath").read_text().split(os.pathsep))
+            and (GEN / "driver/cold/Elaborate.class").is_file()):
+        print("Scala reference is current")
+        return
+    marker.write_text("")
+    jars = inputs(False)
     plugin = next(j for j in jars if j.name.startswith("chisel-plugin_"))
     runtime = [j for j in jars if not j.name.startswith(("scala-compiler-", "chisel-plugin_"))]
     src = SOURCE_DIR
     macros, libs, driver = [GEN / name for name in ("macros", "classes", "driver")]
     resources = [src / name / "src/main/resources" for name in ("rocket-chip", "boom")]
     cp = classpath(runtime + [macros, libs, driver] + resources)
-    report = GEN / ("setup-jvm.json" if args.jvm_only else "setup.json")
     timings = {}
 
     def run(label, cmd, cwd=ROOT):
@@ -121,25 +150,14 @@ def main():
                            "-language:implicitConversions", "-d", classes, *sources])
             install_directory(classes, dst)
 
-    (GEN / "jvm.inputs").write_text("")
     compile_scala(macros, [src / "rocket-chip/macros/src/main/scala"])
     compile_scala(libs, [src / p for p in ("cde/cde/src", "hardfloat/hardfloat/src/main/scala",
         "diplomacy/diplomacy/src", "rocket-chip/src/main/scala", "boom/src/main/scala/v4")])
     compile_scala(driver, [HERE / "src/main/scala"])
     (GEN / "java").write_text(str(java))
     (GEN / "classpath").write_text(cp)
-    (GEN / "jvm.inputs").write_text(fingerprint)
-    if not args.jvm_only:
-        (GEN / "native.inputs").write_text("")
-        with tempfile.TemporaryDirectory(dir=GEN) as directory:
-            temp = Path(directory)
-            metadata = HERE / "metadata"
-            run("native_image", [home / "bin/native-image", "--no-fallback", "-O3", "-march=native",
-                "--parallelism=10", "-J-Xmx16g", f"-H:ConfigurationFileDirectories={metadata}",
-                "-cp", cp, MAIN, "-o", temp / "elaborate"], temp)
-            (temp / "elaborate").replace(GEN / "elaborate")
-        (GEN / "native.inputs").write_text(fingerprint)
     report.write_text(json.dumps(timings, indent=2) + "\n")
+    marker.write_text(fingerprint)
 
 
 if __name__ == "__main__":

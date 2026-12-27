@@ -79,11 +79,40 @@ fn wrapper(header: &str, n: usize) -> Result<(String, String)> {
         write!(connections, ",\n      .{}({}[h])", p.name, p.name)?;
     }
     writeln!(sv,"\n);\n  for (genvar h = 0; h < {n}; h++) begin : harts\n{connections}\n    );\n  end\nendmodule")?;
-    let proof = format!("{}\ntheorem tile_ids_unique (i j : Fin {n}) (different : i ≠ j) :\n    BitVec.ofNat {w} i.val ≠ BitVec.ofNat {w} j.val :=\n  HartId.distinct (by decide) i j different\n",include_str!("../formal/HartId.lean"));
-    Ok((sv, proof))
+    Ok((sv, hart_proof(n, w)))
 }
 
-pub fn link(dir: &Path, out: &Path, cores: usize, verify: bool) -> Result<Duration> {
+fn hart_proof(n: usize, w: u32) -> String {
+    format!("{}\ntheorem tile_ids_unique (i j : Fin {n}) (different : i ≠ j) :\n    BitVec.ofNat {w} i.val ≠ BitVec.ofNat {w} j.val :=\n  HartId.distinct (by decide) i j different\n",include_str!("../formal/HartId.lean"))
+}
+
+pub struct CheckedProof(String, Duration);
+
+pub enum Verification {
+    Skip,
+    Inline,
+    Checked(CheckedProof),
+}
+
+fn verify_proof(proof: String) -> Result<CheckedProof> {
+    let start = Instant::now();
+    let work = tempfile::tempdir()?;
+    let input = work.path().join("HartId.lean");
+    fs::write(&input, &proof)?;
+    checked(
+        Command::new(tool("lean", "lean")?)
+            .arg("-DwarningAsError=true")
+            .arg(input),
+    )?;
+    eprintln!("Lean checked tile ID uniqueness");
+    Ok(CheckedProof(proof, start.elapsed()))
+}
+
+pub fn check_ids(n: usize, width: u32) -> Result<CheckedProof> {
+    verify_proof(hart_proof(n, width))
+}
+
+pub fn link(dir: &Path, out: &Path, cores: usize, verify: Verification) -> Result<Duration> {
     let tile =
         fs::read_to_string(dir.join("BoomTile.sv")).context("expected a public BoomTile.sv")?;
     let (_, tail) = tile
@@ -93,20 +122,19 @@ pub fn link(dir: &Path, out: &Path, cores: usize, verify: bool) -> Result<Durati
         .split_once(");")
         .context("missing BoomTile port list")?;
     let (wrapper, proof) = wrapper(header, cores)?;
-    let mut lean_time = Duration::ZERO;
-    if verify {
-        let start = Instant::now();
-        let work = tempfile::tempdir()?;
-        let input = work.path().join("HartId.lean");
-        fs::write(&input, &proof)?;
-        checked(
-            Command::new(tool("lean", "lean")?)
-                .arg("-DwarningAsError=true")
-                .arg(input),
-        )?;
-        lean_time = start.elapsed();
-        eprintln!("Lean checked tile ID uniqueness");
-    }
+    let lean_time = match verify {
+        Verification::Skip => Duration::ZERO,
+        Verification::Inline => verify_proof(proof.clone())?.1,
+        Verification::Checked(checked) => {
+            // Derive the obligation again from the actual SV port and wrapper.
+            // Never publish a proof for a different specialization.
+            ensure!(
+                proof == checked.0,
+                "Lean proof does not match emitted hart ID port"
+            );
+            checked.1
+        }
+    };
     let mut sv = Vec::new();
     for name in fs::read_to_string(dir.join("filelist.f"))?.lines() {
         let path = Path::new(name);
@@ -130,6 +158,21 @@ pub fn link(dir: &Path, out: &Path, cores: usize, verify: bool) -> Result<Durati
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejects_proof_for_wrong_port_before_publication() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("out");
+        fs::write(
+            tmp.path().join("BoomTile.sv"),
+            "module BoomTile(input clock, input reset, input [8:0] auto_hartid_in); endmodule",
+        )
+        .unwrap();
+        let proof = CheckedProof(hart_proof(64, 10), Duration::ZERO);
+        let err = link(tmp.path(), &out, 64, Verification::Checked(proof)).unwrap_err();
+        assert!(err.to_string().contains("does not match"));
+        assert!(!out.exists());
+    }
+
     #[test]
     fn refuses_truncated_ids_and_unknown_ports() {
         let header = "input clock, input reset, input auto_hartid_in, output [5:0] data";

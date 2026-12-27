@@ -1,0 +1,133 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/ifu/bpd/composer.scala 14:7
+class ComposedBranchPredictorBank as ComposedBranchPredictorBank {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_15
+  io.resp := io.resp_in[0]
+  io.f3_meta := 0.U(1.W)
+  val s0_idx = shr(io.f0_pc, 4)
+  val s1_idx = Reg(U, clock)
+  s1_idx := s0_idx
+  val s2_idx = Reg(U, clock)
+  s2_idx := s1_idx
+  val s3_idx = Reg(U, clock)
+  s3_idx := s2_idx
+  val s1_valid = Reg(U1, clock)
+  s1_valid := io.f0_valid
+  val s2_valid = Reg(U1, clock)
+  s2_valid := s1_valid
+  val s3_valid = Reg(U1, clock)
+  s3_valid := s2_valid
+  val s1_mask = Reg(U, clock)
+  s1_mask := io.f0_mask
+  val s2_mask = Reg(U, clock)
+  s2_mask := s1_mask
+  val s3_mask = Reg(U, clock)
+  s3_mask := s2_mask
+  val _s0_pc_T = not(io.f0_pc)
+  val _s0_pc_T_1 = or(_s0_pc_T, 7.U(3.W))
+  val s0_pc = not(_s0_pc_T_1)
+  val s1_pc = Reg(U, clock)
+  s1_pc := s0_pc
+  val s2_pc = Reg(U, clock)
+  s2_pc := s1_pc
+  val s0_update_idx = shr(io.update.bits.pc, 4)
+  val s1_update = Reg(Valid_BranchPredictionBankUpdate, clock)
+  connect(Valid_BranchPredictionBankUpdate, s1_update, io.update)
+  val _s1_update_bits_pc_T = not(io.update.bits.pc)
+  val _s1_update_bits_pc_T_1 = or(_s1_update_bits_pc_T, 7.U(3.W))
+  val _s1_update_bits_pc_T_2 = not(_s1_update_bits_pc_T_1)
+  s1_update.bits.pc := _s1_update_bits_pc_T_2
+  val s1_update_idx = Reg(U, clock)
+  s1_update_idx := s0_update_idx
+  val s1_update_valid = Reg(U1, clock)
+  s1_update_valid := io.update.valid
+  val loop = Module(LoopBranchPredictorBank)
+  loop.clock := clock
+  loop.reset := reset
+  val tage = Module(TageBranchPredictorBank)
+  tage.clock := clock
+  tage.reset := reset
+  val btb = Module(BTBBranchPredictorBank)
+  btb.clock := clock
+  btb.reset := reset
+  val bim = Module(BIMBranchPredictorBank)
+  bim.clock := clock
+  bim.reset := reset
+  val ubtb = Module(FA2MicroBTBBranchPredictorBank)
+  ubtb.clock := clock
+  ubtb.reset := reset
+  invalidate(Bundle_15, loop.io)
+  invalidate(Bundle_15, tage.io)
+  invalidate(Bundle_15, btb.io)
+  invalidate(Bundle_15, ubtb.io)
+  invalidate(Bundle_15, bim.io)
+  connect(BranchPredictionBankResponse, ubtb.io.resp_in[0], io.resp_in[0])
+  connect(BranchPredictionBankResponse, bim.io.resp_in[0], ubtb.io.resp)
+  connect(BranchPredictionBankResponse, btb.io.resp_in[0], bim.io.resp)
+  connect(BranchPredictionBankResponse, tage.io.resp_in[0], btb.io.resp)
+  connect(BranchPredictionBankResponse, loop.io.resp_in[0], tage.io.resp)
+  io.resp := loop.io.resp
+  loop.io.f0_valid := io.f0_valid
+  loop.io.f0_pc := io.f0_pc
+  loop.io.f0_mask := io.f0_mask
+  loop.io.f1_ghist := io.f1_ghist
+  loop.io.f1_lhist := io.f1_lhist
+  loop.io.f3_fire := io.f3_fire
+  val _T = shl(0.U(1.W), 40)
+  val _T_1 = bits(loop.io.f3_meta, 39, 0)
+  val _T_2 = or(_T, _T_1)
+  tage.io.f0_valid := io.f0_valid
+  tage.io.f0_pc := io.f0_pc
+  tage.io.f0_mask := io.f0_mask
+  tage.io.f1_ghist := io.f1_ghist
+  tage.io.f1_lhist := io.f1_lhist
+  tage.io.f3_fire := io.f3_fire
+  val _T_3 = shl(_T_2, 56)
+  val _T_4 = bits(tage.io.f3_meta, 55, 0)
+  val _T_5 = or(_T_3, _T_4)
+  btb.io.f0_valid := io.f0_valid
+  btb.io.f0_pc := io.f0_pc
+  btb.io.f0_mask := io.f0_mask
+  btb.io.f1_ghist := io.f1_ghist
+  btb.io.f1_lhist := io.f1_lhist
+  btb.io.f3_fire := io.f3_fire
+  val _T_6 = shl(_T_5, 1)
+  val _T_7 = bits(btb.io.f3_meta, 0, 0)
+  val _T_8 = or(_T_6, _T_7)
+  ubtb.io.f0_valid := io.f0_valid
+  ubtb.io.f0_pc := io.f0_pc
+  ubtb.io.f0_mask := io.f0_mask
+  ubtb.io.f1_ghist := io.f1_ghist
+  ubtb.io.f1_lhist := io.f1_lhist
+  ubtb.io.f3_fire := io.f3_fire
+  val _T_9 = shl(_T_8, 1)
+  val _T_10 = bits(ubtb.io.f3_meta, 0, 0)
+  val _T_11 = or(_T_9, _T_10)
+  bim.io.f0_valid := io.f0_valid
+  bim.io.f0_pc := io.f0_pc
+  bim.io.f0_mask := io.f0_mask
+  bim.io.f1_ghist := io.f1_ghist
+  bim.io.f1_lhist := io.f1_lhist
+  bim.io.f3_fire := io.f3_fire
+  val _T_12 = shl(_T_11, 8)
+  val _T_13 = bits(bim.io.f3_meta, 7, 0)
+  val _T_14 = or(_T_12, _T_13)
+  io.f3_meta := _T_14
+  connect(Valid_BranchPredictionBankUpdate, bim.io.update, io.update)
+  bim.io.update.bits.meta := io.update.bits.meta
+  val _T_15 = shr(io.update.bits.meta, 8)
+  connect(Valid_BranchPredictionBankUpdate, ubtb.io.update, io.update)
+  ubtb.io.update.bits.meta := _T_15
+  val _T_16 = shr(_T_15, 1)
+  connect(Valid_BranchPredictionBankUpdate, btb.io.update, io.update)
+  btb.io.update.bits.meta := _T_16
+  val _T_17 = shr(_T_16, 1)
+  connect(Valid_BranchPredictionBankUpdate, tage.io.update, io.update)
+  tage.io.update.bits.meta := _T_17
+  val _T_18 = shr(_T_17, 56)
+  connect(Valid_BranchPredictionBankUpdate, loop.io.update, io.update)
+  loop.io.update.bits.meta := _T_18
+  val _T_19 = shr(_T_18, 40)
+}

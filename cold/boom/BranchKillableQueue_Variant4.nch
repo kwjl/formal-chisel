@@ -1,0 +1,100 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/util/util.scala 477:7
+class BranchKillableQueue_Variant4 as BranchKillableQueue {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_44
+  val ram = Mem(8, ExeUnitResp)
+  val _valids_WIRE = Wire(Vec(8, U1))
+  for i in 0 until 8 {
+    _valids_WIRE[${i}] := 0.U(1.W)
+  }
+  val valids = RegInit(Vec(8, U1), clock, reset, _valids_WIRE)
+  val uops = Reg(Vec(8, MicroOp), clock)
+  val enq_ptr_value = RegInit(U3, clock, reset, 0.U(3.W))
+  val deq_ptr_value = RegInit(U3, clock, reset, 0.U(3.W))
+  val maybe_full = RegInit(U1, clock, reset, 0.U(1.W))
+  val ptr_match = eq(enq_ptr_value, deq_ptr_value)
+  val _io_empty_T = eq(maybe_full, 0.U(1.W))
+  val _io_empty_T_1 = and(ptr_match, _io_empty_T)
+  io.empty := _io_empty_T_1
+  val full = and(ptr_match, maybe_full)
+  val _do_enq_T = and(io.enq.ready, io.enq.valid)
+  val _do_enq_T_1 = and(io.brupdate.b1.mispredict_mask, io.enq.bits.uop.br_mask)
+  val _do_enq_T_2 = neq(_do_enq_T_1, 0.U(1.W))
+  val _do_enq_T_3 = or(_do_enq_T_2, 0.U(1.W))
+  val _do_enq_T_4 = eq(_do_enq_T_3, 0.U(1.W))
+  val _do_enq_T_5 = and(_do_enq_T, _do_enq_T_4)
+  val _do_enq_T_6 = and(io.flush, 1.U(1.W))
+  val _do_enq_T_7 = eq(_do_enq_T_6, 0.U(1.W))
+  val _do_enq_T_8 = and(_do_enq_T_5, _do_enq_T_7)
+  val do_enq = Wire(U1)
+  do_enq := _do_enq_T_8
+  val _do_deq_T = eq(valids[deq_ptr_value], 0.U(1.W))
+  val _do_deq_T_1 = or(io.deq.ready, _do_deq_T)
+  val _do_deq_T_2 = eq(io.empty, 0.U(1.W))
+  val _do_deq_T_3 = and(_do_deq_T_1, _do_deq_T_2)
+  val do_deq = Wire(U1)
+  do_deq := _do_deq_T_3
+  for i in 0 until 8 {
+    val _valids_${i}_T = and(io.brupdate.b1.mispredict_mask, uops[${i}].br_mask)
+    val _valids_${i}_T_1 = neq(_valids_${i}_T, 0.U(1.W))
+    val _valids_${i}_T_2 = or(_valids_${i}_T_1, 0.U(1.W))
+    val _valids_${i}_T_3 = eq(_valids_${i}_T_2, 0.U(1.W))
+    val _valids_${i}_T_4 = and(valids[${i}], _valids_${i}_T_3)
+    val _valids_${i}_T_5 = and(io.flush, 1.U(1.W))
+    val _valids_${i}_T_6 = eq(_valids_${i}_T_5, 0.U(1.W))
+    val _valids_${i}_T_7 = and(_valids_${i}_T_4, _valids_${i}_T_6)
+    valids[${i}] := _valids_${i}_T_7
+    when (valids[${i}]) {
+      val _uops_${i}_br_mask_T = not(io.brupdate.b1.resolve_mask)
+      val _uops_${i}_br_mask_T_1 = and(uops[${i}].br_mask, _uops_${i}_br_mask_T)
+      uops[${i}].br_mask := _uops_${i}_br_mask_T_1
+    }
+  }
+  when (do_enq) {
+    val MPORT = memPort(ram, infer, enq_ptr_value, clock)
+    MPORT.fflags := io.enq.bits.fflags
+    MPORT.predicated := io.enq.bits.predicated
+    MPORT.data := io.enq.bits.data
+    MPORT.uop := io.enq.bits.uop
+    valids[enq_ptr_value] := 1.U(1.W)
+    uops[enq_ptr_value] := io.enq.bits.uop
+    val _uops_br_mask_T = not(io.brupdate.b1.resolve_mask)
+    val _uops_br_mask_T_1 = and(io.enq.bits.uop.br_mask, _uops_br_mask_T)
+    uops[enq_ptr_value].br_mask := _uops_br_mask_T_1
+    val wrap = eq(enq_ptr_value, 7.U(3.W))
+    val _value_T = add(enq_ptr_value, 1.U(1.W))
+    val _value_T_1 = tail(_value_T, 1)
+    enq_ptr_value := _value_T_1
+  }
+  when (do_deq) {
+    valids[deq_ptr_value] := 0.U(1.W)
+    val wrap_1 = eq(deq_ptr_value, 7.U(3.W))
+    val _value_T_2 = add(deq_ptr_value, 1.U(1.W))
+    val _value_T_3 = tail(_value_T_2, 1)
+    deq_ptr_value := _value_T_3
+  }
+  val _T = neq(do_enq, do_deq)
+  when (_T) {
+    maybe_full := do_enq
+  }
+  val _io_enq_ready_T = eq(full, 0.U(1.W))
+  io.enq.ready := _io_enq_ready_T
+  val out = Wire(ExeUnitResp)
+  val out_MPORT = memPort(ram, infer, deq_ptr_value, clock)
+  out.fflags := out_MPORT.fflags
+  out.predicated := out_MPORT.predicated
+  out.data := out_MPORT.data
+  out.uop := out_MPORT.uop
+  out.uop := uops[deq_ptr_value]
+  val _io_deq_valid_T = eq(io.empty, 0.U(1.W))
+  val _io_deq_valid_T_1 = and(_io_deq_valid_T, valids[deq_ptr_value])
+  io.deq.valid := _io_deq_valid_T_1
+  io.deq.bits := out
+  val _ptr_diff_T = sub(enq_ptr_value, deq_ptr_value)
+  val ptr_diff = tail(_ptr_diff_T, 1)
+  val _io_count_T = and(maybe_full, ptr_match)
+  val _io_count_T_1 = cat(_io_count_T, ptr_diff)
+  io.count := _io_count_T_1
+}

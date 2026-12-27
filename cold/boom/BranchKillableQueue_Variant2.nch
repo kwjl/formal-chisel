@@ -1,0 +1,63 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/util/util.scala 477:7
+class BranchKillableQueue_Variant2 as BranchKillableQueue {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_4
+  val main = Module(BranchKillableQueue)
+  main.clock := clock
+  main.reset := reset
+  val out_reg = Reg(BoomDCacheReqInternal, clock)
+  val out_valid = RegInit(U1, clock, reset, 0.U(1.W))
+  val out_uop = Reg(MicroOp, clock)
+  main.io.enq := io.enq
+  connect(BrUpdateInfo, main.io.brupdate, io.brupdate)
+  main.io.flush := io.flush
+  val _io_empty_T = eq(out_valid, 0.U(1.W))
+  val _io_empty_T_1 = and(main.io.empty, _io_empty_T)
+  io.empty := _io_empty_T_1
+  val _io_count_T = add(main.io.count, out_valid)
+  val _io_count_T_1 = tail(_io_count_T, 1)
+  io.count := _io_count_T_1
+  io.deq.valid := out_valid
+  io.deq.bits := out_reg
+  io.deq.bits.uop := out_uop
+  val out_uop_out = Wire(MicroOp)
+  out_uop_out := out_uop
+  val _out_uop_out_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _out_uop_out_br_mask_T_1 = and(out_uop.br_mask, _out_uop_out_br_mask_T)
+  out_uop_out.br_mask := _out_uop_out_br_mask_T_1
+  out_uop := out_uop_out
+  val _out_valid_T = and(io.brupdate.b1.mispredict_mask, out_uop.br_mask)
+  val _out_valid_T_1 = neq(_out_valid_T, 0.U(1.W))
+  val _out_valid_T_2 = or(_out_valid_T_1, 0.U(1.W))
+  val _out_valid_T_3 = eq(_out_valid_T_2, 0.U(1.W))
+  val _out_valid_T_4 = and(out_valid, _out_valid_T_3)
+  val _out_valid_T_5 = and(io.flush, out_uop.uses_ldq)
+  val _out_valid_T_6 = eq(_out_valid_T_5, 0.U(1.W))
+  val _out_valid_T_7 = and(_out_valid_T_4, _out_valid_T_6)
+  out_valid := _out_valid_T_7
+  main.io.deq.ready := 0.U(1.W)
+  val _T = and(io.deq.ready, io.deq.valid)
+  val _T_1 = eq(out_valid, 0.U(1.W))
+  val _T_2 = or(_T, _T_1)
+  when (_T_2) {
+    val _out_valid_T_8 = and(io.brupdate.b1.mispredict_mask, main.io.deq.bits.uop.br_mask)
+    val _out_valid_T_9 = neq(_out_valid_T_8, 0.U(1.W))
+    val _out_valid_T_10 = or(_out_valid_T_9, 0.U(1.W))
+    val _out_valid_T_11 = eq(_out_valid_T_10, 0.U(1.W))
+    val _out_valid_T_12 = and(main.io.deq.valid, _out_valid_T_11)
+    val _out_valid_T_13 = and(io.flush, main.io.deq.bits.uop.uses_ldq)
+    val _out_valid_T_14 = eq(_out_valid_T_13, 0.U(1.W))
+    val _out_valid_T_15 = and(_out_valid_T_12, _out_valid_T_14)
+    out_valid := _out_valid_T_15
+    out_reg := main.io.deq.bits
+    val out_uop_out_1 = Wire(MicroOp)
+    out_uop_out_1 := main.io.deq.bits.uop
+    val _out_uop_out_br_mask_T_2 = not(io.brupdate.b1.resolve_mask)
+    val _out_uop_out_br_mask_T_3 = and(main.io.deq.bits.uop.br_mask, _out_uop_out_br_mask_T_2)
+    out_uop_out_1.br_mask := _out_uop_out_br_mask_T_3
+    out_uop := out_uop_out_1
+    main.io.deq.ready := 1.U(1.W)
+  }
+}

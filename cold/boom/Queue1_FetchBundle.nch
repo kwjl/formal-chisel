@@ -1,0 +1,87 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// src/main/scala/chisel3/util/Decoupled.scala 243:7
+class Queue1_FetchBundle as Queue1_FetchBundle {
+  input clock: Clock
+  input reset: Reset
+  output io: QueueIO_10
+  val ram = Mem(1, FetchBundle)
+  val enq_ptr_value = Wire(U)
+  enq_ptr_value := 0.U(1.W)
+  val deq_ptr_value = Wire(U)
+  deq_ptr_value := 0.U(1.W)
+  val maybe_full = RegInit(U1, clock, reset, 0.U(1.W))
+  val ptr_match = eq(enq_ptr_value, deq_ptr_value)
+  val _empty_T = eq(maybe_full, 0.U(1.W))
+  val empty = and(ptr_match, _empty_T)
+  val full = and(ptr_match, maybe_full)
+  val _do_enq_T = and(io.enq.ready, io.enq.valid)
+  val do_enq = Wire(U1)
+  do_enq := _do_enq_T
+  val _do_deq_T = and(io.deq.ready, io.deq.valid)
+  val do_deq = Wire(U1)
+  do_deq := _do_deq_T
+  when (do_enq) {
+    val _WIRE = Wire(U)
+    _WIRE := 0.U(1.W)
+    val MPORT = memPort(ram, infer, _WIRE, clock)
+    MPORT.tsrc := io.enq.bits.tsrc
+    MPORT.fsrc := io.enq.bits.fsrc
+    MPORT.bpd_meta := io.enq.bits.bpd_meta
+    MPORT.end_half := io.enq.bits.end_half
+    MPORT.bp_xcpt_if_oh := io.enq.bits.bp_xcpt_if_oh
+    MPORT.bp_debug_if_oh := io.enq.bits.bp_debug_if_oh
+    MPORT.xcpt_ae_if := io.enq.bits.xcpt_ae_if
+    MPORT.xcpt_pf_if := io.enq.bits.xcpt_pf_if
+    MPORT.lhist := io.enq.bits.lhist
+    MPORT.ghist := io.enq.bits.ghist
+    MPORT.br_mask := io.enq.bits.br_mask
+    MPORT.mask := io.enq.bits.mask
+    MPORT.ftq_idx := io.enq.bits.ftq_idx
+    MPORT.ras_top := io.enq.bits.ras_top
+    MPORT.cfi_npc_plus4 := io.enq.bits.cfi_npc_plus4
+    MPORT.cfi_is_ret := io.enq.bits.cfi_is_ret
+    MPORT.cfi_is_call := io.enq.bits.cfi_is_call
+    MPORT.cfi_type := io.enq.bits.cfi_type
+    MPORT.cfi_idx := io.enq.bits.cfi_idx
+    MPORT.shadowed_mask := io.enq.bits.shadowed_mask
+    MPORT.shadowable_mask := io.enq.bits.shadowable_mask
+    MPORT.sfb_dests := io.enq.bits.sfb_dests
+    MPORT.sfb_masks := io.enq.bits.sfb_masks
+    MPORT.sfbs := io.enq.bits.sfbs
+    MPORT.pcs := io.enq.bits.pcs
+    MPORT.exp_insts := io.enq.bits.exp_insts
+    MPORT.insts := io.enq.bits.insts
+    MPORT.edge_inst := io.enq.bits.edge_inst
+    MPORT.next_fetch := io.enq.bits.next_fetch
+    MPORT.next_pc := io.enq.bits.next_pc
+    MPORT.pc := io.enq.bits.pc
+  }
+  when (do_deq) {
+  }
+  val _T = neq(do_enq, do_deq)
+  when (_T) {
+    maybe_full := do_enq
+  }
+  when (0.U(1.W)) {
+    enq_ptr_value := 0.U(1.W)
+    deq_ptr_value := 0.U(1.W)
+    maybe_full := 0.U(1.W)
+  }
+  val _io_deq_valid_T = eq(empty, 0.U(1.W))
+  io.deq.valid := _io_deq_valid_T
+  val _io_enq_ready_T = eq(full, 0.U(1.W))
+  io.enq.ready := _io_enq_ready_T
+  val _io_deq_bits_WIRE = Wire(U)
+  _io_deq_bits_WIRE := 0.U(1.W)
+  val io_deq_bits_MPORT = memPort(ram, infer, _io_deq_bits_WIRE, clock)
+  io.deq.bits := io_deq_bits_MPORT
+  when (io.deq.ready) {
+    io.enq.ready := 1.U(1.W)
+  }
+  val _ptr_diff_T = sub(enq_ptr_value, deq_ptr_value)
+  val ptr_diff = tail(_ptr_diff_T, 1)
+  val _io_count_T = and(maybe_full, ptr_match)
+  val _io_count_T_1 = mux(_io_count_T, 1.U(1.W), 0.U(1.W))
+  val _io_count_T_2 = or(_io_count_T_1, ptr_diff)
+  io.count := _io_count_T_2
+}

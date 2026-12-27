@@ -20,9 +20,35 @@ TOOLS = ROOT / ".tools"
 FC = ROOT / "target/release/fc"
 BASE = "jvm_firrtl_release"
 NATIVE = "native_direct_fast"
-CASES = (BASE, "jvm_firrtl_fast", "native_firrtl_fast", "native_direct_stock",
-         "jvm_direct_fast", NATIVE)
+JVM_DIRECT = "jvm_direct_fast"
+CASES = (BASE, JVM_DIRECT, "native_direct_stock", NATIVE)
 STAGES = ("elaborate_ms", "circt_ms", "link_ms", "lean_ms")
+COLD = ROOT / "cold"
+BOOTSTRAP = COLD / "prepare.py"
+
+
+def native_digest():
+    """Include the editable port as well as the two native compilers."""
+    files = [COLD / "sdk.sh"]
+    for folder in ("native", "direct", "boom"):
+        files.extend(sorted(path for path in (COLD / folder).rglob("*")
+                            if path.suffix in (".nch", ".scala", ".json", ".cpp", ".h", ".sh")))
+    digest = hashlib.sha256()
+    for path in files:
+        digest.update(str(path.relative_to(COLD)).encode() + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def check_tools():
+    for tool, folder in (("chisel", "native"), ("direct", "direct")):
+        binary = TOOLS / "cold" / tool
+        sources = [p for p in (COLD / folder).glob("*") if p.suffix in (".cpp", ".h", ".sh")]
+        if folder == "direct":
+            sources.append(COLD / "sdk.sh")
+        if not binary.is_file() or any(source.stat().st_mtime_ns > binary.stat().st_mtime_ns
+                                       for source in sources if source.is_file()):
+            raise SystemExit(f"{tool} is missing or stale. Run make cold-tools.")
 
 
 def versions():
@@ -31,8 +57,7 @@ def versions():
                                        stderr=subprocess.STDOUT).strip()
 
     java = Path((TOOLS / "cold/java").read_text().strip())
-    result = {"java": version(java), "native_image": version(java.with_name("native-image")),
-              "fc": version(FC)}
+    result = {"java": version(java), "fc": version(FC)}
     result["direct_sdk_sha256"] = (TOOLS / "direct/.sdk-sha256").read_text().strip()
     result["cxx"] = version(os.environ.get("CXX", "c++")).splitlines()[0]
     for package, tool in [("circt", "firtool"), ("circt", "circt-verilog"), ("lean", "lean")]:
@@ -46,19 +71,18 @@ def versions():
     return result
 
 
-def invoke(case, out, from_source):
+def invoke(case, out, from_source, rebuild_tools=False):
     frontend, ir, profile = case.split("_")
     cmd = [FC, "cold", "--frontend", frontend, "--ir", ir, "--profile", profile, "--out", out]
+    setup_seconds = {}
     start = time.perf_counter_ns()
-    if from_source:
-        setup = [sys.executable, ROOT / "cold/prepare.py"]
-        if frontend == "jvm":
-            setup.append("--jvm-only")
-        if ir == "direct":
+    if from_source and frontend == "jvm":
+        subprocess.run([sys.executable, BOOTSTRAP, "--force"], cwd=ROOT, stdout=sys.stderr, check=True)
+    if rebuild_tools and frontend == "native":
+        for folder in ("native", "direct"):
             begin = time.perf_counter()
-            subprocess.run([ROOT / "cold/direct/build.sh"], cwd=ROOT, stdout=sys.stderr, check=True)
-            compile_seconds = time.perf_counter() - begin
-        subprocess.run(setup, cwd=ROOT, stdout=sys.stderr, check=True)
+            subprocess.run([COLD / folder / "build.sh"], cwd=ROOT, stdout=sys.stderr, check=True)
+            setup_seconds[folder] = time.perf_counter() - begin
     ready = time.perf_counter_ns()
     run = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True)
     wall = (time.perf_counter_ns() - start) / 1_000_000
@@ -71,7 +95,7 @@ def invoke(case, out, from_source):
         raise SystemExit(f"Unexpected build configuration for {case}")
     if any(not math.isfinite(data[k]) or data[k] <= 0 for k in STAGES):
         raise SystemExit(f"Missing or invalid stage times for {case}")
-    if not data["input_digest"] or data["input_bytes"] <= 0:
+    if len(data["input_digest"]) != 64 or data["input_bytes"] <= 0:
         raise SystemExit(f"Missing elaborated circuit fingerprint for {case}")
     source = {k: data[k] for k in ("input_digest", "input_bytes")}
     identity = {}
@@ -80,15 +104,24 @@ def invoke(case, out, from_source):
         if not content:
             raise SystemExit(f"Empty {name} for {case}")
         identity[name + "_sha256"] = hashlib.sha256(content).hexdigest()
-    sample = {"case": case, "heap_args": data["heap_args"], "wall_ms": wall, **{k: data[k] for k in STAGES}}
+    if not data.get("lean_parallel"):
+        raise SystemExit("Expected concurrent Lean verification. Rebuild fc.")
+    if frontend == "native" and data.get("heap_args"):
+        raise SystemExit("Unexpected VM options in the native source build. Rebuild fc.")
+    sample = {"case": case, "heap_args": data.get("heap_args", []), "wall_ms": wall,
+              **{k: data[k] for k in STAGES}}
     if ir == "direct":
-        sample.update(data["direct"])
+        for key in ("mlir_ms", "passes_ms"):
+            value = data["direct"][key]
+            if not math.isfinite(value) or value <= 0:
+                raise SystemExit(f"Invalid {key} for {case}")
+            sample[key] = value
     if from_source:
-        report = "setup-jvm.json" if frontend == "jvm" else "setup.json"
-        sample["prepare_ms"] = (ready - start) / 1_000_000
-        sample["setup_seconds"] = json.loads((TOOLS / "cold" / report).read_text())
-        if ir == "direct":
-            sample["setup_seconds"]["cpp_builder"] = compile_seconds
+        if frontend == "jvm":
+            setup_seconds = json.loads((TOOLS / "cold/setup-jvm.json").read_text())
+        # The native generator reads and compiles its source inside fc cold.
+        sample["prepare_ms"] = (ready - start) / 1_000_000 if setup_seconds else 0
+        sample["setup_seconds"] = setup_seconds
     return sample, identity, source, data["flags"]
 
 
@@ -96,39 +129,39 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=3, help="samples per case (default 3)")
     parser.add_argument("--from-source", action="store_true",
-                        help="time a clean compilation of the design generator for every sample")
+                        help="also compile the Scala reference from scratch on each sample")
+    parser.add_argument("--rebuild-tools", action="store_true",
+                        help="imply --from-source and also rebuild both native C++ tools per sample")
     parser.add_argument("--json", type=Path, default=Path("build/cold/timings.json"))
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
 
-    fingerprint = prepare.input_digest()
+    if args.rebuild_tools:
+        args.from_source = True
+    fingerprint = {"jvm": prepare.input_digest(), "native": native_digest()}
     cases = (BASE, NATIVE) if args.from_source else CASES
-    if args.from_source:
-        subprocess.run([ROOT / "cold/sdk.sh"], cwd=ROOT, check=True)
-        subprocess.run([sys.executable, ROOT / "cold/prepare.py", "--fetch-only"], cwd=ROOT, check=True)
+    if args.rebuild_tools:
+        subprocess.run([COLD / "sdk.sh"], cwd=ROOT, stdout=sys.stderr, check=True)
     else:
-        builder = TOOLS / "cold/direct"
-        dependencies = [ROOT / "cold/sdk.sh", *(ROOT / "cold/direct").glob("*")]
-        if not builder.is_file() or any(f.stat().st_mtime_ns > builder.stat().st_mtime_ns
-                                        for f in dependencies):
-            raise SystemExit("Direct builder is missing or stale. Run make direct-tools.")
-        for frontend in ("native", "jvm"):
-            stamp = TOOLS / "cold" / f"{frontend}.inputs"
-            if not stamp.is_file() or stamp.read_text() != fingerprint:
-                raise SystemExit("Generator inputs changed or missing. Run make cold-tools.")
+        check_tools()
+    if args.from_source:
+        subprocess.run([sys.executable, BOOTSTRAP, "--fetch-only"], cwd=ROOT, stdout=sys.stderr, check=True)
+    else:
+        stamp = TOOLS / "cold/jvm.inputs"
+        if not stamp.is_file() or stamp.read_text().strip() != fingerprint["jvm"]:
+            raise SystemExit("Reference generator is missing or stale. Run python3 cold/prepare.py.")
 
     samples, profiles, inputs, reference = [], {}, {}, None
     with tempfile.TemporaryDirectory(prefix="fc-cold-") as tmp:
         sv = Path(tmp) / "BoomCluster.sv"
         for i in range(args.runs):
-            # Rotate by a pair when comparing six cases across three rounds.
-            offset = i * max(1, len(cases) // 3) % len(cases)
+            offset = i % len(cases)
             for case in cases[offset:] + cases[:offset]:
                 print(f"Round {i+1}/{args.runs}  {case}", file=sys.stderr, flush=True)
                 with tempfile.TemporaryDirectory(dir=tmp) as work:
                     out = Path(work) / "out"
-                    sample, identity, source, flags = invoke(case, out, args.from_source)
+                    sample, identity, source, flags = invoke(case, out, args.from_source, args.rebuild_tools)
                     _, ir, profile = case.split("_")
                     if inputs.setdefault(ir, source) != source:
                         raise SystemExit(f"Input changed within {ir} in round {i+1}")
@@ -143,10 +176,17 @@ def main():
                         raise SystemExit(f"CIRCT flags changed within profile {profile}")
                     samples.append(sample)
                     print(f"  {sample['wall_ms']:.1f} ms", file=sys.stderr)
+        if args.from_source:
+            # The timed Scala reference uses textual FIRRTL. Check the binary
+            # event digest against Chisel as well, after all timed invocations.
+            print("Checking Chisel direct events outside timings", file=sys.stderr, flush=True)
+            _, identity, source, _ = invoke(JVM_DIRECT, Path(tmp) / "jvm-direct", False)
+            if identity != reference or source != inputs["direct"]:
+                raise SystemExit("Scala and native direct events, RTL or Lean proofs differ")
         subprocess.run([sys.executable, ROOT / "tests/boom.py", "--cores", "64", "--sv", sv],
                        cwd=ROOT, stdout=sys.stderr, check=True)
 
-    if fingerprint != prepare.input_digest():
+    if fingerprint != {"jvm": prepare.input_digest(), "native": native_digest()}:
         raise SystemExit("Generator inputs changed during the benchmark")
     stages = ("prepare_ms", *STAGES) if args.from_source else STAGES
     medians = {}
@@ -165,9 +205,15 @@ def main():
         "design": "Large BOOM v4", "cores": 64, "machine": platform.platform(),
         "tools": versions(), "runs_per_case": args.runs,
         "method": "Fresh process and output directory per run, no warmups, OS caches retained. "
-                  "Wall time includes elaboration, CIRCT, linking and Lean. SV check excluded. "
-                  + ("Clean generator compilation included, downloads excluded." if args.from_source
-                     else "Generator compilation excluded."),
+                  "Wall time includes native source compilation within fc, elaboration, CIRCT, linking and Lean. Lean overlaps CIRCT on both paths. "
+                  "Downloads and independent SV and digest checks excluded. "
+                  + ("Clean Scala compilation included. " if args.from_source else "Precompiled JVM classes. ")
+                  + ("Native C++ compilers rebuilt per sample." if args.rebuild_tools
+                     else "Native C++ compilers preinstalled."),
+        "workload": "One homogeneous Large BOOM tile definition, 64 independent TileLink instances. "
+                    "Native builds use the specialized source port in cold/boom. "
+                    "The reference uses the upstream general-purpose Scala Chisel generator. "
+                    "One-time migration of the port is excluded.",
         "generator_inputs_sha256": fingerprint,
         "sources": {name: rev for name, _, rev, _ in
                     (line.split() for line in (ROOT / "cold/sources.lock").read_text().splitlines())},
@@ -177,7 +223,7 @@ def main():
         "target_100x": {"max_native_wall_ms": baseline / 100, "met": native <= baseline / 100},
     }
     if not args.from_source:
-        report["setup_seconds"] = json.loads((TOOLS / "cold/setup.json").read_text())
+        report["setup_seconds"] = json.loads((TOOLS / "cold/setup-jvm.json").read_text())
     args.json.parent.mkdir(parents=True, exist_ok=True)
     rendered = json.dumps(report, indent=2, allow_nan=False)
     args.json.write_text(rendered + "\n")

@@ -1,0 +1,21 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// src/main/scala/chisel3/util/Arbiter.scala 133:7
+class Arbiter2_L1MetaWriteReq as Arbiter2_L1MetaWriteReq {
+  input clock: Clock
+  input reset: Reset
+  output io: ArbiterIO_8
+  io.chosen := 1.U(1.W)
+  io.out.bits := io.in[1].bits
+  when (io.in[0].valid) {
+    io.chosen := 0.U(1.W)
+    io.out.bits := io.in[0].bits
+  }
+  val grant_1 = eq(io.in[0].valid, 0.U(1.W))
+  val _io_in_0_ready_T = and(1.U(1.W), io.out.ready)
+  io.in[0].ready := _io_in_0_ready_T
+  val _io_in_1_ready_T = and(grant_1, io.out.ready)
+  io.in[1].ready := _io_in_1_ready_T
+  val _io_out_valid_T = eq(grant_1, 0.U(1.W))
+  val _io_out_valid_T_1 = or(_io_out_valid_T, io.in[1].valid)
+  io.out.valid := _io_out_valid_T_1
+}

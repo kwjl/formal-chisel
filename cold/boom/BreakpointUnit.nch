@@ -1,0 +1,13 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// rocket-chip/src/main/scala/rocket/Breakpoint.scala 79:7
+class BreakpointUnit as BreakpointUnit {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_28
+  io.xcpt_if := 0.U(1.W)
+  io.xcpt_ld := 0.U(1.W)
+  io.xcpt_st := 0.U(1.W)
+  io.debug_if := 0.U(1.W)
+  io.debug_ld := 0.U(1.W)
+  io.debug_st := 0.U(1.W)
+}

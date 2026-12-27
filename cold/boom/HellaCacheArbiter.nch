@@ -1,0 +1,8 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// rocket-chip/src/main/scala/rocket/HellaCacheArbiter.scala 10:7
+class HellaCacheArbiter as HellaCacheArbiter {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_114
+  io.mem := io.requestor[0]
+}

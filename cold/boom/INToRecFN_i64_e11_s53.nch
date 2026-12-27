@@ -1,0 +1,56 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// hardfloat/hardfloat/src/main/scala/INToRecFN.scala 43:7
+class INToRecFN_i64_e11_s53 as INToRecFN_i64_e11_s53 {
+  output io: Bundle_41
+  val _intAsRawFloat_sign_T = bits(io.in, 63, 63)
+  val intAsRawFloat_sign = and(io.signedIn, _intAsRawFloat_sign_T)
+  val _intAsRawFloat_absIn_T = sub(0.U(1.W), io.in)
+  val _intAsRawFloat_absIn_T_1 = tail(_intAsRawFloat_absIn_T, 1)
+  val intAsRawFloat_absIn = mux(intAsRawFloat_sign, _intAsRawFloat_absIn_T_1, io.in)
+  val _intAsRawFloat_extAbsIn_T = cat(0.U(64.W), intAsRawFloat_absIn)
+  val intAsRawFloat_extAbsIn = bits(_intAsRawFloat_extAbsIn_T, 63, 0)
+  val _intAsRawFloat_adjustedNormDist_T = bits(intAsRawFloat_extAbsIn, 0, 0)
+  for i in 0 until 63 {
+    val _intAsRawFloat_adjustedNormDist_T_${i+1} = bits(intAsRawFloat_extAbsIn, ${i+1}, ${i+1})
+  }
+  val _intAsRawFloat_adjustedNormDist_T_64 = mux(_intAsRawFloat_adjustedNormDist_T_1, 62.U(6.W), 63.U(6.W))
+  for i in 0 until 30 {
+    val _intAsRawFloat_adjustedNormDist_T_${i+65} = mux(_intAsRawFloat_adjustedNormDist_T_${i+2}, ${i*-1+61}.U(6.W), _intAsRawFloat_adjustedNormDist_T_${i+64})
+  }
+  for i in 0 until 16 {
+    val _intAsRawFloat_adjustedNormDist_T_${i+95} = mux(_intAsRawFloat_adjustedNormDist_T_${i+32}, ${i*-1+31}.U(5.W), _intAsRawFloat_adjustedNormDist_T_${i+94})
+  }
+  for i in 0 until 8 {
+    val _intAsRawFloat_adjustedNormDist_T_${i+111} = mux(_intAsRawFloat_adjustedNormDist_T_${i+48}, ${i*-1+15}.U(4.W), _intAsRawFloat_adjustedNormDist_T_${i+110})
+  }
+  for i in 0 until 4 {
+    val _intAsRawFloat_adjustedNormDist_T_${i+119} = mux(_intAsRawFloat_adjustedNormDist_T_${i+56}, ${i*-1+7}.U(3.W), _intAsRawFloat_adjustedNormDist_T_${i+118})
+  }
+  val _intAsRawFloat_adjustedNormDist_T_123 = mux(_intAsRawFloat_adjustedNormDist_T_60, 3.U(2.W), _intAsRawFloat_adjustedNormDist_T_122)
+  val _intAsRawFloat_adjustedNormDist_T_124 = mux(_intAsRawFloat_adjustedNormDist_T_61, 2.U(2.W), _intAsRawFloat_adjustedNormDist_T_123)
+  val _intAsRawFloat_adjustedNormDist_T_125 = mux(_intAsRawFloat_adjustedNormDist_T_62, 1.U(1.W), _intAsRawFloat_adjustedNormDist_T_124)
+  val intAsRawFloat_adjustedNormDist = mux(_intAsRawFloat_adjustedNormDist_T_63, 0.U(1.W), _intAsRawFloat_adjustedNormDist_T_125)
+  val _intAsRawFloat_sig_T = dshl(intAsRawFloat_extAbsIn, intAsRawFloat_adjustedNormDist)
+  val intAsRawFloat_sig = bits(_intAsRawFloat_sig_T, 63, 0)
+  val intAsRawFloat = Wire(RawFloat)
+  intAsRawFloat.isNaN := 0.U(1.W)
+  intAsRawFloat.isInf := 0.U(1.W)
+  val _intAsRawFloat_out_isZero_T = bits(intAsRawFloat_sig, 63, 63)
+  val _intAsRawFloat_out_isZero_T_1 = eq(_intAsRawFloat_out_isZero_T, 0.U(1.W))
+  intAsRawFloat.isZero := _intAsRawFloat_out_isZero_T_1
+  intAsRawFloat.sign := intAsRawFloat_sign
+  val _intAsRawFloat_out_sExp_T = bits(intAsRawFloat_adjustedNormDist, 5, 0)
+  val _intAsRawFloat_out_sExp_T_1 = not(_intAsRawFloat_out_sExp_T)
+  val _intAsRawFloat_out_sExp_T_2 = cat(2.U(2.W), _intAsRawFloat_out_sExp_T_1)
+  val _intAsRawFloat_out_sExp_T_3 = cvt(_intAsRawFloat_out_sExp_T_2)
+  intAsRawFloat.sExp := _intAsRawFloat_out_sExp_T_3
+  intAsRawFloat.sig := intAsRawFloat_sig
+  val roundAnyRawFNToRecFN = Module(RoundAnyRawFNToRecFN_ie7_is64_oe11_os53)
+  roundAnyRawFNToRecFN.io.invalidExc := 0.U(1.W)
+  roundAnyRawFNToRecFN.io.infiniteExc := 0.U(1.W)
+  connect(RawFloat, roundAnyRawFNToRecFN.io.in, intAsRawFloat)
+  roundAnyRawFNToRecFN.io.roundingMode := io.roundingMode
+  roundAnyRawFNToRecFN.io.detectTininess := io.detectTininess
+  io.out := roundAnyRawFNToRecFN.io.out
+  io.exceptionFlags := roundAnyRawFNToRecFN.io.exceptionFlags
+}

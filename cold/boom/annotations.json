@@ -1,0 +1,160 @@
+[
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.BundleBridgeNexus_UInt10"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.BundleBridgeNexus_UInt32"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.BundleBridgeNexus_NoOutput"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.BundleBridgeNexus_TraceAux"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.BundleBridgeNexus_NoOutput_1"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.TLWidthWidget16"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomFrontend>s0_tsrc"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.TLWidthWidget16_1"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.TLBuffer_a32d128s4k4z4c_1"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_brs[0]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_brs[1]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_brs[2]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_brs[3]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_brs[4]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jals[0]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jals[1]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jals[2]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jals[3]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jals[4]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jalrs[0]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jalrs[1]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jalrs[2]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jalrs[3]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jalrs[4]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_tsc_reg"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_irt_reg"
+  },
+  {
+    "class": "firrtl.transforms.BlackBoxInlineAnno",
+    "target": "BoomTile.plusarg_reader",
+    "name": "plusarg_reader.v",
+    "text": "// See LICENSE.SiFive for license details.\n\n//VCS coverage exclude_file\n\n// No default parameter values are intended, nor does IEEE 1800-2012 require them (clause A.2.4 param_assignment),\n// but Incisive demands them. These default values should never be used.\nmodule plusarg_reader #(\n   parameter FORMAT=\"borked=%d\",\n   parameter WIDTH=1,\n   parameter [WIDTH-1:0] DEFAULT=0\n) (\n   output [WIDTH-1:0] out\n);\n\n`ifdef SYNTHESIS\nassign out = DEFAULT;\n`else\nreg [WIDTH-1:0] myplus;\nassign out = myplus;\n\ninitial begin\n   if (!$value$plusargs(FORMAT, myplus)) myplus = DEFAULT;\nend\n`endif\n\nendmodule\n"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_sfence_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_store_commit_fast_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_load_agen_exec_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_load_agen_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_store_agen_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_release_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_hella_incoming_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_hella_wakeup_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_store_retry_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_load_retry_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_load_wakeup_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_store_commit_slow_0_will_fire"
+  }
+]

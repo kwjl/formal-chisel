@@ -25,10 +25,13 @@ struct Cli {
 enum Action {
     /// Freshly elaborate 64 Large BOOM v4 harts, lower through CIRCT and check Lean.
     Cold {
-        /// Run the standalone generator or the same Scala main on the JVM.
+        /// Compile the native Chisel port or run the Scala reference on the JVM.
         #[arg(long, value_enum, default_value_t = cold::Frontend::Native)]
         frontend: cold::Frontend,
-        /// Native defaults to direct MLIR. JVM defaults to textual FIRRTL.
+        /// Native Chisel source directory, defaulting to cold/boom.
+        #[arg(long, value_name = "DIR")]
+        source: Option<PathBuf>,
+        /// Native requires direct MLIR. JVM defaults to textual FIRRTL.
         #[arg(long, value_enum)]
         ir: Option<cold::Ir>,
         /// Fast skips per-pass IR verification. All profiles check the Lean proof.
@@ -273,11 +276,12 @@ fn main() -> Result<()> {
     let (entry, output) = match Cli::parse().action {
         Action::Cold {
             frontend,
+            source,
             ir,
             profile,
             circt_timing,
             out,
-        } => return cold::run(frontend, ir, profile, circt_timing, &out),
+        } => return cold::run(frontend, ir, profile, circt_timing, source.as_deref(), &out),
         Action::Build {
             cores,
             rob,
@@ -310,7 +314,12 @@ fn main() -> Result<()> {
                 Compiler::new(&["--lowering-options=disallowPortDeclSharing"])?
             };
             let entry = lower(&compiler, &fir, &[], &cache)?;
-            boom::link(&entry.path, &out, cores, verify)?;
+            let verification = if verify {
+                boom::Verification::Inline
+            } else {
+                boom::Verification::Skip
+            };
+            boom::link(&entry.path, &out, cores, verification)?;
             (entry, out.join("BoomCluster.sv"))
         }
         Action::Lower {

@@ -1,0 +1,465 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// rocket-chip/src/main/scala/tilelink/Xbar.scala 74:9
+class TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c as TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c {
+  input clock: Clock
+  input reset: Reset
+  output auto: AutoBundle
+  val anonIn = Wire(TLBundle)
+  invalidate(TLBundle, anonIn)
+  val anonIn_1 = Wire(TLBundle_2)
+  invalidate(TLBundle_2, anonIn_1)
+  val anonOut = Wire(TLBundle_3)
+  invalidate(TLBundle, anonOut)
+  auto.anon_out := anonOut
+  anonIn := auto.anon_in_0
+  anonIn_1 := auto.anon_in_1
+  val in = Wire(Vec(2, TLBundle_3))
+  connect(DecoupledIO_TLBundleA, in[0].a, anonIn.a)
+  val _in_0_a_bits_source_T = or(anonIn.a.bits.source, 0.U(1.W))
+  in[0].a.bits.source := _in_0_a_bits_source_T
+  connect(DecoupledIO_TLBundleA, anonIn.b, in[0].b)
+  val _anonIn_b_bits_source_T = bits(in[0].b.bits.source, 2, 0)
+  anonIn.b.bits.source := _anonIn_b_bits_source_T
+  connect(DecoupledIO_TLBundleC, in[0].c, anonIn.c)
+  val _in_0_c_bits_source_T = or(anonIn.c.bits.source, 0.U(1.W))
+  in[0].c.bits.source := _in_0_c_bits_source_T
+  connect(DecoupledIO_TLBundleD, anonIn.d, in[0].d)
+  val _anonIn_d_bits_source_T = bits(in[0].d.bits.source, 2, 0)
+  anonIn.d.bits.source := _anonIn_d_bits_source_T
+  connect(DecoupledIO_TLBundleE, in[0].e, anonIn.e)
+  connect(DecoupledIO_TLBundleA, in[1].a, anonIn_1.a)
+  val _in_1_a_bits_source_T = or(anonIn_1.a.bits.source, 8.U(4.W))
+  in[1].a.bits.source := _in_1_a_bits_source_T
+  invalidate(DecoupledIO_TLBundleA, in[1].b)
+  val _WIRE = Wire(DecoupledIO_TLBundleB_3)
+  _WIRE.bits.corrupt := 0.U(1.W)
+  _WIRE.bits.data := 0.U(128.W)
+  _WIRE.bits.mask := 0.U(16.W)
+  _WIRE.bits.address := 0.U(32.W)
+  _WIRE.bits.source := 0.U(1.W)
+  _WIRE.bits.size := 0.U(4.W)
+  _WIRE.bits.param := 0.U(2.W)
+  _WIRE.bits.opcode := 0.U(3.W)
+  _WIRE.valid := 0.U(1.W)
+  _WIRE.ready := 0.U(1.W)
+  val _WIRE_1 = Wire(DecoupledIO_TLBundleB_3)
+  _WIRE_1.bits := _WIRE.bits
+  _WIRE_1.valid := _WIRE.valid
+  _WIRE_1.ready := _WIRE.ready
+  invalidate(DecoupledIO_TLBundleA, _WIRE_1)
+  in[1].b.ready := 1.U(1.W)
+  val _WIRE_2 = Wire(DecoupledIO_TLBundleB_3)
+  _WIRE_2.bits.corrupt := 0.U(1.W)
+  _WIRE_2.bits.data := 0.U(128.W)
+  _WIRE_2.bits.mask := 0.U(16.W)
+  _WIRE_2.bits.address := 0.U(32.W)
+  _WIRE_2.bits.source := 0.U(1.W)
+  _WIRE_2.bits.size := 0.U(4.W)
+  _WIRE_2.bits.param := 0.U(2.W)
+  _WIRE_2.bits.opcode := 0.U(3.W)
+  _WIRE_2.valid := 0.U(1.W)
+  _WIRE_2.ready := 0.U(1.W)
+  val _WIRE_3 = Wire(DecoupledIO_TLBundleB_3)
+  _WIRE_3.bits := _WIRE_2.bits
+  _WIRE_3.valid := _WIRE_2.valid
+  _WIRE_3.ready := _WIRE_2.ready
+  _WIRE_3.valid := 0.U(1.W)
+  invalidate(DecoupledIO_TLBundleC, in[1].c)
+  val _WIRE_4 = Wire(DecoupledIO_TLBundleC_3)
+  _WIRE_4.bits.corrupt := 0.U(1.W)
+  _WIRE_4.bits.data := 0.U(128.W)
+  _WIRE_4.bits.address := 0.U(32.W)
+  _WIRE_4.bits.source := 0.U(1.W)
+  _WIRE_4.bits.size := 0.U(4.W)
+  _WIRE_4.bits.param := 0.U(3.W)
+  _WIRE_4.bits.opcode := 0.U(3.W)
+  _WIRE_4.valid := 0.U(1.W)
+  _WIRE_4.ready := 0.U(1.W)
+  val _WIRE_5 = Wire(DecoupledIO_TLBundleC_3)
+  _WIRE_5.bits := _WIRE_4.bits
+  _WIRE_5.valid := _WIRE_4.valid
+  _WIRE_5.ready := _WIRE_4.ready
+  invalidate(DecoupledIO_TLBundleC, _WIRE_5)
+  in[1].c.valid := 0.U(1.W)
+  val _WIRE_6 = Wire(DecoupledIO_TLBundleC_3)
+  _WIRE_6.bits.corrupt := 0.U(1.W)
+  _WIRE_6.bits.data := 0.U(128.W)
+  _WIRE_6.bits.address := 0.U(32.W)
+  _WIRE_6.bits.source := 0.U(1.W)
+  _WIRE_6.bits.size := 0.U(4.W)
+  _WIRE_6.bits.param := 0.U(3.W)
+  _WIRE_6.bits.opcode := 0.U(3.W)
+  _WIRE_6.valid := 0.U(1.W)
+  _WIRE_6.ready := 0.U(1.W)
+  val _WIRE_7 = Wire(DecoupledIO_TLBundleC_3)
+  _WIRE_7.bits := _WIRE_6.bits
+  _WIRE_7.valid := _WIRE_6.valid
+  _WIRE_7.ready := _WIRE_6.ready
+  _WIRE_7.ready := 1.U(1.W)
+  connect(DecoupledIO_TLBundleD, anonIn_1.d, in[1].d)
+  anonIn_1.d.bits.source := 0.U(1.W)
+  invalidate(DecoupledIO_TLBundleE, in[1].e)
+  val _WIRE_8 = Wire(DecoupledIO_TLBundleE)
+  _WIRE_8.bits.sink := 0.U(4.W)
+  _WIRE_8.valid := 0.U(1.W)
+  _WIRE_8.ready := 0.U(1.W)
+  val _WIRE_9 = Wire(DecoupledIO_TLBundleE)
+  _WIRE_9.bits := _WIRE_8.bits
+  _WIRE_9.valid := _WIRE_8.valid
+  _WIRE_9.ready := _WIRE_8.ready
+  invalidate(DecoupledIO_TLBundleE, _WIRE_9)
+  in[1].e.valid := 0.U(1.W)
+  val _WIRE_10 = Wire(DecoupledIO_TLBundleE)
+  _WIRE_10.bits.sink := 0.U(4.W)
+  _WIRE_10.valid := 0.U(1.W)
+  _WIRE_10.ready := 0.U(1.W)
+  val _WIRE_11 = Wire(DecoupledIO_TLBundleE)
+  _WIRE_11.bits := _WIRE_10.bits
+  _WIRE_11.valid := _WIRE_10.valid
+  _WIRE_11.ready := _WIRE_10.ready
+  _WIRE_11.ready := 1.U(1.W)
+  val out = Wire(Vec(1, TLBundle_3))
+  connect(DecoupledIO_TLBundleA, anonOut.a, out[0].a)
+  connect(DecoupledIO_TLBundleA, out[0].b, anonOut.b)
+  connect(DecoupledIO_TLBundleC, anonOut.c, out[0].c)
+  connect(DecoupledIO_TLBundleD, out[0].d, anonOut.d)
+  val _out_0_d_bits_sink_T = or(anonOut.d.bits.sink, 0.U(1.W))
+  out[0].d.bits.sink := _out_0_d_bits_sink_T
+  connect(DecoupledIO_TLBundleE, anonOut.e, out[0].e)
+  val _anonOut_e_bits_sink_T = bits(out[0].e.bits.sink, 3, 0)
+  anonOut.e.bits.sink := _anonOut_e_bits_sink_T
+  val _requestAIO_T = xor(in[0].a.bits.address, 0.U(1.W))
+  val _requestAIO_T_1 = cvt(_requestAIO_T)
+  val _requestAIO_T_2 = and(_requestAIO_T_1, (0).S(1.W))
+  val _requestAIO_T_3 = asSInt(_requestAIO_T_2)
+  val _requestAIO_T_4 = eq(_requestAIO_T_3, (0).S(1.W))
+  val requestAIO_0_0 = or(1.U(1.W), _requestAIO_T_4)
+  val _requestAIO_T_5 = xor(in[1].a.bits.address, 0.U(1.W))
+  val _requestAIO_T_6 = cvt(_requestAIO_T_5)
+  val _requestAIO_T_7 = and(_requestAIO_T_6, (0).S(1.W))
+  val _requestAIO_T_8 = asSInt(_requestAIO_T_7)
+  val _requestAIO_T_9 = eq(_requestAIO_T_8, (0).S(1.W))
+  val requestAIO_1_0 = or(1.U(1.W), _requestAIO_T_9)
+  val _requestCIO_T = xor(in[0].c.bits.address, 0.U(1.W))
+  val _requestCIO_T_1 = cvt(_requestCIO_T)
+  val _requestCIO_T_2 = and(_requestCIO_T_1, (0).S(1.W))
+  val _requestCIO_T_3 = asSInt(_requestCIO_T_2)
+  val _requestCIO_T_4 = eq(_requestCIO_T_3, (0).S(1.W))
+  val requestCIO_0_0 = or(1.U(1.W), _requestCIO_T_4)
+  val _requestCIO_T_5 = xor(in[1].c.bits.address, 0.U(1.W))
+  val _requestCIO_T_6 = cvt(_requestCIO_T_5)
+  val _requestCIO_T_7 = and(_requestCIO_T_6, (0).S(1.W))
+  val _requestCIO_T_8 = asSInt(_requestCIO_T_7)
+  val _requestCIO_T_9 = eq(_requestCIO_T_8, (0).S(1.W))
+  val requestCIO_1_0 = or(1.U(1.W), _requestCIO_T_9)
+  val _requestBOI_uncommonBits_T = or(out[0].b.bits.source, 0.U(3.W))
+  val requestBOI_uncommonBits = bits(_requestBOI_uncommonBits_T, 2, 0)
+  val _requestBOI_T = shr(out[0].b.bits.source, 3)
+  val _requestBOI_T_1 = eq(_requestBOI_T, 0.U(1.W))
+  val _requestBOI_T_2 = leq(0.U(1.W), requestBOI_uncommonBits)
+  val _requestBOI_T_3 = and(_requestBOI_T_1, _requestBOI_T_2)
+  val _requestBOI_T_4 = leq(requestBOI_uncommonBits, 7.U(3.W))
+  val requestBOI_0_0 = and(_requestBOI_T_3, _requestBOI_T_4)
+  val requestBOI_0_1 = eq(out[0].b.bits.source, 8.U(4.W))
+  val _requestDOI_uncommonBits_T = or(out[0].d.bits.source, 0.U(3.W))
+  val requestDOI_uncommonBits = bits(_requestDOI_uncommonBits_T, 2, 0)
+  val _requestDOI_T = shr(out[0].d.bits.source, 3)
+  val _requestDOI_T_1 = eq(_requestDOI_T, 0.U(1.W))
+  val _requestDOI_T_2 = leq(0.U(1.W), requestDOI_uncommonBits)
+  val _requestDOI_T_3 = and(_requestDOI_T_1, _requestDOI_T_2)
+  val _requestDOI_T_4 = leq(requestDOI_uncommonBits, 7.U(3.W))
+  val requestDOI_0_0 = and(_requestDOI_T_3, _requestDOI_T_4)
+  val requestDOI_0_1 = eq(out[0].d.bits.source, 8.U(4.W))
+  val _requestEIO_uncommonBits_T = or(in[0].e.bits.sink, 0.U(4.W))
+  val requestEIO_uncommonBits = bits(_requestEIO_uncommonBits_T, 3, 0)
+  val _requestEIO_T = shr(in[0].e.bits.sink, 4)
+  val _requestEIO_T_1 = eq(_requestEIO_T, 0.U(1.W))
+  val _requestEIO_T_2 = leq(0.U(1.W), requestEIO_uncommonBits)
+  val _requestEIO_T_3 = and(_requestEIO_T_1, _requestEIO_T_2)
+  val _requestEIO_T_4 = leq(requestEIO_uncommonBits, 15.U(4.W))
+  val requestEIO_0_0 = and(_requestEIO_T_3, _requestEIO_T_4)
+  val _requestEIO_uncommonBits_T_1 = or(in[1].e.bits.sink, 0.U(4.W))
+  val requestEIO_uncommonBits_1 = bits(_requestEIO_uncommonBits_T_1, 3, 0)
+  val _requestEIO_T_5 = shr(in[1].e.bits.sink, 4)
+  val _requestEIO_T_6 = eq(_requestEIO_T_5, 0.U(1.W))
+  val _requestEIO_T_7 = leq(0.U(1.W), requestEIO_uncommonBits_1)
+  val _requestEIO_T_8 = and(_requestEIO_T_6, _requestEIO_T_7)
+  val _requestEIO_T_9 = leq(requestEIO_uncommonBits_1, 15.U(4.W))
+  val requestEIO_1_0 = and(_requestEIO_T_8, _requestEIO_T_9)
+  val _beatsAI_decode_T = dshl(4095.U(12.W), in[0].a.bits.size)
+  val _beatsAI_decode_T_1 = bits(_beatsAI_decode_T, 11, 0)
+  val _beatsAI_decode_T_2 = not(_beatsAI_decode_T_1)
+  val beatsAI_decode = shr(_beatsAI_decode_T_2, 4)
+  val _beatsAI_opdata_T = bits(in[0].a.bits.opcode, 2, 2)
+  val beatsAI_opdata = eq(_beatsAI_opdata_T, 0.U(1.W))
+  val beatsAI_0 = mux(beatsAI_opdata, beatsAI_decode, 0.U(1.W))
+  val _beatsAI_decode_T_3 = dshl(4095.U(12.W), in[1].a.bits.size)
+  val _beatsAI_decode_T_4 = bits(_beatsAI_decode_T_3, 11, 0)
+  val _beatsAI_decode_T_5 = not(_beatsAI_decode_T_4)
+  val beatsAI_decode_1 = shr(_beatsAI_decode_T_5, 4)
+  val _beatsAI_opdata_T_1 = bits(in[1].a.bits.opcode, 2, 2)
+  val beatsAI_opdata_1 = eq(_beatsAI_opdata_T_1, 0.U(1.W))
+  val beatsAI_1 = mux(beatsAI_opdata_1, beatsAI_decode_1, 0.U(1.W))
+  val _beatsBO_decode_T = dshl(4095.U(12.W), out[0].b.bits.size)
+  val _beatsBO_decode_T_1 = bits(_beatsBO_decode_T, 11, 0)
+  val _beatsBO_decode_T_2 = not(_beatsBO_decode_T_1)
+  val beatsBO_decode = shr(_beatsBO_decode_T_2, 4)
+  val _beatsBO_opdata_T = bits(out[0].b.bits.opcode, 2, 2)
+  val beatsBO_opdata = eq(_beatsBO_opdata_T, 0.U(1.W))
+  val beatsBO_0 = mux(0.U(1.W), beatsBO_decode, 0.U(1.W))
+  val _beatsCI_decode_T = dshl(4095.U(12.W), in[0].c.bits.size)
+  val _beatsCI_decode_T_1 = bits(_beatsCI_decode_T, 11, 0)
+  val _beatsCI_decode_T_2 = not(_beatsCI_decode_T_1)
+  val beatsCI_decode = shr(_beatsCI_decode_T_2, 4)
+  val beatsCI_opdata = bits(in[0].c.bits.opcode, 0, 0)
+  val beatsCI_0 = mux(beatsCI_opdata, beatsCI_decode, 0.U(1.W))
+  val _beatsCI_decode_T_3 = dshl(4095.U(12.W), in[1].c.bits.size)
+  val _beatsCI_decode_T_4 = bits(_beatsCI_decode_T_3, 11, 0)
+  val _beatsCI_decode_T_5 = not(_beatsCI_decode_T_4)
+  val beatsCI_decode_1 = shr(_beatsCI_decode_T_5, 4)
+  val beatsCI_opdata_1 = bits(in[1].c.bits.opcode, 0, 0)
+  val beatsCI_1 = mux(0.U(1.W), beatsCI_decode_1, 0.U(1.W))
+  val _beatsDO_decode_T = dshl(4095.U(12.W), out[0].d.bits.size)
+  val _beatsDO_decode_T_1 = bits(_beatsDO_decode_T, 11, 0)
+  val _beatsDO_decode_T_2 = not(_beatsDO_decode_T_1)
+  val beatsDO_decode = shr(_beatsDO_decode_T_2, 4)
+  val beatsDO_opdata = bits(out[0].d.bits.opcode, 0, 0)
+  val beatsDO_0 = mux(beatsDO_opdata, beatsDO_decode, 0.U(1.W))
+  val portsAOI_filtered = Wire(Vec(1, DecoupledIO_TLBundleA_3))
+  portsAOI_filtered[0].bits := in[0].a.bits
+  val _portsAOI_filtered_0_valid_T = or(requestAIO_0_0, 1.U(1.W))
+  val _portsAOI_filtered_0_valid_T_1 = and(in[0].a.valid, _portsAOI_filtered_0_valid_T)
+  portsAOI_filtered[0].valid := _portsAOI_filtered_0_valid_T_1
+  in[0].a.ready := portsAOI_filtered[0].ready
+  val portsAOI_filtered_1 = Wire(Vec(1, DecoupledIO_TLBundleA_3))
+  portsAOI_filtered_1[0].bits := in[1].a.bits
+  val _portsAOI_filtered_0_valid_T_2 = or(requestAIO_1_0, 1.U(1.W))
+  val _portsAOI_filtered_0_valid_T_3 = and(in[1].a.valid, _portsAOI_filtered_0_valid_T_2)
+  portsAOI_filtered_1[0].valid := _portsAOI_filtered_0_valid_T_3
+  in[1].a.ready := portsAOI_filtered_1[0].ready
+  val portsBIO_filtered = Wire(Vec(2, DecoupledIO_TLBundleB_2))
+  connect(TLBundleA, portsBIO_filtered[0].bits, out[0].b.bits)
+  val _portsBIO_filtered_0_valid_T = or(requestBOI_0_0, 0.U(1.W))
+  val _portsBIO_filtered_0_valid_T_1 = and(out[0].b.valid, _portsBIO_filtered_0_valid_T)
+  portsBIO_filtered[0].valid := _portsBIO_filtered_0_valid_T_1
+  connect(TLBundleA, portsBIO_filtered[1].bits, out[0].b.bits)
+  val _portsBIO_filtered_1_valid_T = or(requestBOI_0_1, 0.U(1.W))
+  val _portsBIO_filtered_1_valid_T_1 = and(out[0].b.valid, _portsBIO_filtered_1_valid_T)
+  portsBIO_filtered[1].valid := _portsBIO_filtered_1_valid_T_1
+  val _portsBIO_out_0_b_ready_T = mux(requestBOI_0_0, portsBIO_filtered[0].ready, 0.U(1.W))
+  val _portsBIO_out_0_b_ready_T_1 = mux(requestBOI_0_1, portsBIO_filtered[1].ready, 0.U(1.W))
+  val _portsBIO_out_0_b_ready_T_2 = or(_portsBIO_out_0_b_ready_T, _portsBIO_out_0_b_ready_T_1)
+  val _portsBIO_out_0_b_ready_WIRE = Wire(U1)
+  _portsBIO_out_0_b_ready_WIRE := _portsBIO_out_0_b_ready_T_2
+  out[0].b.ready := _portsBIO_out_0_b_ready_WIRE
+  val portsCOI_filtered = Wire(Vec(1, DecoupledIO_TLBundleC_2))
+  portsCOI_filtered[0].bits := in[0].c.bits
+  val _portsCOI_filtered_0_valid_T = or(requestCIO_0_0, 1.U(1.W))
+  val _portsCOI_filtered_0_valid_T_1 = and(in[0].c.valid, _portsCOI_filtered_0_valid_T)
+  portsCOI_filtered[0].valid := _portsCOI_filtered_0_valid_T_1
+  in[0].c.ready := portsCOI_filtered[0].ready
+  val portsCOI_filtered_1 = Wire(Vec(1, DecoupledIO_TLBundleC_2))
+  portsCOI_filtered_1[0].bits := in[1].c.bits
+  val _portsCOI_filtered_0_valid_T_2 = or(requestCIO_1_0, 1.U(1.W))
+  val _portsCOI_filtered_0_valid_T_3 = and(in[1].c.valid, _portsCOI_filtered_0_valid_T_2)
+  portsCOI_filtered_1[0].valid := _portsCOI_filtered_0_valid_T_3
+  in[1].c.ready := portsCOI_filtered_1[0].ready
+  val portsDIO_filtered = Wire(Vec(2, DecoupledIO_TLBundleD_3))
+  connect(TLBundleD, portsDIO_filtered[0].bits, out[0].d.bits)
+  val _portsDIO_filtered_0_valid_T = or(requestDOI_0_0, 0.U(1.W))
+  val _portsDIO_filtered_0_valid_T_1 = and(out[0].d.valid, _portsDIO_filtered_0_valid_T)
+  portsDIO_filtered[0].valid := _portsDIO_filtered_0_valid_T_1
+  connect(TLBundleD, portsDIO_filtered[1].bits, out[0].d.bits)
+  val _portsDIO_filtered_1_valid_T = or(requestDOI_0_1, 0.U(1.W))
+  val _portsDIO_filtered_1_valid_T_1 = and(out[0].d.valid, _portsDIO_filtered_1_valid_T)
+  portsDIO_filtered[1].valid := _portsDIO_filtered_1_valid_T_1
+  val _portsDIO_out_0_d_ready_T = mux(requestDOI_0_0, portsDIO_filtered[0].ready, 0.U(1.W))
+  val _portsDIO_out_0_d_ready_T_1 = mux(requestDOI_0_1, portsDIO_filtered[1].ready, 0.U(1.W))
+  val _portsDIO_out_0_d_ready_T_2 = or(_portsDIO_out_0_d_ready_T, _portsDIO_out_0_d_ready_T_1)
+  val _portsDIO_out_0_d_ready_WIRE = Wire(U1)
+  _portsDIO_out_0_d_ready_WIRE := _portsDIO_out_0_d_ready_T_2
+  out[0].d.ready := _portsDIO_out_0_d_ready_WIRE
+  val portsEOI_filtered = Wire(Vec(1, DecoupledIO_TLBundleE))
+  portsEOI_filtered[0].bits := in[0].e.bits
+  val _portsEOI_filtered_0_valid_T = or(requestEIO_0_0, 1.U(1.W))
+  val _portsEOI_filtered_0_valid_T_1 = and(in[0].e.valid, _portsEOI_filtered_0_valid_T)
+  portsEOI_filtered[0].valid := _portsEOI_filtered_0_valid_T_1
+  in[0].e.ready := portsEOI_filtered[0].ready
+  val portsEOI_filtered_1 = Wire(Vec(1, DecoupledIO_TLBundleE))
+  portsEOI_filtered_1[0].bits := in[1].e.bits
+  val _portsEOI_filtered_0_valid_T_2 = or(requestEIO_1_0, 1.U(1.W))
+  val _portsEOI_filtered_0_valid_T_3 = and(in[1].e.valid, _portsEOI_filtered_0_valid_T_2)
+  portsEOI_filtered_1[0].valid := _portsEOI_filtered_0_valid_T_3
+  in[1].e.ready := portsEOI_filtered_1[0].ready
+  val beatsLeft = RegInit(U, clock, reset, 0.U(1.W))
+  val idle = eq(beatsLeft, 0.U(1.W))
+  val latch = and(idle, out[0].a.ready)
+  val _readys_T = cat(portsAOI_filtered_1[0].valid, portsAOI_filtered[0].valid)
+  val readys_valid = bits(_readys_T, 1, 0)
+  val _readys_T_1 = eq(readys_valid, _readys_T)
+  val _readys_T_2 = asUInt(reset)
+  val _readys_T_3 = eq(_readys_T_2, 0.U(1.W))
+  when (_readys_T_3) {
+    val _readys_T_4 = eq(_readys_T_1, 0.U(1.W))
+    when (_readys_T_4) {
+      val readys_printf = printf(clock, "Assertion failed\n    at Arbiter.scala:22 assert (valid === valids)\n")
+    }
+    val readys_assert = assert(clock, _readys_T_1, "")
+  }
+  val readys_mask = RegInit(U2, clock, reset, 3.U(2.W))
+  val _readys_filter_T = not(readys_mask)
+  val _readys_filter_T_1 = and(readys_valid, _readys_filter_T)
+  val readys_filter = cat(_readys_filter_T_1, readys_valid)
+  val _readys_unready_T = shr(readys_filter, 1)
+  val _readys_unready_T_1 = or(readys_filter, _readys_unready_T)
+  val _readys_unready_T_2 = bits(_readys_unready_T_1, 3, 0)
+  val _readys_unready_T_3 = shr(_readys_unready_T_2, 1)
+  val _readys_unready_T_4 = shl(readys_mask, 2)
+  val readys_unready = or(_readys_unready_T_3, _readys_unready_T_4)
+  val _readys_readys_T = shr(readys_unready, 2)
+  val _readys_readys_T_1 = bits(readys_unready, 1, 0)
+  val _readys_readys_T_2 = and(_readys_readys_T, _readys_readys_T_1)
+  val readys_readys = not(_readys_readys_T_2)
+  val _readys_T_5 = orr(readys_valid)
+  val _readys_T_6 = and(latch, _readys_T_5)
+  when (_readys_T_6) {
+    val _readys_mask_T = and(readys_readys, readys_valid)
+    val _readys_mask_T_1 = shl(_readys_mask_T, 1)
+    val _readys_mask_T_2 = bits(_readys_mask_T_1, 1, 0)
+    val _readys_mask_T_3 = or(_readys_mask_T, _readys_mask_T_2)
+    val _readys_mask_T_4 = bits(_readys_mask_T_3, 1, 0)
+    readys_mask := _readys_mask_T_4
+  }
+  val _readys_T_7 = bits(readys_readys, 1, 0)
+  val _readys_T_8 = bits(_readys_T_7, 0, 0)
+  val _readys_T_9 = bits(_readys_T_7, 1, 1)
+  val readys = Wire(Vec(2, U1))
+  readys[0] := _readys_T_8
+  readys[1] := _readys_T_9
+  val _winner_T = and(readys[0], portsAOI_filtered[0].valid)
+  val _winner_T_1 = and(readys[1], portsAOI_filtered_1[0].valid)
+  val winner = Wire(Vec(2, U1))
+  winner[0] := _winner_T
+  winner[1] := _winner_T_1
+  val prefixOR_1 = or(0.U(1.W), winner[0])
+  val _prefixOR_T = or(prefixOR_1, winner[1])
+  val _T = eq(0.U(1.W), 0.U(1.W))
+  val _T_1 = eq(winner[0], 0.U(1.W))
+  val _T_2 = or(_T, _T_1)
+  val _T_3 = eq(prefixOR_1, 0.U(1.W))
+  val _T_4 = eq(winner[1], 0.U(1.W))
+  val _T_5 = or(_T_3, _T_4)
+  val _T_6 = and(_T_2, _T_5)
+  val _T_7 = asUInt(reset)
+  val _T_8 = eq(_T_7, 0.U(1.W))
+  when (_T_8) {
+    val _T_9 = eq(_T_6, 0.U(1.W))
+    when (_T_9) {
+      val printf = printf(clock, "Assertion failed\n    at Arbiter.scala:77 assert((prefixOR zip winner) map { case (p,w) => !p || !w } reduce {_ && _})\n")
+    }
+    val assert = assert(clock, _T_6, "")
+  }
+  val _T_10 = or(portsAOI_filtered[0].valid, portsAOI_filtered_1[0].valid)
+  val _T_11 = eq(_T_10, 0.U(1.W))
+  val _T_12 = or(winner[0], winner[1])
+  val _T_13 = or(_T_11, _T_12)
+  val _T_14 = asUInt(reset)
+  val _T_15 = eq(_T_14, 0.U(1.W))
+  when (_T_15) {
+    val _T_16 = eq(_T_13, 0.U(1.W))
+    when (_T_16) {
+      val printf_1 = printf(clock, "Assertion failed\n    at Arbiter.scala:79 assert (!valids.reduce(_||_) || winner.reduce(_||_))\n")
+    }
+    val assert_1 = assert(clock, _T_13, "")
+  }
+  val maskedBeats_0 = mux(winner[0], beatsAI_0, 0.U(1.W))
+  val maskedBeats_1 = mux(winner[1], beatsAI_1, 0.U(1.W))
+  val initBeats = or(maskedBeats_0, maskedBeats_1)
+  val _beatsLeft_T = and(out[0].a.ready, out[0].a.valid)
+  val _beatsLeft_T_1 = sub(beatsLeft, _beatsLeft_T)
+  val _beatsLeft_T_2 = tail(_beatsLeft_T_1, 1)
+  val _beatsLeft_T_3 = mux(latch, initBeats, _beatsLeft_T_2)
+  beatsLeft := _beatsLeft_T_3
+  val _state_WIRE = Wire(Vec(2, U1))
+  _state_WIRE[0] := 0.U(1.W)
+  _state_WIRE[1] := 0.U(1.W)
+  val state = RegInit(Vec(2, U1), clock, reset, _state_WIRE)
+  val muxState = mux(idle, winner, state)
+  state := muxState
+  val allowed = mux(idle, readys, state)
+  val _filtered_0_ready_T = and(out[0].a.ready, allowed[0])
+  portsAOI_filtered[0].ready := _filtered_0_ready_T
+  val _filtered_0_ready_T_1 = and(out[0].a.ready, allowed[1])
+  portsAOI_filtered_1[0].ready := _filtered_0_ready_T_1
+  val _out_0_a_valid_T = or(portsAOI_filtered[0].valid, portsAOI_filtered_1[0].valid)
+  val _out_0_a_valid_T_1 = mux(state[0], portsAOI_filtered[0].valid, 0.U(1.W))
+  val _out_0_a_valid_T_2 = mux(state[1], portsAOI_filtered_1[0].valid, 0.U(1.W))
+  val _out_0_a_valid_T_3 = or(_out_0_a_valid_T_1, _out_0_a_valid_T_2)
+  val _out_0_a_valid_WIRE = Wire(U1)
+  _out_0_a_valid_WIRE := _out_0_a_valid_T_3
+  val _out_0_a_valid_T_4 = mux(idle, _out_0_a_valid_T, _out_0_a_valid_WIRE)
+  out[0].a.valid := _out_0_a_valid_T_4
+  val _out_0_a_bits_WIRE = Wire(TLBundleA_3)
+  val _out_0_a_bits_T = mux(muxState[0], portsAOI_filtered[0].bits.corrupt, 0.U(1.W))
+  val _out_0_a_bits_T_1 = mux(muxState[1], portsAOI_filtered_1[0].bits.corrupt, 0.U(1.W))
+  val _out_0_a_bits_T_2 = or(_out_0_a_bits_T, _out_0_a_bits_T_1)
+  val _out_0_a_bits_WIRE_1 = Wire(U1)
+  _out_0_a_bits_WIRE_1 := _out_0_a_bits_T_2
+  _out_0_a_bits_WIRE.corrupt := _out_0_a_bits_WIRE_1
+  val _out_0_a_bits_T_3 = mux(muxState[0], portsAOI_filtered[0].bits.data, 0.U(1.W))
+  val _out_0_a_bits_T_4 = mux(muxState[1], portsAOI_filtered_1[0].bits.data, 0.U(1.W))
+  val _out_0_a_bits_T_5 = or(_out_0_a_bits_T_3, _out_0_a_bits_T_4)
+  val _out_0_a_bits_WIRE_2 = Wire(U128)
+  _out_0_a_bits_WIRE_2 := _out_0_a_bits_T_5
+  _out_0_a_bits_WIRE.data := _out_0_a_bits_WIRE_2
+  val _out_0_a_bits_T_6 = mux(muxState[0], portsAOI_filtered[0].bits.mask, 0.U(1.W))
+  val _out_0_a_bits_T_7 = mux(muxState[1], portsAOI_filtered_1[0].bits.mask, 0.U(1.W))
+  val _out_0_a_bits_T_8 = or(_out_0_a_bits_T_6, _out_0_a_bits_T_7)
+  val _out_0_a_bits_WIRE_3 = Wire(U16)
+  _out_0_a_bits_WIRE_3 := _out_0_a_bits_T_8
+  _out_0_a_bits_WIRE.mask := _out_0_a_bits_WIRE_3
+  val _out_0_a_bits_WIRE_4 = Wire(BundleMap)
+  _out_0_a_bits_WIRE.echo := _out_0_a_bits_WIRE_4
+  val _out_0_a_bits_WIRE_5 = Wire(BundleMap)
+  _out_0_a_bits_WIRE.user := _out_0_a_bits_WIRE_5
+  val _out_0_a_bits_T_9 = mux(muxState[0], portsAOI_filtered[0].bits.address, 0.U(1.W))
+  val _out_0_a_bits_T_10 = mux(muxState[1], portsAOI_filtered_1[0].bits.address, 0.U(1.W))
+  val _out_0_a_bits_T_11 = or(_out_0_a_bits_T_9, _out_0_a_bits_T_10)
+  val _out_0_a_bits_WIRE_6 = Wire(U32)
+  _out_0_a_bits_WIRE_6 := _out_0_a_bits_T_11
+  _out_0_a_bits_WIRE.address := _out_0_a_bits_WIRE_6
+  val _out_0_a_bits_T_12 = mux(muxState[0], portsAOI_filtered[0].bits.source, 0.U(1.W))
+  val _out_0_a_bits_T_13 = mux(muxState[1], portsAOI_filtered_1[0].bits.source, 0.U(1.W))
+  val _out_0_a_bits_T_14 = or(_out_0_a_bits_T_12, _out_0_a_bits_T_13)
+  val _out_0_a_bits_WIRE_7 = Wire(U4)
+  _out_0_a_bits_WIRE_7 := _out_0_a_bits_T_14
+  _out_0_a_bits_WIRE.source := _out_0_a_bits_WIRE_7
+  val _out_0_a_bits_T_15 = mux(muxState[0], portsAOI_filtered[0].bits.size, 0.U(1.W))
+  val _out_0_a_bits_T_16 = mux(muxState[1], portsAOI_filtered_1[0].bits.size, 0.U(1.W))
+  val _out_0_a_bits_T_17 = or(_out_0_a_bits_T_15, _out_0_a_bits_T_16)
+  val _out_0_a_bits_WIRE_8 = Wire(U4)
+  _out_0_a_bits_WIRE_8 := _out_0_a_bits_T_17
+  _out_0_a_bits_WIRE.size := _out_0_a_bits_WIRE_8
+  val _out_0_a_bits_T_18 = mux(muxState[0], portsAOI_filtered[0].bits.param, 0.U(1.W))
+  val _out_0_a_bits_T_19 = mux(muxState[1], portsAOI_filtered_1[0].bits.param, 0.U(1.W))
+  val _out_0_a_bits_T_20 = or(_out_0_a_bits_T_18, _out_0_a_bits_T_19)
+  val _out_0_a_bits_WIRE_9 = Wire(U3)
+  _out_0_a_bits_WIRE_9 := _out_0_a_bits_T_20
+  _out_0_a_bits_WIRE.param := _out_0_a_bits_WIRE_9
+  val _out_0_a_bits_T_21 = mux(muxState[0], portsAOI_filtered[0].bits.opcode, 0.U(1.W))
+  val _out_0_a_bits_T_22 = mux(muxState[1], portsAOI_filtered_1[0].bits.opcode, 0.U(1.W))
+  val _out_0_a_bits_T_23 = or(_out_0_a_bits_T_21, _out_0_a_bits_T_22)
+  val _out_0_a_bits_WIRE_10 = Wire(U3)
+  _out_0_a_bits_WIRE_10 := _out_0_a_bits_T_23
+  _out_0_a_bits_WIRE.opcode := _out_0_a_bits_WIRE_10
+  connect(TLBundleA, out[0].a.bits, _out_0_a_bits_WIRE)
+  out[0].c := portsCOI_filtered[0]
+  out[0].e := portsEOI_filtered[0]
+  portsCOI_filtered_1[0].ready := 0.U(1.W)
+  portsEOI_filtered_1[0].ready := 0.U(1.W)
+  in[0].b := portsBIO_filtered[0]
+  in[0].d := portsDIO_filtered[0]
+  invalidate(TLBundleA, in[1].b.bits)
+  in[1].d := portsDIO_filtered[1]
+  portsBIO_filtered[1].ready := 0.U(1.W)
+}

@@ -1,0 +1,8 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// rocket-chip/src/main/scala/util/package.scala 267:30
+class OptimizationBarrier_UInt as OptimizationBarrier_UInt {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_111
+  io.y := io.x
+}

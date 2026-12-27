@@ -1,5 +1,5 @@
-//! Same generator and back end, separate fresh process per run. There is no
-//! FIRRTL input option, cache lookup or previously generated RTL on this path.
+//! Compile the native BOOM sources or run the reference Scala elaborator.
+//! Each invocation creates new input for CIRCT and checks the Lean proof.
 use crate::{boom, cache, checked, Compiler};
 use anyhow::{ensure, Context, Result};
 use clap::ValueEnum;
@@ -38,23 +38,33 @@ pub enum Profile {
 }
 
 impl Frontend {
-    fn command(self, tools: &Path) -> Result<Command> {
+    fn command(self, tools: &Path, source: Option<&Path>) -> Result<Command> {
         match self {
             Self::Native => {
-                let binary = tools.join("elaborate");
+                let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+                let default = root.join("cold/boom");
+                let source = source.unwrap_or(&default);
+                ensure!(
+                    source.is_dir(),
+                    "expected native source directory {}",
+                    source.display()
+                );
+                // The child process runs in a fresh directory, while --source
+                // is relative to the directory from which fc was invoked.
+                let source = source.canonicalize()?;
+                let binary = tools.join("chisel");
                 ensure!(
                     binary.is_file(),
-                    "missing native generator. Run make cold-tools"
+                    "missing native Chisel compiler. Run make cold-tools"
                 );
-                // The default adaptive heap triggers over 100 collections
-                // while building this graph. Size it for the transient objects.
                 let mut cmd = Command::new(binary);
-                cmd.args(["-Xms6g", "-Xmx10g", "-Xmn3g"]);
+                cmd.arg(source);
                 Ok(cmd)
             }
             Self::Jvm => {
-                let java =
-                    fs::read_to_string(tools.join("java")).context("run make cold-tools first")?;
+                ensure!(source.is_none(), "--source requires --frontend native");
+                let java = fs::read_to_string(tools.join("java"))
+                    .context("run python3 cold/prepare.py first")?;
                 let cp = fs::read_to_string(tools.join("classpath"))?;
                 let mut cmd = Command::new(java.trim());
                 cmd.args(["-Xmx10g", "-cp", cp.trim(), "cold.Elaborate"]);
@@ -86,6 +96,7 @@ pub fn run(
     ir: Option<Ir>,
     profile: Profile,
     circt_timing: bool,
+    source: Option<&Path>,
     out: &Path,
 ) -> Result<()> {
     let tools = Path::new(env!("CARGO_MANIFEST_DIR")).join(".tools/cold");
@@ -97,7 +108,11 @@ pub fn run(
         Frontend::Native => Ir::Direct,
         Frontend::Jvm => Ir::Firrtl,
     });
-    let mut gen = frontend.command(&tools)?;
+    ensure!(
+        !matches!((frontend, ir), (Frontend::Native, Ir::Firrtl)),
+        "native Chisel requires --ir direct. Use --frontend jvm for textual FIRRTL"
+    );
+    let mut gen = frontend.command(&tools, source)?;
     let gc_args: Vec<_> = gen
         .get_args()
         .take_while(|a| a.to_string_lossy().starts_with("-X"))
@@ -115,7 +130,10 @@ pub fn run(
                 "missing CIRCT builder. Run make direct-tools"
             );
             input = dir.join("BoomTile.fcb");
-            gen.arg(&input).arg("--direct");
+            gen.arg(&input);
+            if matches!(frontend, Frontend::Jvm) {
+                gen.arg("--direct");
+            }
             lower = Command::new(binary);
             let mode = match profile {
                 Profile::Release => "release",
@@ -165,43 +183,55 @@ pub fn run(
         .context("generator produced no input")?
         .len();
     ensure!(bytes > 0, "empty generator output");
-    let t = Instant::now();
-    let detail = match ir {
-        Ir::Direct => {
-            let result = lower
-                .stderr(Stdio::inherit())
-                .output()
-                .context("launching direct CIRCT builder")?;
-            ensure!(
-                result.status.success(),
-                "direct CIRCT builder failed ({})",
-                result.status
-            );
-            let timings: serde_json::Value =
-                serde_json::from_slice(&result.stdout).context("missing direct CIRCT metrics")?;
-            for key in ["mlir_ms", "passes_ms"] {
+    // Both frontends target the same 10-bit port. Check Lean in parallel
+    // with CIRCT, then require a byte match with the actual RTL obligation.
+    let (detail, circt, proof, digest) = std::thread::scope(|scope| -> Result<_> {
+        let verify = scope.spawn(|| -> Result<_> {
+            let proof = boom::check_ids(HARTS, 10)?;
+            let digest = blake3::Hasher::new().update_mmap(&input)?.finalize();
+            Ok((proof, digest))
+        });
+        let t = Instant::now();
+        let detail = match ir {
+            Ir::Direct => {
+                let result = lower
+                    .stderr(Stdio::inherit())
+                    .output()
+                    .context("launching direct CIRCT builder")?;
                 ensure!(
-                    timings[key].as_f64().is_some_and(|v| v > 0.),
-                    "invalid {key}"
+                    result.status.success(),
+                    "direct CIRCT builder failed ({})",
+                    result.status
                 );
+                let timings: serde_json::Value = serde_json::from_slice(&result.stdout)
+                    .context("missing direct CIRCT metrics")?;
+                for key in ["mlir_ms", "passes_ms"] {
+                    ensure!(
+                        timings[key].as_f64().is_some_and(|v| v > 0.),
+                        "invalid {key}"
+                    );
+                }
+                timings
             }
-            timings
-        }
-        Ir::Firrtl => {
-            checked(&mut lower)?;
-            serde_json::Value::Null
-        }
-    };
-    let circt = t.elapsed();
+            Ir::Firrtl => {
+                checked(&mut lower)?;
+                serde_json::Value::Null
+            }
+        };
+        let circt = t.elapsed();
+        let (proof, digest) = verify
+            .join()
+            .map_err(|_| anyhow::anyhow!("proof worker failed"))??;
+        Ok((detail, circt, proof, digest))
+    })?;
     let t = Instant::now();
-    let lean = boom::link(&rtl, out, HARTS, true)?;
-    let link = t.elapsed().saturating_sub(lean);
-    let digest = blake3::Hasher::new().update_mmap_rayon(&input)?.finalize();
+    let lean = boom::link(&rtl, out, HARTS, boom::Verification::Checked(proof))?;
+    let link = t.elapsed();
     let to_ms = |d: std::time::Duration| d.as_secs_f64() * 1000.;
     let metrics = serde_json::json!({
         "frontend":frontend, "profile":profile, "ir":ir, "cores":HARTS,
         "elaborate_ms":to_ms(elaborate), "circt_ms":to_ms(circt),
-        "link_ms":to_ms(link), "lean_ms":to_ms(lean), "direct":detail,
+        "lean_parallel":true, "link_ms":to_ms(link), "lean_ms":to_ms(lean), "direct":detail,
         "input_bytes":bytes, "input_digest":digest.to_hex().as_str(),
         "flags":flags, "heap_args":gc_args,
     });

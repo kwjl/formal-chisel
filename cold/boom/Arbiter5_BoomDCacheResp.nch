@@ -1,0 +1,41 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// src/main/scala/chisel3/util/Arbiter.scala 133:7
+class Arbiter5_BoomDCacheResp as Arbiter5_BoomDCacheResp {
+  input clock: Clock
+  input reset: Reset
+  output io: ArbiterIO_5
+  io.chosen := 4.U(3.W)
+  io.out.bits := io.in[4].bits
+  when (io.in[3].valid) {
+    io.chosen := 3.U(2.W)
+    io.out.bits := io.in[3].bits
+  }
+  when (io.in[2].valid) {
+    io.chosen := 2.U(2.W)
+    io.out.bits := io.in[2].bits
+  }
+  when (io.in[1].valid) {
+    io.chosen := 1.U(1.W)
+    io.out.bits := io.in[1].bits
+  }
+  when (io.in[0].valid) {
+    io.chosen := 0.U(1.W)
+    io.out.bits := io.in[0].bits
+  }
+  val _grant_T = or(io.in[0].valid, io.in[1].valid)
+  val _grant_T_1 = or(_grant_T, io.in[2].valid)
+  val _grant_T_2 = or(_grant_T_1, io.in[3].valid)
+  val grant_1 = eq(io.in[0].valid, 0.U(1.W))
+  val grant_2 = eq(_grant_T, 0.U(1.W))
+  val grant_3 = eq(_grant_T_1, 0.U(1.W))
+  val grant_4 = eq(_grant_T_2, 0.U(1.W))
+  val _io_in_0_ready_T = and(1.U(1.W), io.out.ready)
+  for i in 0 until 4 {
+    io.in[${i}].ready := _io_in_${i}_ready_T
+    val _io_in_${i+1}_ready_T = and(grant_${i+1}, io.out.ready)
+  }
+  io.in[4].ready := _io_in_4_ready_T
+  val _io_out_valid_T = eq(grant_4, 0.U(1.W))
+  val _io_out_valid_T_1 = or(_io_out_valid_T, io.in[4].valid)
+  io.out.valid := _io_out_valid_T_1
+}

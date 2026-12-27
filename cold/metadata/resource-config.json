@@ -1,7 +1,0 @@
-{
-  "resources":{
-  "includes":[{
-    "pattern":"\\Qvsrc/plusarg_reader.v\\E"
-  }]},
-  "bundles":[]
-}

@@ -1,0 +1,569 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/rename/rename-stage.scala 414:7
+class ImmRenameStage as ImmRenameStage {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_88
+  val ren1_fire = Wire(Vec(3, U1))
+  val ren1_uops = Wire(Vec(3, MicroOp))
+  val ren2_valids = Wire(Vec(3, U1))
+  val ren2_uops = Wire(Vec(3, MicroOp))
+  val ren2_alloc_reqs = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    val ren2_alloc_fire_${i} = and(io.dis_fire[${i}], ren2_alloc_reqs[${i}])
+  }
+  val ren2_br_tags = Wire(Vec(4, Valid_U4))
+  for i in 0 until 3 {
+    ren1_fire[${i}] := io.dec_fire[${i}]
+    ren1_uops[${i}] := io.dec_uops[${i}]
+  }
+  ren2_br_tags[0].valid := 0.U(1.W)
+  ren2_br_tags[0].bits := DontCare
+  val r_valid = RegInit(U1, clock, reset, 0.U(1.W))
+  val r_uop = Reg(MicroOp, clock)
+  val next_uop = Wire(MicroOp)
+  next_uop := r_uop
+  when (io.kill) {
+    r_valid := 0.U(1.W)
+  } else {
+    when (io.dis_ready) {
+      r_valid := ren1_fire[0]
+      next_uop := ren1_uops[0]
+    } else {
+      val _r_valid_T = eq(io.dis_fire[0], 0.U(1.W))
+      val _r_valid_T_1 = and(r_valid, _r_valid_T)
+      r_valid := _r_valid_T_1
+      next_uop := r_uop
+    }
+  }
+  val _T = eq(r_uop.lrs1_rtype, 0.U(2.W))
+  val _T_1 = and(r_valid, _T)
+  val _T_2 = eq(r_uop.lrs1, 0.U(1.W))
+  val _T_3 = and(_T_1, _T_2)
+  val _T_4 = eq(_T_3, 0.U(1.W))
+  val _T_5 = asUInt(reset)
+  val _T_6 = eq(_T_5, 0.U(1.W))
+  when (_T_6) {
+    val _T_7 = eq(_T_4, 0.U(1.W))
+    when (_T_7) {
+      val printf = printf(clock, "Assertion failed\n    at rename-stage.scala:109 assert(!(r_valid && r_uop.lrs1_rtype === RT_FIX && r_uop.lrs1 === 0.U))\n")
+    }
+    val assert = assert(clock, _T_4, "")
+  }
+  val _T_8 = eq(r_uop.lrs2_rtype, 0.U(2.W))
+  val _T_9 = and(r_valid, _T_8)
+  val _T_10 = eq(r_uop.lrs2, 0.U(1.W))
+  val _T_11 = and(_T_9, _T_10)
+  val _T_12 = eq(_T_11, 0.U(1.W))
+  val _T_13 = asUInt(reset)
+  val _T_14 = eq(_T_13, 0.U(1.W))
+  when (_T_14) {
+    val _T_15 = eq(_T_12, 0.U(1.W))
+    when (_T_15) {
+      val printf_1 = printf(clock, "Assertion failed\n    at rename-stage.scala:110 assert(!(r_valid && r_uop.lrs2_rtype === RT_FIX && r_uop.lrs2 === 0.U))\n")
+    }
+    val assert_1 = assert(clock, _T_12, "")
+  }
+  val r_uop_newuop = Wire(MicroOp)
+  r_uop_newuop := next_uop
+  val _r_uop_newuop_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _r_uop_newuop_br_mask_T_1 = and(next_uop.br_mask, _r_uop_newuop_br_mask_T)
+  r_uop_newuop.br_mask := _r_uop_newuop_br_mask_T_1
+  r_uop := r_uop_newuop
+  ren2_valids[0] := r_valid
+  ren2_uops[0] := r_uop
+  val _ren2_br_tags_1_valid_T = eq(ren2_uops[0].br_type, 1.U(4.W))
+  for i in 0 until 5 {
+    val _ren2_br_tags_1_valid_T_${i+1} = eq(ren2_uops[0].br_type, ${i+2}.U(4.W))
+  }
+  val _ren2_br_tags_1_valid_T_6 = or(_ren2_br_tags_1_valid_T, _ren2_br_tags_1_valid_T_1)
+  for i in 0 until 4 {
+    val _ren2_br_tags_1_valid_T_${i+7} = or(_ren2_br_tags_1_valid_T_${i+6}, _ren2_br_tags_1_valid_T_${i+2})
+  }
+  val _ren2_br_tags_1_valid_T_11 = eq(ren2_uops[0].is_sfb, 0.U(1.W))
+  val _ren2_br_tags_1_valid_T_12 = and(_ren2_br_tags_1_valid_T_10, _ren2_br_tags_1_valid_T_11)
+  val _ren2_br_tags_1_valid_T_13 = eq(ren2_uops[0].br_type, 8.U(4.W))
+  val _ren2_br_tags_1_valid_T_14 = or(_ren2_br_tags_1_valid_T_12, _ren2_br_tags_1_valid_T_13)
+  val _ren2_br_tags_1_valid_T_15 = and(io.dis_fire[0], _ren2_br_tags_1_valid_T_14)
+  ren2_br_tags[1].valid := _ren2_br_tags_1_valid_T_15
+  ren2_br_tags[1].bits := ren2_uops[0].br_tag
+  val r_valid_1 = RegInit(U1, clock, reset, 0.U(1.W))
+  val r_uop_1 = Reg(MicroOp, clock)
+  val next_uop_1 = Wire(MicroOp)
+  next_uop_1 := r_uop_1
+  when (io.kill) {
+    r_valid_1 := 0.U(1.W)
+  } else {
+    when (io.dis_ready) {
+      r_valid_1 := ren1_fire[1]
+      next_uop_1 := ren1_uops[1]
+    } else {
+      val _r_valid_T_2 = eq(io.dis_fire[1], 0.U(1.W))
+      val _r_valid_T_3 = and(r_valid_1, _r_valid_T_2)
+      r_valid_1 := _r_valid_T_3
+      next_uop_1 := r_uop_1
+    }
+  }
+  val _T_16 = eq(r_uop_1.lrs1_rtype, 0.U(2.W))
+  val _T_17 = and(r_valid_1, _T_16)
+  val _T_18 = eq(r_uop_1.lrs1, 0.U(1.W))
+  val _T_19 = and(_T_17, _T_18)
+  val _T_20 = eq(_T_19, 0.U(1.W))
+  val _T_21 = asUInt(reset)
+  val _T_22 = eq(_T_21, 0.U(1.W))
+  when (_T_22) {
+    val _T_23 = eq(_T_20, 0.U(1.W))
+    when (_T_23) {
+      val printf_2 = printf(clock, "Assertion failed\n    at rename-stage.scala:109 assert(!(r_valid && r_uop.lrs1_rtype === RT_FIX && r_uop.lrs1 === 0.U))\n")
+    }
+    val assert_2 = assert(clock, _T_20, "")
+  }
+  val _T_24 = eq(r_uop_1.lrs2_rtype, 0.U(2.W))
+  val _T_25 = and(r_valid_1, _T_24)
+  val _T_26 = eq(r_uop_1.lrs2, 0.U(1.W))
+  val _T_27 = and(_T_25, _T_26)
+  val _T_28 = eq(_T_27, 0.U(1.W))
+  val _T_29 = asUInt(reset)
+  val _T_30 = eq(_T_29, 0.U(1.W))
+  when (_T_30) {
+    val _T_31 = eq(_T_28, 0.U(1.W))
+    when (_T_31) {
+      val printf_3 = printf(clock, "Assertion failed\n    at rename-stage.scala:110 assert(!(r_valid && r_uop.lrs2_rtype === RT_FIX && r_uop.lrs2 === 0.U))\n")
+    }
+    val assert_3 = assert(clock, _T_28, "")
+  }
+  val r_uop_newuop_1 = Wire(MicroOp)
+  r_uop_newuop_1 := next_uop_1
+  val _r_uop_newuop_br_mask_T_2 = not(io.brupdate.b1.resolve_mask)
+  val _r_uop_newuop_br_mask_T_3 = and(next_uop_1.br_mask, _r_uop_newuop_br_mask_T_2)
+  r_uop_newuop_1.br_mask := _r_uop_newuop_br_mask_T_3
+  r_uop_1 := r_uop_newuop_1
+  ren2_valids[1] := r_valid_1
+  ren2_uops[1] := r_uop_1
+  val _ren2_br_tags_2_valid_T = eq(ren2_uops[1].br_type, 1.U(4.W))
+  for i in 0 until 5 {
+    val _ren2_br_tags_2_valid_T_${i+1} = eq(ren2_uops[1].br_type, ${i+2}.U(4.W))
+  }
+  val _ren2_br_tags_2_valid_T_6 = or(_ren2_br_tags_2_valid_T, _ren2_br_tags_2_valid_T_1)
+  for i in 0 until 4 {
+    val _ren2_br_tags_2_valid_T_${i+7} = or(_ren2_br_tags_2_valid_T_${i+6}, _ren2_br_tags_2_valid_T_${i+2})
+  }
+  val _ren2_br_tags_2_valid_T_11 = eq(ren2_uops[1].is_sfb, 0.U(1.W))
+  val _ren2_br_tags_2_valid_T_12 = and(_ren2_br_tags_2_valid_T_10, _ren2_br_tags_2_valid_T_11)
+  val _ren2_br_tags_2_valid_T_13 = eq(ren2_uops[1].br_type, 8.U(4.W))
+  val _ren2_br_tags_2_valid_T_14 = or(_ren2_br_tags_2_valid_T_12, _ren2_br_tags_2_valid_T_13)
+  val _ren2_br_tags_2_valid_T_15 = and(io.dis_fire[1], _ren2_br_tags_2_valid_T_14)
+  ren2_br_tags[2].valid := _ren2_br_tags_2_valid_T_15
+  ren2_br_tags[2].bits := ren2_uops[1].br_tag
+  val r_valid_2 = RegInit(U1, clock, reset, 0.U(1.W))
+  val r_uop_2 = Reg(MicroOp, clock)
+  val next_uop_2 = Wire(MicroOp)
+  next_uop_2 := r_uop_2
+  when (io.kill) {
+    r_valid_2 := 0.U(1.W)
+  } else {
+    when (io.dis_ready) {
+      r_valid_2 := ren1_fire[2]
+      next_uop_2 := ren1_uops[2]
+    } else {
+      val _r_valid_T_4 = eq(io.dis_fire[2], 0.U(1.W))
+      val _r_valid_T_5 = and(r_valid_2, _r_valid_T_4)
+      r_valid_2 := _r_valid_T_5
+      next_uop_2 := r_uop_2
+    }
+  }
+  val _T_32 = eq(r_uop_2.lrs1_rtype, 0.U(2.W))
+  val _T_33 = and(r_valid_2, _T_32)
+  val _T_34 = eq(r_uop_2.lrs1, 0.U(1.W))
+  val _T_35 = and(_T_33, _T_34)
+  val _T_36 = eq(_T_35, 0.U(1.W))
+  val _T_37 = asUInt(reset)
+  val _T_38 = eq(_T_37, 0.U(1.W))
+  when (_T_38) {
+    val _T_39 = eq(_T_36, 0.U(1.W))
+    when (_T_39) {
+      val printf_4 = printf(clock, "Assertion failed\n    at rename-stage.scala:109 assert(!(r_valid && r_uop.lrs1_rtype === RT_FIX && r_uop.lrs1 === 0.U))\n")
+    }
+    val assert_4 = assert(clock, _T_36, "")
+  }
+  val _T_40 = eq(r_uop_2.lrs2_rtype, 0.U(2.W))
+  val _T_41 = and(r_valid_2, _T_40)
+  val _T_42 = eq(r_uop_2.lrs2, 0.U(1.W))
+  val _T_43 = and(_T_41, _T_42)
+  val _T_44 = eq(_T_43, 0.U(1.W))
+  val _T_45 = asUInt(reset)
+  val _T_46 = eq(_T_45, 0.U(1.W))
+  when (_T_46) {
+    val _T_47 = eq(_T_44, 0.U(1.W))
+    when (_T_47) {
+      val printf_5 = printf(clock, "Assertion failed\n    at rename-stage.scala:110 assert(!(r_valid && r_uop.lrs2_rtype === RT_FIX && r_uop.lrs2 === 0.U))\n")
+    }
+    val assert_5 = assert(clock, _T_44, "")
+  }
+  val r_uop_newuop_2 = Wire(MicroOp)
+  r_uop_newuop_2 := next_uop_2
+  val _r_uop_newuop_br_mask_T_4 = not(io.brupdate.b1.resolve_mask)
+  val _r_uop_newuop_br_mask_T_5 = and(next_uop_2.br_mask, _r_uop_newuop_br_mask_T_4)
+  r_uop_newuop_2.br_mask := _r_uop_newuop_br_mask_T_5
+  r_uop_2 := r_uop_newuop_2
+  ren2_valids[2] := r_valid_2
+  ren2_uops[2] := r_uop_2
+  val _ren2_br_tags_3_valid_T = eq(ren2_uops[2].br_type, 1.U(4.W))
+  for i in 0 until 5 {
+    val _ren2_br_tags_3_valid_T_${i+1} = eq(ren2_uops[2].br_type, ${i+2}.U(4.W))
+  }
+  val _ren2_br_tags_3_valid_T_6 = or(_ren2_br_tags_3_valid_T, _ren2_br_tags_3_valid_T_1)
+  for i in 0 until 4 {
+    val _ren2_br_tags_3_valid_T_${i+7} = or(_ren2_br_tags_3_valid_T_${i+6}, _ren2_br_tags_3_valid_T_${i+2})
+  }
+  val _ren2_br_tags_3_valid_T_11 = eq(ren2_uops[2].is_sfb, 0.U(1.W))
+  val _ren2_br_tags_3_valid_T_12 = and(_ren2_br_tags_3_valid_T_10, _ren2_br_tags_3_valid_T_11)
+  val _ren2_br_tags_3_valid_T_13 = eq(ren2_uops[2].br_type, 8.U(4.W))
+  val _ren2_br_tags_3_valid_T_14 = or(_ren2_br_tags_3_valid_T_12, _ren2_br_tags_3_valid_T_13)
+  val _ren2_br_tags_3_valid_T_15 = and(io.dis_fire[2], _ren2_br_tags_3_valid_T_14)
+  ren2_br_tags[3].valid := _ren2_br_tags_3_valid_T_15
+  ren2_br_tags[3].bits := ren2_uops[2].br_tag
+  io.ren2_mask := ren2_valids
+  val freelist = Module(RenameFreeList_Variant3)
+  freelist.clock := clock
+  freelist.reset := reset
+  val _imm_ip_T = eq(ren2_uops[0].imm_sel, 6.U(3.W))
+  val imm_ip = mux(_imm_ip_T, 0.U(20.W), ren2_uops[0].imm_packed)
+  val _imm_sign_T = bits(imm_ip, 19, 19)
+  val imm_sign = asSInt(_imm_sign_T)
+  val _imm_i30_20_T = eq(ren2_uops[0].imm_sel, 3.U(3.W))
+  val _imm_i30_20_T_1 = bits(imm_ip, 18, 8)
+  val _imm_i30_20_T_2 = asSInt(_imm_i30_20_T_1)
+  val imm_i30_20 = mux(_imm_i30_20_T, _imm_i30_20_T_2, imm_sign)
+  val _imm_i19_12_T = eq(ren2_uops[0].imm_sel, 3.U(3.W))
+  val _imm_i19_12_T_1 = eq(ren2_uops[0].imm_sel, 4.U(3.W))
+  val _imm_i19_12_T_2 = or(_imm_i19_12_T, _imm_i19_12_T_1)
+  val _imm_i19_12_T_3 = bits(imm_ip, 7, 0)
+  val _imm_i19_12_T_4 = asSInt(_imm_i19_12_T_3)
+  val imm_i19_12 = mux(_imm_i19_12_T_2, _imm_i19_12_T_4, imm_sign)
+  val _imm_i11_T = eq(ren2_uops[0].imm_sel, 3.U(3.W))
+  val _imm_i11_T_1 = eq(ren2_uops[0].imm_sel, 4.U(3.W))
+  val _imm_i11_T_2 = eq(ren2_uops[0].imm_sel, 2.U(3.W))
+  val _imm_i11_T_3 = or(_imm_i11_T_1, _imm_i11_T_2)
+  val _imm_i11_T_4 = bits(imm_ip, 8, 8)
+  val _imm_i11_T_5 = asSInt(_imm_i11_T_4)
+  val _imm_i11_T_6 = mux(_imm_i11_T_3, _imm_i11_T_5, imm_sign)
+  val imm_i11 = mux(_imm_i11_T, (0).S(1.W), _imm_i11_T_6)
+  val _imm_i10_5_T = eq(ren2_uops[0].imm_sel, 3.U(3.W))
+  val _imm_i10_5_T_1 = bits(imm_ip, 18, 14)
+  val _imm_i10_5_T_2 = asSInt(_imm_i10_5_T_1)
+  val imm_i10_5 = mux(_imm_i10_5_T, (0).S(1.W), _imm_i10_5_T_2)
+  val _imm_i4_1_T = eq(ren2_uops[0].imm_sel, 3.U(3.W))
+  val _imm_i4_1_T_1 = bits(imm_ip, 13, 9)
+  val _imm_i4_1_T_2 = asSInt(_imm_i4_1_T_1)
+  val imm_i4_1 = mux(_imm_i4_1_T, (0).S(1.W), _imm_i4_1_T_2)
+  val _imm_i0_T = eq(ren2_uops[0].imm_sel, 1.U(3.W))
+  val _imm_i0_T_1 = eq(ren2_uops[0].imm_sel, 0.U(3.W))
+  val _imm_i0_T_2 = or(_imm_i0_T, _imm_i0_T_1)
+  val _imm_i0_T_3 = bits(imm_ip, 8, 8)
+  val _imm_i0_T_4 = asSInt(_imm_i0_T_3)
+  val imm_i0 = mux(_imm_i0_T_2, _imm_i0_T_4, (0).S(1.W))
+  val imm_lo_lo = asUInt(imm_i0)
+  val imm_lo_hi_lo = asUInt(imm_i4_1)
+  val imm_lo_hi_hi = asUInt(imm_i10_5)
+  val imm_lo_hi = cat(imm_lo_hi_hi, imm_lo_hi_lo)
+  val imm_lo = cat(imm_lo_hi, imm_lo_lo)
+  val imm_hi_lo_lo = asUInt(imm_i11)
+  val imm_hi_lo_hi = asUInt(imm_i19_12)
+  val imm_hi_lo = cat(imm_hi_lo_hi, imm_hi_lo_lo)
+  val imm_hi_hi_lo = asUInt(imm_i30_20)
+  val imm_hi_hi_hi = asUInt(imm_sign)
+  val imm_hi_hi = cat(imm_hi_hi_hi, imm_hi_hi_lo)
+  val imm_hi = cat(imm_hi_hi, imm_hi_lo)
+  val imm = cat(imm_hi, imm_lo)
+  val imm_hi_1 = shr(imm, 4)
+  val imm_lo_1 = bits(imm, 4, 0)
+  val _short_imm_T = eq(imm_hi_1, 0.U(1.W))
+  val _short_imm_T_1 = not(imm_hi_1)
+  val _short_imm_T_2 = eq(_short_imm_T_1, 0.U(1.W))
+  val short_imm = or(_short_imm_T, _short_imm_T_2)
+  ren2_alloc_reqs[0] := ren2_uops[0].imm_rename
+  val _T_48 = eq(ren2_alloc_fire_0, 0.U(1.W))
+  val _T_49 = or(_T_48, ren2_uops[0].iq_type[2])
+  val _T_50 = or(_T_49, ren2_uops[0].iq_type[0])
+  val _T_51 = or(_T_50, ren2_uops[0].iq_type[1])
+  val _T_52 = asUInt(reset)
+  val _T_53 = eq(_T_52, 0.U(1.W))
+  when (_T_53) {
+    val _T_54 = eq(_T_51, 0.U(1.W))
+    when (_T_54) {
+      val printf_6 = printf(clock, "Assertion failed\n    at rename-stage.scala:432 assert(!ren2_alloc_fire(w) || ren2_uops(w).iq_type(IQ_ALU) || ren2_uops(w).iq_type(IQ_MEM) || ren2_uops(w).iq_type(IQ_UNQ))\n")
+    }
+    val assert_6 = assert(clock, _T_51, "")
+  }
+  val _io_ren_stalls_0_T = eq(freelist.io.alloc_pregs[0].valid, 0.U(1.W))
+  val _io_ren_stalls_0_T_1 = and(ren2_uops[0].imm_rename, _io_ren_stalls_0_T)
+  io.ren_stalls[0] := _io_ren_stalls_0_T_1
+  val io_ren2_uops_0_newuop = Wire(MicroOp)
+  io_ren2_uops_0_newuop := ren2_uops[0]
+  val _io_ren2_uops_0_newuop_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _io_ren2_uops_0_newuop_br_mask_T_1 = and(ren2_uops[0].br_mask, _io_ren2_uops_0_newuop_br_mask_T)
+  io_ren2_uops_0_newuop.br_mask := _io_ren2_uops_0_newuop_br_mask_T_1
+  io.ren2_uops[0] := io_ren2_uops_0_newuop
+  when (ren2_uops[0].imm_rename) {
+    io.ren2_uops[0].pimm := freelist.io.alloc_pregs[0].bits
+  }
+  val _imm_ip_T_1 = eq(ren2_uops[1].imm_sel, 6.U(3.W))
+  val imm_ip_1 = mux(_imm_ip_T_1, 0.U(20.W), ren2_uops[1].imm_packed)
+  val _imm_sign_T_1 = bits(imm_ip_1, 19, 19)
+  val imm_sign_1 = asSInt(_imm_sign_T_1)
+  val _imm_i30_20_T_3 = eq(ren2_uops[1].imm_sel, 3.U(3.W))
+  val _imm_i30_20_T_4 = bits(imm_ip_1, 18, 8)
+  val _imm_i30_20_T_5 = asSInt(_imm_i30_20_T_4)
+  val imm_i30_20_1 = mux(_imm_i30_20_T_3, _imm_i30_20_T_5, imm_sign_1)
+  val _imm_i19_12_T_5 = eq(ren2_uops[1].imm_sel, 3.U(3.W))
+  val _imm_i19_12_T_6 = eq(ren2_uops[1].imm_sel, 4.U(3.W))
+  val _imm_i19_12_T_7 = or(_imm_i19_12_T_5, _imm_i19_12_T_6)
+  val _imm_i19_12_T_8 = bits(imm_ip_1, 7, 0)
+  val _imm_i19_12_T_9 = asSInt(_imm_i19_12_T_8)
+  val imm_i19_12_1 = mux(_imm_i19_12_T_7, _imm_i19_12_T_9, imm_sign_1)
+  val _imm_i11_T_7 = eq(ren2_uops[1].imm_sel, 3.U(3.W))
+  val _imm_i11_T_8 = eq(ren2_uops[1].imm_sel, 4.U(3.W))
+  val _imm_i11_T_9 = eq(ren2_uops[1].imm_sel, 2.U(3.W))
+  val _imm_i11_T_10 = or(_imm_i11_T_8, _imm_i11_T_9)
+  val _imm_i11_T_11 = bits(imm_ip_1, 8, 8)
+  val _imm_i11_T_12 = asSInt(_imm_i11_T_11)
+  val _imm_i11_T_13 = mux(_imm_i11_T_10, _imm_i11_T_12, imm_sign_1)
+  val imm_i11_1 = mux(_imm_i11_T_7, (0).S(1.W), _imm_i11_T_13)
+  val _imm_i10_5_T_3 = eq(ren2_uops[1].imm_sel, 3.U(3.W))
+  val _imm_i10_5_T_4 = bits(imm_ip_1, 18, 14)
+  val _imm_i10_5_T_5 = asSInt(_imm_i10_5_T_4)
+  val imm_i10_5_1 = mux(_imm_i10_5_T_3, (0).S(1.W), _imm_i10_5_T_5)
+  val _imm_i4_1_T_3 = eq(ren2_uops[1].imm_sel, 3.U(3.W))
+  val _imm_i4_1_T_4 = bits(imm_ip_1, 13, 9)
+  val _imm_i4_1_T_5 = asSInt(_imm_i4_1_T_4)
+  val imm_i4_1_1 = mux(_imm_i4_1_T_3, (0).S(1.W), _imm_i4_1_T_5)
+  val _imm_i0_T_5 = eq(ren2_uops[1].imm_sel, 1.U(3.W))
+  val _imm_i0_T_6 = eq(ren2_uops[1].imm_sel, 0.U(3.W))
+  val _imm_i0_T_7 = or(_imm_i0_T_5, _imm_i0_T_6)
+  val _imm_i0_T_8 = bits(imm_ip_1, 8, 8)
+  val _imm_i0_T_9 = asSInt(_imm_i0_T_8)
+  val imm_i0_1 = mux(_imm_i0_T_7, _imm_i0_T_9, (0).S(1.W))
+  val imm_lo_lo_1 = asUInt(imm_i0_1)
+  val imm_lo_hi_lo_1 = asUInt(imm_i4_1_1)
+  val imm_lo_hi_hi_1 = asUInt(imm_i10_5_1)
+  val imm_lo_hi_1 = cat(imm_lo_hi_hi_1, imm_lo_hi_lo_1)
+  val imm_lo_2 = cat(imm_lo_hi_1, imm_lo_lo_1)
+  val imm_hi_lo_lo_1 = asUInt(imm_i11_1)
+  val imm_hi_lo_hi_1 = asUInt(imm_i19_12_1)
+  val imm_hi_lo_1 = cat(imm_hi_lo_hi_1, imm_hi_lo_lo_1)
+  val imm_hi_hi_lo_1 = asUInt(imm_i30_20_1)
+  val imm_hi_hi_hi_1 = asUInt(imm_sign_1)
+  val imm_hi_hi_1 = cat(imm_hi_hi_hi_1, imm_hi_hi_lo_1)
+  val imm_hi_2 = cat(imm_hi_hi_1, imm_hi_lo_1)
+  val imm_1 = cat(imm_hi_2, imm_lo_2)
+  val imm_hi_3 = shr(imm_1, 4)
+  val imm_lo_3 = bits(imm_1, 4, 0)
+  val _short_imm_T_3 = eq(imm_hi_3, 0.U(1.W))
+  val _short_imm_T_4 = not(imm_hi_3)
+  val _short_imm_T_5 = eq(_short_imm_T_4, 0.U(1.W))
+  val short_imm_1 = or(_short_imm_T_3, _short_imm_T_5)
+  ren2_alloc_reqs[1] := ren2_uops[1].imm_rename
+  val _T_55 = eq(ren2_alloc_fire_1, 0.U(1.W))
+  val _T_56 = or(_T_55, ren2_uops[1].iq_type[2])
+  val _T_57 = or(_T_56, ren2_uops[1].iq_type[0])
+  val _T_58 = or(_T_57, ren2_uops[1].iq_type[1])
+  val _T_59 = asUInt(reset)
+  val _T_60 = eq(_T_59, 0.U(1.W))
+  when (_T_60) {
+    val _T_61 = eq(_T_58, 0.U(1.W))
+    when (_T_61) {
+      val printf_7 = printf(clock, "Assertion failed\n    at rename-stage.scala:432 assert(!ren2_alloc_fire(w) || ren2_uops(w).iq_type(IQ_ALU) || ren2_uops(w).iq_type(IQ_MEM) || ren2_uops(w).iq_type(IQ_UNQ))\n")
+    }
+    val assert_7 = assert(clock, _T_58, "")
+  }
+  val _io_ren_stalls_1_T = eq(freelist.io.alloc_pregs[1].valid, 0.U(1.W))
+  val _io_ren_stalls_1_T_1 = and(ren2_uops[1].imm_rename, _io_ren_stalls_1_T)
+  io.ren_stalls[1] := _io_ren_stalls_1_T_1
+  val io_ren2_uops_1_newuop = Wire(MicroOp)
+  io_ren2_uops_1_newuop := ren2_uops[1]
+  val _io_ren2_uops_1_newuop_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _io_ren2_uops_1_newuop_br_mask_T_1 = and(ren2_uops[1].br_mask, _io_ren2_uops_1_newuop_br_mask_T)
+  io_ren2_uops_1_newuop.br_mask := _io_ren2_uops_1_newuop_br_mask_T_1
+  io.ren2_uops[1] := io_ren2_uops_1_newuop
+  when (ren2_uops[1].imm_rename) {
+    io.ren2_uops[1].pimm := freelist.io.alloc_pregs[1].bits
+  }
+  val _imm_ip_T_2 = eq(ren2_uops[2].imm_sel, 6.U(3.W))
+  val imm_ip_2 = mux(_imm_ip_T_2, 0.U(20.W), ren2_uops[2].imm_packed)
+  val _imm_sign_T_2 = bits(imm_ip_2, 19, 19)
+  val imm_sign_2 = asSInt(_imm_sign_T_2)
+  val _imm_i30_20_T_6 = eq(ren2_uops[2].imm_sel, 3.U(3.W))
+  val _imm_i30_20_T_7 = bits(imm_ip_2, 18, 8)
+  val _imm_i30_20_T_8 = asSInt(_imm_i30_20_T_7)
+  val imm_i30_20_2 = mux(_imm_i30_20_T_6, _imm_i30_20_T_8, imm_sign_2)
+  val _imm_i19_12_T_10 = eq(ren2_uops[2].imm_sel, 3.U(3.W))
+  val _imm_i19_12_T_11 = eq(ren2_uops[2].imm_sel, 4.U(3.W))
+  val _imm_i19_12_T_12 = or(_imm_i19_12_T_10, _imm_i19_12_T_11)
+  val _imm_i19_12_T_13 = bits(imm_ip_2, 7, 0)
+  val _imm_i19_12_T_14 = asSInt(_imm_i19_12_T_13)
+  val imm_i19_12_2 = mux(_imm_i19_12_T_12, _imm_i19_12_T_14, imm_sign_2)
+  val _imm_i11_T_14 = eq(ren2_uops[2].imm_sel, 3.U(3.W))
+  val _imm_i11_T_15 = eq(ren2_uops[2].imm_sel, 4.U(3.W))
+  val _imm_i11_T_16 = eq(ren2_uops[2].imm_sel, 2.U(3.W))
+  val _imm_i11_T_17 = or(_imm_i11_T_15, _imm_i11_T_16)
+  val _imm_i11_T_18 = bits(imm_ip_2, 8, 8)
+  val _imm_i11_T_19 = asSInt(_imm_i11_T_18)
+  val _imm_i11_T_20 = mux(_imm_i11_T_17, _imm_i11_T_19, imm_sign_2)
+  val imm_i11_2 = mux(_imm_i11_T_14, (0).S(1.W), _imm_i11_T_20)
+  val _imm_i10_5_T_6 = eq(ren2_uops[2].imm_sel, 3.U(3.W))
+  val _imm_i10_5_T_7 = bits(imm_ip_2, 18, 14)
+  val _imm_i10_5_T_8 = asSInt(_imm_i10_5_T_7)
+  val imm_i10_5_2 = mux(_imm_i10_5_T_6, (0).S(1.W), _imm_i10_5_T_8)
+  val _imm_i4_1_T_6 = eq(ren2_uops[2].imm_sel, 3.U(3.W))
+  val _imm_i4_1_T_7 = bits(imm_ip_2, 13, 9)
+  val _imm_i4_1_T_8 = asSInt(_imm_i4_1_T_7)
+  val imm_i4_1_2 = mux(_imm_i4_1_T_6, (0).S(1.W), _imm_i4_1_T_8)
+  val _imm_i0_T_10 = eq(ren2_uops[2].imm_sel, 1.U(3.W))
+  val _imm_i0_T_11 = eq(ren2_uops[2].imm_sel, 0.U(3.W))
+  val _imm_i0_T_12 = or(_imm_i0_T_10, _imm_i0_T_11)
+  val _imm_i0_T_13 = bits(imm_ip_2, 8, 8)
+  val _imm_i0_T_14 = asSInt(_imm_i0_T_13)
+  val imm_i0_2 = mux(_imm_i0_T_12, _imm_i0_T_14, (0).S(1.W))
+  val imm_lo_lo_2 = asUInt(imm_i0_2)
+  val imm_lo_hi_lo_2 = asUInt(imm_i4_1_2)
+  val imm_lo_hi_hi_2 = asUInt(imm_i10_5_2)
+  val imm_lo_hi_2 = cat(imm_lo_hi_hi_2, imm_lo_hi_lo_2)
+  val imm_lo_4 = cat(imm_lo_hi_2, imm_lo_lo_2)
+  val imm_hi_lo_lo_2 = asUInt(imm_i11_2)
+  val imm_hi_lo_hi_2 = asUInt(imm_i19_12_2)
+  val imm_hi_lo_2 = cat(imm_hi_lo_hi_2, imm_hi_lo_lo_2)
+  val imm_hi_hi_lo_2 = asUInt(imm_i30_20_2)
+  val imm_hi_hi_hi_2 = asUInt(imm_sign_2)
+  val imm_hi_hi_2 = cat(imm_hi_hi_hi_2, imm_hi_hi_lo_2)
+  val imm_hi_4 = cat(imm_hi_hi_2, imm_hi_lo_2)
+  val imm_2 = cat(imm_hi_4, imm_lo_4)
+  val imm_hi_5 = shr(imm_2, 4)
+  val imm_lo_5 = bits(imm_2, 4, 0)
+  val _short_imm_T_6 = eq(imm_hi_5, 0.U(1.W))
+  val _short_imm_T_7 = not(imm_hi_5)
+  val _short_imm_T_8 = eq(_short_imm_T_7, 0.U(1.W))
+  val short_imm_2 = or(_short_imm_T_6, _short_imm_T_8)
+  ren2_alloc_reqs[2] := ren2_uops[2].imm_rename
+  val _T_62 = eq(ren2_alloc_fire_2, 0.U(1.W))
+  val _T_63 = or(_T_62, ren2_uops[2].iq_type[2])
+  val _T_64 = or(_T_63, ren2_uops[2].iq_type[0])
+  val _T_65 = or(_T_64, ren2_uops[2].iq_type[1])
+  val _T_66 = asUInt(reset)
+  val _T_67 = eq(_T_66, 0.U(1.W))
+  when (_T_67) {
+    val _T_68 = eq(_T_65, 0.U(1.W))
+    when (_T_68) {
+      val printf_8 = printf(clock, "Assertion failed\n    at rename-stage.scala:432 assert(!ren2_alloc_fire(w) || ren2_uops(w).iq_type(IQ_ALU) || ren2_uops(w).iq_type(IQ_MEM) || ren2_uops(w).iq_type(IQ_UNQ))\n")
+    }
+    val assert_8 = assert(clock, _T_65, "")
+  }
+  val _io_ren_stalls_2_T = eq(freelist.io.alloc_pregs[2].valid, 0.U(1.W))
+  val _io_ren_stalls_2_T_1 = and(ren2_uops[2].imm_rename, _io_ren_stalls_2_T)
+  io.ren_stalls[2] := _io_ren_stalls_2_T_1
+  val io_ren2_uops_2_newuop = Wire(MicroOp)
+  io_ren2_uops_2_newuop := ren2_uops[2]
+  val _io_ren2_uops_2_newuop_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _io_ren2_uops_2_newuop_br_mask_T_1 = and(ren2_uops[2].br_mask, _io_ren2_uops_2_newuop_br_mask_T)
+  io_ren2_uops_2_newuop.br_mask := _io_ren2_uops_2_newuop_br_mask_T_1
+  io.ren2_uops[2] := io_ren2_uops_2_newuop
+  when (ren2_uops[2].imm_rename) {
+    io.ren2_uops[2].pimm := freelist.io.alloc_pregs[2].bits
+  }
+  val _freelist_io_initial_allocation_T = not(0.U(32.W))
+  freelist.io.initial_allocation := _freelist_io_initial_allocation_T
+  for i in 0 until 3 {
+    freelist.io.reqs[${i}] := ren2_alloc_fire_${i}
+  }
+  for i in 0 until 6 {
+    freelist.io.despec[${i}].valid := 0.U(1.W)
+    freelist.io.despec[${i}].bits := DontCare
+    freelist.io.dealloc[${i}].valid := io.wakeups[${i}].valid
+    freelist.io.dealloc[${i}].bits := io.wakeups[${i}].bits.uop.pimm
+  }
+  for i in 0 until 4 {
+    freelist.io.ren_br_tags[${i}].bits := ren2_br_tags[${i}].bits
+    freelist.io.ren_br_tags[${i}].valid := ren2_br_tags[${i}].valid
+  }
+  connect(BrUpdateInfo, freelist.io.brupdate, io.brupdate)
+  freelist.io.rollback := io.rollback
+  val REG = Reg(U1, clock)
+  REG := io.rollback
+  val _T_69 = eq(REG, 0.U(1.W))
+  for i in 0 until 32 {
+    val _T_${i+70} = bits(freelist.io.debug_freelist, ${i}, ${i})
+  }
+  val _T_102 = add(_T_70, _T_71)
+  val _T_103 = bits(_T_102, 1, 0)
+  val _T_104 = add(_T_72, _T_73)
+  val _T_105 = bits(_T_104, 1, 0)
+  val _T_106 = add(_T_103, _T_105)
+  val _T_107 = bits(_T_106, 2, 0)
+  val _T_108 = add(_T_74, _T_75)
+  val _T_109 = bits(_T_108, 1, 0)
+  val _T_110 = add(_T_76, _T_77)
+  val _T_111 = bits(_T_110, 1, 0)
+  val _T_112 = add(_T_109, _T_111)
+  val _T_113 = bits(_T_112, 2, 0)
+  val _T_114 = add(_T_107, _T_113)
+  val _T_115 = bits(_T_114, 3, 0)
+  val _T_116 = add(_T_78, _T_79)
+  val _T_117 = bits(_T_116, 1, 0)
+  val _T_118 = add(_T_80, _T_81)
+  val _T_119 = bits(_T_118, 1, 0)
+  val _T_120 = add(_T_117, _T_119)
+  val _T_121 = bits(_T_120, 2, 0)
+  val _T_122 = add(_T_82, _T_83)
+  val _T_123 = bits(_T_122, 1, 0)
+  val _T_124 = add(_T_84, _T_85)
+  val _T_125 = bits(_T_124, 1, 0)
+  val _T_126 = add(_T_123, _T_125)
+  val _T_127 = bits(_T_126, 2, 0)
+  val _T_128 = add(_T_121, _T_127)
+  val _T_129 = bits(_T_128, 3, 0)
+  val _T_130 = add(_T_115, _T_129)
+  val _T_131 = bits(_T_130, 4, 0)
+  val _T_132 = add(_T_86, _T_87)
+  val _T_133 = bits(_T_132, 1, 0)
+  val _T_134 = add(_T_88, _T_89)
+  val _T_135 = bits(_T_134, 1, 0)
+  val _T_136 = add(_T_133, _T_135)
+  val _T_137 = bits(_T_136, 2, 0)
+  val _T_138 = add(_T_90, _T_91)
+  val _T_139 = bits(_T_138, 1, 0)
+  val _T_140 = add(_T_92, _T_93)
+  val _T_141 = bits(_T_140, 1, 0)
+  val _T_142 = add(_T_139, _T_141)
+  val _T_143 = bits(_T_142, 2, 0)
+  val _T_144 = add(_T_137, _T_143)
+  val _T_145 = bits(_T_144, 3, 0)
+  val _T_146 = add(_T_94, _T_95)
+  val _T_147 = bits(_T_146, 1, 0)
+  val _T_148 = add(_T_96, _T_97)
+  val _T_149 = bits(_T_148, 1, 0)
+  val _T_150 = add(_T_147, _T_149)
+  val _T_151 = bits(_T_150, 2, 0)
+  val _T_152 = add(_T_98, _T_99)
+  val _T_153 = bits(_T_152, 1, 0)
+  val _T_154 = add(_T_100, _T_101)
+  val _T_155 = bits(_T_154, 1, 0)
+  val _T_156 = add(_T_153, _T_155)
+  val _T_157 = bits(_T_156, 2, 0)
+  val _T_158 = add(_T_151, _T_157)
+  val _T_159 = bits(_T_158, 3, 0)
+  val _T_160 = add(_T_145, _T_159)
+  val _T_161 = bits(_T_160, 4, 0)
+  val _T_162 = add(_T_131, _T_161)
+  val _T_163 = bits(_T_162, 5, 0)
+  val _T_164 = eq(_T_163, 32.U(6.W))
+  val _T_165 = or(_T_69, _T_164)
+  val _T_166 = asUInt(reset)
+  val _T_167 = eq(_T_166, 0.U(1.W))
+  when (_T_167) {
+    val _T_168 = eq(_T_165, 0.U(1.W))
+    when (_T_168) {
+      val printf_9 = printf(clock, "Assertion failed: [freelist] Leaking physical registers.\n    at rename-stage.scala:458 assert (!RegNext(io.rollback) || PopCount(freelist.io.debug_freelist) === (numImmPhysRegs).U,\n")
+    }
+    val assert_9 = assert(clock, _T_165, "")
+  }
+}

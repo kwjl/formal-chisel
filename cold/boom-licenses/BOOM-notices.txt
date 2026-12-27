@@ -1,0 +1,94 @@
+Notices from BOOM files under src/main/scala/v4
+
+common/config-mixins.scala
+common/micro-op.scala
+common/package.scala
+common/parameters.scala
+exu/decode.scala
+exu/execution-units/fpu.scala
+exu/fp-pipeline.scala
+exu/issue-units/issue-slot.scala
+exu/issue-units/issue-unit-age-ordered.scala
+exu/issue-units/issue-unit-banked.scala
+exu/issue-units/issue-unit.scala
+
+// Copyright (c) 2015 - 2018, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+common/consts.scala
+
+// Copyright (c) 2011 - 2018, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+common/tile.scala
+
+// Copyright (c) 2017 - 2018, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+common/types.scala
+
+// Copyright (c) 2018 - 2018, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+exu/core.scala
+exu/rename/rename-busytable.scala
+exu/rename/rename-freelist.scala
+exu/rename/rename-maptable.scala
+ifu/fetch-target-queue.scala
+util/util.scala
+
+// Copyright (c) 2015 - 2019, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+exu/dispatch.scala
+exu/rename/rename-stage.scala
+
+// Copyright (c) 2012 - 2019, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+exu/execution-units/execution-unit.scala
+exu/execution-units/functional-unit.scala
+exu/register-read/regfile.scala
+exu/rob.scala
+
+// Copyright (c) 2013 - 2018, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+exu/execution-units/fdiv.scala
+
+// Copyright (c) 2016 - 2018, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+exu/execution-units/rocc.scala
+
+// Copyright (c) 2013 - 2019, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+ifu/bpd/ras.scala
+ifu/frontend.scala
+ifu/icache.scala
+util/seqmem-transformable.scala
+
+// Copyright (c) 2017 - 2019, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+ifu/fetch-buffer.scala
+util/elastic-reg.scala
+util/elastic-sram.scala
+
+// Copyright (c) 2018 - 2019, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+lsu/dcache.scala
+lsu/mshrs.scala
+
+// See LICENSE.Berkeley and LICENSE.SiFive in Rocket-Chip for license details.
+
+lsu/lsu.scala
+
+// Copyright (c) 2012 - 2018, The Regents of the University of California (Regents).
+// All Rights Reserved. See LICENSE and LICENSE.SiFive for license details.
+
+lsu/prefetcher.scala
+
+// See LICENSE.Berkeley for license details.

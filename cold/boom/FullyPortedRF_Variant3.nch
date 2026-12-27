@@ -1,0 +1,24 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/register-read/regfile.scala 186:7
+class FullyPortedRF_Variant3 as FullyPortedRF {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_97
+  for i in 0 until 3 {
+    io.arb_read_reqs[${i}].ready := 1.U(1.W)
+  }
+  val regfile = Mem(32, U1)
+  for i in 0 until 3 {
+    val io_rrd_read_resps_${i}_REG = Reg(U, clock)
+    io_rrd_read_resps_${i}_REG := io.arb_read_reqs[${i}].bits
+    val _io_rrd_read_resps_${i}_T = or(io_rrd_read_resps_${i}_REG, 0.U(5.W))
+    val _io_rrd_read_resps_${i}_T_1 = bits(_io_rrd_read_resps_${i}_T, 4, 0)
+    val io_rrd_read_resps_${i}_MPORT = memPort(regfile, infer, _io_rrd_read_resps_${i}_T_1, clock)
+    io.rrd_read_resps[${i}] := io_rrd_read_resps_${i}_MPORT
+  }
+  when (io.write_ports[0].valid) {
+    val _T = bits(io.write_ports[0].bits.addr, 4, 0)
+    val MPORT = memPort(regfile, infer, _T, clock)
+    MPORT := io.write_ports[0].bits.data
+  }
+}

@@ -4,7 +4,7 @@ Build RISC-V SystemVerilog through CIRCT. The Rust binary `fc` has four paths.
 
 | Command | Hardware | Configuration |
 | --- | --- | --- |
-| `fc cold` | Fresh elaboration of [Scala Chisel Large BOOM v4](cold/src/main/scala/Elaborate.scala) from a native executable or the JVM | Fixed 64-tile benchmark with mandatory Lean 4 verification |
+| `fc cold` | Fresh compilation of the [native Large BOOM v4 port](cold/boom/LargeBoom.nch) or its [Scala Chisel reference](cold/src/main/scala/Elaborate.scala) | Fixed 64-tile benchmark with mandatory Lean 4 verification |
 | `fc boom` | Berkeley Large BOOM v4 from a pinned Chisel FIRRTL snapshot | 1–1024 identical tiles, each with a distinct hart ID and its own TileLink port |
 | `fc build` | An original speculative RV64 integer core written in the [embedded Rust HDL](src/dsl/mod.rs) | 1–1024 harts, power-of-two ROB depth 4–256, issue width 1–8 bounded by depth |
 | `fc lower` | Existing self-contained FIRRTL, including the original Chipyard test harness | FIRRTL and optional annotation files supplied by the caller |
@@ -13,32 +13,31 @@ All three cluster paths compile one hardware definition and instantiate it acros
 
 ## Cold builds of 64 Large BOOM tiles
 
-**Fresh native builds took 7.75 s**, a 1.93× speedup over Scala/JVM release and 1.36× over the earlier JVM-free path. The 100× target would require 149 ms. Constructing and verifying MLIR alone took 240 ms, followed by 4.01 s for CIRCT passes and export.
+**The JVM-free port took 4.51 s including generator compilation, CIRCT, linking and Lean 4.** The [clean Scala Chisel reference](benchmarks/port-source.json) took 37.22 s. That is **8.25×** on the measured Apple M4 Pro. Reaching 100× would require 372 ms end to end. CIRCT alone took 4.35 s.
 
-[The 18-run comparison](benchmarks/direct.json) used the same 64-tile configuration on an Apple M4 Pro. Each measurement included Lean 4. All six variants matched on SystemVerilog and Lean proof bytes.
+A [single run that also rebuilt both C++ tools](benchmarks/port-tools.json) took 12.51 s for native and 37.01 s for Scala, or **2.96×**. With precompiled Scala classes and the same direct CIRCT backend, [the medians](benchmarks/port.json) were 7.87 s for Scala and 4.43 s for native, a **1.78×** speedup.
 
-| Median of three fresh builds | Scala/JVM | Native |
-| --- | ---: | ---: |
-| Text FIRRTL, release settings | 14.94 s | — |
-| Text FIRRTL, tuned settings | 11.46 s | 10.56 s |
-| Direct MLIR, stock passes | — | 8.60 s |
-| Direct MLIR, specialized passes | 8.85 s | **7.75 s** |
-
-[Rebuilding the generators from source](benchmarks/direct-source.json) took **117.86 s** through SystemVerilog and Lean on the native path, compared with **48.02 s** for Scala release. These are single runs with provisioned dependencies. Native Image accounted for 68.58 s of the native build.
-
-`make cold-tools` uses a JDK to compile the pinned Scala sources into a standalone native generator. It also builds a C++20 compiler against the matching CIRCT SDK. Subsequent native hardware builds run without Java or the `firtool` executable. Chisel emits typed binary events into a private temporary directory, and [the native builder](cold/direct/ir.h) constructs MLIR in memory. The [specialized pipeline](cold/direct/pipeline.h) emits SystemVerilog. No textual FIRRTL or MLIR assembly is produced on this path.
+The [native frontend](cold/native/README.md) reads two Scala Chisel classes directly. It compiles the rest of the tile from an editable dialect specialized during development from a one-time elaboration of the pinned Scala design. Native builds require no JDK, GraalVM, pre-elaborated FIRRTL or hardware cache. Upstream Scala changes outside the supported subset require porting. Both implementations generate the same circuit events, final SystemVerilog and Lean proof for this configuration.
 
 ```sh
-make bootstrap                     # CIRCT and Lean
-make cold-tools                    # provision the JDK and CIRCT SDK, compile both generators and the C++ builder
-make check-cold                    # native build and SV elaboration check for all 64 tiles
-make verify-direct                 # compare with Scala, check bad inputs and rejection of failing proofs
-make boot-cold                     # single-tile instruction tests in Icarus
-make bench-cold                    # compare six configurations over three rounds
-make bench-cold-source             # clean generator builds, Scala release and direct native
+make bootstrap                     # provision CIRCT and Lean 4
+make -j3 cold-tools                # build the Rust driver and C++20 tools
+make check-cold                    # compile the port and check all 64 SV instances
+make check-jvm-free                # rebuild all native tools and RTL in isolation
+make verify-native                 # exercise source edits and diagnostics
+make boot-cold                     # single-tile Icarus program at three IDs
 ```
 
-Native RTL is written to `build/cold64/BoomCluster.sv`. Use `target/release/fc cold --ir firrtl` for the earlier text path and `--circt-timing` to profile the passes. The [benchmark protocol](cold/README.md) documents the exact workload, verification scope, source revisions and pipeline choices.
+Native outputs are in `build/cold64/`. Use `target/release/fc cold --source DIR` for a different copy of the generator or `--circt-timing` to profile passes. Lean checks representability and uniqueness of the hart IDs. The [benchmark protocol](cold/README.md) describes the design boundary and other checks. See [the license notices](cold/boom-licenses/README.md) for the port.
+
+The following comparisons additionally use a JDK for the original Scala generator.
+
+```sh
+make verify-direct                 # exact agreement before lowering and after export
+make verify-scala                  # compare the two Scala-source modules in Icarus
+make bench-cold                    # four cases, three rounds with prepared Scala classes
+make bench-cold-source             # one clean generator build for each implementation
+```
 
 ## Build and check
 

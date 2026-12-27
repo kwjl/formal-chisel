@@ -1,0 +1,527 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/rename/rename-freelist.scala 52:7
+class RenameFreeList_Variant3 as RenameFreeList {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_87
+  val free_list = RegInit(U32, clock, reset, io.initial_allocation)
+  val spec_alloc_list = RegInit(U32, clock, reset, 0.U(32.W))
+  val br_alloc_lists = Reg(Vec(16, U32), clock)
+  val sels = Wire(Vec(3, U32))
+  val _sels_sels_0_T = bits(free_list, 0, 0)
+  for i in 0 until 31 {
+    val _sels_sels_0_T_${i+1} = bits(free_list, ${i+1}, ${i+1})
+  }
+  val _sels_sels_0_T_32 = mux(_sels_sels_0_T_31, 2147483648.U(32.W), 0.U(32.W))
+  val _sels_sels_0_T_33 = mux(_sels_sels_0_T_30, 1073741824.U(32.W), _sels_sels_0_T_32)
+  val _sels_sels_0_T_34 = mux(_sels_sels_0_T_29, 536870912.U(32.W), _sels_sels_0_T_33)
+  val _sels_sels_0_T_35 = mux(_sels_sels_0_T_28, 268435456.U(32.W), _sels_sels_0_T_34)
+  val _sels_sels_0_T_36 = mux(_sels_sels_0_T_27, 134217728.U(32.W), _sels_sels_0_T_35)
+  val _sels_sels_0_T_37 = mux(_sels_sels_0_T_26, 67108864.U(32.W), _sels_sels_0_T_36)
+  val _sels_sels_0_T_38 = mux(_sels_sels_0_T_25, 33554432.U(32.W), _sels_sels_0_T_37)
+  val _sels_sels_0_T_39 = mux(_sels_sels_0_T_24, 16777216.U(32.W), _sels_sels_0_T_38)
+  val _sels_sels_0_T_40 = mux(_sels_sels_0_T_23, 8388608.U(32.W), _sels_sels_0_T_39)
+  val _sels_sels_0_T_41 = mux(_sels_sels_0_T_22, 4194304.U(32.W), _sels_sels_0_T_40)
+  val _sels_sels_0_T_42 = mux(_sels_sels_0_T_21, 2097152.U(32.W), _sels_sels_0_T_41)
+  val _sels_sels_0_T_43 = mux(_sels_sels_0_T_20, 1048576.U(32.W), _sels_sels_0_T_42)
+  val _sels_sels_0_T_44 = mux(_sels_sels_0_T_19, 524288.U(32.W), _sels_sels_0_T_43)
+  val _sels_sels_0_T_45 = mux(_sels_sels_0_T_18, 262144.U(32.W), _sels_sels_0_T_44)
+  val _sels_sels_0_T_46 = mux(_sels_sels_0_T_17, 131072.U(32.W), _sels_sels_0_T_45)
+  val _sels_sels_0_T_47 = mux(_sels_sels_0_T_16, 65536.U(32.W), _sels_sels_0_T_46)
+  val _sels_sels_0_T_48 = mux(_sels_sels_0_T_15, 32768.U(32.W), _sels_sels_0_T_47)
+  val _sels_sels_0_T_49 = mux(_sels_sels_0_T_14, 16384.U(32.W), _sels_sels_0_T_48)
+  val _sels_sels_0_T_50 = mux(_sels_sels_0_T_13, 8192.U(32.W), _sels_sels_0_T_49)
+  val _sels_sels_0_T_51 = mux(_sels_sels_0_T_12, 4096.U(32.W), _sels_sels_0_T_50)
+  val _sels_sels_0_T_52 = mux(_sels_sels_0_T_11, 2048.U(32.W), _sels_sels_0_T_51)
+  val _sels_sels_0_T_53 = mux(_sels_sels_0_T_10, 1024.U(32.W), _sels_sels_0_T_52)
+  val _sels_sels_0_T_54 = mux(_sels_sels_0_T_9, 512.U(32.W), _sels_sels_0_T_53)
+  val _sels_sels_0_T_55 = mux(_sels_sels_0_T_8, 256.U(32.W), _sels_sels_0_T_54)
+  val _sels_sels_0_T_56 = mux(_sels_sels_0_T_7, 128.U(32.W), _sels_sels_0_T_55)
+  val _sels_sels_0_T_57 = mux(_sels_sels_0_T_6, 64.U(32.W), _sels_sels_0_T_56)
+  val _sels_sels_0_T_58 = mux(_sels_sels_0_T_5, 32.U(32.W), _sels_sels_0_T_57)
+  val _sels_sels_0_T_59 = mux(_sels_sels_0_T_4, 16.U(32.W), _sels_sels_0_T_58)
+  val _sels_sels_0_T_60 = mux(_sels_sels_0_T_3, 8.U(32.W), _sels_sels_0_T_59)
+  val _sels_sels_0_T_61 = mux(_sels_sels_0_T_2, 4.U(32.W), _sels_sels_0_T_60)
+  val _sels_sels_0_T_62 = mux(_sels_sels_0_T_1, 2.U(32.W), _sels_sels_0_T_61)
+  val _sels_sels_0_T_63 = mux(_sels_sels_0_T, 1.U(32.W), _sels_sels_0_T_62)
+  sels[0] := _sels_sels_0_T_63
+  val _sels_T = not(sels[0])
+  val _sels_T_1 = and(free_list, _sels_T)
+  val _sels_sels_1_T = bits(_sels_T_1, 0, 0)
+  for i in 0 until 31 {
+    val _sels_sels_1_T_${i+1} = bits(_sels_T_1, ${i+1}, ${i+1})
+  }
+  val _sels_sels_1_T_32 = mux(_sels_sels_1_T_31, 2147483648.U(32.W), 0.U(32.W))
+  val _sels_sels_1_T_33 = mux(_sels_sels_1_T_30, 1073741824.U(32.W), _sels_sels_1_T_32)
+  val _sels_sels_1_T_34 = mux(_sels_sels_1_T_29, 536870912.U(32.W), _sels_sels_1_T_33)
+  val _sels_sels_1_T_35 = mux(_sels_sels_1_T_28, 268435456.U(32.W), _sels_sels_1_T_34)
+  val _sels_sels_1_T_36 = mux(_sels_sels_1_T_27, 134217728.U(32.W), _sels_sels_1_T_35)
+  val _sels_sels_1_T_37 = mux(_sels_sels_1_T_26, 67108864.U(32.W), _sels_sels_1_T_36)
+  val _sels_sels_1_T_38 = mux(_sels_sels_1_T_25, 33554432.U(32.W), _sels_sels_1_T_37)
+  val _sels_sels_1_T_39 = mux(_sels_sels_1_T_24, 16777216.U(32.W), _sels_sels_1_T_38)
+  val _sels_sels_1_T_40 = mux(_sels_sels_1_T_23, 8388608.U(32.W), _sels_sels_1_T_39)
+  val _sels_sels_1_T_41 = mux(_sels_sels_1_T_22, 4194304.U(32.W), _sels_sels_1_T_40)
+  val _sels_sels_1_T_42 = mux(_sels_sels_1_T_21, 2097152.U(32.W), _sels_sels_1_T_41)
+  val _sels_sels_1_T_43 = mux(_sels_sels_1_T_20, 1048576.U(32.W), _sels_sels_1_T_42)
+  val _sels_sels_1_T_44 = mux(_sels_sels_1_T_19, 524288.U(32.W), _sels_sels_1_T_43)
+  val _sels_sels_1_T_45 = mux(_sels_sels_1_T_18, 262144.U(32.W), _sels_sels_1_T_44)
+  val _sels_sels_1_T_46 = mux(_sels_sels_1_T_17, 131072.U(32.W), _sels_sels_1_T_45)
+  val _sels_sels_1_T_47 = mux(_sels_sels_1_T_16, 65536.U(32.W), _sels_sels_1_T_46)
+  val _sels_sels_1_T_48 = mux(_sels_sels_1_T_15, 32768.U(32.W), _sels_sels_1_T_47)
+  val _sels_sels_1_T_49 = mux(_sels_sels_1_T_14, 16384.U(32.W), _sels_sels_1_T_48)
+  val _sels_sels_1_T_50 = mux(_sels_sels_1_T_13, 8192.U(32.W), _sels_sels_1_T_49)
+  val _sels_sels_1_T_51 = mux(_sels_sels_1_T_12, 4096.U(32.W), _sels_sels_1_T_50)
+  val _sels_sels_1_T_52 = mux(_sels_sels_1_T_11, 2048.U(32.W), _sels_sels_1_T_51)
+  val _sels_sels_1_T_53 = mux(_sels_sels_1_T_10, 1024.U(32.W), _sels_sels_1_T_52)
+  val _sels_sels_1_T_54 = mux(_sels_sels_1_T_9, 512.U(32.W), _sels_sels_1_T_53)
+  val _sels_sels_1_T_55 = mux(_sels_sels_1_T_8, 256.U(32.W), _sels_sels_1_T_54)
+  val _sels_sels_1_T_56 = mux(_sels_sels_1_T_7, 128.U(32.W), _sels_sels_1_T_55)
+  val _sels_sels_1_T_57 = mux(_sels_sels_1_T_6, 64.U(32.W), _sels_sels_1_T_56)
+  val _sels_sels_1_T_58 = mux(_sels_sels_1_T_5, 32.U(32.W), _sels_sels_1_T_57)
+  val _sels_sels_1_T_59 = mux(_sels_sels_1_T_4, 16.U(32.W), _sels_sels_1_T_58)
+  val _sels_sels_1_T_60 = mux(_sels_sels_1_T_3, 8.U(32.W), _sels_sels_1_T_59)
+  val _sels_sels_1_T_61 = mux(_sels_sels_1_T_2, 4.U(32.W), _sels_sels_1_T_60)
+  val _sels_sels_1_T_62 = mux(_sels_sels_1_T_1, 2.U(32.W), _sels_sels_1_T_61)
+  val _sels_sels_1_T_63 = mux(_sels_sels_1_T, 1.U(32.W), _sels_sels_1_T_62)
+  sels[1] := _sels_sels_1_T_63
+  val _sels_T_2 = not(sels[1])
+  val _sels_T_3 = and(_sels_T_1, _sels_T_2)
+  val _sels_sels_2_T = bits(_sels_T_3, 0, 0)
+  for i in 0 until 31 {
+    val _sels_sels_2_T_${i+1} = bits(_sels_T_3, ${i+1}, ${i+1})
+  }
+  val _sels_sels_2_T_32 = mux(_sels_sels_2_T_31, 2147483648.U(32.W), 0.U(32.W))
+  val _sels_sels_2_T_33 = mux(_sels_sels_2_T_30, 1073741824.U(32.W), _sels_sels_2_T_32)
+  val _sels_sels_2_T_34 = mux(_sels_sels_2_T_29, 536870912.U(32.W), _sels_sels_2_T_33)
+  val _sels_sels_2_T_35 = mux(_sels_sels_2_T_28, 268435456.U(32.W), _sels_sels_2_T_34)
+  val _sels_sels_2_T_36 = mux(_sels_sels_2_T_27, 134217728.U(32.W), _sels_sels_2_T_35)
+  val _sels_sels_2_T_37 = mux(_sels_sels_2_T_26, 67108864.U(32.W), _sels_sels_2_T_36)
+  val _sels_sels_2_T_38 = mux(_sels_sels_2_T_25, 33554432.U(32.W), _sels_sels_2_T_37)
+  val _sels_sels_2_T_39 = mux(_sels_sels_2_T_24, 16777216.U(32.W), _sels_sels_2_T_38)
+  val _sels_sels_2_T_40 = mux(_sels_sels_2_T_23, 8388608.U(32.W), _sels_sels_2_T_39)
+  val _sels_sels_2_T_41 = mux(_sels_sels_2_T_22, 4194304.U(32.W), _sels_sels_2_T_40)
+  val _sels_sels_2_T_42 = mux(_sels_sels_2_T_21, 2097152.U(32.W), _sels_sels_2_T_41)
+  val _sels_sels_2_T_43 = mux(_sels_sels_2_T_20, 1048576.U(32.W), _sels_sels_2_T_42)
+  val _sels_sels_2_T_44 = mux(_sels_sels_2_T_19, 524288.U(32.W), _sels_sels_2_T_43)
+  val _sels_sels_2_T_45 = mux(_sels_sels_2_T_18, 262144.U(32.W), _sels_sels_2_T_44)
+  val _sels_sels_2_T_46 = mux(_sels_sels_2_T_17, 131072.U(32.W), _sels_sels_2_T_45)
+  val _sels_sels_2_T_47 = mux(_sels_sels_2_T_16, 65536.U(32.W), _sels_sels_2_T_46)
+  val _sels_sels_2_T_48 = mux(_sels_sels_2_T_15, 32768.U(32.W), _sels_sels_2_T_47)
+  val _sels_sels_2_T_49 = mux(_sels_sels_2_T_14, 16384.U(32.W), _sels_sels_2_T_48)
+  val _sels_sels_2_T_50 = mux(_sels_sels_2_T_13, 8192.U(32.W), _sels_sels_2_T_49)
+  val _sels_sels_2_T_51 = mux(_sels_sels_2_T_12, 4096.U(32.W), _sels_sels_2_T_50)
+  val _sels_sels_2_T_52 = mux(_sels_sels_2_T_11, 2048.U(32.W), _sels_sels_2_T_51)
+  val _sels_sels_2_T_53 = mux(_sels_sels_2_T_10, 1024.U(32.W), _sels_sels_2_T_52)
+  val _sels_sels_2_T_54 = mux(_sels_sels_2_T_9, 512.U(32.W), _sels_sels_2_T_53)
+  val _sels_sels_2_T_55 = mux(_sels_sels_2_T_8, 256.U(32.W), _sels_sels_2_T_54)
+  val _sels_sels_2_T_56 = mux(_sels_sels_2_T_7, 128.U(32.W), _sels_sels_2_T_55)
+  val _sels_sels_2_T_57 = mux(_sels_sels_2_T_6, 64.U(32.W), _sels_sels_2_T_56)
+  val _sels_sels_2_T_58 = mux(_sels_sels_2_T_5, 32.U(32.W), _sels_sels_2_T_57)
+  val _sels_sels_2_T_59 = mux(_sels_sels_2_T_4, 16.U(32.W), _sels_sels_2_T_58)
+  val _sels_sels_2_T_60 = mux(_sels_sels_2_T_3, 8.U(32.W), _sels_sels_2_T_59)
+  val _sels_sels_2_T_61 = mux(_sels_sels_2_T_2, 4.U(32.W), _sels_sels_2_T_60)
+  val _sels_sels_2_T_62 = mux(_sels_sels_2_T_1, 2.U(32.W), _sels_sels_2_T_61)
+  val _sels_sels_2_T_63 = mux(_sels_sels_2_T, 1.U(32.W), _sels_sels_2_T_62)
+  sels[2] := _sels_sels_2_T_63
+  val _sels_T_4 = not(sels[2])
+  val _sels_T_5 = and(_sels_T_3, _sels_T_4)
+  val sel_fire = Wire(Vec(3, U1))
+  val _allocs_T = dshl(1.U(1.W), io.alloc_pregs[0].bits)
+  val allocs_0 = bits(_allocs_T, 31, 0)
+  val _allocs_T_1 = dshl(1.U(1.W), io.alloc_pregs[1].bits)
+  val allocs_1 = bits(_allocs_T_1, 31, 0)
+  val _allocs_T_2 = dshl(1.U(1.W), io.alloc_pregs[2].bits)
+  val allocs_2 = bits(_allocs_T_2, 31, 0)
+  val _alloc_masks_T = mux(io.reqs[2], 4294967295.U(32.W), 0.U(32.W))
+  val _alloc_masks_T_1 = and(allocs_2, _alloc_masks_T)
+  val alloc_masks_2 = or(0.U(32.W), _alloc_masks_T_1)
+  val _alloc_masks_T_2 = mux(io.reqs[1], 4294967295.U(32.W), 0.U(32.W))
+  val _alloc_masks_T_3 = and(allocs_1, _alloc_masks_T_2)
+  val alloc_masks_1 = or(alloc_masks_2, _alloc_masks_T_3)
+  val _alloc_masks_T_4 = mux(io.reqs[0], 4294967295.U(32.W), 0.U(32.W))
+  val _alloc_masks_T_5 = and(allocs_0, _alloc_masks_T_4)
+  val alloc_masks_0 = or(alloc_masks_1, _alloc_masks_T_5)
+  val _sel_mask_T = mux(sel_fire[0], 4294967295.U(32.W), 0.U(32.W))
+  val _sel_mask_T_1 = and(sels[0], _sel_mask_T)
+  val _sel_mask_T_2 = mux(sel_fire[1], 4294967295.U(32.W), 0.U(32.W))
+  val _sel_mask_T_3 = and(sels[1], _sel_mask_T_2)
+  val _sel_mask_T_4 = mux(sel_fire[2], 4294967295.U(32.W), 0.U(32.W))
+  val _sel_mask_T_5 = and(sels[2], _sel_mask_T_4)
+  val _sel_mask_T_6 = or(_sel_mask_T_1, _sel_mask_T_3)
+  val sel_mask = or(_sel_mask_T_6, _sel_mask_T_5)
+  val _br_deallocs_T = mux(io.brupdate.b2.mispredict, 4294967295.U(32.W), 0.U(32.W))
+  val br_deallocs = and(br_alloc_lists[io.brupdate.b2.uop.br_tag], _br_deallocs_T)
+  val com_deallocs_REG = Reg(Vec(6, Valid_U5), clock)
+  for i in 0 until 6 {
+    com_deallocs_REG[${i}].bits := io.dealloc[${i}].bits
+    com_deallocs_REG[${i}].valid := io.dealloc[${i}].valid
+  }
+  val _com_deallocs_T = dshl(1.U(1.W), com_deallocs_REG[0].bits)
+  val _com_deallocs_T_1 = bits(_com_deallocs_T, 31, 0)
+  for i in 0 until 5 {
+    val _com_deallocs_T_${i*4+2} = mux(com_deallocs_REG[${i}].valid, 4294967295.U(32.W), 0.U(32.W))
+    val _com_deallocs_T_${i*4+3} = and(_com_deallocs_T_${i*4+1}, _com_deallocs_T_${i*4+2})
+    val _com_deallocs_T_${i*4+4} = dshl(1.U(1.W), com_deallocs_REG[${i+1}].bits)
+    val _com_deallocs_T_${i*4+5} = bits(_com_deallocs_T_${i*4+4}, 31, 0)
+  }
+  val _com_deallocs_T_22 = mux(com_deallocs_REG[5].valid, 4294967295.U(32.W), 0.U(32.W))
+  val _com_deallocs_T_23 = and(_com_deallocs_T_21, _com_deallocs_T_22)
+  val _com_deallocs_T_24 = or(_com_deallocs_T_3, _com_deallocs_T_7)
+  for i in 0 until 3 {
+    val _com_deallocs_T_${i+25} = or(_com_deallocs_T_${i+24}, _com_deallocs_T_${i*4+11})
+  }
+  val com_deallocs = or(_com_deallocs_T_27, _com_deallocs_T_23)
+  val _rollback_deallocs_T = mux(io.rollback, 4294967295.U(32.W), 0.U(32.W))
+  val rollback_deallocs = and(spec_alloc_list, _rollback_deallocs_T)
+  val _dealloc_mask_T = or(com_deallocs, br_deallocs)
+  val dealloc_mask = or(_dealloc_mask_T, rollback_deallocs)
+  val _com_despec_T = dshl(1.U(1.W), io.despec[0].bits)
+  val _com_despec_T_1 = bits(_com_despec_T, 31, 0)
+  for i in 0 until 5 {
+    val _com_despec_T_${i*4+2} = mux(io.despec[${i}].valid, 4294967295.U(32.W), 0.U(32.W))
+    val _com_despec_T_${i*4+3} = and(_com_despec_T_${i*4+1}, _com_despec_T_${i*4+2})
+    val _com_despec_T_${i*4+4} = dshl(1.U(1.W), io.despec[${i+1}].bits)
+    val _com_despec_T_${i*4+5} = bits(_com_despec_T_${i*4+4}, 31, 0)
+  }
+  val _com_despec_T_22 = mux(io.despec[5].valid, 4294967295.U(32.W), 0.U(32.W))
+  val _com_despec_T_23 = and(_com_despec_T_21, _com_despec_T_22)
+  val _com_despec_T_24 = or(_com_despec_T_3, _com_despec_T_7)
+  for i in 0 until 3 {
+    val _com_despec_T_${i+25} = or(_com_despec_T_${i+24}, _com_despec_T_${i*4+11})
+  }
+  val com_despec = or(_com_despec_T_27, _com_despec_T_23)
+  val _updated_br_alloc_list_T = not(br_deallocs)
+  val _updated_br_alloc_list_T_1 = and(br_alloc_lists[0], _updated_br_alloc_list_T)
+  val _updated_br_alloc_list_T_2 = not(com_deallocs)
+  val _updated_br_alloc_list_T_3 = and(_updated_br_alloc_list_T_1, _updated_br_alloc_list_T_2)
+  val updated_br_alloc_list = or(_updated_br_alloc_list_T_3, alloc_masks_0)
+  br_alloc_lists[0] := updated_br_alloc_list
+  for i in 0 until 15 {
+    val _updated_br_alloc_list_T_${i*4+4} = not(br_deallocs)
+    val _updated_br_alloc_list_T_${i*4+5} = and(br_alloc_lists[${i+1}], _updated_br_alloc_list_T_${i*4+4})
+    val _updated_br_alloc_list_T_${i*4+6} = not(com_deallocs)
+    val _updated_br_alloc_list_T_${i*4+7} = and(_updated_br_alloc_list_T_${i*4+5}, _updated_br_alloc_list_T_${i*4+6})
+    val updated_br_alloc_list_${i+1} = or(_updated_br_alloc_list_T_${i*4+7}, alloc_masks_0)
+    br_alloc_lists[${i+1}] := updated_br_alloc_list_${i+1}
+  }
+  val _br_slots_WIRE = Wire(Vec(4, U1))
+  for i in 0 until 4 {
+    _br_slots_WIRE[${i}] := io.ren_br_tags[${i}].valid
+  }
+  val br_slots_lo = cat(_br_slots_WIRE[1], _br_slots_WIRE[0])
+  val br_slots_hi = cat(_br_slots_WIRE[3], _br_slots_WIRE[2])
+  val br_slots = cat(br_slots_hi, br_slots_lo)
+  val _list_req_T = eq(io.ren_br_tags[0].bits, 0.U(1.W))
+  for i in 0 until 3 {
+    val _list_req_T_${i+1} = eq(io.ren_br_tags[${i+1}].bits, 0.U(1.W))
+  }
+  val _list_req_WIRE = Wire(Vec(4, U1))
+  _list_req_WIRE[0] := _list_req_T
+  for i in 0 until 3 {
+    _list_req_WIRE[${i+1}] := _list_req_T_${i+1}
+  }
+  val list_req_lo = cat(_list_req_WIRE[1], _list_req_WIRE[0])
+  val list_req_hi = cat(_list_req_WIRE[3], _list_req_WIRE[2])
+  val _list_req_T_4 = cat(list_req_hi, list_req_lo)
+  val list_req = and(_list_req_T_4, br_slots)
+  val new_list = orr(list_req)
+  when (new_list) {
+    val _br_alloc_lists_0_T = bits(list_req, 0, 0)
+    for i in 0 until 3 {
+      val _br_alloc_lists_0_T_${i+1} = bits(list_req, ${i+1}, ${i+1})
+    }
+    val _br_alloc_lists_0_T_4 = mux(_br_alloc_lists_0_T, alloc_masks_0, 0.U(1.W))
+    val _br_alloc_lists_0_T_5 = mux(_br_alloc_lists_0_T_1, alloc_masks_1, 0.U(1.W))
+    val _br_alloc_lists_0_T_6 = mux(_br_alloc_lists_0_T_2, alloc_masks_2, 0.U(1.W))
+    val _br_alloc_lists_0_T_7 = mux(_br_alloc_lists_0_T_3, 0.U(32.W), 0.U(1.W))
+    val _br_alloc_lists_0_T_8 = or(_br_alloc_lists_0_T_4, _br_alloc_lists_0_T_5)
+    val _br_alloc_lists_0_T_9 = or(_br_alloc_lists_0_T_8, _br_alloc_lists_0_T_6)
+    val _br_alloc_lists_0_T_10 = or(_br_alloc_lists_0_T_9, _br_alloc_lists_0_T_7)
+    val _br_alloc_lists_0_WIRE = Wire(U32)
+    _br_alloc_lists_0_WIRE := _br_alloc_lists_0_T_10
+    br_alloc_lists[0] := _br_alloc_lists_0_WIRE
+  }
+  for i in 0 until 4 {
+    val _list_req_T_${i+5} = eq(io.ren_br_tags[${i}].bits, 1.U(1.W))
+  }
+  val _list_req_WIRE_1 = Wire(Vec(4, U1))
+  for i in 0 until 4 {
+    _list_req_WIRE_1[${i}] := _list_req_T_${i+5}
+  }
+  val list_req_lo_1 = cat(_list_req_WIRE_1[1], _list_req_WIRE_1[0])
+  val list_req_hi_1 = cat(_list_req_WIRE_1[3], _list_req_WIRE_1[2])
+  val _list_req_T_9 = cat(list_req_hi_1, list_req_lo_1)
+  val list_req_1 = and(_list_req_T_9, br_slots)
+  val new_list_1 = orr(list_req_1)
+  when (new_list_1) {
+    val _br_alloc_lists_1_T = bits(list_req_1, 0, 0)
+    for i in 0 until 3 {
+      val _br_alloc_lists_1_T_${i+1} = bits(list_req_1, ${i+1}, ${i+1})
+    }
+    val _br_alloc_lists_1_T_4 = mux(_br_alloc_lists_1_T, alloc_masks_0, 0.U(1.W))
+    val _br_alloc_lists_1_T_5 = mux(_br_alloc_lists_1_T_1, alloc_masks_1, 0.U(1.W))
+    val _br_alloc_lists_1_T_6 = mux(_br_alloc_lists_1_T_2, alloc_masks_2, 0.U(1.W))
+    val _br_alloc_lists_1_T_7 = mux(_br_alloc_lists_1_T_3, 0.U(32.W), 0.U(1.W))
+    val _br_alloc_lists_1_T_8 = or(_br_alloc_lists_1_T_4, _br_alloc_lists_1_T_5)
+    val _br_alloc_lists_1_T_9 = or(_br_alloc_lists_1_T_8, _br_alloc_lists_1_T_6)
+    val _br_alloc_lists_1_T_10 = or(_br_alloc_lists_1_T_9, _br_alloc_lists_1_T_7)
+    val _br_alloc_lists_1_WIRE = Wire(U32)
+    _br_alloc_lists_1_WIRE := _br_alloc_lists_1_T_10
+    br_alloc_lists[1] := _br_alloc_lists_1_WIRE
+  }
+  for i in 0 until 4 {
+    val _list_req_T_${i+10} = eq(io.ren_br_tags[${i}].bits, 2.U(2.W))
+  }
+  val _list_req_WIRE_2 = Wire(Vec(4, U1))
+  for i in 0 until 4 {
+    _list_req_WIRE_2[${i}] := _list_req_T_${i+10}
+  }
+  val list_req_lo_2 = cat(_list_req_WIRE_2[1], _list_req_WIRE_2[0])
+  val list_req_hi_2 = cat(_list_req_WIRE_2[3], _list_req_WIRE_2[2])
+  val _list_req_T_14 = cat(list_req_hi_2, list_req_lo_2)
+  val list_req_2 = and(_list_req_T_14, br_slots)
+  val new_list_2 = orr(list_req_2)
+  when (new_list_2) {
+    val _br_alloc_lists_2_T = bits(list_req_2, 0, 0)
+    for i in 0 until 3 {
+      val _br_alloc_lists_2_T_${i+1} = bits(list_req_2, ${i+1}, ${i+1})
+    }
+    val _br_alloc_lists_2_T_4 = mux(_br_alloc_lists_2_T, alloc_masks_0, 0.U(1.W))
+    val _br_alloc_lists_2_T_5 = mux(_br_alloc_lists_2_T_1, alloc_masks_1, 0.U(1.W))
+    val _br_alloc_lists_2_T_6 = mux(_br_alloc_lists_2_T_2, alloc_masks_2, 0.U(1.W))
+    val _br_alloc_lists_2_T_7 = mux(_br_alloc_lists_2_T_3, 0.U(32.W), 0.U(1.W))
+    val _br_alloc_lists_2_T_8 = or(_br_alloc_lists_2_T_4, _br_alloc_lists_2_T_5)
+    val _br_alloc_lists_2_T_9 = or(_br_alloc_lists_2_T_8, _br_alloc_lists_2_T_6)
+    val _br_alloc_lists_2_T_10 = or(_br_alloc_lists_2_T_9, _br_alloc_lists_2_T_7)
+    val _br_alloc_lists_2_WIRE = Wire(U32)
+    _br_alloc_lists_2_WIRE := _br_alloc_lists_2_T_10
+    br_alloc_lists[2] := _br_alloc_lists_2_WIRE
+  }
+  for i in 0 until 4 {
+    val _list_req_T_${i+15} = eq(io.ren_br_tags[${i}].bits, 3.U(2.W))
+  }
+  for i in 0 until 4 {
+    val _list_req_WIRE_${i+3} = Wire(Vec(4, U1))
+    _list_req_WIRE_${i+3}[0] := _list_req_T_${i*5+15}
+    _list_req_WIRE_${i+3}[1] := _list_req_T_${i*5+16}
+    _list_req_WIRE_${i+3}[2] := _list_req_T_${i*5+17}
+    _list_req_WIRE_${i+3}[3] := _list_req_T_${i*5+18}
+    val list_req_lo_${i+3} = cat(_list_req_WIRE_${i+3}[1], _list_req_WIRE_${i+3}[0])
+    val list_req_hi_${i+3} = cat(_list_req_WIRE_${i+3}[3], _list_req_WIRE_${i+3}[2])
+    val _list_req_T_${i*5+19} = cat(list_req_hi_${i+3}, list_req_lo_${i+3})
+    val list_req_${i+3} = and(_list_req_T_${i*5+19}, br_slots)
+    val new_list_${i+3} = orr(list_req_${i+3})
+    when (new_list_${i+3}) {
+      val _br_alloc_lists_${i+3}_T = bits(list_req_${i+3}, 0, 0)
+      val _br_alloc_lists_${i+3}_T_1 = bits(list_req_${i+3}, 1, 1)
+      val _br_alloc_lists_${i+3}_T_2 = bits(list_req_${i+3}, 2, 2)
+      val _br_alloc_lists_${i+3}_T_3 = bits(list_req_${i+3}, 3, 3)
+      val _br_alloc_lists_${i+3}_T_4 = mux(_br_alloc_lists_${i+3}_T, alloc_masks_0, 0.U(1.W))
+      val _br_alloc_lists_${i+3}_T_5 = mux(_br_alloc_lists_${i+3}_T_1, alloc_masks_1, 0.U(1.W))
+      val _br_alloc_lists_${i+3}_T_6 = mux(_br_alloc_lists_${i+3}_T_2, alloc_masks_2, 0.U(1.W))
+      val _br_alloc_lists_${i+3}_T_7 = mux(_br_alloc_lists_${i+3}_T_3, 0.U(32.W), 0.U(1.W))
+      val _br_alloc_lists_${i+3}_T_8 = or(_br_alloc_lists_${i+3}_T_4, _br_alloc_lists_${i+3}_T_5)
+      val _br_alloc_lists_${i+3}_T_9 = or(_br_alloc_lists_${i+3}_T_8, _br_alloc_lists_${i+3}_T_6)
+      val _br_alloc_lists_${i+3}_T_10 = or(_br_alloc_lists_${i+3}_T_9, _br_alloc_lists_${i+3}_T_7)
+      val _br_alloc_lists_${i+3}_WIRE = Wire(U32)
+      _br_alloc_lists_${i+3}_WIRE := _br_alloc_lists_${i+3}_T_10
+      br_alloc_lists[${i+3}] := _br_alloc_lists_${i+3}_WIRE
+    }
+    val _list_req_T_${i*5+20} = eq(io.ren_br_tags[0].bits, ${i+4}.U(3.W))
+    val _list_req_T_${i*5+21} = eq(io.ren_br_tags[1].bits, ${i+4}.U(3.W))
+    val _list_req_T_${i*5+22} = eq(io.ren_br_tags[2].bits, ${i+4}.U(3.W))
+    val _list_req_T_${i*5+23} = eq(io.ren_br_tags[3].bits, ${i+4}.U(3.W))
+  }
+  for i in 0 until 8 {
+    val _list_req_WIRE_${i+7} = Wire(Vec(4, U1))
+    _list_req_WIRE_${i+7}[0] := _list_req_T_${i*5+35}
+    _list_req_WIRE_${i+7}[1] := _list_req_T_${i*5+36}
+    _list_req_WIRE_${i+7}[2] := _list_req_T_${i*5+37}
+    _list_req_WIRE_${i+7}[3] := _list_req_T_${i*5+38}
+    val list_req_lo_${i+7} = cat(_list_req_WIRE_${i+7}[1], _list_req_WIRE_${i+7}[0])
+    val list_req_hi_${i+7} = cat(_list_req_WIRE_${i+7}[3], _list_req_WIRE_${i+7}[2])
+    val _list_req_T_${i*5+39} = cat(list_req_hi_${i+7}, list_req_lo_${i+7})
+    val list_req_${i+7} = and(_list_req_T_${i*5+39}, br_slots)
+    val new_list_${i+7} = orr(list_req_${i+7})
+    when (new_list_${i+7}) {
+      val _br_alloc_lists_${i+7}_T = bits(list_req_${i+7}, 0, 0)
+      val _br_alloc_lists_${i+7}_T_1 = bits(list_req_${i+7}, 1, 1)
+      val _br_alloc_lists_${i+7}_T_2 = bits(list_req_${i+7}, 2, 2)
+      val _br_alloc_lists_${i+7}_T_3 = bits(list_req_${i+7}, 3, 3)
+      val _br_alloc_lists_${i+7}_T_4 = mux(_br_alloc_lists_${i+7}_T, alloc_masks_0, 0.U(1.W))
+      val _br_alloc_lists_${i+7}_T_5 = mux(_br_alloc_lists_${i+7}_T_1, alloc_masks_1, 0.U(1.W))
+      val _br_alloc_lists_${i+7}_T_6 = mux(_br_alloc_lists_${i+7}_T_2, alloc_masks_2, 0.U(1.W))
+      val _br_alloc_lists_${i+7}_T_7 = mux(_br_alloc_lists_${i+7}_T_3, 0.U(32.W), 0.U(1.W))
+      val _br_alloc_lists_${i+7}_T_8 = or(_br_alloc_lists_${i+7}_T_4, _br_alloc_lists_${i+7}_T_5)
+      val _br_alloc_lists_${i+7}_T_9 = or(_br_alloc_lists_${i+7}_T_8, _br_alloc_lists_${i+7}_T_6)
+      val _br_alloc_lists_${i+7}_T_10 = or(_br_alloc_lists_${i+7}_T_9, _br_alloc_lists_${i+7}_T_7)
+      val _br_alloc_lists_${i+7}_WIRE = Wire(U32)
+      _br_alloc_lists_${i+7}_WIRE := _br_alloc_lists_${i+7}_T_10
+      br_alloc_lists[${i+7}] := _br_alloc_lists_${i+7}_WIRE
+    }
+    val _list_req_T_${i*5+40} = eq(io.ren_br_tags[0].bits, ${i+8}.U(4.W))
+    val _list_req_T_${i*5+41} = eq(io.ren_br_tags[1].bits, ${i+8}.U(4.W))
+    val _list_req_T_${i*5+42} = eq(io.ren_br_tags[2].bits, ${i+8}.U(4.W))
+    val _list_req_T_${i*5+43} = eq(io.ren_br_tags[3].bits, ${i+8}.U(4.W))
+  }
+  val _list_req_WIRE_15 = Wire(Vec(4, U1))
+  for i in 0 until 4 {
+    _list_req_WIRE_15[${i}] := _list_req_T_${i+75}
+  }
+  val list_req_lo_15 = cat(_list_req_WIRE_15[1], _list_req_WIRE_15[0])
+  val list_req_hi_15 = cat(_list_req_WIRE_15[3], _list_req_WIRE_15[2])
+  val _list_req_T_79 = cat(list_req_hi_15, list_req_lo_15)
+  val list_req_15 = and(_list_req_T_79, br_slots)
+  val new_list_15 = orr(list_req_15)
+  when (new_list_15) {
+    val _br_alloc_lists_15_T = bits(list_req_15, 0, 0)
+    for i in 0 until 3 {
+      val _br_alloc_lists_15_T_${i+1} = bits(list_req_15, ${i+1}, ${i+1})
+    }
+    val _br_alloc_lists_15_T_4 = mux(_br_alloc_lists_15_T, alloc_masks_0, 0.U(1.W))
+    val _br_alloc_lists_15_T_5 = mux(_br_alloc_lists_15_T_1, alloc_masks_1, 0.U(1.W))
+    val _br_alloc_lists_15_T_6 = mux(_br_alloc_lists_15_T_2, alloc_masks_2, 0.U(1.W))
+    val _br_alloc_lists_15_T_7 = mux(_br_alloc_lists_15_T_3, 0.U(32.W), 0.U(1.W))
+    val _br_alloc_lists_15_T_8 = or(_br_alloc_lists_15_T_4, _br_alloc_lists_15_T_5)
+    val _br_alloc_lists_15_T_9 = or(_br_alloc_lists_15_T_8, _br_alloc_lists_15_T_6)
+    val _br_alloc_lists_15_T_10 = or(_br_alloc_lists_15_T_9, _br_alloc_lists_15_T_7)
+    val _br_alloc_lists_15_WIRE = Wire(U32)
+    _br_alloc_lists_15_WIRE := _br_alloc_lists_15_T_10
+    br_alloc_lists[15] := _br_alloc_lists_15_WIRE
+  }
+  val _spec_alloc_list_T = or(spec_alloc_list, alloc_masks_0)
+  val _spec_alloc_list_T_1 = not(dealloc_mask)
+  val _spec_alloc_list_T_2 = and(_spec_alloc_list_T, _spec_alloc_list_T_1)
+  val _spec_alloc_list_T_3 = not(com_despec)
+  val _spec_alloc_list_T_4 = and(_spec_alloc_list_T_2, _spec_alloc_list_T_3)
+  spec_alloc_list := _spec_alloc_list_T_4
+  val _free_list_T = not(sel_mask)
+  val _free_list_T_1 = and(free_list, _free_list_T)
+  val _free_list_T_2 = or(_free_list_T_1, dealloc_mask)
+  free_list := _free_list_T_2
+  val can_sel = orr(sels[0])
+  val r_valid = RegInit(U1, clock, reset, 0.U(1.W))
+  val r_sel_hi = bits(sels[0], 31, 16)
+  val r_sel_lo = bits(sels[0], 15, 0)
+  val _r_sel_T = orr(r_sel_hi)
+  val _r_sel_T_1 = or(r_sel_hi, r_sel_lo)
+  val r_sel_hi_1 = bits(_r_sel_T_1, 15, 8)
+  val r_sel_lo_1 = bits(_r_sel_T_1, 7, 0)
+  val _r_sel_T_2 = orr(r_sel_hi_1)
+  val _r_sel_T_3 = or(r_sel_hi_1, r_sel_lo_1)
+  val r_sel_hi_2 = bits(_r_sel_T_3, 7, 4)
+  val r_sel_lo_2 = bits(_r_sel_T_3, 3, 0)
+  val _r_sel_T_4 = orr(r_sel_hi_2)
+  val _r_sel_T_5 = or(r_sel_hi_2, r_sel_lo_2)
+  val r_sel_hi_3 = bits(_r_sel_T_5, 3, 2)
+  val r_sel_lo_3 = bits(_r_sel_T_5, 1, 0)
+  val _r_sel_T_6 = orr(r_sel_hi_3)
+  val _r_sel_T_7 = or(r_sel_hi_3, r_sel_lo_3)
+  val _r_sel_T_8 = bits(_r_sel_T_7, 1, 1)
+  for i in 0 until 3 {
+    val _r_sel_T_${i+9} = cat(_r_sel_T_${i*-2+6}, _r_sel_T_${i+8})
+  }
+  val _r_sel_T_12 = cat(_r_sel_T, _r_sel_T_11)
+  val r_sel = Reg(U5, clock)
+  when (sel_fire[0]) {
+    r_sel := _r_sel_T_12
+  }
+  val _r_valid_T = eq(io.reqs[0], 0.U(1.W))
+  val _r_valid_T_1 = and(r_valid, _r_valid_T)
+  val _r_valid_T_2 = or(_r_valid_T_1, can_sel)
+  r_valid := _r_valid_T_2
+  val _sel_fire_0_T = eq(r_valid, 0.U(1.W))
+  val _sel_fire_0_T_1 = or(_sel_fire_0_T, io.reqs[0])
+  val _sel_fire_0_T_2 = and(_sel_fire_0_T_1, can_sel)
+  sel_fire[0] := _sel_fire_0_T_2
+  io.alloc_pregs[0].bits := r_sel
+  io.alloc_pregs[0].valid := r_valid
+  val can_sel_1 = orr(sels[1])
+  val r_valid_1 = RegInit(U1, clock, reset, 0.U(1.W))
+  val r_sel_hi_4 = bits(sels[1], 31, 16)
+  val r_sel_lo_4 = bits(sels[1], 15, 0)
+  val _r_sel_T_13 = orr(r_sel_hi_4)
+  val _r_sel_T_14 = or(r_sel_hi_4, r_sel_lo_4)
+  val r_sel_hi_5 = bits(_r_sel_T_14, 15, 8)
+  val r_sel_lo_5 = bits(_r_sel_T_14, 7, 0)
+  val _r_sel_T_15 = orr(r_sel_hi_5)
+  val _r_sel_T_16 = or(r_sel_hi_5, r_sel_lo_5)
+  val r_sel_hi_6 = bits(_r_sel_T_16, 7, 4)
+  val r_sel_lo_6 = bits(_r_sel_T_16, 3, 0)
+  val _r_sel_T_17 = orr(r_sel_hi_6)
+  val _r_sel_T_18 = or(r_sel_hi_6, r_sel_lo_6)
+  val r_sel_hi_7 = bits(_r_sel_T_18, 3, 2)
+  val r_sel_lo_7 = bits(_r_sel_T_18, 1, 0)
+  val _r_sel_T_19 = orr(r_sel_hi_7)
+  val _r_sel_T_20 = or(r_sel_hi_7, r_sel_lo_7)
+  val _r_sel_T_21 = bits(_r_sel_T_20, 1, 1)
+  for i in 0 until 4 {
+    val _r_sel_T_${i+22} = cat(_r_sel_T_${i*-2+19}, _r_sel_T_${i+21})
+  }
+  val r_sel_1 = Reg(U5, clock)
+  when (sel_fire[1]) {
+    r_sel_1 := _r_sel_T_25
+  }
+  val _r_valid_T_3 = eq(io.reqs[1], 0.U(1.W))
+  val _r_valid_T_4 = and(r_valid_1, _r_valid_T_3)
+  val _r_valid_T_5 = or(_r_valid_T_4, can_sel_1)
+  r_valid_1 := _r_valid_T_5
+  val _sel_fire_1_T = eq(r_valid_1, 0.U(1.W))
+  val _sel_fire_1_T_1 = or(_sel_fire_1_T, io.reqs[1])
+  val _sel_fire_1_T_2 = and(_sel_fire_1_T_1, can_sel_1)
+  sel_fire[1] := _sel_fire_1_T_2
+  io.alloc_pregs[1].bits := r_sel_1
+  io.alloc_pregs[1].valid := r_valid_1
+  val can_sel_2 = orr(sels[2])
+  val r_valid_2 = RegInit(U1, clock, reset, 0.U(1.W))
+  val r_sel_hi_8 = bits(sels[2], 31, 16)
+  val r_sel_lo_8 = bits(sels[2], 15, 0)
+  val _r_sel_T_26 = orr(r_sel_hi_8)
+  val _r_sel_T_27 = or(r_sel_hi_8, r_sel_lo_8)
+  val r_sel_hi_9 = bits(_r_sel_T_27, 15, 8)
+  val r_sel_lo_9 = bits(_r_sel_T_27, 7, 0)
+  val _r_sel_T_28 = orr(r_sel_hi_9)
+  val _r_sel_T_29 = or(r_sel_hi_9, r_sel_lo_9)
+  val r_sel_hi_10 = bits(_r_sel_T_29, 7, 4)
+  val r_sel_lo_10 = bits(_r_sel_T_29, 3, 0)
+  val _r_sel_T_30 = orr(r_sel_hi_10)
+  val _r_sel_T_31 = or(r_sel_hi_10, r_sel_lo_10)
+  val r_sel_hi_11 = bits(_r_sel_T_31, 3, 2)
+  val r_sel_lo_11 = bits(_r_sel_T_31, 1, 0)
+  val _r_sel_T_32 = orr(r_sel_hi_11)
+  val _r_sel_T_33 = or(r_sel_hi_11, r_sel_lo_11)
+  val _r_sel_T_34 = bits(_r_sel_T_33, 1, 1)
+  for i in 0 until 4 {
+    val _r_sel_T_${i+35} = cat(_r_sel_T_${i*-2+32}, _r_sel_T_${i+34})
+  }
+  val r_sel_2 = Reg(U5, clock)
+  when (sel_fire[2]) {
+    r_sel_2 := _r_sel_T_38
+  }
+  val _r_valid_T_6 = eq(io.reqs[2], 0.U(1.W))
+  val _r_valid_T_7 = and(r_valid_2, _r_valid_T_6)
+  val _r_valid_T_8 = or(_r_valid_T_7, can_sel_2)
+  r_valid_2 := _r_valid_T_8
+  val _sel_fire_2_T = eq(r_valid_2, 0.U(1.W))
+  val _sel_fire_2_T_1 = or(_sel_fire_2_T, io.reqs[2])
+  val _sel_fire_2_T_2 = and(_sel_fire_2_T_1, can_sel_2)
+  sel_fire[2] := _sel_fire_2_T_2
+  io.alloc_pregs[2].bits := r_sel_2
+  io.alloc_pregs[2].valid := r_valid_2
+  val _io_debug_freelist_T = dshl(1.U(1.W), io.alloc_pregs[0].bits)
+  val _io_debug_freelist_T_1 = bits(_io_debug_freelist_T, 31, 0)
+  val _io_debug_freelist_T_2 = mux(io.alloc_pregs[0].valid, 4294967295.U(32.W), 0.U(32.W))
+  val _io_debug_freelist_T_3 = and(_io_debug_freelist_T_1, _io_debug_freelist_T_2)
+  val _io_debug_freelist_T_4 = dshl(1.U(1.W), io.alloc_pregs[1].bits)
+  val _io_debug_freelist_T_5 = bits(_io_debug_freelist_T_4, 31, 0)
+  val _io_debug_freelist_T_6 = mux(io.alloc_pregs[1].valid, 4294967295.U(32.W), 0.U(32.W))
+  val _io_debug_freelist_T_7 = and(_io_debug_freelist_T_5, _io_debug_freelist_T_6)
+  val _io_debug_freelist_T_8 = dshl(1.U(1.W), io.alloc_pregs[2].bits)
+  val _io_debug_freelist_T_9 = bits(_io_debug_freelist_T_8, 31, 0)
+  val _io_debug_freelist_T_10 = mux(io.alloc_pregs[2].valid, 4294967295.U(32.W), 0.U(32.W))
+  val _io_debug_freelist_T_11 = and(_io_debug_freelist_T_9, _io_debug_freelist_T_10)
+  val _io_debug_freelist_T_12 = or(_io_debug_freelist_T_3, _io_debug_freelist_T_7)
+  val _io_debug_freelist_T_13 = or(_io_debug_freelist_T_12, _io_debug_freelist_T_11)
+  val _io_debug_freelist_T_14 = or(free_list, _io_debug_freelist_T_13)
+  io.debug_freelist := _io_debug_freelist_T_14
+}

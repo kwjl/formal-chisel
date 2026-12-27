@@ -1,0 +1,29 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// src/main/scala/chisel3/util/Arbiter.scala 133:7
+class Arbiter3_Valid_PTWReq as Arbiter3_Valid_PTWReq {
+  input clock: Clock
+  input reset: Reset
+  output io: ArbiterIO_19
+  io.chosen := 2.U(2.W)
+  io.out.bits := io.in[2].bits
+  when (io.in[1].valid) {
+    io.chosen := 1.U(1.W)
+    io.out.bits := io.in[1].bits
+  }
+  when (io.in[0].valid) {
+    io.chosen := 0.U(1.W)
+    io.out.bits := io.in[0].bits
+  }
+  val _grant_T = or(io.in[0].valid, io.in[1].valid)
+  val grant_1 = eq(io.in[0].valid, 0.U(1.W))
+  val grant_2 = eq(_grant_T, 0.U(1.W))
+  val _io_in_0_ready_T = and(1.U(1.W), io.out.ready)
+  io.in[0].ready := _io_in_0_ready_T
+  val _io_in_1_ready_T = and(grant_1, io.out.ready)
+  io.in[1].ready := _io_in_1_ready_T
+  val _io_in_2_ready_T = and(grant_2, io.out.ready)
+  io.in[2].ready := _io_in_2_ready_T
+  val _io_out_valid_T = eq(grant_2, 0.U(1.W))
+  val _io_out_valid_T_1 = or(_io_out_valid_T, io.in[2].valid)
+  io.out.valid := _io_out_valid_T_1
+}

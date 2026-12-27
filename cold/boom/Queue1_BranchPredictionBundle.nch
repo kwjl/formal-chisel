@@ -1,0 +1,75 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// src/main/scala/chisel3/util/Decoupled.scala 243:7
+class Queue1_BranchPredictionBundle as Queue1_BranchPredictionBundle {
+  input clock: Clock
+  input reset: Reset
+  output io: QueueIO_11
+  val ram = Mem(1, BranchPredictionBundle)
+  val enq_ptr_value = Wire(U)
+  enq_ptr_value := 0.U(1.W)
+  val deq_ptr_value = Wire(U)
+  deq_ptr_value := 0.U(1.W)
+  val maybe_full = RegInit(U1, clock, reset, 0.U(1.W))
+  val ptr_match = eq(enq_ptr_value, deq_ptr_value)
+  val _empty_T = eq(maybe_full, 0.U(1.W))
+  val empty = and(ptr_match, _empty_T)
+  val full = and(ptr_match, maybe_full)
+  val _do_enq_T = and(io.enq.ready, io.enq.valid)
+  val do_enq = Wire(U1)
+  do_enq := _do_enq_T
+  val _do_deq_T = and(io.deq.ready, io.deq.valid)
+  val do_deq = Wire(U1)
+  do_deq := _do_deq_T
+  when (do_enq) {
+    val _WIRE = Wire(U)
+    _WIRE := 0.U(1.W)
+    val MPORT = memPort(ram, infer, _WIRE, clock)
+    MPORT.lhist := io.enq.bits.lhist
+    MPORT.meta := io.enq.bits.meta
+    for i in 0 until 8 {
+      MPORT.preds[${i}].predicted_pc := io.enq.bits.preds[${i}].predicted_pc
+      MPORT.preds[${i}].is_jal := io.enq.bits.preds[${i}].is_jal
+      MPORT.preds[${i}].is_br := io.enq.bits.preds[${i}].is_br
+      MPORT.preds[${i}].taken := io.enq.bits.preds[${i}].taken
+    }
+    MPORT.pc := io.enq.bits.pc
+  }
+  when (do_deq) {
+  }
+  val _T = neq(do_enq, do_deq)
+  when (_T) {
+    maybe_full := do_enq
+  }
+  when (0.U(1.W)) {
+    enq_ptr_value := 0.U(1.W)
+    deq_ptr_value := 0.U(1.W)
+    maybe_full := 0.U(1.W)
+  }
+  val _io_deq_valid_T = eq(empty, 0.U(1.W))
+  io.deq.valid := _io_deq_valid_T
+  val _io_enq_ready_T = eq(full, 0.U(1.W))
+  io.enq.ready := _io_enq_ready_T
+  val _io_deq_bits_WIRE = Wire(U)
+  _io_deq_bits_WIRE := 0.U(1.W)
+  val io_deq_bits_MPORT = memPort(ram, infer, _io_deq_bits_WIRE, clock)
+  io.deq.bits := io_deq_bits_MPORT
+  when (io.enq.valid) {
+    io.deq.valid := 1.U(1.W)
+  }
+  when (empty) {
+    io.deq.bits := io.enq.bits
+    do_deq := 0.U(1.W)
+    when (io.deq.ready) {
+      do_enq := 0.U(1.W)
+    }
+  }
+  when (io.deq.ready) {
+    io.enq.ready := 1.U(1.W)
+  }
+  val _ptr_diff_T = sub(enq_ptr_value, deq_ptr_value)
+  val ptr_diff = tail(_ptr_diff_T, 1)
+  val _io_count_T = and(maybe_full, ptr_match)
+  val _io_count_T_1 = mux(_io_count_T, 1.U(1.W), 0.U(1.W))
+  val _io_count_T_2 = or(_io_count_T_1, ptr_diff)
+  io.count := _io_count_T_2
+}

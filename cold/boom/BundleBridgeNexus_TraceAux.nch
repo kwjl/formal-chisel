@@ -1,0 +1,21 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// diplomacy/diplomacy/src/diplomacy/bundlebridge/BundleBridgeNexus.scala 20:9
+class BundleBridgeNexus_TraceAux as BundleBridgeNexus_TraceAux {
+  output auto: AutoBundle_5
+  val childClock = Wire(Clock)
+  val childReset = Wire(Reset)
+  val _childClock_T = asClock(0.U(1.W))
+  childClock := _childClock_T
+  childReset := DontCare
+  val x1_bundleOut_x_sourceOpt = Wire(TraceAux)
+  x1_bundleOut_x_sourceOpt.stall := 0.U(1.W)
+  x1_bundleOut_x_sourceOpt.enable := 0.U(1.W)
+  val nodeOut = Wire(TraceAux)
+  nodeOut.stall := DontCare
+  nodeOut.enable := DontCare
+  auto.out := nodeOut
+  val defaultWireOpt = Wire(TraceAux)
+  defaultWireOpt.stall := 0.U(1.W)
+  defaultWireOpt.enable := 0.U(1.W)
+  nodeOut := defaultWireOpt
+}

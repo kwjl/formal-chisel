@@ -1,0 +1,31 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/execution-units/functional-unit.scala 306:7
+class FPUUnit as FPUUnit {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_43
+  io.resp.bits.fflags.valid := 0.U(1.W)
+  io.resp.bits.fflags.bits := DontCare
+  io.resp.bits.predicated := 0.U(1.W)
+  io.req.ready := 1.U(1.W)
+  val pipe = Module(BranchKillablePipeline_Variant3)
+  pipe.clock := clock
+  pipe.reset := reset
+  connect(Valid_FuncUnitReq, pipe.io.req, io.req)
+  pipe.io.flush := io.kill
+  connect(BrUpdateInfo, pipe.io.brupdate, io.brupdate)
+  val fpu = Module(FPU)
+  fpu.clock := clock
+  fpu.reset := reset
+  fpu.io.req.valid := io.req.valid
+  connect(MicroOp, fpu.io.req.bits.uop, io.req.bits.uop)
+  fpu.io.req.bits.rs1_data := io.req.bits.rs1_data
+  fpu.io.req.bits.rs2_data := io.req.bits.rs2_data
+  fpu.io.req.bits.rs3_data := io.req.bits.rs3_data
+  fpu.io.req.bits.fcsr_rm := io.fcsr_rm
+  io.resp.valid := pipe.io.resp[3].valid
+  io.resp.bits.uop := pipe.io.resp[3].bits.uop
+  io.resp.bits.data := fpu.io.resp.bits.data
+  io.resp.bits.fflags.valid := io.resp.valid
+  io.resp.bits.fflags.bits := fpu.io.resp.bits.fflags.bits
+}

@@ -1,0 +1,41 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/util/util.scala 707:7
+class BranchKillablePipeline_Variant2 as BranchKillablePipeline {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_37
+  val uops = Reg(Vec(2, Valid_FuncUnitReq_2), clock)
+  val _uops_0_valid_T = and(io.brupdate.b1.mispredict_mask, io.req.bits.uop.br_mask)
+  val _uops_0_valid_T_1 = neq(_uops_0_valid_T, 0.U(1.W))
+  val _uops_0_valid_T_2 = or(_uops_0_valid_T_1, io.flush)
+  val _uops_0_valid_T_3 = eq(_uops_0_valid_T_2, 0.U(1.W))
+  val _uops_0_valid_T_4 = and(io.req.valid, _uops_0_valid_T_3)
+  uops[0].valid := _uops_0_valid_T_4
+  val uops_0_bits_out = Wire(FuncUnitReq_2)
+  uops_0_bits_out := io.req.bits
+  val _uops_0_bits_out_uop_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _uops_0_bits_out_uop_br_mask_T_1 = and(io.req.bits.uop.br_mask, _uops_0_bits_out_uop_br_mask_T)
+  uops_0_bits_out.uop.br_mask := _uops_0_bits_out_uop_br_mask_T_1
+  uops[0].bits := uops_0_bits_out
+  val _uops_1_valid_T = and(io.brupdate.b1.mispredict_mask, uops[0].bits.uop.br_mask)
+  val _uops_1_valid_T_1 = neq(_uops_1_valid_T, 0.U(1.W))
+  val _uops_1_valid_T_2 = or(_uops_1_valid_T_1, io.flush)
+  val _uops_1_valid_T_3 = eq(_uops_1_valid_T_2, 0.U(1.W))
+  val _uops_1_valid_T_4 = and(uops[0].valid, _uops_1_valid_T_3)
+  uops[1].valid := _uops_1_valid_T_4
+  val uops_1_bits_out = Wire(FuncUnitReq_2)
+  uops_1_bits_out := uops[0].bits
+  val _uops_1_bits_out_uop_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _uops_1_bits_out_uop_br_mask_T_1 = and(uops[0].bits.uop.br_mask, _uops_1_bits_out_uop_br_mask_T)
+  uops_1_bits_out.uop.br_mask := _uops_1_bits_out_uop_br_mask_T_1
+  uops[1].bits := uops_1_bits_out
+  val _T = asUInt(reset)
+  when (_T) {
+    uops[0].valid := 0.U(1.W)
+  }
+  val _T_1 = asUInt(reset)
+  when (_T_1) {
+    uops[1].valid := 0.U(1.W)
+  }
+  io.resp := uops
+}

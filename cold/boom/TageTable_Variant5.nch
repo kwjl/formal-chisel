@@ -1,0 +1,318 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/ifu/bpd/tage.scala 24:7
+class TageTable_Variant5 as TageTable {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_16
+  val doing_reset = RegInit(U1, clock, reset, 1.U(1.W))
+  val reset_idx = RegInit(U7, clock, reset, 0.U(7.W))
+  val _reset_idx_T = add(reset_idx, doing_reset)
+  val _reset_idx_T_1 = tail(_reset_idx_T, 1)
+  reset_idx := _reset_idx_T_1
+  val _T = eq(reset_idx, 127.U(7.W))
+  when (_T) {
+    doing_reset := 0.U(1.W)
+  }
+  val _T_1 = shr(io.f1_req_pc, 4)
+  for i in 0 until 4 {
+    val idx_history_hist_chunks_${i} = bits(io.f1_req_ghist, ${i*7+6}, ${i*7})
+  }
+  val idx_history_hist_chunks_4 = bits(io.f1_req_ghist, 31, 28)
+  val _idx_history_T = xor(idx_history_hist_chunks_0, idx_history_hist_chunks_1)
+  val _idx_history_T_1 = xor(_idx_history_T, idx_history_hist_chunks_2)
+  val _idx_history_T_2 = xor(_idx_history_T_1, idx_history_hist_chunks_3)
+  val idx_history = xor(_idx_history_T_2, idx_history_hist_chunks_4)
+  val _idx_T = xor(_T_1, idx_history)
+  val s1_hashed_idx = bits(_idx_T, 6, 0)
+  for i in 0 until 3 {
+    val tag_history_hist_chunks_${i} = bits(io.f1_req_ghist, ${i*9+8}, ${i*9})
+  }
+  val tag_history_hist_chunks_3 = bits(io.f1_req_ghist, 31, 27)
+  val _tag_history_T = xor(tag_history_hist_chunks_0, tag_history_hist_chunks_1)
+  val _tag_history_T_1 = xor(_tag_history_T, tag_history_hist_chunks_2)
+  val tag_history = xor(_tag_history_T_1, tag_history_hist_chunks_3)
+  val _tag_T = shr(_T_1, 7)
+  val _tag_T_1 = xor(_tag_T, tag_history)
+  val s1_tag = bits(_tag_T_1, 8, 0)
+  val tage_u_32 = SyncReadMem(128, Vec(8, U1))
+  val tage_table_32 = SyncReadMem(128, Vec(4, U13))
+  val s2_tag = Reg(U, clock)
+  s2_tag := s1_tag
+  val s2_req_rtage = Wire(Vec(4, TageEntry_3))
+  val s2_req_rus = Wire(Vec(8, U1))
+  val _s2_req_rhits_T = eq(s2_req_rtage[0].tag, s2_tag)
+  val _s2_req_rhits_T_1 = and(s2_req_rtage[0].valid, _s2_req_rhits_T)
+  for i in 0 until 3 {
+    val _s2_req_rhits_T_${i*4+2} = eq(doing_reset, 0.U(1.W))
+    val _s2_req_rhits_T_${i*4+3} = and(_s2_req_rhits_T_${i*4+1}, _s2_req_rhits_T_${i*4+2})
+    val _s2_req_rhits_T_${i*4+4} = eq(s2_req_rtage[${i+1}].tag, s2_tag)
+    val _s2_req_rhits_T_${i*4+5} = and(s2_req_rtage[${i+1}].valid, _s2_req_rhits_T_${i*4+4})
+  }
+  val _s2_req_rhits_T_14 = eq(doing_reset, 0.U(1.W))
+  val _s2_req_rhits_T_15 = and(_s2_req_rhits_T_13, _s2_req_rhits_T_14)
+  val s2_req_rhits = Wire(Vec(4, U1))
+  for i in 0 until 4 {
+    s2_req_rhits[${i}] := _s2_req_rhits_T_${i*4+3}
+  }
+  for i in 0 until 4 {
+    io.f2_resp[${i}].valid := s2_req_rhits[${i}]
+    val _io_f2_resp_${i}_bits_u_T = cat(s2_req_rus[${i*2+1}], s2_req_rus[${i*2}])
+    io.f2_resp[${i}].bits.u := _io_f2_resp_${i}_bits_u_T
+    io.f2_resp[${i}].bits.ctr := s2_req_rtage[${i}].ctr
+  }
+  val clear_u_ctr = RegInit(U19, clock, reset, 0.U(19.W))
+  when (doing_reset) {
+    clear_u_ctr := 1.U(1.W)
+  } else {
+    val _clear_u_ctr_T = add(clear_u_ctr, 1.U(1.W))
+    val _clear_u_ctr_T_1 = tail(_clear_u_ctr_T, 1)
+    clear_u_ctr := _clear_u_ctr_T_1
+  }
+  val _doing_clear_u_T = bits(clear_u_ctr, 10, 0)
+  val doing_clear_u = eq(_doing_clear_u_T, 0.U(1.W))
+  val _clear_u_hi_T = bits(clear_u_ctr, 18, 18)
+  val clear_u_hi = eq(_clear_u_hi_T, 1.U(1.W))
+  val _clear_u_lo_T = bits(clear_u_ctr, 18, 18)
+  val clear_u_lo = eq(_clear_u_lo_T, 0.U(1.W))
+  val clear_u_idx = shr(clear_u_ctr, 11)
+  val _clear_u_mask_WIRE = Wire(Vec(8, U1))
+  for i in 0 until 4 {
+    _clear_u_mask_WIRE[${i*2}] := clear_u_lo
+    _clear_u_mask_WIRE[${i*2+1}] := clear_u_hi
+  }
+  val clear_u_mask_lo_lo = cat(_clear_u_mask_WIRE[1], _clear_u_mask_WIRE[0])
+  val clear_u_mask_lo_hi = cat(_clear_u_mask_WIRE[3], _clear_u_mask_WIRE[2])
+  val clear_u_mask_lo = cat(clear_u_mask_lo_hi, clear_u_mask_lo_lo)
+  val clear_u_mask_hi_lo = cat(_clear_u_mask_WIRE[5], _clear_u_mask_WIRE[4])
+  val clear_u_mask_hi_hi = cat(_clear_u_mask_WIRE[7], _clear_u_mask_WIRE[6])
+  val clear_u_mask_hi = cat(clear_u_mask_hi_hi, clear_u_mask_hi_lo)
+  val clear_u_mask = cat(clear_u_mask_hi, clear_u_mask_lo)
+  val _T_2 = shr(io.update_pc, 4)
+  for i in 0 until 4 {
+    val idx_history_hist_chunks_${i}_1 = bits(io.update_hist, ${i*7+6}, ${i*7})
+  }
+  val idx_history_hist_chunks_4_1 = bits(io.update_hist, 31, 28)
+  val _idx_history_T_3 = xor(idx_history_hist_chunks_0_1, idx_history_hist_chunks_1_1)
+  val _idx_history_T_4 = xor(_idx_history_T_3, idx_history_hist_chunks_2_1)
+  val _idx_history_T_5 = xor(_idx_history_T_4, idx_history_hist_chunks_3_1)
+  val idx_history_1 = xor(_idx_history_T_5, idx_history_hist_chunks_4_1)
+  val _idx_T_1 = xor(_T_2, idx_history_1)
+  val update_idx = bits(_idx_T_1, 6, 0)
+  for i in 0 until 3 {
+    val tag_history_hist_chunks_${i}_1 = bits(io.update_hist, ${i*9+8}, ${i*9})
+  }
+  val tag_history_hist_chunks_3_1 = bits(io.update_hist, 31, 27)
+  val _tag_history_T_2 = xor(tag_history_hist_chunks_0_1, tag_history_hist_chunks_1_1)
+  val _tag_history_T_3 = xor(_tag_history_T_2, tag_history_hist_chunks_2_1)
+  val tag_history_1 = xor(_tag_history_T_3, tag_history_hist_chunks_3_1)
+  val _tag_T_2 = shr(_T_2, 7)
+  val _tag_T_3 = xor(_tag_T_2, tag_history_1)
+  val update_tag = bits(_tag_T_3, 8, 0)
+  val update_wdata = Wire(Vec(4, TageEntry_3))
+  val _wen_T = or(io.update_mask[0], io.update_mask[1])
+  val _wen_T_1 = or(_wen_T, io.update_mask[2])
+  val _wen_T_2 = or(_wen_T_1, io.update_mask[3])
+  val _wen_T_3 = or(doing_reset, _wen_T_2)
+  val wen = Wire(U1)
+  wen := _wen_T_3
+  val _rdata_WIRE = Wire(U7)
+  _rdata_WIRE := DontCare
+  when (io.f1_req_valid) {
+    _rdata_WIRE := s1_hashed_idx
+    val rdata = memPort(tage_table_32, read, _rdata_WIRE, clock)
+  }
+  val REG = Reg(U1, clock)
+  REG := wen
+  val _T_3 = and(REG, 0.U(1.W))
+  when (_T_3) {
+    val _WIRE = Wire(Vec(4, TageEntry_3))
+    for i in 0 until 4 {
+      _WIRE[${i}].ctr := 0.U(3.W)
+      _WIRE[${i}].tag := 0.U(9.W)
+      _WIRE[${i}].valid := 0.U(1.W)
+    }
+    s2_req_rtage := _WIRE
+  } else {
+    for i in 0 until 4 {
+      val _WIRE_${i*2+1} = Wire(TageEntry_3)
+      val _WIRE_${i*2+2} = Wire(U13)
+      _WIRE_${i*2+2} := rdata[${i}]
+      val _T_${i*3+4} = bits(_WIRE_${i*2+2}, 2, 0)
+      _WIRE_${i*2+1}.ctr := _T_${i*3+4}
+      val _T_${i*3+5} = bits(_WIRE_${i*2+2}, 11, 3)
+      _WIRE_${i*2+1}.tag := _T_${i*3+5}
+      val _T_${i*3+6} = bits(_WIRE_${i*2+2}, 12, 12)
+      _WIRE_${i*2+1}.valid := _T_${i*3+6}
+    }
+    val _WIRE_9 = Wire(Vec(4, TageEntry_3))
+    for i in 0 until 4 {
+      connect(TageEntry, _WIRE_9[${i}], _WIRE_${i*2+1})
+    }
+    s2_req_rtage := _WIRE_9
+  }
+  when (wen) {
+    val widx = mux(doing_reset, reset_idx, update_idx)
+    val _wdata_WIRE = Wire(Vec(4, U13))
+    for i in 0 until 4 {
+      _wdata_WIRE[${i}] := 0.U(13.W)
+    }
+    val wdata_hi = cat(update_wdata[0].valid, update_wdata[0].tag)
+    val _wdata_T = cat(wdata_hi, update_wdata[0].ctr)
+    for i in 0 until 3 {
+      val wdata_hi_${i+1} = cat(update_wdata[${i+1}].valid, update_wdata[${i+1}].tag)
+      val _wdata_T_${i+1} = cat(wdata_hi_${i+1}, update_wdata[${i+1}].ctr)
+    }
+    val _wdata_WIRE_1 = Wire(Vec(4, U13))
+    _wdata_WIRE_1[0] := _wdata_T
+    for i in 0 until 3 {
+      _wdata_WIRE_1[${i+1}] := _wdata_T_${i+1}
+    }
+    val wdata = mux(doing_reset, _wdata_WIRE, _wdata_WIRE_1)
+    val _wmask_T = not(0.U(4.W))
+    val wmask_lo = cat(io.update_mask[1], io.update_mask[0])
+    val wmask_hi = cat(io.update_mask[3], io.update_mask[2])
+    val _wmask_T_1 = cat(wmask_hi, wmask_lo)
+    val wmask = mux(doing_reset, _wmask_T, _wmask_T_1)
+    for i in 0 until 4 {
+      val _T_${i+16} = bits(wmask, ${i}, ${i})
+    }
+    val MPORT = memPort(tage_table_32, write, widx, clock)
+    for i in 0 until 4 {
+      when (_T_${i+16}) {
+        MPORT[${i}] := wdata[${i}]
+      }
+    }
+  }
+  val update_u_mask = Wire(Vec(8, U1))
+  for i in 0 until 4 {
+    update_u_mask[${i*2}] := io.update_u_mask[${i}]
+    update_u_mask[${i*2+1}] := io.update_u_mask[${i}]
+  }
+  val _update_u_wen_T = or(doing_reset, doing_clear_u)
+  val _update_u_wen_T_1 = or(update_u_mask[0], update_u_mask[1])
+  for i in 0 until 6 {
+    val _update_u_wen_T_${i+2} = or(_update_u_wen_T_${i+1}, update_u_mask[${i+2}])
+  }
+  val _update_u_wen_T_8 = or(_update_u_wen_T, _update_u_wen_T_7)
+  val update_u_wen = Wire(U1)
+  update_u_wen := _update_u_wen_T_8
+  val _u_rdata_WIRE = Wire(U7)
+  _u_rdata_WIRE := DontCare
+  when (io.f1_req_valid) {
+    _u_rdata_WIRE := s1_hashed_idx
+    val u_rdata = memPort(tage_u_32, read, _u_rdata_WIRE, clock)
+  }
+  s2_req_rus := u_rdata
+  when (update_u_wen) {
+    val _widx_T = mux(doing_clear_u, clear_u_idx, update_idx)
+    val widx_1 = mux(doing_reset, reset_idx, _widx_T)
+    val _wdata_T_4 = or(doing_reset, doing_clear_u)
+    val _wdata_WIRE_2 = Wire(Vec(8, U1))
+    for i in 0 until 8 {
+      _wdata_WIRE_2[${i}] := 0.U(1.W)
+    }
+    val wdata_lo = cat(io.update_u[1], io.update_u[0])
+    val wdata_hi_4 = cat(io.update_u[3], io.update_u[2])
+    val _wdata_T_5 = cat(wdata_hi_4, wdata_lo)
+    for i in 0 until 8 {
+      val _wdata_T_${i+6} = bits(_wdata_T_5, ${i}, ${i})
+    }
+    val _wdata_WIRE_3 = Wire(Vec(8, U1))
+    for i in 0 until 8 {
+      _wdata_WIRE_3[${i}] := _wdata_T_${i+6}
+    }
+    val wdata_1 = mux(_wdata_T_4, _wdata_WIRE_2, _wdata_WIRE_3)
+    val _wmask_T_2 = not(0.U(8.W))
+    val wmask_lo_lo = cat(update_u_mask[1], update_u_mask[0])
+    val wmask_lo_hi = cat(update_u_mask[3], update_u_mask[2])
+    val wmask_lo_1 = cat(wmask_lo_hi, wmask_lo_lo)
+    val wmask_hi_lo = cat(update_u_mask[5], update_u_mask[4])
+    val wmask_hi_hi = cat(update_u_mask[7], update_u_mask[6])
+    val wmask_hi_1 = cat(wmask_hi_hi, wmask_hi_lo)
+    val _wmask_T_3 = cat(wmask_hi_1, wmask_lo_1)
+    val _wmask_T_4 = mux(doing_clear_u, clear_u_mask, _wmask_T_3)
+    val wmask_1 = mux(doing_reset, _wmask_T_2, _wmask_T_4)
+    for i in 0 until 8 {
+      val _T_${i+20} = bits(wmask_1, ${i}, ${i})
+    }
+    val _T_28 = bits(widx_1, 6, 0)
+    val MPORT_1 = memPort(tage_u_32, write, _T_28, clock)
+    for i in 0 until 8 {
+      when (_T_${i+20}) {
+        MPORT_1[${i}] := wdata_1[${i}]
+      }
+    }
+  }
+  val wrbypass_tags = Reg(Vec(2, U9), clock)
+  val wrbypass_idxs = Reg(Vec(2, U7), clock)
+  val wrbypass = Reg(Vec(2, Vec(4, U3)), clock)
+  val wrbypass_enq_idx = RegInit(U1, clock, reset, 0.U(1.W))
+  val _wrbypass_hits_T = eq(doing_reset, 0.U(1.W))
+  val _wrbypass_hits_T_1 = eq(wrbypass_tags[0], update_tag)
+  val _wrbypass_hits_T_2 = and(_wrbypass_hits_T, _wrbypass_hits_T_1)
+  val _wrbypass_hits_T_3 = eq(wrbypass_idxs[0], update_idx)
+  val _wrbypass_hits_T_4 = and(_wrbypass_hits_T_2, _wrbypass_hits_T_3)
+  val _wrbypass_hits_T_5 = eq(doing_reset, 0.U(1.W))
+  val _wrbypass_hits_T_6 = eq(wrbypass_tags[1], update_tag)
+  val _wrbypass_hits_T_7 = and(_wrbypass_hits_T_5, _wrbypass_hits_T_6)
+  val _wrbypass_hits_T_8 = eq(wrbypass_idxs[1], update_idx)
+  val _wrbypass_hits_T_9 = and(_wrbypass_hits_T_7, _wrbypass_hits_T_8)
+  val wrbypass_hits = Wire(Vec(2, U1))
+  wrbypass_hits[0] := _wrbypass_hits_T_4
+  wrbypass_hits[1] := _wrbypass_hits_T_9
+  val wrbypass_hit = or(wrbypass_hits[0], wrbypass_hits[1])
+  val wrbypass_hit_idx = mux(wrbypass_hits[0], 0.U(1.W), 1.U(1.W))
+  for i in 0 until 4 {
+    val _update_wdata_${i}_ctr_T = mux(io.update_taken[${i}], 4.U(3.W), 3.U(2.W))
+    val _update_wdata_${i}_ctr_T_1 = eq(io.update_taken[${i}], 0.U(1.W))
+    val _update_wdata_${i}_ctr_T_2 = eq(wrbypass[wrbypass_hit_idx][${i}], 0.U(1.W))
+    val _update_wdata_${i}_ctr_T_3 = sub(wrbypass[wrbypass_hit_idx][${i}], 1.U(1.W))
+    val _update_wdata_${i}_ctr_T_4 = tail(_update_wdata_${i}_ctr_T_3, 1)
+    val _update_wdata_${i}_ctr_T_5 = mux(_update_wdata_${i}_ctr_T_2, 0.U(1.W), _update_wdata_${i}_ctr_T_4)
+    val _update_wdata_${i}_ctr_T_6 = eq(wrbypass[wrbypass_hit_idx][${i}], 7.U(3.W))
+    val _update_wdata_${i}_ctr_T_7 = add(wrbypass[wrbypass_hit_idx][${i}], 1.U(1.W))
+    val _update_wdata_${i}_ctr_T_8 = tail(_update_wdata_${i}_ctr_T_7, 1)
+    val _update_wdata_${i}_ctr_T_9 = mux(_update_wdata_${i}_ctr_T_6, 7.U(3.W), _update_wdata_${i}_ctr_T_8)
+    val _update_wdata_${i}_ctr_T_10 = mux(_update_wdata_${i}_ctr_T_1, _update_wdata_${i}_ctr_T_5, _update_wdata_${i}_ctr_T_9)
+    val _update_wdata_${i}_ctr_T_11 = eq(io.update_taken[${i}], 0.U(1.W))
+    val _update_wdata_${i}_ctr_T_12 = eq(io.update_old_ctr[${i}], 0.U(1.W))
+    val _update_wdata_${i}_ctr_T_13 = sub(io.update_old_ctr[${i}], 1.U(1.W))
+    val _update_wdata_${i}_ctr_T_14 = tail(_update_wdata_${i}_ctr_T_13, 1)
+    val _update_wdata_${i}_ctr_T_15 = mux(_update_wdata_${i}_ctr_T_12, 0.U(1.W), _update_wdata_${i}_ctr_T_14)
+    val _update_wdata_${i}_ctr_T_16 = eq(io.update_old_ctr[${i}], 7.U(3.W))
+    val _update_wdata_${i}_ctr_T_17 = add(io.update_old_ctr[${i}], 1.U(1.W))
+    val _update_wdata_${i}_ctr_T_18 = tail(_update_wdata_${i}_ctr_T_17, 1)
+    val _update_wdata_${i}_ctr_T_19 = mux(_update_wdata_${i}_ctr_T_16, 7.U(3.W), _update_wdata_${i}_ctr_T_18)
+    val _update_wdata_${i}_ctr_T_20 = mux(_update_wdata_${i}_ctr_T_11, _update_wdata_${i}_ctr_T_15, _update_wdata_${i}_ctr_T_19)
+    val _update_wdata_${i}_ctr_T_21 = mux(wrbypass_hit, _update_wdata_${i}_ctr_T_10, _update_wdata_${i}_ctr_T_20)
+    val _update_wdata_${i}_ctr_T_22 = mux(io.update_alloc[${i}], _update_wdata_${i}_ctr_T, _update_wdata_${i}_ctr_T_21)
+    update_wdata[${i}].ctr := _update_wdata_${i}_ctr_T_22
+    update_wdata[${i}].valid := 1.U(1.W)
+    update_wdata[${i}].tag := update_tag
+  }
+  val _T_29 = or(io.update_mask[0], io.update_mask[1])
+  val _T_30 = or(_T_29, io.update_mask[2])
+  val _T_31 = or(_T_30, io.update_mask[3])
+  when (_T_31) {
+    val _T_32 = or(wrbypass_hits[0], wrbypass_hits[1])
+    when (_T_32) {
+      val _WIRE_10 = Wire(Vec(4, U3))
+      for i in 0 until 4 {
+        _WIRE_10[${i}] := update_wdata[${i}].ctr
+      }
+      wrbypass[wrbypass_hit_idx] := _WIRE_10
+    } else {
+      val _WIRE_11 = Wire(Vec(4, U3))
+      for i in 0 until 4 {
+        _WIRE_11[${i}] := update_wdata[${i}].ctr
+      }
+      wrbypass[wrbypass_enq_idx] := _WIRE_11
+      wrbypass_tags[wrbypass_enq_idx] := update_tag
+      wrbypass_idxs[wrbypass_enq_idx] := update_idx
+      val _wrbypass_enq_idx_T = add(wrbypass_enq_idx, 1.U(1.W))
+      val _wrbypass_enq_idx_T_1 = tail(_wrbypass_enq_idx_T, 1)
+      val _wrbypass_enq_idx_T_2 = bits(_wrbypass_enq_idx_T_1, 0, 0)
+      wrbypass_enq_idx := _wrbypass_enq_idx_T_2
+    }
+  }
+}

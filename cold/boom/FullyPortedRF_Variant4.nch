@@ -1,0 +1,76 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/register-read/regfile.scala 186:7
+class FullyPortedRF_Variant4 as FullyPortedRF {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_99
+  val _T = eq(io.write_ports[0].valid, 0.U(1.W))
+  val _T_1 = eq(io.write_ports[1].valid, 0.U(1.W))
+  val _T_2 = or(_T, _T_1)
+  val _T_3 = neq(io.write_ports[0].bits.addr, io.write_ports[1].bits.addr)
+  val _T_4 = or(_T_2, _T_3)
+  val _T_5 = asUInt(reset)
+  val _T_6 = eq(_T_5, 0.U(1.W))
+  when (_T_6) {
+    val _T_7 = eq(_T_4, 0.U(1.W))
+    when (_T_7) {
+      val printf = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:45 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert = assert(clock, _T_4, "")
+  }
+  val _T_8 = eq(io.write_ports[0].valid, 0.U(1.W))
+  val _T_9 = eq(io.write_ports[2].valid, 0.U(1.W))
+  val _T_10 = or(_T_8, _T_9)
+  val _T_11 = neq(io.write_ports[0].bits.addr, io.write_ports[2].bits.addr)
+  val _T_12 = or(_T_10, _T_11)
+  val _T_13 = asUInt(reset)
+  val _T_14 = eq(_T_13, 0.U(1.W))
+  when (_T_14) {
+    val _T_15 = eq(_T_12, 0.U(1.W))
+    when (_T_15) {
+      val printf_1 = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:45 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert_1 = assert(clock, _T_12, "")
+  }
+  val _T_16 = eq(io.write_ports[1].valid, 0.U(1.W))
+  val _T_17 = eq(io.write_ports[2].valid, 0.U(1.W))
+  val _T_18 = or(_T_16, _T_17)
+  val _T_19 = neq(io.write_ports[1].bits.addr, io.write_ports[2].bits.addr)
+  val _T_20 = or(_T_18, _T_19)
+  val _T_21 = asUInt(reset)
+  val _T_22 = eq(_T_21, 0.U(1.W))
+  when (_T_22) {
+    val _T_23 = eq(_T_20, 0.U(1.W))
+    when (_T_23) {
+      val printf_2 = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:45 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert_2 = assert(clock, _T_20, "")
+  }
+  for i in 0 until 6 {
+    io.arb_read_reqs[${i}].ready := 1.U(1.W)
+  }
+  val regfile = Mem(32, U20)
+  for i in 0 until 6 {
+    val io_rrd_read_resps_${i}_REG = Reg(U, clock)
+    io_rrd_read_resps_${i}_REG := io.arb_read_reqs[${i}].bits
+    val _io_rrd_read_resps_${i}_T = or(io_rrd_read_resps_${i}_REG, 0.U(5.W))
+    val _io_rrd_read_resps_${i}_T_1 = bits(_io_rrd_read_resps_${i}_T, 4, 0)
+    val io_rrd_read_resps_${i}_MPORT = memPort(regfile, infer, _io_rrd_read_resps_${i}_T_1, clock)
+    io.rrd_read_resps[${i}] := io_rrd_read_resps_${i}_MPORT
+  }
+  when (io.write_ports[0].valid) {
+    val _T_24 = bits(io.write_ports[0].bits.addr, 4, 0)
+    val MPORT = memPort(regfile, infer, _T_24, clock)
+    MPORT := io.write_ports[0].bits.data
+  }
+  when (io.write_ports[1].valid) {
+    val _T_25 = bits(io.write_ports[1].bits.addr, 4, 0)
+    val MPORT_1 = memPort(regfile, infer, _T_25, clock)
+    MPORT_1 := io.write_ports[1].bits.data
+  }
+  when (io.write_ports[2].valid) {
+    val _T_26 = bits(io.write_ports[2].bits.addr, 4, 0)
+    val MPORT_2 = memPort(regfile, infer, _T_26, clock)
+    MPORT_2 := io.write_ports[2].bits.data
+  }
+}

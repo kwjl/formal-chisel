@@ -1,0 +1,41 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/register-read/regfile.scala 186:7
+class FullyPortedRF as FullyPortedRF {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_72
+  val _T = eq(io.write_ports[0].valid, 0.U(1.W))
+  val _T_1 = eq(io.write_ports[1].valid, 0.U(1.W))
+  val _T_2 = or(_T, _T_1)
+  val _T_3 = neq(io.write_ports[0].bits.addr, io.write_ports[1].bits.addr)
+  val _T_4 = or(_T_2, _T_3)
+  val _T_5 = asUInt(reset)
+  val _T_6 = eq(_T_5, 0.U(1.W))
+  when (_T_6) {
+    val _T_7 = eq(_T_4, 0.U(1.W))
+    when (_T_7) {
+      val printf = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:45 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert = assert(clock, _T_4, "")
+  }
+  for i in 0 until 3 {
+    io.arb_read_reqs[${i}].ready := 1.U(1.W)
+  }
+  val regfile = Mem(96, U65)
+  for i in 0 until 3 {
+    val io_rrd_read_resps_${i}_REG = Reg(U, clock)
+    io_rrd_read_resps_${i}_REG := io.arb_read_reqs[${i}].bits
+    val _io_rrd_read_resps_${i}_T = or(io_rrd_read_resps_${i}_REG, 0.U(7.W))
+    val _io_rrd_read_resps_${i}_T_1 = bits(_io_rrd_read_resps_${i}_T, 6, 0)
+    val io_rrd_read_resps_${i}_MPORT = memPort(regfile, infer, _io_rrd_read_resps_${i}_T_1, clock)
+    io.rrd_read_resps[${i}] := io_rrd_read_resps_${i}_MPORT
+  }
+  when (io.write_ports[0].valid) {
+    val MPORT = memPort(regfile, infer, io.write_ports[0].bits.addr, clock)
+    MPORT := io.write_ports[0].bits.data
+  }
+  when (io.write_ports[1].valid) {
+    val MPORT_1 = memPort(regfile, infer, io.write_ports[1].bits.addr, clock)
+    MPORT_1 := io.write_ports[1].bits.data
+  }
+}

@@ -1,0 +1,192 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/common/tile.scala 157:7
+class BoomTile as BoomTile {
+  input clock: Clock
+  input reset: U1
+  output auto: AutoBundle_15
+  val tlMasterXbar = Module(TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c)
+  tlMasterXbar.clock := clock
+  tlMasterXbar.reset := reset
+  val tlSlaveXbar = Module(TLXbar_SlaveXbar_BoomTile_i0_o0_a1d8s1k1z1u)
+  tlSlaveXbar.clock := clock
+  tlSlaveXbar.reset := reset
+  val intXbar = Module(IntXbar_i4_o1)
+  val broadcast = Module(BundleBridgeNexus_UInt10)
+  val broadcast_1 = Module(BundleBridgeNexus_UInt32)
+  val nexus = Module(BundleBridgeNexus_NoOutput)
+  val nexus_1 = Module(BundleBridgeNexus_TraceAux)
+  val broadcast_2 = Module(BundleBridgeNexus_NoOutput_Variant2)
+  val buffer = Module(TLBuffer_a32d128s4k4z4c)
+  buffer.clock := clock
+  buffer.reset := reset
+  val buffer_1 = Module(TLBuffer_a32d128s3k4z4c)
+  buffer_1.clock := clock
+  buffer_1.reset := reset
+  val widget = Module(TLWidthWidget16)
+  widget.clock := clock
+  widget.reset := reset
+  val dcache = Module(BoomNonBlockingDCache)
+  dcache.clock := clock
+  dcache.reset := reset
+  val frontend = Module(BoomFrontend)
+  frontend.clock := clock
+  frontend.reset := reset
+  val buffer_2 = Module(TLBuffer_a32d128s1k4z4u)
+  buffer_2.clock := clock
+  buffer_2.reset := reset
+  val widget_1 = Module(TLWidthWidget16_Variant2)
+  widget_1.clock := clock
+  widget_1.reset := reset
+  val buffer_3 = Module(TLBuffer_a32d128s4k4z4c_Variant2)
+  buffer_3.clock := clock
+  buffer_3.reset := reset
+  val tlOtherMastersNodeOut = Wire(TLBundle_3)
+  invalidate(TLBundle, tlOtherMastersNodeOut)
+  val tlOtherMastersNodeIn = Wire(TLBundle_3)
+  invalidate(TLBundle, tlOtherMastersNodeIn)
+  tlOtherMastersNodeOut := tlOtherMastersNodeIn
+  val hartIdSinkNodeIn = Wire(U10)
+  hartIdSinkNodeIn := DontCare
+  val hartidOut = Wire(U10)
+  hartidOut := DontCare
+  val hartidIn = Wire(U10)
+  hartidIn := DontCare
+  hartidOut := hartidIn
+  val resetVectorSinkNodeIn = Wire(U32)
+  resetVectorSinkNodeIn := DontCare
+  val reset_vectorOut = Wire(U32)
+  reset_vectorOut := DontCare
+  val reset_vectorIn = Wire(U32)
+  reset_vectorIn := DontCare
+  reset_vectorOut := reset_vectorIn
+  val traceSourceNodeOut = Wire(TraceBundle)
+  invalidate(TraceBundle, traceSourceNodeOut)
+  val traceCoreSourceNodeOut = Wire(TraceCoreInterface)
+  invalidate(TraceCoreInterface, traceCoreSourceNodeOut)
+  val bundleIn_x_sourceOpt = Wire(TraceAux)
+  bundleIn_x_sourceOpt.stall := 0.U(1.W)
+  bundleIn_x_sourceOpt.enable := 0.U(1.W)
+  val traceAuxSinkNodeIn = Wire(TraceAux)
+  traceAuxSinkNodeIn.stall := DontCare
+  traceAuxSinkNodeIn.enable := DontCare
+  val bpwatchSourceNodeOut = Wire(Vec(0, BPWatch))
+  val int_localOut = Wire(Vec(1, U1))
+  int_localOut[0] := DontCare
+  val x1_int_localOut = Wire(Vec(2, U1))
+  x1_int_localOut[0] := DontCare
+  x1_int_localOut[1] := DontCare
+  val x1_int_localOut_1 = Wire(Vec(1, U1))
+  x1_int_localOut_1[0] := DontCare
+  val x1_int_localOut_2 = Wire(Vec(1, U1))
+  x1_int_localOut_2[0] := DontCare
+  val int_localIn = Wire(Vec(1, U1))
+  int_localIn[0] := DontCare
+  val x1_int_localIn = Wire(Vec(2, U1))
+  x1_int_localIn[0] := DontCare
+  x1_int_localIn[1] := DontCare
+  val x1_int_localIn_1 = Wire(Vec(1, U1))
+  x1_int_localIn_1[0] := DontCare
+  val x1_int_localIn_2 = Wire(Vec(1, U1))
+  x1_int_localIn_2[0] := DontCare
+  int_localOut := int_localIn
+  x1_int_localOut := x1_int_localIn
+  x1_int_localOut_1 := x1_int_localIn_1
+  x1_int_localOut_2 := x1_int_localIn_2
+  val intSinkNodeIn = Wire(Vec(5, U1))
+  for i in 0 until 5 {
+    intSinkNodeIn[${i}] := DontCare
+  }
+  val haltNodeOut = Wire(Vec(1, U1))
+  haltNodeOut[0] := DontCare
+  val ceaseNodeOut = Wire(Vec(1, U1))
+  ceaseNodeOut[0] := DontCare
+  val wfiNodeOut = Wire(Vec(1, U1))
+  wfiNodeOut[0] := DontCare
+  val masterNodeOut = Wire(TLBundle_3)
+  invalidate(TLBundle, masterNodeOut)
+  val masterNodeIn = Wire(TLBundle_3)
+  invalidate(TLBundle, masterNodeIn)
+  masterNodeOut := masterNodeIn
+  val dCacheTapOut = Wire(TLBundle)
+  invalidate(TLBundle, dCacheTapOut)
+  val dCacheTapIn = Wire(TLBundle)
+  invalidate(TLBundle, dCacheTapIn)
+  dCacheTapOut := dCacheTapIn
+  masterNodeIn := tlOtherMastersNodeOut
+  buffer.auto.in := tlMasterXbar.auto.anon_out
+  intSinkNodeIn := intXbar.auto.anon_out
+  hartIdSinkNodeIn := broadcast.auto.out
+  broadcast.auto.in := hartidOut
+  resetVectorSinkNodeIn := broadcast_1.auto.out_0
+  frontend.auto.reset_vector_sink_in := broadcast_1.auto.out_1
+  broadcast_1.auto.in := reset_vectorOut
+  traceAuxSinkNodeIn := nexus_1.auto.out
+  intXbar.auto.anon_in_0[0] := int_localOut[0]
+  intXbar.auto.anon_in_1[0] := x1_int_localOut[0]
+  intXbar.auto.anon_in_1[1] := x1_int_localOut[1]
+  intXbar.auto.anon_in_2[0] := x1_int_localOut_1[0]
+  intXbar.auto.anon_in_3[0] := x1_int_localOut_2[0]
+  buffer_3.auto.in := masterNodeOut
+  connect(DecoupledIO_U5, tlOtherMastersNodeIn.e, buffer.auto.out.e)
+  buffer.auto.out.d := tlOtherMastersNodeIn.d
+  connect(DecoupledIO_U5, tlOtherMastersNodeIn.c, buffer.auto.out.c)
+  buffer.auto.out.b := tlOtherMastersNodeIn.b
+  connect(DecoupledIO_U5, tlOtherMastersNodeIn.a, buffer.auto.out.a)
+  tlMasterXbar.auto.anon_in_0 := dCacheTapOut
+  connect(DecoupledIO_U5, dCacheTapIn.e, buffer_1.auto.out.e)
+  buffer_1.auto.out.d := dCacheTapIn.d
+  connect(DecoupledIO_U5, dCacheTapIn.c, buffer_1.auto.out.c)
+  buffer_1.auto.out.b := dCacheTapIn.b
+  connect(DecoupledIO_U5, dCacheTapIn.a, buffer_1.auto.out.a)
+  buffer_1.auto.in := widget.auto.anon_out
+  widget.auto.anon_in := dcache.auto.out
+  widget_1.auto.anon_in := frontend.auto.icache_master_out
+  tlMasterXbar.auto.anon_in_1 := buffer_2.auto.out
+  buffer_2.auto.in := widget_1.auto.anon_out
+  hartidIn := auto.hartid_in
+  reset_vectorIn := auto.reset_vector_in
+  auto.trace_source_out := traceSourceNodeOut
+  auto.trace_core_source_out := traceCoreSourceNodeOut
+  int_localIn := auto.int_local_in_0
+  x1_int_localIn := auto.int_local_in_1
+  x1_int_localIn_1 := auto.int_local_in_2
+  x1_int_localIn_2 := auto.int_local_in_3
+  auto.halt_out := haltNodeOut
+  auto.cease_out := ceaseNodeOut
+  auto.wfi_out := wfiNodeOut
+  connect(DecoupledIO_U5, auto.buffer_out.e, buffer_3.auto.out.e)
+  buffer_3.auto.out.d := auto.buffer_out.d
+  connect(DecoupledIO_U5, auto.buffer_out.c, buffer_3.auto.out.c)
+  buffer_3.auto.out.b := auto.buffer_out.b
+  connect(DecoupledIO_U5, auto.buffer_out.a, buffer_3.auto.out.a)
+  val core = Module(BoomCore)
+  core.clock := clock
+  core.reset := reset
+  val lsu = Module(LSU)
+  lsu.clock := clock
+  lsu.reset := reset
+  wfiNodeOut[0] := 0.U(1.W)
+  core.io.interrupts.debug := intSinkNodeIn[0]
+  core.io.interrupts.msip := intSinkNodeIn[1]
+  core.io.interrupts.mtip := intSinkNodeIn[2]
+  core.io.interrupts.meip := intSinkNodeIn[3]
+  core.io.interrupts.seip := intSinkNodeIn[4]
+  traceSourceNodeOut := core.io.trace
+  core.io.hartid := hartIdSinkNodeIn
+  frontend.io.cpu := core.io.ifu
+  core.io.lsu := lsu.io.core
+  invalidate(RoCCCoreIO, core.io.rocc)
+  val ptw = Module(PTW)
+  ptw.clock := clock
+  ptw.reset := reset
+  core.io.ptw := ptw.io.dpath
+  ptw.io.requestor[0] := lsu.io.ptw
+  ptw.io.requestor[1] := frontend.io.ptw
+  ptw.io.requestor[2] := core.io.ptw_tlb
+  val hellaCacheArb = Module(HellaCacheArbiter)
+  hellaCacheArb.clock := clock
+  hellaCacheArb.reset := reset
+  hellaCacheArb.io.requestor[0] := ptw.io.mem
+  lsu.io.hellacache := hellaCacheArb.io.mem
+  dcache.io.lsu := lsu.io.dmem
+}

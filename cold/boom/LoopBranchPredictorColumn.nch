@@ -1,0 +1,220 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/ifu/bpd/loop.scala 39:9
+class LoopBranchPredictorColumn as LoopBranchPredictorColumn {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_14
+  val doing_reset = RegInit(U1, clock, reset, 1.U(1.W))
+  val reset_idx = RegInit(U4, clock, reset, 0.U(4.W))
+  val _reset_idx_T = add(reset_idx, doing_reset)
+  val _reset_idx_T_1 = tail(_reset_idx_T, 1)
+  reset_idx := _reset_idx_T_1
+  val _T = eq(reset_idx, 15.U(4.W))
+  when (_T) {
+    doing_reset := 0.U(1.W)
+  }
+  val entries = Reg(Vec(16, LoopEntry), clock)
+  val _f2_entry_T = or(io.f2_req_idx, 0.U(4.W))
+  val _f2_entry_T_1 = bits(_f2_entry_T, 3, 0)
+  val f2_entry = Wire(LoopEntry)
+  f2_entry := entries[_f2_entry_T_1]
+  val _T_1 = eq(io.update_idx, io.f2_req_idx)
+  val _T_2 = and(io.update_repair, _T_1)
+  when (_T_2) {
+    f2_entry.s_cnt := io.update_meta.s_cnt
+  } else {
+    val _T_3 = eq(io.update_idx, io.f2_req_idx)
+    val _T_4 = and(io.update_mispredict, _T_3)
+    when (_T_4) {
+      f2_entry.s_cnt := 0.U(1.W)
+    }
+  }
+  val f3_entry = Reg(LoopEntry, clock)
+  f3_entry := f2_entry
+  val f3_scnt_REG = Reg(U, clock)
+  f3_scnt_REG := io.f2_req_idx
+  val _f3_scnt_T = eq(io.update_idx, f3_scnt_REG)
+  val _f3_scnt_T_1 = and(io.update_repair, _f3_scnt_T)
+  val f3_scnt = mux(_f3_scnt_T_1, io.update_meta.s_cnt, f3_entry.s_cnt)
+  val _f3_tag_T = bits(io.f2_req_idx, 13, 4)
+  val f3_tag = Reg(U, clock)
+  f3_tag := _f3_tag_T
+  io.f3_pred := io.f3_pred_in
+  io.f3_meta.s_cnt := f3_scnt
+  val _T_5 = eq(f3_entry.tag, f3_tag)
+  when (_T_5) {
+    val _T_6 = eq(f3_scnt, f3_entry.p_cnt)
+    val _T_7 = eq(f3_entry.conf, 7.U(3.W))
+    val _T_8 = and(_T_6, _T_7)
+    when (_T_8) {
+      val _io_f3_pred_T = eq(io.f3_pred_in, 0.U(1.W))
+      io.f3_pred := _io_f3_pred_T
+    }
+  }
+  val f4_fire = Reg(U1, clock)
+  f4_fire := io.f3_req_fire
+  val f4_entry = Reg(LoopEntry, clock)
+  f4_entry := f3_entry
+  val f4_tag = Reg(U, clock)
+  f4_tag := f3_tag
+  val f4_scnt = Reg(U, clock)
+  f4_scnt := f3_scnt
+  val f4_idx_REG = Reg(U, clock)
+  f4_idx_REG := io.f2_req_idx
+  val f4_idx = Reg(U, clock)
+  f4_idx := f4_idx_REG
+  when (f4_fire) {
+    val _T_9 = eq(f4_entry.tag, f4_tag)
+    when (_T_9) {
+      val _T_10 = eq(f4_scnt, f4_entry.p_cnt)
+      val _T_11 = eq(f4_entry.conf, 7.U(3.W))
+      val _T_12 = and(_T_10, _T_11)
+      when (_T_12) {
+        val _T_13 = or(f4_idx, 0.U(4.W))
+        val _T_14 = bits(_T_13, 3, 0)
+        entries[_T_14].age := 7.U(3.W)
+        val _T_15 = or(f4_idx, 0.U(4.W))
+        val _T_16 = bits(_T_15, 3, 0)
+        entries[_T_16].s_cnt := 0.U(1.W)
+      } else {
+        val _T_17 = or(f4_idx, 0.U(4.W))
+        val _T_18 = bits(_T_17, 3, 0)
+        val _entries_s_cnt_T = add(f4_scnt, 1.U(1.W))
+        val _entries_s_cnt_T_1 = tail(_entries_s_cnt_T, 1)
+        entries[_T_18].s_cnt := _entries_s_cnt_T_1
+        val _T_19 = or(f4_idx, 0.U(4.W))
+        val _T_20 = bits(_T_19, 3, 0)
+        val _entries_age_T = eq(f4_entry.age, 7.U(3.W))
+        val _entries_age_T_1 = add(f4_entry.age, 1.U(1.W))
+        val _entries_age_T_2 = tail(_entries_age_T_1, 1)
+        val _entries_age_T_3 = mux(_entries_age_T, 7.U(3.W), _entries_age_T_2)
+        entries[_T_20].age := _entries_age_T_3
+      }
+    }
+  }
+  val _entry_T = or(io.update_idx, 0.U(4.W))
+  val _entry_T_1 = bits(_entry_T, 3, 0)
+  val tag = bits(io.update_idx, 13, 4)
+  val tag_match = eq(entries[_entry_T_1].tag, tag)
+  val ctr_match = eq(entries[_entry_T_1].p_cnt, io.update_meta.s_cnt)
+  val wentry = Wire(LoopEntry)
+  wentry := entries[_entry_T_1]
+  val _T_21 = eq(doing_reset, 0.U(1.W))
+  val _T_22 = and(io.update_mispredict, _T_21)
+  when (_T_22) {
+    val _T_23 = eq(entries[_entry_T_1].conf, 7.U(3.W))
+    val _T_24 = and(_T_23, tag_match)
+    when (_T_24) {
+      wentry.s_cnt := 0.U(1.W)
+      val _wentry_conf_T = sub(entries[_entry_T_1].conf, 1.U(1.W))
+      val _wentry_conf_T_1 = tail(_wentry_conf_T, 1)
+      wentry.conf := _wentry_conf_T_1
+    } else {
+      val _T_25 = eq(entries[_entry_T_1].conf, 7.U(3.W))
+      val _T_26 = eq(tag_match, 0.U(1.W))
+      val _T_27 = and(_T_25, _T_26)
+      when (_T_27) {
+      } else {
+        val _T_28 = neq(entries[_entry_T_1].conf, 0.U(1.W))
+        val _T_29 = and(_T_28, tag_match)
+        val _T_30 = and(_T_29, ctr_match)
+        when (_T_30) {
+          val _wentry_conf_T_2 = add(entries[_entry_T_1].conf, 1.U(1.W))
+          val _wentry_conf_T_3 = tail(_wentry_conf_T_2, 1)
+          wentry.conf := _wentry_conf_T_3
+          wentry.s_cnt := 0.U(1.W)
+        } else {
+          val _T_31 = neq(entries[_entry_T_1].conf, 0.U(1.W))
+          val _T_32 = and(_T_31, tag_match)
+          val _T_33 = eq(ctr_match, 0.U(1.W))
+          val _T_34 = and(_T_32, _T_33)
+          when (_T_34) {
+            wentry.conf := 0.U(1.W)
+            wentry.s_cnt := 0.U(1.W)
+            wentry.p_cnt := io.update_meta.s_cnt
+          } else {
+            val _T_35 = neq(entries[_entry_T_1].conf, 0.U(1.W))
+            val _T_36 = eq(tag_match, 0.U(1.W))
+            val _T_37 = and(_T_35, _T_36)
+            val _T_38 = eq(entries[_entry_T_1].age, 0.U(1.W))
+            val _T_39 = and(_T_37, _T_38)
+            when (_T_39) {
+              wentry.tag := tag
+              wentry.conf := 1.U(1.W)
+              wentry.s_cnt := 0.U(1.W)
+              wentry.p_cnt := io.update_meta.s_cnt
+            } else {
+              val _T_40 = neq(entries[_entry_T_1].conf, 0.U(1.W))
+              val _T_41 = eq(tag_match, 0.U(1.W))
+              val _T_42 = and(_T_40, _T_41)
+              val _T_43 = neq(entries[_entry_T_1].age, 0.U(1.W))
+              val _T_44 = and(_T_42, _T_43)
+              when (_T_44) {
+                val _wentry_age_T = sub(entries[_entry_T_1].age, 1.U(1.W))
+                val _wentry_age_T_1 = tail(_wentry_age_T, 1)
+                wentry.age := _wentry_age_T_1
+              } else {
+                val _T_45 = eq(entries[_entry_T_1].conf, 0.U(1.W))
+                val _T_46 = and(_T_45, tag_match)
+                val _T_47 = and(_T_46, ctr_match)
+                when (_T_47) {
+                  wentry.conf := 1.U(1.W)
+                  wentry.age := 7.U(3.W)
+                  wentry.s_cnt := 0.U(1.W)
+                } else {
+                  val _T_48 = eq(entries[_entry_T_1].conf, 0.U(1.W))
+                  val _T_49 = and(_T_48, tag_match)
+                  val _T_50 = eq(ctr_match, 0.U(1.W))
+                  val _T_51 = and(_T_49, _T_50)
+                  when (_T_51) {
+                    wentry.p_cnt := io.update_meta.s_cnt
+                    wentry.age := 7.U(3.W)
+                    wentry.s_cnt := 0.U(1.W)
+                  } else {
+                    val _T_52 = eq(entries[_entry_T_1].conf, 0.U(1.W))
+                    val _T_53 = eq(tag_match, 0.U(1.W))
+                    val _T_54 = and(_T_52, _T_53)
+                    when (_T_54) {
+                      wentry.tag := tag
+                      wentry.conf := 1.U(1.W)
+                      wentry.age := 7.U(3.W)
+                      wentry.s_cnt := 0.U(1.W)
+                      wentry.p_cnt := io.update_meta.s_cnt
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    val _T_55 = or(io.update_idx, 0.U(4.W))
+    val _T_56 = bits(_T_55, 3, 0)
+    entries[_T_56] := wentry
+  } else {
+    val _T_57 = eq(doing_reset, 0.U(1.W))
+    val _T_58 = and(io.update_repair, _T_57)
+    when (_T_58) {
+      val _T_59 = eq(io.update_idx, f4_idx)
+      val _T_60 = and(f4_fire, _T_59)
+      val _T_61 = eq(_T_60, 0.U(1.W))
+      val _T_62 = and(tag_match, _T_61)
+      when (_T_62) {
+        wentry.s_cnt := io.update_meta.s_cnt
+        val _T_63 = or(io.update_idx, 0.U(4.W))
+        val _T_64 = bits(_T_63, 3, 0)
+        entries[_T_64] := wentry
+      }
+    }
+  }
+  when (doing_reset) {
+    val _entries_WIRE = Wire(LoopEntry)
+    _entries_WIRE.s_cnt := 0.U(10.W)
+    _entries_WIRE.p_cnt := 0.U(10.W)
+    _entries_WIRE.age := 0.U(3.W)
+    _entries_WIRE.conf := 0.U(3.W)
+    _entries_WIRE.tag := 0.U(10.W)
+    entries[reset_idx] := _entries_WIRE
+  }
+}

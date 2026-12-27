@@ -1,0 +1,9 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/lsu/prefetcher.scala 39:7
+class NullPrefetcher as NullPrefetcher {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_3
+  io.prefetch.valid := 0.U(1.W)
+  invalidate(BoomDCacheReq, io.prefetch.bits)
+}

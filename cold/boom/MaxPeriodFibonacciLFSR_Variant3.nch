@@ -1,0 +1,26 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// src/main/scala/chisel3/util/random/FibonacciLFSR.scala 65:7
+class MaxPeriodFibonacciLFSR_Variant3 as MaxPeriodFibonacciLFSR {
+  input clock: Clock
+  input reset: Reset
+  output io: PRNGIO_3
+  val _state_WIRE = Wire(Vec(7, U1))
+  _state_WIRE[0] := 1.U(1.W)
+  for i in 0 until 6 {
+    _state_WIRE[${i+1}] := 0.U(1.W)
+  }
+  val state = RegInit(Vec(7, U1), clock, reset, _state_WIRE)
+  when (io.increment) {
+    val _T = xor(state[5], state[6])
+    state[0] := _T
+    for i in 0 until 6 {
+      state[${i+1}] := state[${i}]
+    }
+  }
+  when (io.seed.valid) {
+    for i in 0 until 7 {
+      state[${i}] := io.seed.bits[${i}]
+    }
+  }
+  io.out := state
+}

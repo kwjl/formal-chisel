@@ -1,0 +1,30 @@
+// Derived from pinned Chisel sources. See ../boom-licenses/ for attribution and licenses.
+// boom/src/main/scala/v4/exu/register-read/regfile.scala 54:7
+class BankedRF as BankedRF {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_72
+  val _T = eq(io.write_ports[0].valid, 0.U(1.W))
+  val _T_1 = eq(io.write_ports[1].valid, 0.U(1.W))
+  val _T_2 = or(_T, _T_1)
+  val _T_3 = neq(io.write_ports[0].bits.addr, io.write_ports[1].bits.addr)
+  val _T_4 = or(_T_2, _T_3)
+  val _T_5 = asUInt(reset)
+  val _T_6 = eq(_T_5, 0.U(1.W))
+  when (_T_6) {
+    val _T_7 = eq(_T_4, 0.U(1.W))
+    when (_T_7) {
+      val printf = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:45 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert = assert(clock, _T_4, "")
+  }
+  val rfs_0 = Module(PartiallyPortedRF)
+  rfs_0.clock := clock
+  rfs_0.reset := reset
+  rfs_0.io.write_ports[0] := io.write_ports[0]
+  rfs_0.io.write_ports[1] := io.write_ports[1]
+  io.rrd_read_resps := rfs_0.io.rrd_read_resps
+  for i in 0 until 3 {
+    rfs_0.io.arb_read_reqs[${i}] := io.arb_read_reqs[${i}]
+  }
+}
