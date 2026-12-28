@@ -18,10 +18,10 @@
 #include "mlir/Transforms/Passes.h"
 
 namespace direct {
-// Flattened single-entry queues have many independent fields connected to
-// one address. Early canonicalization repeatedly visits all of them while
-// their addresses and enables are still wires. Run it after propagation and
-// wire removal in these leaf modules. Keep the normal order everywhere else.
+// In storage-heavy leaves, many fields share one address or enable. Fold
+// them together in the cleanup traversal after propagation and wire removal.
+// Retain the original order for hierarchy and synchronous RAMs, where
+// simplification can expose read/write opportunities before inference.
 class EarlyCanonicalize final
     : public mlir::PassWrapper<EarlyCanonicalize,
                                mlir::OperationPass<circt::firrtl::FModuleOp>> {
@@ -31,10 +31,26 @@ public:
   void runOnOperation() override {
     using namespace circt::firrtl;
     auto mod = getOperation();
-    bool singleEntry = false;
-    for (auto mem : mod.getOps<MemOp>())
-      singleEntry |= mem.getDepth() == 1;
-    if (singleEntry && mod.getOps<InstanceOp>().empty()) {
+    bool leaf = true, memory = false, synchronous = false, singleEntry = false;
+    unsigned registers = 0;
+    for (auto &op : *mod.getBodyBlock()) {
+      if (mlir::isa<InstanceOp>(op)) {
+        leaf = false;
+        break;
+      }
+      if (auto mem = mlir::dyn_cast<MemOp>(op)) {
+        memory = true;
+        synchronous |= mem.getReadLatency() != 0;
+        singleEntry |= mem.getDepth() == 1;
+      } else if (mlir::isa<RegOp>(op)) {
+        ++registers;
+      }
+    }
+    // Keep the single-entry queue shortcut. For register-only leaves,
+    // amortize the later folding pass over a large bank of scalar fields.
+    constexpr unsigned registerThreshold = 256;
+    if (leaf && (singleEntry ||
+                 (!synchronous && (memory || registers > registerThreshold)))) {
       markAllAnalysesPreserved();
       return;
     }

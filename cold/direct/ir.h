@@ -13,6 +13,7 @@
 #include "mlir/IR/Threading.h"
 #include "mlir/IR/Verifier.h"
 #include <atomic>
+#include <memory>
 
 namespace direct {
 using namespace circt;
@@ -76,7 +77,7 @@ struct Reader {
 
 struct Prototype {
   FModuleLike op;
-  llvm::DenseMap<StringRef, unsigned> index;
+  const llvm::DenseMap<StringRef, unsigned> *index = nullptr;
 };
 using Symbols = llvm::DenseMap<StringRef, Prototype>;
 
@@ -396,7 +397,7 @@ class Body : Reader {
         auto it = instances.find(name);
         if (it != instances.end()) {
           auto &instance = it->second;
-          auto &ports = instance.proto->index;
+          const auto &ports = *instance.proto->index;
           auto port = ports.find(str());
           if (port == ports.end()) fail("unknown port on " + name);
           return instance.op.getResult(port->second);
@@ -491,7 +492,7 @@ class Body : Reader {
       auto it = symbols.find(module);
       if (it == symbols.end()) fail("unknown instance target " + module);
       auto &proto = it->second;
-      SmallVector<Attribute> ports(proto.index.size(), empty);
+      SmallVector<Attribute> ports(proto.index->size(), empty);
       auto inst = InstanceOp::create(b, proto.op, b.getStringAttr(name), named,
           empty.getValue(), ports, false, false, hw::InnerSymAttr{});
       instances[name] = {inst, &proto};
@@ -657,7 +658,17 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input,
   }
   llvm::DenseMap<StringRef, FModuleLike> definitions;
   using Variant = std::pair<BodyShape, FModuleLike>;
-  llvm::DenseMap<StringRef, SmallVector<Variant, 1>> variants;
+  // Intern complete port signatures for this invocation. Even a duplicate
+  // module needs port indices for references to its original name. An
+  // identical encoding can reuse those indices and every decoded MLIR type.
+  // Keep addresses stable while the signature table grows.
+  struct Signature {
+    SmallVector<PortInfo> ports;
+    llvm::DenseMap<StringRef, unsigned> index;
+    SmallVector<Variant, 1> variants;
+    bool resolved = true;
+  };
+  llvm::DenseMap<StringRef, std::unique_ptr<Signature>> signatures;
   Symbols symbols;
   SmallVector<std::pair<FModuleOp, StringRef>> bodies;
   for (auto n = r.count(); n; --n) {
@@ -668,28 +679,41 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input,
       fail("duplicate module " + name);
     auto &proto = symbols[name];
     auto start = r.bytes;
-    bool resolved = true;
-    SmallVector<PortInfo> ports;
-    for (auto count = r.count(); count; --count) {
-      auto port = b.getStringAttr(r.str());
-      auto dir = r.tag() ? Direction::Out : Direction::In;
-      proto.index[port.getValue()] = ports.size();
-      auto type = r.type(&ctx);
-      // E.g. the fetch queues have byte-identical bodies but different
-      // inferred bpd_meta widths at their two use sites.
-      resolved &= !type.hasUninferredWidth() && !type.containsAnalog();
-      ports.emplace_back(port, type, dir, StringAttr{}, loc);
+    ShapeReader scan{{start}};
+    for (auto count = scan.count(); count; --count) {
+      scan.str();
+      scan.tag();
+      scan.skipType();
     }
+    auto encoding = start.drop_back(scan.bytes.size());
+    auto &signature = signatures[encoding];
+    if (!signature) {
+      signature = std::make_unique<Signature>();
+      auto &ports = signature->ports;
+      for (auto count = r.count(); count; --count) {
+        auto port = b.getStringAttr(r.str());
+        auto dir = r.tag() ? Direction::Out : Direction::In;
+        signature->index[port.getValue()] = ports.size();
+        auto type = r.type(&ctx);
+        // Equal encodings with inferred widths may resolve differently at
+        // each use. Share the initial types, but keep the definitions apart.
+        signature->resolved &= !type.hasUninferredWidth() && !type.containsAnalog();
+        ports.emplace_back(port, type, dir, StringAttr{}, loc);
+      }
+    } else {
+      r.bytes = scan.bytes;
+    }
+    proto.index = &signature->index;
+    auto &ports = signature->ports;
     bool top = name == circuit.getName();
     auto conv = ConventionAttr::get(
         &ctx, top || kind == 2 ? Convention::Scalarized : Convention::Internal);
     if (kind == 1) {
-      auto signature = start.drop_back(r.bytes.size());
       auto body = r.str();
       // The key spans port count, directions, types, body size and body.
       // StringRef equality checks bytes on hash collisions.
       auto key = start.drop_back(r.bytes.size());
-      bool candidate = share && resolved && !top &&
+      bool candidate = share && signature->resolved && !top &&
                        llvm::none_of(targets, [&](StringRef target) {
                          return target.contains(name);
                        });
@@ -704,7 +728,7 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input,
       if (candidate) {
         shape = ShapeReader{{body}}.shape(symbols);
         if (!shape.pieces.empty()) {
-          for (auto &[pattern, op] : variants[signature])
+          for (auto &[pattern, op] : signature->variants)
             if (shape == pattern) {
               proto.op = op;
               break;
@@ -718,7 +742,7 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input,
       }
       auto mod = FModuleOp::create(cb, loc, id, conv, ports, empty, empty);
       if (!shape.pieces.empty())
-        variants[signature].emplace_back(std::move(shape), mod);
+        signature->variants.emplace_back(std::move(shape), mod);
       if (candidate)
         definitions.try_emplace(key, mod);
       proto.op = mod;
