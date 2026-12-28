@@ -50,6 +50,13 @@ def compile_tile(kind, count, work, out, upstream, scala_tile, *, profile="fast"
             import shuttle
             return shuttle.build(kind, work, out, profile)
         raise ValueError(f"Unexpected tile {kind}")
+    boundary = elaborate_tile(kind, count, work, out, upstream, scala_tile)
+    lower_tile(kind, work, out, profile)
+    return boundary
+
+
+def elaborate_tile(kind, count, work, out, upstream, scala_tile):
+    """Resolve the tile boundary before the independent CIRCT lowering."""
     work.mkdir()
     entry, mixin = TILES[kind]
     design = work / "Design.scala"
@@ -71,11 +78,17 @@ def compile_tile(kind, count, work, out, upstream, scala_tile, *, profile="fast"
     else:
         subprocess.run([TOOLS / "chisel", "--system-tile", upstream, design,
                         ROOT / "cold/meta/large.json", report, events, str(count)], check=True)
-    subprocess.run([TOOLS / "direct", events, profile], cwd=work, check=True)
-    rtl = contents(work)
-    target = out / f"{TILE_NAMES[kind]}.sv"
-    target.write_text(rtl)
     return json.loads(report.read_text())["design"]["boundary"]
+
+
+def lower_tile(kind, work, out, profile):
+    subprocess.run([TOOLS / "direct", work / "events.fcb", profile], cwd=work, check=True)
+    with (out / f"{TILE_NAMES[kind]}.sv").open("wb") as rtl:
+        for i, name in enumerate((work / "filelist.f").read_text().splitlines()):
+            if i:
+                rtl.write(b"\n")
+            with (work / name).open("rb") as src:
+                shutil.copyfileobj(src, rtl)
 
 
 def namespace_rocket(out):
@@ -291,7 +304,16 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False):
         work = Path(tmp)
         files, boundaries = [], {}
         bus = None
-        if core == "vexii":
+        lowering = None
+        if core in TILES:
+            # The fabric needs negotiated IDs, not the tile's SystemVerilog.
+            # Both frontends use the same schedule and join before linking.
+            boundary = elaborate_tile(core, count, work / core, out, upstream, scala_tile)
+            lowering = pool.submit(lower_tile, core, work / core, out, "fast")
+            boundaries[core] = boundary
+            limits = [boundary["endSourceId"]] * count
+            files.append(TILE_NAMES[core] + ".sv")
+        elif core == "vexii":
             boundaries[core], bus = compile_vexii(work, out, tiles)
             files.append(TILE_NAMES[core] + ".sv")
         elif core in ("ibex", "cva6"):
@@ -312,6 +334,8 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False):
         if bus is None:
             bus = negotiate(out, tiles, limits)
         axi = platform(work, out, bus)
+        if lowering:
+            lowering.result()
         shutil.copyfile(HERE / "NativeDevices.sv", out / "NativeDevices.sv")
         wrapper(out, bus, boundaries, axi)
         files.extend(p.name for p in sorted(out.glob("Native*.sv")) if p.name != "NativeSystem.sv")
