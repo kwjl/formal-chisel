@@ -4,6 +4,7 @@ Build RISC-V SystemVerilog through CIRCT. The Rust binary `fc` supports the foll
 
 | Command | Hardware | Configuration |
 | --- | --- | --- |
+| `fc compile-generator`, `fc inspect-generator`, `fc elaborate` | [Reusable JVM-free generators](cold/chipyard/GENERATORS.md) for Chisel modules and Rocket/BOOM systems | Compile once to `.fcgen`, then supply JSON or YAML for each SystemVerilog product with Lean 4 checks |
 | `fc config` | [Native CDE evaluation and Diplomacy](cold/meta/README.md) for selected BOOM and Rocket sources | Constructor fields and negotiated boundary as JSON |
 | `fc module` | Compile Scala Chisel classes and child modules from one or more files | Standalone SystemVerilog with constructor arguments |
 | `fc cold` | Large BOOM v4 or Big Rocket using the [hybrid frontend](cold/meta/README.md), [native port](cold/boom/LargeBoom.nch) or [Scala Chisel reference](cold/src/main/scala/Elaborate.scala) | Fixed 64-tile benchmark with mandatory Lean 4 verification |
@@ -12,6 +13,40 @@ Build RISC-V SystemVerilog through CIRCT. The Rust binary `fc` supports the foll
 | `fc lower` | Existing self-contained FIRRTL, including the original Chipyard test harness | FIRRTL and optional annotation files supplied by the caller |
 
 The cluster paths compile one hardware definition and instantiate it across all harts. **The clusters require an external memory system.** They expose independent interfaces and omit a shared coherent fabric and platform peripherals. `fc boom` and `fc build` can reuse a compiled tile across count changes. `fc cold` always elaborates and lowers from scratch.
+
+## Compile once, configure each product
+
+Run from the repository root with the native toolchain installed.
+
+```sh
+make bootstrap
+make hybrid-tools
+fc=target/release/fc
+"$fc" compile-generator --top ChipyardSystem --sources .tools/upstream --output build/chipyard.fcgen
+"$fc" inspect-generator build/chipyard.fcgen
+"$fc" elaborate build/chipyard.fcgen --spec examples/products/mixed.yaml
+"$fc" elaborate build/chipyard.fcgen --spec examples/products/boom64.yaml
+```
+
+Each invocation writes a verified product to `build/products/<name>/`.
+Use `filelist.f` in that directory and the top in `manifest.json`.
+The archive retains generator definitions. Elaboration starts with fresh
+CDE parameters, Diplomacy edges and Chisel events. It runs without the
+source checkout or a JVM.
+
+The [generator guide](cold/chipyard/GENERATORS.md) covers standalone
+Chisel modules, compiled peripherals, the spec schema, verification and
+benchmarks. `make generator-products` builds all eight examples, including
+two depths of the upstream BOOM return-address stack. The reusable
+system generator supports Big Rocket and Large BOOM v4, mixed compositions
+up to 64 harts, configurable shared cache and RAM, TileLink binding order
+and an optional Chisel MMIO device. The tile microarchitectures are pinned.
+The system uses the repo's native fabric and requires external AXI RAM.
+
+On the 64-hart Large BOOM v4 product, [three matched cold pairs](benchmarks/generators-system.json)
+measured **3.869 s native and 34.428 s Scala Chisel (8.90×)**. Reusing the
+first compiled generator took **3.277 s** median. The 100× target requires
+0.344 s at this Scala median. Run `make bench-generators` to reproduce.
 
 ## Chipyard CPUs and integrated systems
 
@@ -26,7 +61,7 @@ The cluster paths compile one hardware definition and instantiate it across all 
 
 The native integrations compile the pinned CPU configurations on a separate platform with no JVM. BOOM v3 uses 168 Scala-derived or shared generator classes and five specialized constructors. Each Shuttle width uses 129 such classes and two specialized constructors. Vexii evaluates the upstream SpinalHDL pipelines, integer execution plugins, cache arbiters, GShare and TileLink logic. One large CPU component still uses specialized native source. These paths include generator-specific C++ helpers and fixed bundle interfaces. See the [native system guide](cold/chipyard/NATIVE.md) for the remaining ports and verification scope.
 
-For the 64-hart Large BOOM v4 integrated system, [three paired cold runs](benchmarks/native-system.json) measured **3.103 s native and 32.496 s Scala Chisel** (10.47×). The 100× target requires 0.325 s at this Scala median. Both paths produced identical RTL, platform configuration, boot images and Lean proofs. Run `make bench-chipyard-native` to repeat the comparison.
+For the earlier 64-hart build without a reusable archive, [three paired cold runs](benchmarks/native-system.json) measured **3.103 s native and 32.496 s Scala Chisel** (10.47×). The 100× target requires 0.325 s at this Scala median. Both paths produced identical RTL, platform configuration, boot images and Lean proofs. Run `make bench-chipyard-native` to repeat the comparison.
 
 Run `make bootstrap` first. Select cores with `CY_CORES="ibex cva6 sodor5"` on either of the first two targets. Each output in `build/chipyard/` includes RTL, a relocatable file list, a checked Lean 4 proof and a manifest. Integrated systems also include the device tree. The [Chipyard build guide](cold/chipyard/README.md) lists dependencies, supported boundaries, the standalone Sodor adaptations and verification scope.
 

@@ -1,5 +1,9 @@
 # Native system builds
 
+For a reusable Rocket/BOOM v4 generator with per-product specifications,
+see the [JVM-free generator guide](GENERATORS.md). The commands below
+target the wider matrix of fixed CPU configurations.
+
 Run from the repository root after `make bootstrap`. The native targets use
 the existing native Chisel compiler, C++20, Python, CIRCT and Lean 4. They
 require no JDK, sbt, GraalVM, pre-elaborated FIRRTL or generated CPU RTL.
@@ -142,6 +146,11 @@ reads the DTB magic through the reset argument and sets each hart's software
 interrupt. A 64-hart boot is outside this simulation suite.
 
 ## Matched 64-hart cold benchmark
+
+This section records the earlier direct source workflow. The
+[reusable generator benchmark](GENERATORS.md#measuring-cold-compilation-and-generator-reuse)
+also includes archive creation, product spec binding and the extended
+platform proofs. Its reuse runs are measured separately.
 
 `make bench-chipyard-native` runs three alternating pairs in fresh
 processes. Both sides use the same native platform and direct CIRCT

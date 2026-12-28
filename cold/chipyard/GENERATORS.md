@@ -1,0 +1,450 @@
+# Formal Chisel generator guide
+
+A generator describes how to build hardware. A product fixes one set of inputs
+and contains the resulting SystemVerilog. Recompile the generator after changing
+its Scala definitions. Reuse it across products when only the parameters,
+hart composition, cache capacity, device address or port ordering change.
+
+The reusable workflow supports two entry points.
+
+| Entry point | What the generator contains | What the product chooses |
+| --- | --- | --- |
+| A supported Chisel class | Parsed declarations for user Scala files, including child constructors, traits and methods | Integer constructor arguments, inherited values and optional port-width contracts |
+| `ChipyardSystem` | The pinned Large BOOM v4 and Big Rocket generators, boundary adapters, a Scala fabric, compiled platform modules and optional Chisel peripheral | CDE mixins or groups of harts, RAM size, shared cache capacity, TileLink port order and peripheral binding |
+
+The second entry point builds the repository's [native platform](NATIVE.md)
+with top module **`NativeSystem`**. It uses Chipyard-compatible CPU generators
+and its own manager, devices and AXI bridge. Stock ChipyardSystem, its
+inclusive LLC, debug, clocking, pads and harness have a different integration.
+The existing 16 [native system builds](NATIVE.md#native-generator-coverage)
+remain available separately. The reusable system archive covers Rocket and
+BOOM v4. Selecting `ChipyardSystem` does not enable every Scala configuration.
+
+## First build
+
+Use a Rust toolchain, C++20 compiler, Python 3.11 or later, Make, the pinned
+CIRCT SDK and Lean 4. The provisioner fetches source archives and tool packages.
+The native compiler and product runs require no JDK, Scala compiler, sbt or
+GraalVM. From the repository root run
+
+```sh
+make bootstrap
+make hybrid-tools
+fc=target/release/fc
+```
+
+`make generators` builds the five example archives in `build/generators/`.
+`make generator-products` also elaborates all eight
+[example specifications](../../examples/products). These convenience targets
+recompile the examples. For a product change alone use `fc elaborate`.
+
+### One Chisel module, two products
+
+[RotatingXor](../../examples/RotatingXor.scala) builds lanes with
+`Seq.tabulate`, then reduces them through a closure. Each
+[Lane](../../examples/Lane.scala) inherits its rotate function.
+
+```sh
+"$fc" compile-generator --top RotatingXor \
+  --sources examples/RotatingXor.scala examples/Lane.scala \
+  --output build/generators/rotate.fcgen
+"$fc" inspect-generator build/generators/rotate.fcgen
+"$fc" elaborate build/generators/rotate.fcgen --spec examples/products/xor-small.yaml
+"$fc" elaborate build/generators/rotate.fcgen --spec examples/products/xor-wide.json
+```
+
+The first product has three 12-bit inputs and the second has five 20-bit
+inputs. Open `build/products/xor_small/RotatingXor.sv` and
+`build/products/xor_wide/RotatingXor.sv`. Both have a fresh hierarchy and a
+separate checked interface. To create another product, change the following
+values and save a new spec.
+
+```yaml
+module:
+  name: xor_small
+  parameters:
+    n: 3
+    width: 12
+  portWidths:
+    io_in_2: 12
+    io_out: 12
+```
+
+* `--sources` accepts Scala files or directories searched recursively.
+  Supply all constructors and utility dependencies in the supported subset.
+  The [queue and arbiter example](../meta/README.md#compile-once-and-elaborate-multiple-specifications)
+  shows how to include the upstream Chisel utility sources.
+* `inspect-generator` validates the archive and displays constructor names,
+  types and unevaluated defaults. The signature omits inherited inputs.
+  A class can parse successfully and encounter unsupported operations when
+  an instantiation first executes a branch.
+* `parameters` is optional. Values are signed 32-bit integers. Keys use
+  constructor names or inherited paths such as `tileParams.btb.get.nEntries`.
+  Supply inherited values only when they are used. An unknown parameter,
+  a failed Scala `require` or a missing required binding fails the product.
+* `portWidths` is optional. Keys name flattened top-level SystemVerilog
+  ports. A missing port or incorrect expected width blocks publication.
+  `ports.json` lists the observed directions and widths. The interface
+  extractor accepts the flat scalar and packed integer ports emitted by
+  the direct exporter.
+
+### Unchanged upstream BOOM module
+
+BOOM's return-address stack inherits `nRasEntries` and `vaddrBitsExtended`.
+Those values come from the enclosing design in Scala. The standalone
+generator takes them from the product instead. Its explicit constructor
+signature is empty because it only takes an implicit parameter object.
+
+```sh
+"$fc" compile-generator --top BoomRAS \
+  --sources .tools/upstream/boom/src/main/scala/v4/ifu/bpd/ras.scala \
+  --output build/generators/ras.fcgen
+"$fc" elaborate build/generators/ras.fcgen --spec examples/products/ras16.yaml
+"$fc" elaborate build/generators/ras.fcgen --spec examples/products/ras32.yaml
+```
+
+Both products use 40-bit addresses. Changing the stack from 16 to 32
+entries doubles the register count and grows the read and write indices
+from four to five bits. Each spec includes width contracts checked by
+Lean. Changing a standalone module here leaves the full tile unchanged.
+
+### One system generator, three products
+
+```sh
+"$fc" compile-generator --top ChipyardSystem --sources .tools/upstream \
+  --output build/generators/chipyard.fcgen
+"$fc" inspect-generator build/generators/chipyard.fcgen
+"$fc" elaborate build/generators/chipyard.fcgen --spec examples/products/rocket.json
+"$fc" elaborate build/generators/chipyard.fcgen --spec examples/products/mixed.yaml
+"$fc" elaborate build/generators/chipyard.fcgen --spec examples/products/boom64.yaml \
+  --emit systemverilog --verify lean4
+```
+
+The system input is one upstream root with the
+[required layout](../native/LIBRARY.md#what-compilation-preserves). A checkout
+with a `generators/` directory is resolved beneath that directory. The compiler
+also recognizes `berkeley-hardfloat` and `rocket-chip/hardfloat` in place of
+`hardfloat`. If the tree lacks `chisel/src/chisel3`, compilation uses the
+pinned Chisel utilities from `.tools/upstream`. The reproducible input is the
+source set prepared by `make upstream-sources`. Other revisions can require
+frontend changes.
+
+| Example | Global hart IDs | Main memory | Shared cache | Crossbar ports in order |
+| --- | --- | ---: | ---: | --- |
+| [rocket.json](../../examples/products/rocket.json) | Big Rocket 0–1 | 512 MiB | 32 KiB | 0, 1 |
+| [mixed.yaml](../../examples/products/mixed.yaml) | Big Rocket 0–1, Large BOOM 2 | 64 MiB | 8 KiB | 2, 0, 1 |
+| [boom64.yaml](../../examples/products/boom64.yaml) | Large BOOM 0–63 | 256 MiB | 16 KiB | 0 through 63 |
+
+```yaml
+system:
+  name: mixed
+  config: new WithNLargeBooms(1) ++ new WithNBigCores(2)
+  memory:
+    size: 64MiB
+  cache:
+    shared: 8KiB
+  interconnect:
+    protocol: TileLink
+    portOrder: [2, 0, 1]
+```
+
+The following `cores` block can replace that `config` line. Both forms
+resolve the same CDE configuration.
+
+```yaml
+  cores:
+    - generator: BigRocket
+      count: 2
+    - generator: LargeBoom
+      count: 1
+```
+
+| Field | Contract |
+| --- | --- |
+| `system.cores` | Groups in ascending hart-ID order. Each `count` defaults to one. Total 1–64. |
+| `system.config` | Alternative to `cores`. A chain of `new WithNLargeBooms(n)` and `new WithNBigCores(n)` joined by `++`. The rightmost mixin gets the lowest IDs. |
+| `memory.size` | Power of two from 1 MiB to 1 GiB. Default 256 MiB, base `0x80000000`. |
+| `cache.shared` | Power of two from 256 B to 64 KiB. Default 16 KiB. Native direct-mapped write-through cache with 16-byte sectors. |
+| `interconnect.protocol` | TileLink. The coherent data bus is 128 bits. |
+| `interconnect.portOrder` | Permutation of the global hart IDs. Entry zero names the hart on crossbar input zero. Defaults to ascending IDs. |
+| `peripheral` | Optional attached Chisel module described below. Omit to leave the slot absent. |
+
+Sizes accept integer bytes or a number followed by `B`, `KiB`, `MiB` or
+`GiB`. Choose exactly one of `cores` and `config`. The system translates
+`cores` into mixins and resolves the complete chain through the native CDE
+evaluator. It supplies ten-bit hart IDs, 16-byte beats, 64-byte cache blocks,
+disabled TileLink monitors and BaseSubsystemConfig. Inspect `cde.json` for the
+expression, tile parameters and IDs. The CDE attachment list can differ from
+hart-ID order. The linker uses the resolved IDs to index `fabric.json`.
+
+**Microarchitecture limits.** Large BOOM uses the pinned 96-entry ROB,
+three-wide decode and eight-slot fetch. The [configuration guard](../meta/api.cpp)
+checks the specialization against [large.json](../meta/large.json).
+Product-level core overrides such as `robEntries`, `decodeWidth`, issue
+queues, predictor selection and L1 geometry are unsupported. The compiler
+rejects unknown spec fields. Upstream implementation edits outside the
+interpreted subset can instead be ignored by specialized bindings. Check a
+new upstream revision against the Scala reference before relying on it.
+
+### Compose a compiled Chisel peripheral
+
+[ProductRegister](../../examples/ProductRegister.scala) provides a
+32-bit scratch register with a configurable reset value. Compile it once,
+then include its generator in a system library. A board product can
+instantiate the module with a new address and parameters, or omit it.
+
+```sh
+"$fc" compile-generator --top ProductRegister --sources examples/ProductRegister.scala \
+  --output build/generators/device.fcgen
+"$fc" compile-generator --top ChipyardSystem --sources .tools/upstream \
+  --peripheral build/generators/device.fcgen --output build/generators/board.fcgen
+"$fc" elaborate build/generators/board.fcgen --spec examples/products/peripheral.yaml
+```
+
+```yaml
+system:
+  name: peripheral
+  cores:
+    - generator: BigRocket
+  peripheral:
+    address: 0x10000000
+    parameters:
+      initial: 37
+```
+
+The slot accepts one module with the following exact flattened interface.
+A request takes one cycle. Reads have a zero mask. Write strobes select
+byte lanes in the aligned 128-bit beat. `io_address` retains the low byte
+offset, so a byte write to base plus one has offset one and mask two.
+
+| Direction | Signals |
+| --- | --- |
+| Input | `clock`, `reset`, `io_valid` (1 bit each), `io_address` (12), `io_wdata` (128), `io_wmask` (16) |
+| Output | `io_rdata` (128), `io_error` (1) |
+
+The 4 KiB page must be aligned and start between `0x10000000` and
+`0x7ffff000`. It is uncached and non-executable. Its address is included in
+the negotiated map, router, generated wrapper, DTS, DTB, ROM and Lean
+certificate. Use unique SystemVerilog module names across the device and
+system. This adapter has no backpressure or device interrupt line.
+
+## Architecture and methodology
+
+```text
+                                compile once
+Scala files ── native parser and declaration compiler ──┐
+CDE, tile sources, boundary and fabric definitions ─────┼── .fcgen
+Optional compiled peripheral and platform primitives ──┘      │
+                                                              │
+                           repeat for each product             │
+YAML / JSON ── schema and parameter checks ────────────────────┤
+                                                              ▼
+                 module constructor or system CDE composition
+                              │
+                   Diplomacy graph and edge solver
+                              │
+                   fresh Chisel elaboration events
+                              │
+                    direct FIRRTL dialect MLIR
+                              │
+                 CIRCT transforms and SV export
+                              │
+            hierarchy linking, device tree and boot image
+                              │
+                 linked RTL import  +  Lean 4
+                              │
+                   verified product directory
+```
+
+Standalone modules skip the system-only stages. The Rust
+[command line](../../src/main.rs) parses YAML and JSON and invokes the
+[Python driver](generator.py). The C++ native frontend executes the
+generators and constructs the hardware event stream. Python coordinates
+processes, emits the wrapper and invokes verification. There is no persistent
+compiler daemon. Changing the spec starts a new elaboration process.
+
+### 1. Compile and inspect the library
+
+The `.fcgen` archive is a deterministic, uncompressed ZIP container with
+a versioned `generator.json`, fixed entry names and per-entry SHA-256
+digests. The generator is **data for the installed runtime**. It needs
+compatible native tools, the Python driver and the proof library. It can
+move independently of the original source checkout. Recompile when changing
+sources, the fabric or a bundled peripheral. Use a trusted source for the
+archive. Checksums detect damage and do not establish provenance.
+
+* [FCMODI01](../meta/README.md#compile-once-and-elaborate-multiple-specifications)
+  stores indexed declarations, parameter/default syntax, method headers,
+  grouped expressions and ordered initializer plans. It preserves host-level
+  choices until binding. It can specialize the same child at several widths.
+* [FCUPIR01](../native/LIBRARY.md) stores the upstream Scala token trees and
+  CDE units by virtual path. Some frontend helpers still need source slices,
+  which are included. The compiler adapts the two pinned harnesses to accept
+  a hart count and omits their launchers. The system includes compiled
+  NativePlatform and NativeAXI modules and the hand-authored
+  NativeDevices and NativeCoherence RTL primitives. An optional
+  `peripheral.ir` embeds a standalone module generator.
+* The artifact contains no product FCB1 stream, elaborated FIRRTL, MLIR,
+  cached CPU RTL, Scala classes or JVM image. Changes in widths and structure
+  are evaluated at product time. Some source-dependent parsing and
+  generator-specific C++ logic remain in the system evaluator.
+
+### 2. Bind parameters and negotiate the design
+
+The [CDE evaluator](../meta/config.cpp) composes configuration layers,
+including lookups into earlier layers. The system solves the entire
+composition before sharing a tile definition per supported family. Each
+boundary sees local dense indices. The wrapper supplies the original global
+hart IDs and interrupt vectors. Family-specific validation prevents combining
+incompatible tile definitions. The runtime can compile both families in
+parallel, even for interleaved groups.
+
+[Fabric.scala](Fabric.scala) connects the ordered clients to a TLXbar.
+Use `--fabric FILE.scala` at system compilation to supply alternative
+bindings. Its contract is a sequence called `clients` and one node called
+`manager`. The [Diplomacy evaluator](../meta/diplomacy.cpp) resolves
+binding cardinality, compatible transfers, widths, coherence and ID offsets.
+The system linker currently implements a single crossbar with one input
+per hart and one manager output. A successful graph calculation alone
+cannot supply missing hardware for an arbitrary LazyModule.
+
+The [platform generator](NativePlatform.scala) gets numeric address prefixes,
+cache depth and a sequence of little-endian 32-bit ROM words as constructor
+arguments. Changing memory size updates the address decoder, fabric,
+device tree and boot ROM together. The linker also checks the exported
+128-bit ROM beats against the generated image. See the
+[platform contract](NATIVE.md) for coherence, reset and external RAM assumptions.
+
+### 3. Construct and lower hardware
+
+Each elaboration creates temporary binary Chisel events. The
+[direct backend](../direct/README.md) constructs CIRCT operations through
+C++ MLIR APIs, verifies initial IR and runs the FIRRTL, HW and SV passes.
+There is no textual FIRRTL round trip. Identical eligible definitions can
+share work **within one product**. The compiled generator does not store
+the resulting hardware. The fast backend uses the stock width solver on
+a smaller constraint graph with a full-graph fallback. BOOM emits separate
+clocked blocks to reduce the cost of the subsequent linked import.
+
+### 4. Verify and publish
+
+The driver imports the complete linked file list with the selected top and
+`SYNTHESIS` defined. The [in-memory verifier](../direct/check-sv.cpp)
+checks CIRCT Moore IR. A CIRCT CLI fallback is available. In parallel,
+Lean runs with warnings treated as errors. Both checks must succeed.
+
+| Evidence | Scope |
+| --- | --- |
+| `Interface.lean`, `ports.json` | Positive extracted port widths and the optional user-specified width constraints at their actual port indices |
+| `Platform.lean` | Emitted contiguous hart IDs, distinct ten-bit encodings, unique in-range crossbar slots, non-overlapping address and source ranges, and cache tag/index/offset arithmetic against emitted SRAM geometry |
+| Attached module | ABI names and directions checked by the driver, port-width proof appended to the system certificate |
+| Import, simulation and differential tests | Link and type consistency, behavior exercised by the tests, and exact output agreement at the selected reference boundary |
+
+The host-language parser, source bindings, RTL extraction, linking and
+correspondence between a certificate and the actual circuits remain trusted.
+Lean does not establish full ISA equivalence, protocol correctness, timing,
+liveness, or universal equivalence of generated RTL to arbitrary Scala code.
+
+### 5. Consume the product
+
+The spec has one `module` or `system` root. Use a simple identifier for
+`name`. It defaults to the archive stem. By default the target directory is
+`build/products/<name>/` relative to the caller. `--out PATH` overrides it.
+The name labels a product and preserves the generator's HDL top name.
+The driver stages the build in a temporary directory, checks it and then
+replaces a managed output. Use separate directories for concurrent products.
+Review `manifest.json` for the top, file order, proof list and file digests,
+and `product.json` for the spec and generator identity.
+
+Use `filelist.f` from inside the product directory. For example, with
+Verilator installed, run
+
+```sh
+(cd build/products/mixed && verilator --lint-only -DSYNTHESIS -Wno-fatal \
+   --top-module NativeSystem -f filelist.f)
+```
+
+Systems also include per-family reports, `cde.json`, `fabric.json`,
+`system.dts`, `system.dtb` and `bootrom.bin`. Supply external AXI memory
+and a payload at `0x80000000` before releasing reset. The products stop
+at verified RTL. Synthesis, physical implementation and loading external
+memory remain separate tasks.
+
+## Reproduce the checks
+
+| Command | Coverage |
+| --- | --- |
+| `make verify-generators` | Deterministic and relocatable IR, corruption and typo rejection, parameter changes, mixed CDE, custom fabric, peripheral relocation, invalid specs and preservation of the last good product. Requires Icarus. |
+| `make boot-generators` | Public CLI tests plus Verilator 5 boot from AXI, peripheral reset, word and byte writes, readback and MSIP. Set `VERILATOR` if needed. |
+| `make check-jvm-free` | Offline compiler rebuild with Java, Scala and firtool launch blocked. Removes the source trees and platform files in an isolated copy, then uses the archive twice and compares BOOM-64 outputs. |
+| `make verify-meta` | Chisel, CDE and Diplomacy evaluator tests and scoped Lean proofs. |
+| `make verify-direct` | Optimized versus release lowering, invalid inputs and the Scala reference. Requires Scala tools. |
+| `make check-chipyard-native-systems` | All 16 existing native systems through HW import plus coherence and boot regressions. |
+| `make bench-generators` | Matched cold and reuse measurements. The Scala comparison needs the reference JDK and dependencies. |
+
+The offline test assumes the Rust crates, SDKs and pinned source archives
+are already available locally. The optional Scala tests and baseline use
+their own JVM. Run `make scala-tools` to provision the reference.
+
+## Measuring cold compilation and generator reuse
+
+The [benchmark driver](bench_system.py) performs three alternating cold
+pairs on the same native 64-hart Large BOOM v4 system. It separately runs
+the first compiled generator after each pair. The
+[recorded result](../../benchmarks/generators-system.json) on an Apple M4 Pro
+measured **8.90× cold**. Times below are seconds of process wall time.
+
+| Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
+| --- | ---: | ---: | ---: |
+| 1 | 5.235 | 34.552 | 3.338 |
+| 2 | 3.869 | 34.428 | 3.129 |
+| 3 | 3.563 | 33.375 | 3.277 |
+| Median | **3.869** | **34.428** | **3.277** |
+
+* **Cold native** extracts sources into a new directory, invokes both public
+  commands, and publishes a new verified product. JVM, GraalVM, sbt and
+  external firtool launches are blocked. The median archive compilation
+  step took 0.200 s. Extraction took 0.072 s. The median product step took
+  3.531 s. These medians are independent and exclude worker startup.
+* **Cold Scala** forces macro, generator and driver recompilation from
+  pinned sources. Scala Chisel elaborates the same tile. Both flows share the
+  direct CIRCT lowering, the native system platform, full linked import and
+  Lean checks. This comparison does not time the stock Chipyard harness.
+* **Reuse** launches a new process against the archive from the first cold
+  native build. It still elaborates, lowers, links and verifies the entire
+  product. All three cold archives must be byte-identical. No output from a
+  previous elaboration is an input to the next product.
+
+The driver hashes the ordered RTL filenames and bytes, file list, fabric
+graph, ROM, DTS, DTB and Lean source. A mismatch stops the comparison.
+Frontend diagnostics and generator-specific metadata differ by design.
+The installed compiler binaries, SDKs, previously downloaded dependencies,
+simulation and synthesis are outside the timers. Fresh processes and
+generated outputs define cold here. The operating system's file cache
+is left intact. The results live in `build/chipyard/bench-generators.json`.
+
+At the measured Scala median a 100× build would need **0.344 s**. The
+product phase alone exceeds that budget. The
+[16-pair direct experiment](../../benchmarks/native-system-widths.json)
+reduced median width inference from 97.25 to 41.60 ms with all 220 files
+unchanged. Only half the direct runs improved in total time. The data does
+not establish an end-to-end speedup from that change.
+
+## Troubleshooting
+
+* **Unknown constructor or method** — Include the required Scala units
+  and inspect the class signature. Recompile when a definition changes.
+  If a Scala construct is outside the interpreter, the evaluator may need
+  an extension. There is no JVM fallback.
+* **Unsupported core or incompatible configuration** — Check the supported
+  mixins and the CDE guard. `fc config --expression 'new WithNLargeBooms(1)'`
+  inspects configuration independently. Resolving parameters does not imply
+  that the complete tile supports every resolved geometry.
+* **Wrong port or address** — Inspect `ports.json`, `fabric.json` and
+  `system.dts`. Use a complete permutation of hart IDs and an aligned,
+  disjoint device page. Wrong width contracts fail in Lean.
+* **Archive version or digest mismatch** — Rebuild from the same trusted
+  source revisions with the installed tools. Do not edit the IR by hand.
+* **Unmanaged output directory** — Choose a fresh `--out` path. Keep source
+  and product directories separate. A successful replacement owns the
+  complete managed product directory.
