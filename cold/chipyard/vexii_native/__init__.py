@@ -8,7 +8,7 @@ from pathlib import Path
 
 from sources import ROOT, source
 from vexii_sources import SPINAL, VEXII, WRAPPER
-from . import components, predictor, regfile
+from . import components, datapath, decoding, pipeline, predictor, regfile
 
 HERE = Path(__file__).resolve().parent
 TOOLS = ROOT / ".tools/cold"
@@ -136,6 +136,7 @@ theorem vexii_route_{i} : ∀ j : Fin {count},
     ({offset} ||| j.val) < {end if clients[i]["coherent"] else base} := by decide"""
         for i,(offset,count) in enumerate(spans))
     return f"""
+{decoding.proof(ROOT, bus["integerOpcodes"])}
 theorem vexii_clients : Platform.Separate {expected['sourceBits']} {spans} :=
   Platform.checked (by decide)
 {routing}
@@ -148,18 +149,27 @@ def build(work, out, boundary, bus, profile="fast"):
     work.mkdir(exist_ok=True)
     opts = (wrapper() / "VexiiRiscvBlackbox.scala").read_text()
     options = dict(re.findall(r'"--([\w-]+)(?:[= ]([^"]+))?"', opts))
-    predictor.generate(work, source(*VEXII) / "src/main/scala/vexiiriscv", options)
-    regfile.generate(work, source(*VEXII) / "src/main/scala/vexiiriscv", options)
     for flag in ("--reset-vector=0x10000", "--tl-sink-width=4"):
         if flag not in opts:
             raise ValueError("Unsupported Vexii plugin configuration")
     if (bus["beatBytes"] != boundary["beatBytes"] or bus["sinkBits"] != 4 or
             bus["maxTransfer"] != 64 or bus["addressBits"] != 32):
         raise ValueError("Incompatible Vexii bus")
+    root = source(*VEXII) / "src/main/scala/vexiiriscv"
+    lib = source(*SPINAL) / "lib/src/main/scala/spinal/lib"
+    if not {"with-rva", "with-rvc", "with-late-alu"}.issubset(options):
+        raise ValueError("Unsupported Vexii execution plugin set")
+    predictor.generate(work, root, options)
+    regfile.generate(work, root, options)
+    datapath.decompress(work, root, options)
+    datapath.load_store(work, root, options)
+    bus["integerOpcodes"] = datapath.integer(work, root, options)
     for p in HERE.glob("*.nch"):
-        (work / p.name).symlink_to(p)
-    bus["vexiiClients"] = components.generate(work, source(*VEXII) / "src/main/scala/vexiiriscv",
-                        source(*SPINAL) / "lib/src/main/scala/spinal/lib", options, bus)
+        if p.stem == "VexiiRiscv":
+            (work / p.name).write_text(pipeline.elaborate(p.read_text(), root, lib, options))
+        else:
+            (work / p.name).symlink_to(p)
+    bus["vexiiClients"] = components.generate(work, root, lib, options, bus)
     (work / "annotations.json").write_text("[]")
     (work / "Bundles.nch").write_text("")
     (work / "VexiiTile.nch").write_text(tile(bus))

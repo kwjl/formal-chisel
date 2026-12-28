@@ -478,7 +478,7 @@ class Scala:
         if first in ("!", "~"):
             value = self.expr(xs[1:])
             return inv(value) if isinstance(value, Bits) else not value
-        if xs[-1] in ("bits", "bit", "slices"):
+        if len(xs) > 1 and xs[-1] in ("bits", "bit", "slices"):
             return self.expr(xs[:-1])
         xs = list(xs)
         item = xs.pop(0)

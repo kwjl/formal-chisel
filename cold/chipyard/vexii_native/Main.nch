@@ -4,6 +4,16 @@ scala VexiiPma()
 include VexiiRiscvTilelink
 include VexiiRiscv
 include GSharePlugin
+include RvcDecompressor
+include IntegerLane
+include IntegerDecode
+include AtomicAlu
+include RefillArbiter
+include VictimArbiter
+include WriteArbiter
+include StoreSources
+include Sources
+include AddSub
 include StreamFifo
 include StreamArbiter
 include DivRadix

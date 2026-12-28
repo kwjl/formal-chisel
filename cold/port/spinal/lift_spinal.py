@@ -5,6 +5,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from loops import indent, loops
+from remove_pipeline import (
+    bind_decode,
+    bind_integer,
+    bind_lsu,
+    bind_rvc,
+    bind_sources,
+    remove_pipeline,
+    strip_stages,
+)
 
 
 def bind_predictor(cpu):
@@ -64,7 +73,10 @@ def lift(source, out):
         if path.name == "Main.nch":
             manifest = (
                 path.read_text()
-                .replace("include VexiiRiscv\n", "include VexiiRiscv\ninclude GSharePlugin\n")
+                .replace(
+                    "include VexiiRiscv\n",
+                    "include VexiiRiscv\ninclude GSharePlugin\ninclude RvcDecompressor\ninclude IntegerLane\ninclude IntegerDecode\ninclude AtomicAlu\ninclude RefillArbiter\ninclude VictimArbiter\ninclude WriteArbiter\ninclude StoreSources\ninclude Sources\ninclude AddSub\n",
+                )
                 .replace("top VexiiRiscvTilelink", "top VexiiTile\ninclude VexiiTile\nscala VexiiPma()")
             )
             (out / path.name).write_text(
@@ -100,7 +112,19 @@ def lift(source, out):
             f.write("}\n")
         if path.stem == "VexiiRiscv":
             cpu = out / path.name
-            cpu.write_text(bind_predictor(cpu.read_text()))
+            body = cpu.read_text()
+            for step in (
+                bind_predictor,
+                remove_pipeline,
+                bind_rvc,
+                bind_integer,
+                strip_stages,
+                bind_decode,
+                bind_lsu,
+                bind_sources,
+            ):
+                body = step(body)
+            cpu.write_text(body)
 
 
 if __name__ == "__main__":
