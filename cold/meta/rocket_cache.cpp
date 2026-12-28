@@ -165,6 +165,7 @@ void cacheArray(Program &p, const Tree &tree, const Boundary &boundary,
          {"write: U1", "addr: " + bits(13 + 9 * core.at("pgLevels").asInt()),
           "idx: " + bits(std::bit_width(sets - 1)), "way_en: " + bits(ways),
           "data: " + bits(port.addressBits - untag + 2)});
+  vector<LinkedClass> sites;
   for (auto name : {"metaArb", "dataArb"}) {
     s.seek(string("val ") + name + "=Module(new Arbiter(new");
     auto typ = s.id();
@@ -175,8 +176,9 @@ void cacheArray(Program &p, const Tree &tree, const Boundary &boundary,
     require(n == (data ? 4 : 8) &&
                 typ == (data ? "DCacheDataReq" : "DCacheMetadataReq"),
             "unexpected DCache arbiter");
-    arbiter(p, "Arbiter" + to_string(n) + "_" + typ, typ, n);
+    sites.push_back({"Arbiter" + to_string(n) + "_" + typ, {typ, int(n)}});
   }
+  arbiters(p, tree, sites);
 }
 } // namespace
 void buildBlockingCache(Program &, const Tree &, const Boundary &,

@@ -4280,7 +4280,8 @@ void renameClasses(std::set<string> &out, const Boundary &) {
       out.insert(elab::variant(family, i));
 }
 void buildRename(Program &p, const Tree &t, const Boundary &boundary,
-                 const Value &tile, vector<rename_decode::Case> *proofs) {
+                 const Value &tile, vector<rename_decode::Case> *proofs,
+                 const std::function<void()> &linkChildren) {
   using namespace elab;
   Inputs in(p, t);
   auto &core = tile.at("core");
@@ -4614,6 +4615,10 @@ void buildRename(Program &p, const Tree &t, const Boundary &boundary,
   for (string k : {"bankWidth", "bankBytes", "numChunks", "blockOffBits",
                    "nRasEntries", "globalHistoryLength"})
     cpuRun.vars[k] = queue.vars.at(k);
+  // The rename, fetch and ROB generators need only the declarations.
+  // BoomCore resolves child ports, so wait for sibling bodies here.
+  if (linkChildren)
+    linkChildren();
   cpuRun.coreBody(t, boundary, tile, execution.root);
   Factory mem(p, t.boom / "lsu/lsu.scala");
   in.lsuSource = &mem;

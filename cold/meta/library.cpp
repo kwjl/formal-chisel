@@ -1,8 +1,9 @@
 #include "library.h"
 #include "queue.h"
+#include "width_eval.h"
 #include <bit>
 
-// Chisel library intrinsics. The enclosing BOOM/Rocket classes still have
+// Collect Chisel library applications. The enclosing BOOM/Rocket classes have
 // linked bodies, so the generated names must satisfy their module references.
 namespace native::upstream {
 namespace {
@@ -28,80 +29,18 @@ unsigned logWidth(int count) {
 
 } // namespace
 
-// Match chisel3.util.Arbiter: low indices have priority. The last input
-// supplies bits and chosen in the don't-care case of no valid requests.
-void arbiter(Program &p, const string &key, const string &payload, unsigned n) {
-  require(n && n <= 65536, "unsupported Arbiter size");
-  auto io = key + "_IO", channel = "DecoupledIO_" + payload;
-  aggregate(p, channel);
-  record(p, io,
-         {"flip in: Vec(" + to_string(n) + ", " + channel + ")",
-          "out: " + channel, "chosen: " + bits(logWidth(n))});
-  Module a(p, key, key, "io", io);
-  for (unsigned i = n; i-- > 0;) {
-    auto port = index("io.in", i);
-    if (i != n - 1)
-      a.emit("when (" + port + ".valid) {");
-    a.assign("io.chosen",
-             to_string(i) + ".U(" +
-                 to_string(std::max<unsigned>(1, std::bit_width(i))) + ".W)");
-    a.assign("io.out.bits", port + ".bits");
-    if (i != n - 1)
-      a.emit("}");
-  }
-  vector<string> prefix{"io.in[0].valid"}, grant{"1.U(1.W)"};
-  for (unsigned i = 1; i + 1 < n; ++i) {
-    auto name = numbered("_grant_T", i - 1);
-    a.def(name, "or(" + prefix.back() + ", " + index("io.in", i) + ".valid)");
-    prefix.push_back(name);
-  }
-  for (unsigned i = 1; i < n; ++i) {
-    grant.push_back(numbered("grant", i));
-    a.def(grant.back(), "eq(" + prefix[i - 1] + ", 0.U(1.W))");
-  }
-  for (unsigned i = 0; i < n; ++i) {
-    auto name = "_io_in_" + to_string(i) + "_ready_T";
-    a.def(name, "and(" + grant[i] + ", io.out.ready)");
-    a.assign(index("io.in", i) + ".ready", name);
-  }
-  a.def("_io_out_valid_T", "eq(" + grant.back() + ", 0.U(1.W))");
-  a.def("_io_out_valid_T_1",
-        "or(_io_out_valid_T, " + index("io.in", n - 1) + ".valid)");
-  a.assign("io.out.valid", "_io_out_valid_T_1");
+// The Chisel library source defines both arbitration policy and IO shape.
+void arbiters(Program &p, const Tree &tree, const vector<LinkedClass> &sites) {
+  buildTemplates(p, tree.chisel / "util/Arbiter.scala", "Arbiter", sites);
 }
 
-// The Chisel XOR feedback tap sets used by the cache and predictor.
-// Indices here are zero-based, in the order of the hardware Vec.
-void fibonacci(Program &p, const string &key, unsigned n) {
-  static const std::map<unsigned, vector<unsigned>> taps{
-      {6, {4, 5}}, {7, {5, 6}}, {16, {10, 12, 13, 15}}};
-  require(taps.contains(n),
-          "unsupported MaxPeriodFibonacciLFSR width " + to_string(n));
-  auto seed = key + "_Valid", io = key + "_IO";
-  record(p, seed, {"valid: U1", "bits: " + vec(n)});
-  record(p, io, {"flip seed: " + seed, "flip increment: U1", "out: " + vec(n)});
-  Module r(p, key, "MaxPeriodFibonacciLFSR", "io", io);
-  r.def("_state_WIRE", "Wire(" + vec(n) + ")");
-  for (unsigned i = 0; i < n; ++i)
-    r.assign(index("_state_WIRE", i), i ? "0.U(1.W)" : "1.U(1.W)");
-  r.def("state", "RegInit(" + vec(n) + ", clock, reset, _state_WIRE)");
-  r.emit("when (io.increment) {");
-  const auto &points = taps.at(n);
-  string feedback = index("state", points.front());
-  for (unsigned i = 1; i < points.size(); ++i) {
-    auto name = numbered("_T", i - 1);
-    r.def(name, "xor(" + feedback + ", " + index("state", points[i]) + ")");
-    feedback = name;
-  }
-  r.assign("state[0]", feedback);
-  for (unsigned i = 1; i < n; ++i)
-    r.assign(index("state", i), index("state", i - 1));
-  r.emit("}");
-  r.emit("when (io.seed.valid) {");
-  for (unsigned i = 0; i < n; ++i)
-    r.assign(index("state", i), index("io.seed.bits", i));
-  r.emit("}");
-  r.assign("io.out", "state");
+void fibonacci(Program &p, const Tree &tree, const vector<LinkedClass> &sites) {
+  const auto dir = tree.chisel / "util/random";
+  const string name = "MaxPeriodFibonacciLFSR";
+  buildTemplates(p, dir / "FibonacciLFSR.scala", name, sites,
+                 {dir / "PRNG.scala", dir / "LFSR.scala"});
+  for (const auto &site : sites)
+    p.classes.at(site.key).base = name;
 }
 
 namespace {
@@ -128,176 +67,158 @@ unsigned tageTables(Scala &tage) {
 }
 } // namespace
 
-void libraryClasses(std::set<string> &keys, const Boundary &b) {
-  // Linkage of the pinned Large BOOM specialization. Constructor arguments
-  // are evaluated separately below, so incompatible edits fail at the link.
-  keys.insert({"Arbiter1_Bool",
-               "Arbiter2_BranchPredictionUpdate",
-               "Arbiter2_L1DataWriteReq",
-               "Arbiter2_L1MetaWriteReq",
-               "Arbiter2_TLBundleC_" + b.from("dcache.node").shortName(),
-               "Arbiter2_Wakeup",
-               "Arbiter2_WritebackReq",
-               "Arbiter3_BoomL1DataReadReq",
-               "Arbiter3_ExeUnitResp",
-               "Arbiter3_UInt5",
-               "Arbiter3_Valid_PTWReq",
-               "Arbiter4_BoomDCacheReqInternal",
-               "Arbiter4_ExeUnitResp",
-               "Arbiter4_L1DataWriteReq",
-               "Arbiter4_L1MetaReadReq",
-               "Arbiter4_L1MetaWriteReq",
-               "Arbiter4_WritebackReq",
-               "Arbiter5_BoomDCacheResp",
-               "Arbiter6_BoomL1MetaReadReq",
-               "Queue1_BranchPredictionBundle",
-               "Queue1_BranchPredictionBundle_Variant2",
-               "Queue1_FetchBundle",
-               "Queue2_BranchPredictionUpdate",
-               "Queue4_STQEntry",
-               "MaxPeriodFibonacciLFSR",
-               "MaxPeriodFibonacciLFSR_Variant2",
-               "MaxPeriodFibonacciLFSR_Variant3"});
+namespace {
+using namespace elab;
+
+// Visit nested Module(...) expressions, including those in withReset and
+// Seq.fill closures. One specialization can serve multiple instance sites.
+void modules(Code code, const std::function<void(bool, vector<Code>)> &visit) {
+  for (size_t i = 0; i < code.size(); ++i) {
+    if (code[i].args.empty())
+      continue;
+    Reader call{code[i].args};
+    if (i && code[i - 1].text == "Module" && call.take("new") &&
+        (call.is("Arbiter") || call.is("Queue"))) {
+      bool queue = call.next().text == "Queue";
+      auto args = split(call.need("("));
+      call.done();
+      visit(queue, args);
+    } else {
+      modules(code[i].args, visit);
+    }
+  }
 }
 
-void buildLibrary(Program &p, const Tree &tree, const Boundary &b,
-                  const Value &tile) {
+std::pair<string, string> data(Code arg, const Widths &env, const Boundary &b) {
+  Reader r{arg};
+  string name, payload;
+  if (r.take("new")) {
+    name = payload = r.next().text;
+    if (r.is("(")) {
+      auto args = r.next().args;
+      if (name == "ExeUnitResp") {
+        int w = evalWidth(args, env);
+        if (w == env.at("xLen"))
+          payload += "_2";
+        else
+          require(w == env.at("fLen") + 1,
+                  "unlinked ExeUnitResp width " + to_string(w));
+      } else if (!args.empty()) {
+        Reader edge{args};
+        edge.need("edge");
+        edge.need(".");
+        edge.need("bundle");
+        edge.done();
+        if (name == "TLBundleC")
+          name += "_" + b.from("dcache.node").shortName();
+        else
+          require(name == "WritebackReq",
+                  "unlinked edge-dependent type " + name);
+      }
+    }
+  } else if (r.take("Bool")) {
+    Reader{r.need("(")}.done();
+    name = "Bool";
+    payload = "U1";
+  } else if (r.take("Valid")) {
+    auto [type, key] = data(r.need("("), env, b);
+    name = "Valid_" + type;
+    payload = "Valid_" + key;
+  } else {
+    r.need("UInt");
+    int width = evalWidth(r.need("("), env);
+    require(width >= 0 && width <= 65536, "unsupported UInt width");
+    name = "UInt" + to_string(width);
+    payload = bits(width);
+  }
+  r.done();
+  return {name, payload};
+}
+} // namespace
+
+Library::Library(const Tree &tree, const Boundary &b, const Value &tile) {
   const auto &cfg = tile.at("dcache"), &core = tile.at("core");
-  Scala dcache(readSource(tree.boom / "lsu/dcache.scala"));
-  Scala mshrs(readSource(tree.boom / "lsu/mshrs.scala"));
-  Scala lsu(readSource(tree.boom / "lsu/lsu.scala"));
-  Scala frontend(readSource(tree.boom / "ifu/frontend.scala"));
-  Scala exu(readSource(tree.boom / "exu/core.scala"));
-  Scala fp(readSource(tree.boom / "exu/fp-pipeline.scala"));
-  Scala ptw(readSource(tree.rocket / "rocket/PTW.scala"));
   Scala tileSource(readSource(tree.boom / "common/tile.scala"));
   tileSource.seek("val ptwPorts = ListBuffer(");
-  unsigned ports = 0;
+  int ports = 0;
   do {
     tileSource.ref();
     ++ports;
   } while (tileSource.take(","));
   tileSource.expect(")");
   tileSource.seek("new PTW(ptwPorts.length)");
-  ptw.seek("class PTW(n: Int)");
-
-  // In this system the RoCC sequence is empty. The other feature flags
-  // are supplied directly by the UniqueExeUnit constructor.
+  Scala exu(readSource(tree.boom / "exu/core.scala"));
   exu.seek("new UniqueExeUnit(hasCSR =");
   bool csr = flag(exu);
   exu.expect(",hasRocc = usingRoCC, hasMul = true, hasDiv =");
   bool divide = flag(exu);
-  std::map<string, bool> features{
-      {"hasDiv", divide}, {"hasCSR", csr}, {"hasRocc", false}};
-  auto arb = [&](Scala &s, const string &site) {
-    s.seek("val " + site + " =");
-    if (s.take("Seq.fill("))
-      s.expect("lsuWidth) {");
-    s.expect("Module(new Arbiter(");
-    string name, payload;
-    if (s.take("new")) {
-      name = payload = s.id();
-      if (name == "TLBundleC" || name == "WritebackReq") {
-        s.expect("(edge.bundle)");
-        if (name == "TLBundleC")
-          name += "_" + b.from("dcache.node").shortName();
-      } else if (name == "ExeUnitResp") {
-        unsigned width = core.at("xLen").asInt();
-        if (!s.take("(xLen)")) {
-          s.expect("(fLen + 1)");
-          width = core.at("fpu").at("fLen").asInt() + 1;
+  Widths env{{"unq_exe_unit.hasDiv", divide},
+             {"unq_exe_unit.hasCSR", csr},
+             {"unq_exe_unit.hasRocc", false},
+             {"n", ports},
+             {"ftqSz", core.at("ftq").at("nEntries").asInt()},
+             {"xLen", core.at("xLen").asInt()},
+             {"fLen", core.at("fpu").at("fLen").asInt()},
+             {"cfg.nMSHRs", cfg.at("nMSHRs").asInt()},
+             {"nIOMSHRs", cfg.at("nMMIOs").asInt()}};
+
+  auto scan = [&](const fs::path &file, const string &parent) {
+    Source source(file);
+    modules(classBody(source.root, parent), [&](bool queue, vector<Code> args) {
+      require(args.size() >= 2 && args.size() <= (queue ? 4 : 2),
+              "unsupported library constructor in " + parent);
+      auto [name, payload] = data(args[0], env, b);
+      int n = evalWidth(args[1], env);
+      require(n > 0 && n <= 65536, "unsupported library cardinality");
+      auto base =
+          string(queue ? "Queue" : "Arbiter") + to_string(n) + "_" + name;
+      LinkedClass site{base, {payload, n}};
+      if (queue) {
+        std::map<string, int> flags;
+        for (size_t i = 2; i < args.size(); ++i) {
+          Reader option{args[i]};
+          string param = i == 2 ? "pipe" : "flow";
+          if (option.code.size() > 1 && option.code[1].text == "=") {
+            param = option.next().text;
+            option.need("=");
+          }
+          require((param == "pipe" || param == "flow") &&
+                      !flags.contains(param),
+                  "unsupported or duplicate Queue argument " + param);
+          auto value = evalWidth(option.code, env);
+          require(value == 0 || value == 1, "non-Boolean Queue option");
+          flags[param] = value;
         }
-        // The linked type table shares a source-level name between the
-        // recoded FP response and the integer response. Bind by data width.
-        auto field = program_detail::field("data", false) +
-                     parseType(bits(width), p.bundles).encoded;
-        if (p.bundles.at(payload).encoded.find(field) == string::npos)
-          payload += "_2";
-        require(p.bundles.at(payload).encoded.find(field) != string::npos,
-                "unlinked ExeUnitResp width " + to_string(width));
+        site.arguments.push_back(flags["pipe"]);
+        site.arguments.push_back(flags["flow"]);
       }
-    } else if (s.take("Bool()")) {
-      name = "Bool";
-      payload = "U1";
-    } else if (s.take("Valid(new PTWReq)")) {
-      name = payload = "Valid_PTWReq";
-    } else {
-      s.expect("UInt(log2Ceil(ftqSz).W)");
-      auto width = logWidth(core.at("ftq").at("nEntries").asInt());
-      name = "UInt" + to_string(width);
-      payload = bits(width);
-    }
-    s.expect(",");
-    unsigned n = 0;
-    do {
-      if (s.take("cfg.nMSHRs"))
-        n += cfg.at("nMSHRs").asInt();
-      else if (s.take("nIOMSHRs"))
-        n += cfg.at("nMMIOs").asInt();
-      else if (s.take("n"))
-        n += ports;
-      else if (s.take("(if (unq_exe_unit.")) {
-        bool enabled = features.at(s.id());
-        s.expect(")");
-        unsigned yes = decimal(s);
-        s.expect("else");
-        unsigned no = decimal(s);
-        s.expect(")");
-        n += enabled ? yes : no;
-      } else
-        n += decimal(s);
-    } while (s.take("+"));
-    s.expect("))");
-    auto key = "Arbiter" + to_string(n) + "_" + name;
-    require(p.classes.contains(key) && p.classes.at(key).ports.empty(),
-            "unlinked or duplicated Arbiter specialization at " + site + ": " +
-                key);
-    arbiter(p, key, payload, n);
+      auto &family = queue ? queues : arbiters;
+      for (int variant = 2;; ++variant) {
+        auto [it, added] = family.try_emplace(site.key, site);
+        if (added) {
+          keys.insert(site.key);
+          break;
+        }
+        if (it->second.arguments == site.arguments)
+          break;
+        site.key = base + "_Variant" + to_string(variant);
+      }
+    });
   };
-  for (auto site : {"metaWriteArb", "metaReadArb", "dataWriteArb",
-                    "dataReadArb", "wbArb", "lsu_release_arb"})
-    arb(dcache, site);
-  for (auto site : {"meta_write_arb", "meta_read_arb", "wb_req_arb",
-                    "replay_arb", "resp_arb", "refill_arb", "mmio_alloc_arb"})
-    arb(mshrs, site);
-  arb(ptw, "arb");
-  arb(fp, "ll_wbarb");
-  arb(exu, "ftq_arb");
+  scan(tree.boom / "lsu/dcache.scala", "BoomNonBlockingDCacheModule");
+  scan(tree.boom / "lsu/mshrs.scala", "BoomMSHRFile");
+  scan(tree.boom / "lsu/lsu.scala", "LSU");
+  scan(tree.boom / "ifu/frontend.scala", "BoomFrontendModule");
+  scan(tree.boom / "exu/core.scala", "BoomCore");
+  scan(tree.boom / "exu/fp-pipeline.scala", "FpPipeline");
+  scan(tree.rocket / "rocket/PTW.scala", "PTW");
+  keys.insert({"MaxPeriodFibonacciLFSR", "MaxPeriodFibonacciLFSR_Variant2",
+               "MaxPeriodFibonacciLFSR_Variant3"});
+}
 
-  auto queue = [&](Scala &s, const string &site, const string &variant = "") {
-    s.seek("val " + site + " =");
-    if (s.take("withReset(")) {
-      s.expect("reset.asBool ||");
-      s.id();
-      s.expect("){");
-    }
-    s.expect("Module(new Queue(new");
-    auto payload = s.id();
-    s.expect(",");
-    auto depth = decimal(s);
-    bool pipe = false, flow = false;
-    if (s.take(",")) {
-      s.expect("pipe =");
-      pipe = flag(s);
-      s.expect(", flow =");
-      flow = flag(s);
-    }
-    s.expect("))");
-    auto key = "Queue" + to_string(depth) + "_" + payload + variant;
-    require(p.classes.contains(key),
-            "unlinked Queue specialization at " + site + ": " + key);
-    buildQueue(p, key, payload, "DecoupledIO_" + payload, depth, pipe, flow,
-               true);
-  };
-  queue(lsu, "stq_execute_queue");
-  arb(lsu, "wakeupArbs");
-  queue(frontend, "f3");
-  queue(frontend, "f3_bpd_queue");
-  queue(frontend, "f4_btb_corrections");
-  queue(frontend, "f4");
-  queue(frontend, "f4_bpd_queue", "_Variant2");
-  arb(frontend, "bpd_update_arbiter");
-
+void Library::build(Program &p, const Tree &tree, const Value &tile) const {
+  const auto &core = tile.at("core");
+  Scala exu(readSource(tree.boom / "exu/core.scala"));
   Scala icache(readSource(tree.boom / "ifu/icache.scala"));
   Scala faubtb(readSource(tree.boom / "ifu/bpd/faubtb2.scala"));
   Scala tage(readSource(tree.boom / "ifu/bpd/tage.scala"));
@@ -308,12 +229,27 @@ void buildLibrary(Program &p, const Tree &tree, const Boundary &b,
   require(decimal(faubtb) == replacement,
           "cache and BTB replacement LFSRs differ");
   faubtb.expect(")");
-  fibonacci(p, "MaxPeriodFibonacciLFSR", replacement);
-  fibonacci(p, "MaxPeriodFibonacciLFSR_Variant2", tageTables(tage));
   exu.seek("random.LFSR(maxPregSz)");
   auto registers = std::max(core.at("numIntPhysRegisters").asInt(),
                             core.at("numFpPhysRegisters").asInt());
-  fibonacci(p, "MaxPeriodFibonacciLFSR_Variant3", logWidth(registers));
-  arb(exu, "ll_arb");
+  fibonacci(p, tree,
+            {{"MaxPeriodFibonacciLFSR", {int(replacement)}},
+             {"MaxPeriodFibonacciLFSR_Variant2", {int(tageTables(tage))}},
+             {"MaxPeriodFibonacciLFSR_Variant3", {int(logWidth(registers))}}});
+  vector<LinkedClass> sites;
+  for (const auto &[key, site] : arbiters) {
+    aggregate(p, "DecoupledIO_" + std::get<string>(site.arguments[0]));
+    sites.push_back(site);
+  }
+  upstream::arbiters(p, tree, sites);
+  QueueSites instances;
+  for (const auto &[key, site] : queues) {
+    const auto &a = site.arguments;
+    const auto &payload = std::get<string>(a[0]);
+    instances.add(p, key, payload, "DecoupledIO_" + payload,
+                  std::get<int>(a[1]), std::get<int>(a[2]),
+                  std::get<int>(a[3]));
+  }
+  instances.elaborate(p, tree, true);
 }
 } // namespace native::upstream

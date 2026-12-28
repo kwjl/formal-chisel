@@ -1,5 +1,6 @@
 #pragma once
 #include "generator.h"
+#include <functional>
 
 namespace native::upstream::rename_decode {
 struct WideTerm {
@@ -28,5 +29,6 @@ namespace native::upstream {
 void buildDCache(Program &, const Tree &, const Boundary &, const Value &);
 void renameClasses(std::set<string> &, const Boundary &);
 void buildRename(Program &, const Tree &, const Boundary &, const Value &tile,
-                 vector<rename_decode::Case> *proofs = nullptr);
+                 vector<rename_decode::Case> *proofs = nullptr,
+                 const std::function<void()> &linkChildren = {});
 } // namespace native::upstream

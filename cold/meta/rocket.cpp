@@ -198,13 +198,17 @@ void buildRocketShared(Program &p, const Tree &t, const Value &core) {
   int n = program_detail::integer(s.next());
   s.expect("))");
   record(p, "LLWB", {"data: " + bits(xlen), "tag: " + bits(width)});
-  arbiter(p, "Arbiter" + to_string(n) + "_LLWB", "LLWB", n);
   Scala ptw(readSource(t.rocket / "rocket/PTW.scala"));
   ptw.seek("val arb = Module(new Arbiter(Valid(new PTWReq), n))");
-  arbiter(p, "Arbiter2_Valid_PTWReq", "Valid_PTWReq", 2);
+  aggregate(p, "Valid_PTWReq");
+  arbiters(p, t,
+           {{"Arbiter" + to_string(n) + "_LLWB", {string("LLWB"), n}},
+            {"Arbiter2_Valid_PTWReq", {string("Valid_PTWReq"), 2}}});
   Scala ic(readSource(t.rocket / "rocket/ICache.scala"));
   ic.seek("val v0=LFSR(");
-  fibonacci(p, "MaxPeriodFibonacciLFSR", program_detail::integer(ic.next()));
+  fibonacci(
+      p, t,
+      {{"MaxPeriodFibonacciLFSR", {int(program_detail::integer(ic.next()))}}});
   ic.expect(",refill_fire)");
   require(core.at("haveSimTimeout").asBool(),
           "expected Rocket simulation timeout");

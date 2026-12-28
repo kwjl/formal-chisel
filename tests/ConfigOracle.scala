@@ -148,5 +148,9 @@ object ConfigOracle {
       new example.RotatingXor(n = 3, width = 4))))
     val circuit = result.collectFirst { case c: ChiselCircuitAnnotation => c.elaboratedCircuit }.get
     DirectEvents.write(circuit, "[]", java.nio.file.Paths.get(args.head, "lanes.fcb"))
+    val queues = phase.transform(Seq(ChiselGeneratorAnnotation(() =>
+      new example.BufferedFanIn(n = 3, width = 17, depth = 3))))
+    val fanIn = queues.collectFirst { case c: ChiselCircuitAnnotation => c.elaboratedCircuit }.get
+    DirectEvents.write(fanIn, "[]", java.nio.file.Paths.get(args.head, "fanInOracle.fcb"))
   }
 }

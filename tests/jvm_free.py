@@ -34,7 +34,7 @@ def main():
             if path.is_dir():
                 (work / ".tools" / package).symlink_to(path)
         # This tree contains only source archives extracted without Maven.
-        for name in ("rocket-chip", "boom", "hardfloat"):
+        for name in ("rocket-chip", "boom", "hardfloat", "chisel"):
             src = Path(".tools/upstream") / name / ("hardfloat/src" if name == "hardfloat" else "src")
             shutil.copytree(ROOT / src, work / src)
         deny = work / "denied"

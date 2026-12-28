@@ -395,7 +395,7 @@ struct Scala {
         n += quote.size();
       } else
         for (string_view op : {":*=*", ":=*", ":*=", ":=", "=>",
-                               "==", "!=", "||", "&&", "++", "<<"})
+                               "==", "!=", "||", "&&", "++", ":+", "<<"})
           if (s.starts_with(op)) {
             n = op.size();
             break;
@@ -526,41 +526,7 @@ struct Scala {
             "invalid TransferSizes");
     return {lo, hi};
   }
-  std::pair<unsigned, unsigned> ids() {
-    seek({"sourceId", "=", "IdRange", "("});
-    unsigned lo = number();
-    need(",");
-    unsigned hi = number();
-    need(")");
-    require(lo < hi, "empty IdRange");
-    return {lo, hi};
-  }
 };
-
-void clients(Graph &g, const Parameters &p) {
-  Scala i(p.icacheScala), d(p.dcacheScala);
-  i.env["icacheParams.prefetch.toInt"] = p.prefetch;
-  i.seek({"val", "masterNode", "=", "TLClientNode"});
-  auto [iLo, iHi] = i.ids();
-  require(!iLo, "ICache source IDs must start at zero");
-  g.client("frontend.masterNode", {{iHi}});
-  d.env = {{"cfg.nMSHRs", p.nMSHRs},
-           {"cfg.nMMIOs", p.nMMIOs},
-           {"cfg.blockBytes", p.blockBytes}};
-  d.seek({"def", "cacheClientParameters", "="});
-  auto [lo, hi] = d.ids();
-  d.seek({"supportsProbe", "="});
-  auto probes = d.sizes();
-  require(!lo && probes.min == probes.max, "unsupported DCache client range");
-  d.seek({"def", "mmioClientParameters", "="});
-  d.env["firstMMIO"] = hi;
-  auto [mmioLo, mmioHi] = d.ids();
-  require(hi == mmioLo, "overlapping or noncontiguous DCache source IDs");
-  d.seek({"val", "node", "=", "TLClientNode"});
-  d.seek({"cacheClientParameters", "++", "mmioClientParameters", ",",
-          "minLatency", "="});
-  g.client("dcache.node", {{mmioHi, probes.max, d.number()}});
-}
 
 // Expressions are retained only while elaborating the lazy graph. In
 // particular, a by-name argument, unselected branch or an unforced lazy val
@@ -639,6 +605,7 @@ struct Syntax {
     if (s.peek() == "def" || s.peek() == "class") {
       bool cls = s.next() == "class";
       auto name = s.id();
+      bool nullary = !cls && s.peek() != "(";
       auto args = parameters();
       if (s.peek() == "(" && s.peek(1) == "implicit") {
         s.next();
@@ -656,7 +623,10 @@ struct Syntax {
         args.push_back(expr());
       }
       return {"@val",
-              {Term(name), Term(cls ? "@class" : "@fn", std::move(args))}};
+              {Term(name), Term(cls       ? "@class"
+                                : nullary ? "@def"
+                                          : "@fn",
+                                std::move(args))}};
     }
     return expr();
   }
@@ -773,8 +743,9 @@ struct Syntax {
                             : op == "&&"                           ? 4
                             : op == "==" || op == "!="             ? 5
                             : op == "<" || op == ">" || op == "<<" ? 6
-                            : op == "+" || op == "-" || op == "++" ? 7
-                            : op == "*" || op == "/"               ? 8
+                            : op == ":+"                           ? 7
+                            : op == "+" || op == "-" || op == "++" ? 8
+                            : op == "*" || op == "/"               ? 9
                                                                    : 0;
       if (precedence <= level)
         break;
@@ -800,7 +771,13 @@ struct Val {
     Lazy,
     Forcing,
     Module,
-    Buffer
+    Buffer,
+    Text,
+    IdRange,
+    Sizes,
+    Master,
+    Port,
+    Config
   } kind;
   string in, out;
   uint64_t n = 0;
@@ -873,6 +850,8 @@ struct Interpreter {
           v = eval(v.body, scope, name);
         }
         require(v.kind != Val::Forcing, "recursive lazy val " + name);
+        if (v.kind == Val::Fn && v.body.op == "@def")
+          return invoke(v, {}, name);
         return v;
       }
       if (!scope || local)
@@ -909,6 +888,71 @@ struct Interpreter {
     }
     return eval(body, scope, hint);
   }
+  // Parameter values live in ordinary member scopes. A helper method may
+  // inspect a master's sourceId or transform a sequence before constructing
+  // the port. Only TLClientNode commits the resulting port(s) to the graph.
+  using Fields = std::map<string, Val>;
+  Val value(Val::Kind kind, Fields fields) {
+    auto scope = child(0);
+    scopes[scope].vars = std::move(fields);
+    return Val(kind, scope);
+  }
+  const Val &field(const Val &v, const string &name) const {
+    const auto &fields = scopes.at(v.n).vars;
+    require(fields.contains(name), "missing client field " + name);
+    return fields.at(name);
+  }
+  Fields arguments(const Term &call, size_t scope,
+                   std::initializer_list<string_view> names) {
+    Fields result;
+    bool named = false;
+    for (size_t i = 1; i < call.args.size(); ++i) {
+      const auto &arg = call.args[i];
+      string key;
+      if (arg.op == "@named") {
+        named = true;
+        key = arg.args[0].op;
+        require(!key.empty() &&
+                    std::find(names.begin(), names.end(), key) != names.end(),
+                "unsupported client parameter " + key);
+      } else {
+        require(!named && i <= names.size() && !names.begin()[i - 1].empty(),
+                "invalid positional client parameter");
+        key = names.begin()[i - 1];
+      }
+      require(!result.contains(key), "duplicate client parameter " + key);
+      result[key] = eval(named ? arg.args[1] : arg, scope);
+    }
+    return result;
+  }
+  Val range(unsigned lo, unsigned hi) {
+    require(lo < hi, "empty IdRange");
+    return value(Val::IdRange,
+                 {{"start", Val(Val::Nat, lo)}, {"end", Val(Val::Nat, hi)}});
+  }
+  Client clientPort(const Val &port) const {
+    require(port.kind == Val::Port, "expected TLMasterPortParameters");
+    Client result{};
+    result.minLatency = field(port, "minLatency").number();
+    const auto &masters = field(port, "clients");
+    require(masters.kind == Val::Seq && !masters.items.empty(),
+            "empty or invalid TL master list");
+    for (const auto &master : masters.items) {
+      require(master.kind == Val::Master, "expected TLMasterParameters");
+      auto &ids = field(master, "sourceId");
+      require(field(ids, "start").number() == result.endSourceId,
+              "overlapping or noncontiguous client source IDs");
+      result.endSourceId = field(ids, "end").number();
+      const auto &probe = field(master, "supportsProbe");
+      auto bytes = field(probe, "max").number();
+      // The current edge contract represents one probe block size per port.
+      require(field(probe, "min").number() == bytes &&
+                  (!bytes || !result.probeBytes || bytes == result.probeBytes),
+              "unsupported client probe range");
+      result.probeBytes = std::max(result.probeBytes, bytes);
+    }
+    return result;
+  }
   Val call(const Term &x, size_t scope, const string &hint) {
     auto &fn = x.args.front();
     auto name = path(fn);
@@ -917,6 +961,62 @@ struct Interpreter {
       require(count == n, "wrong argument count for " + name);
     };
     auto arg = [&](size_t i) { return eval(x.args.at(1 + i), scope); };
+    if (name == "IdRange" || name == "TransferSizes") {
+      arity(2);
+      unsigned lo = arg(0).number(), hi = arg(1).number();
+      if (name == "IdRange")
+        return range(lo, hi);
+      require(std::has_single_bit(lo) && std::has_single_bit(hi) && lo <= hi,
+              "invalid TransferSizes");
+      return value(Val::Sizes,
+                   {{"min", Val(Val::Nat, lo)}, {"max", Val(Val::Nat, hi)}});
+    }
+    if (name == "TLMasterParameters.v1") {
+      // Empty slots preserve the v1 positional indices of unsupported fields.
+      auto args = arguments(
+          x, scope,
+          {"name", "sourceId", "", "requestFifo", "", "supportsProbe"});
+      require(args.contains("name") && args.at("name").kind == Val::Text,
+              "missing or invalid TL master name");
+      if (!args.contains("sourceId"))
+        args["sourceId"] = range(0, 1);
+      if (!args.contains("supportsProbe"))
+        args["supportsProbe"] =
+            value(Val::Sizes, {{"min", Val(Val::Nat)}, {"max", Val(Val::Nat)}});
+      args.try_emplace("requestFifo", Val::Flag);
+      require(args.at("sourceId").kind == Val::IdRange &&
+                  args.at("supportsProbe").kind == Val::Sizes &&
+                  args.at("requestFifo").kind == Val::Flag,
+              "invalid TL master parameter");
+      return value(Val::Master, std::move(args));
+    }
+    if (name == "TLMasterPortParameters.v1") {
+      auto args = arguments(x, scope,
+                            {"clients", "minLatency", "echoFields",
+                             "requestFields", "responseKeys"});
+      for (auto key : {"echoFields", "requestFields", "responseKeys"}) {
+        args.try_emplace(key, Val::Seq);
+        require(args.at(key).kind == Val::Seq && args.at(key).items.empty(),
+                "unsupported nonempty TL client field " + string(key));
+      }
+      args.try_emplace("minLatency", Val::Nat);
+      return value(Val::Port, std::move(args));
+    }
+    if (name == "TLClientNode") {
+      arity(1);
+      auto params = arg(0);
+      require(params.kind == Val::Seq && !params.items.empty(),
+              "expected a sequence of TL client ports");
+      vector<Client> ports;
+      for (const auto &param : params.items)
+        ports.push_back(clientPort(param));
+      auto node =
+          fresh(scopes[scope].prefix + (hint.empty() ? "client" : hint));
+      graph.client(node, std::move(ports));
+      auto v = Val::node(node);
+      v.items = std::move(params.items);
+      return v;
+    }
     if (name == "LazyModule") {
       arity(1);
       auto v = eval(x.args[1], scope, hint);
@@ -981,6 +1081,13 @@ struct Interpreter {
     if (fn.op == "@call" && fn.args.size() == 2) {
       auto &first = fn.args[0];
       auto method = path(first);
+      if (method == "Option.when" || method == "Option.unless") {
+        arity(1);
+        Val option(Val::Option);
+        if (eval(fn.args[1], scope).condition() == (method == "Option.when"))
+          option.items.push_back(arg(0));
+        return option;
+      }
       if (method == "Seq.fill" || method == "Seq.tabulate") {
         arity(1);
         unsigned n = eval(fn.args[1], scope).number();
@@ -1014,7 +1121,15 @@ struct Interpreter {
     }
     if (fn.op == "@select") {
       auto &method = fn.args[1].op;
-      if (method == "map" || method == "foreach" || method == "getOrElse") {
+      if (method == "option") {
+        arity(1);
+        Val option(Val::Option);
+        if (eval(fn.args[0], scope).condition())
+          option.items.push_back(arg(0));
+        return option;
+      }
+      if (method == "map" || method == "foreach" || method == "getOrElse" ||
+          method == "flatMap" || method == "filter" || method == "filterNot") {
         arity(1);
         auto seq = eval(fn.args[0], scope);
         require(seq.kind == Val::Seq || seq.kind == Val::Option,
@@ -1025,12 +1140,33 @@ struct Interpreter {
         }
         auto f = arg(0);
         require(f.kind == Val::Fn, "expected graph lambda");
-        for (auto &e : seq.items)
-          e = invoke(f, {e});
-        return method == "map" ? seq : Val();
+        Val result(seq.kind);
+        for (auto &e : seq.items) {
+          auto v = invoke(f, {e});
+          if (method == "map")
+            result.items.push_back(std::move(v));
+          else if (method == "flatMap") {
+            require(v.kind == Val::Option ||
+                        (seq.kind == Val::Seq && v.kind == Val::Seq),
+                    "incompatible graph flatMap result");
+            require(v.items.size() <= 65536 - result.items.size(),
+                    "excessive graph replication");
+            result.items.insert(result.items.end(), v.items.begin(),
+                                v.items.end());
+          } else if (method != "foreach" &&
+                     v.condition() == (method == "filter"))
+            result.items.push_back(std::move(e));
+        }
+        return method == "foreach" ? Val() : result;
       }
     }
     auto f = eval(fn, scope);
+    if (f.kind == Val::Config) {
+      arity(1);
+      auto key = path(x.args[1]);
+      require(!key.empty(), "expected a parameter key");
+      return lookup(f.n, key, true);
+    }
     if (f.kind == Val::Module && count == 1 && x.args[1].op == "@block")
       return arg(0);
     if (f.kind == Val::Seq) {
@@ -1061,7 +1197,7 @@ struct Interpreter {
         result = eval(stmt, sub);
       return result;
     }
-    if (op == "@fn" || op == "@class") {
+    if (op == "@fn" || op == "@class" || op == "@def") {
       Val v(Val::Fn, scope);
       v.body = x;
       return v;
@@ -1088,9 +1224,28 @@ struct Interpreter {
         return lookup(scope, p);
       auto receiver = eval(args[0], scope);
       auto &member = args[1].op;
-      if (receiver.kind == Val::Module)
+      if (receiver.kind == Val::Flag && member == "toInt")
+        return Val(Val::Nat, receiver.n);
+      if (receiver.kind == Val::Module || receiver.kind == Val::IdRange ||
+          receiver.kind == Val::Sizes || receiver.kind == Val::Master ||
+          receiver.kind == Val::Port)
         return lookup(receiver.n, member, true);
       if (receiver.kind == Val::Seq || receiver.kind == Val::Option) {
+        if (member == "max" || member == "min") {
+          require(receiver.kind == Val::Seq && !receiver.items.empty(),
+                  "numeric reduction on empty sequence");
+          unsigned n = receiver.items.front().number();
+          for (const auto &item : receiver.items)
+            n = member == "max" ? std::max(n, item.number())
+                                : std::min(n, item.number());
+          return Val(Val::Nat, n);
+        }
+        if (member == "toSeq") {
+          receiver.kind = Val::Seq;
+          return receiver;
+        }
+        if (member == "isEmpty")
+          return Val(Val::Flag, receiver.items.empty());
         if (member == "size")
           return Val(Val::Nat, receiver.items.size());
         if (member == "nonEmpty" || member == "isDefined")
@@ -1104,6 +1259,8 @@ struct Interpreter {
       require(false, "unsupported graph selector " + member);
     }
     if (args.empty()) {
+      if (op.starts_with('"'))
+        return Val(Val::Text);
       if (op == "true" || op == "false")
         return Val(Val::Flag, op == "true");
       if (!op.empty() && std::isdigit(static_cast<unsigned char>(op[0])))
@@ -1126,6 +1283,11 @@ struct Interpreter {
               "binding expects TL nodes");
       graph.bind(a.in, op, b.out);
       a.in = b.in;
+      return a;
+    }
+    if (op == ":+") {
+      require(a.kind == Val::Seq, "expected sequence to append");
+      a.items.push_back(std::move(b));
       return a;
     }
     if (op == "++") {
@@ -1162,9 +1324,9 @@ struct Interpreter {
     require(arithmetic.peek().empty(), "unsupported arithmetic " + op);
     return Val(Val::Nat, n);
   }
-  void run(Scala &s) {
+  void run(Scala &s, size_t scope = 0) {
     while (!s.peek().empty()) {
-      eval(Syntax{s}.statement());
+      eval(Syntax{s}.statement(), scope);
       s.eat(";");
     }
   }
@@ -1209,6 +1371,106 @@ vector<Scala> members(string_view source, string_view name) {
   return result;
 }
 
+using Definitions = std::map<string_view, size_t>;
+string_view memberName(const Scala &s) {
+  size_t k = 0;
+  while (s.peek(k) == "protected" || s.peek(k) == "private" ||
+         s.peek(k) == "override" || s.peek(k) == "lazy" || s.peek(k) == "final")
+    ++k;
+  if (s.peek(k) == "def" || s.peek(k) == "val" || s.peek(k) == "class")
+    return s.peek(k + 1);
+  return {};
+}
+
+// Demand transitive dependencies before executing in declaration order.
+void dependencies(const vector<Scala> &lines, const Definitions &defs,
+                  std::set<size_t> &selected) {
+  vector<size_t> pending(selected.begin(), selected.end());
+  while (!pending.empty()) {
+    auto i = pending.back();
+    pending.pop_back();
+    const auto &tokens = lines[i].tokens;
+    for (size_t j = 0; j < tokens.size(); ++j) {
+      if (j && (tokens[j - 1] == "." ||
+                (j + 1 < tokens.size() && tokens[j + 1] == "=" &&
+                 (tokens[j - 1] == "(" || tokens[j - 1] == ","))))
+        continue;
+      auto it = defs.find(tokens[j]);
+      if (it != defs.end() && selected.insert(it->second).second)
+        pending.push_back(it->second);
+    }
+  }
+}
+
+void cacheClients(Interpreter &vm, const Parameters &p) {
+  // The parameter context is shared, but the caches have distinct lexical
+  // scopes. A cache may select its configuration through p(TileKey) or
+  // through the inherited tileParams member.
+  auto params = vm.child(0);
+  auto cache =
+      vm.value(Val::Module, {{"prefetch", Val(Val::Flag, p.prefetch)},
+                             {"fetchBytes", Val(Val::Nat, p.fetchBytes)},
+                             {"rowBits", Val(Val::Nat, p.icacheRowBits)},
+                             {"blockBytes", Val(Val::Nat, p.blockBytes)}});
+  require(!p.scratch, "unsupported scratchpad DCache client");
+  auto data =
+      vm.value(Val::Module, {{"nMSHRs", Val(Val::Nat, p.nMSHRs)},
+                             {"nMMIOs", Val(Val::Nat, p.nMMIOs)},
+                             {"blockBytes", Val(Val::Nat, p.blockBytes)},
+                             {"rowBits", Val(Val::Nat, p.dcacheRowBits)},
+                             {"scratch", Val(Val::Option)}});
+  auto some = [](Val v) {
+    Val result(Val::Option);
+    result.items.push_back(std::move(v));
+    return result;
+  };
+  auto &env = vm.scopes[params].vars;
+  env["tileParams"] = vm.value(
+      Val::Module,
+      {{"core", vm.value(Val::Module, {{"useVM", Val(Val::Flag, p.useVM)}})},
+       {"icache", some(cache)},
+       {"dcache", some(data)}});
+  env["icacheParams"] = cache;
+  env["p"] = vm.value(Val::Config, {{"TileKey", env.at("tileParams")}});
+  auto client = [&](string_view source, string_view cls, string prefix,
+                    const string &id) {
+    auto lines = members(source, cls);
+    Definitions defs;
+    for (size_t i = 0; i < lines.size(); ++i) {
+      auto key = memberName(lines[i]);
+      if (!key.empty() && key != "(")
+        defs[key] = i;
+    }
+    require(defs.contains(id), "missing client declaration " + id);
+    std::set<size_t> selected{defs.at(id)};
+    dependencies(lines, defs, selected);
+    auto scope = vm.child(params, prefix);
+    for (size_t i : selected)
+      vm.run(lines[i], scope);
+    auto v = vm.lookup(scope, id, true);
+    require(v.kind == Val::Handle && v.in == prefix + id && v.items.size() == 1,
+            "expected one client port for " + string(cls));
+    return v.items.front();
+  };
+  auto i = client(p.icacheScala, "ICache", "frontend.", "masterNode");
+  auto d =
+      client(p.dcacheScala, p.rocket ? "HellaCache" : "BoomNonBlockingDCache",
+             "dcache.", "node");
+  // The linked caches have an uncached instruction stream, and a coherent
+  // data master followed by an ordered uncached MMIO master on one port.
+  auto &dataMasters = vm.field(d, "clients").items;
+  auto probes = [&](const Val &v) {
+    return vm.field(vm.field(v, "supportsProbe"), "max").number();
+  };
+  require(vm.field(i, "clients").items.size() == 1 &&
+              !vm.clientPort(i).probeBytes,
+          "unsupported ICache clients");
+  require(dataMasters.size() == 2 && probes(dataMasters.front()) &&
+              !probes(dataMasters.back()) &&
+              vm.field(dataMasters.back(), "requestFifo").condition(),
+          "unsupported DCache clients");
+}
+
 // Resolve the local definitions used by the TL statements. External client
 // modules, the reset-vector bridge and the implementation body are elaborated
 // separately. Definitions of arbitrary local names may feed a connection.
@@ -1218,16 +1480,11 @@ struct Tile {
   Term boundaryBuffer{"@unit"};
   void bindings(string_view source, string_view name) {
     auto lines = members(source, name);
-    std::map<string_view, size_t> defs;
+    Definitions defs;
     std::set<size_t> selected;
     for (size_t i = 0; i < lines.size(); ++i) {
       auto &s = lines[i];
-      size_t k = 0;
-      while (s.peek(k) == "protected" || s.peek(k) == "private" ||
-             s.peek(k) == "override" || s.peek(k) == "lazy")
-        ++k;
-      if (s.peek(k) == "def" || s.peek(k) == "val" || s.peek(k) == "class") {
-        auto id = s.peek(k + 1);
+      if (auto id = memberName(s); !id.empty()) {
         if (id == "makeMasterBoundaryBuffers" &&
             name != "BaseHierarchicalElement") {
           // The supported tiles use a synchronous crossing, without optional
@@ -1261,20 +1518,7 @@ struct Tile {
         selected.insert(defs.at(id));
       }
     }
-    // Demand transitive dependencies before executing in declaration order.
-    vector<size_t> pending(selected.begin(), selected.end());
-    while (!pending.empty()) {
-      auto i = pending.back();
-      pending.pop_back();
-      const auto &tokens = lines[i].tokens;
-      for (size_t j = 0; j < tokens.size(); ++j) {
-        if (j && tokens[j - 1] == ".")
-          continue;
-        auto it = defs.find(tokens[j]);
-        if (it != defs.end() && selected.insert(it->second).second)
-          pending.push_back(it->second);
-      }
-    }
+    dependencies(lines, defs, selected);
     for (auto i : selected) {
       auto &s = lines[i];
       try {
@@ -1288,7 +1532,7 @@ struct Tile {
     }
   }
   explicit Tile(const Parameters &p, bool boom) {
-    clients(graph, p);
+    cacheClients(vm, p);
     auto &env = vm.scopes[0].vars;
     env["tileParams.dcache.get.rowBits"] = Val(Val::Nat, p.dcacheRowBits);
     env["tileParams.icache.get.rowBits"] = Val(Val::Nat, p.icacheRowBits);
@@ -1620,7 +1864,9 @@ void Boundary::requireManagers() const {
       {0x80000000, 0x7fffffff, "TRACKED", true, block, block, ram, ram, ram,
        -1},
       {0, 0x7fffffff, "UNCACHED", true, {}, {}, io, io, io, 0}};
-  require(regions == expected && endSinkId == 16 && minLatency == 1,"manager incompatible with supported address map or transfer capabilities");
+  require(regions == expected && endSinkId == 16 && minLatency == 1,
+          "manager incompatible with supported address map or transfer "
+          "capabilities");
 }
 void Boundary::requireLargeBoom() const {
   requireManagers();

@@ -1,9 +1,8 @@
-#include "interpreter.h"
+#include "units.h"
 
 namespace native::upstream {
 void buildUnits(Program &p, const Tree &tree, const Value &core) {
   auto xlen = core.at("xLen").asInt();
-  int n = core.at("nBreakpoints").asInt();
   auto va = 12 + (xlen == 32 ? 10 : 9) * core.at("pgLevels").asInt();
   auto extended = va + (va < xlen);
   auto imul = core.at("imulLatency").asInt();
@@ -54,16 +53,6 @@ void buildUnits(Program &p, const Tree &tree, const Value &core) {
   links.implicits = {"edge"};
   buildLinked(p, tree.boom / "lsu/prefetcher.scala", "NullPrefetcher",
               {{"coreMaxAddrBits", extended}}, links);
-  require(n == 0, "active breakpoints require additional comparators");
-  links = {};
-  links.types = {{"MStatus", {"MStatus", {}}},
-                 {"BP", {"BP", {}}},
-                 {"BPWatch", {"BPWatch_2", {1}}}};
-  buildLinked(p, tree.rocket / "rocket/Breakpoint.scala", "BreakpointUnit",
-              {{"n", n},
-               {"vaddrBits", va},
-               {"coreParams.mcontextWidth", core.at("mcontextWidth").asInt()},
-               {"coreParams.scontextWidth", core.at("scontextWidth").asInt()}},
-              links);
+  breakpointUnit(p, tree, core);
 }
 } // namespace native::upstream

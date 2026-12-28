@@ -61,6 +61,19 @@ def main():
             width(rtl, "io_out", size)
             if rtl.count("module Lane(") != 1 or len(re.findall(r"^  Lane lane", rtl, re.MULTILINE)) != count:
                 raise SystemExit("Missing child module or incorrect instance count")
+        util = SOURCES / "chisel/src/chisel3/util"
+        files = [
+            ROOT / "examples/BufferedFanIn.scala",
+            util / "Arbiter.scala",
+            util / "Counter.scala",
+            util / "Decoupled.scala",
+        ]
+        for count, size, depth in ((3, 17, 3), (5, 9, 4)):
+            rtl = run(work, "BufferedFanIn", files, n=count, width=size, depth=depth)
+            width(rtl, f"io_in_{count - 1}_bits", size)
+            width(rtl, "io_out_bits", size)
+            if len(re.findall(r"^  Queue q", rtl, re.MULTILINE)) != count:
+                raise SystemExit("Missing Queue specialization")
         rejected = subprocess.run(
             [FC, "module", "--class", "BoomCore", "--out", work, BOOM / "exu/core.scala"],
             capture_output=True,

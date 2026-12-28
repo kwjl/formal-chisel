@@ -47,7 +47,7 @@ def test(path, work):
     check(len(MANIFEST) == 192, "Unexpected generator inventory")
     # Never edit the user's source tree, the pinned reference or the original port.
     src = work / "sources"
-    for component in ("boom", "rocket-chip", "hardfloat"):
+    for component in ("boom", "rocket-chip", "hardfloat", "chisel"):
         subdir = "hardfloat/src" if component == "hardfloat" else "src"
         shutil.copytree(path / component / subdir, src / component / subdir)
     design = work / DESIGN.name

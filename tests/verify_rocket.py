@@ -283,7 +283,7 @@ def source_edits(work, clean):
     scala = src / "rocket-chip/src/main/scala/rocket"
     upstream = ROOT / ".tools/upstream"
     shutil.copytree(upstream / "rocket-chip/src", src / "rocket-chip/src")
-    for project in ("boom", "hardfloat"):
+    for project in ("boom", "hardfloat", "chisel"):
         (src / project).symlink_to(upstream / project, target_is_directory=True)
     edited = work / "edited.fcb"
     report = work / "edited.json"

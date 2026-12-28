@@ -55,7 +55,7 @@ cold-tools: compiler direct-tools native-tools
 .PHONY: upstream-sources hybrid-tools hybrid check-hybrid verify-meta bench-hybrid verify-config verify-datapath boot-hybrid verify-hybrid-scala
 upstream-sources: .tools/upstream/.inputs
 
-.tools/upstream/.inputs: cold/sources.lock cold/prepare.py
+.tools/upstream/.inputs: cold/sources.lock cold/chisel-sources.lock cold/prepare.py
 	python3 cold/prepare.py --native-sources
 
 hybrid-tools: cold-tools upstream-sources
@@ -135,7 +135,8 @@ build/meta/test-csr: build/meta/csr.o build/meta/csr_decode.o build/meta/rename_
 
 build/meta/test-interface_types: build/meta/interface_types.o build/meta/diplomacy.o
 build/meta/test-bundle_eval: build/meta/boom_types.o build/meta/records.o build/meta/interface_types.o build/meta/diplomacy.o
-build/meta/test-interpreter: build/meta/interpreter.o build/meta/rocket_decode.o build/meta/csr_decode.o build/meta/rename_decode.o
+INTERPRETER_OBJECTS := build/meta/interpreter.o build/meta/rocket_decode.o build/meta/csr_decode.o build/meta/rename_decode.o
+build/meta/test-interpreter build/meta/test-network build/meta/test-library build/meta/test-rocket_cache build/meta/test-decoder: $(INTERPRETER_OBJECTS)
 build/meta/test-rocket_cache: build/meta/records.o build/meta/boom_types.o build/meta/interface_types.o $(RENAME_OBJECTS) build/meta/rocket_cache.o build/meta/rocket_tile.o build/meta/buffer.o build/meta/queue.o build/meta/library.o build/meta/tile.o build/meta/network.o
 GENERATOR_TESTS := $(addprefix build/meta/test-,interface_types bundle_eval rocket_cache interpreter network library regfile branch multiply collapsing arrays prediction rename execution csr)
 build/meta/test-rename build/meta/test-execution: tests/ready_valid.h

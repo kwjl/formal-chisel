@@ -15,12 +15,35 @@ struct LinkedClass {
   string key;
   vector<std::variant<int, string>> arguments;
 };
+// Elaborate a family of specializations together. The source set, decoded
+// payloads and constructor cache belong to this invocation alone.
+void buildTemplates(Program &, const fs::path &, const string &name,
+                    const vector<LinkedClass> &instances,
+                    const vector<fs::path> &dependencies = {},
+                    bool splitMemoryWrites = false);
+
 struct LinkContext {
   std::map<string, LinkedClass> types, modules;
   std::set<string> traits, implicits;
+  // Chisel drops absent Option fields from its layout. Restore their
+  // Scala Option wrapper on reads of imported Bundle fields.
+  std::map<string, std::set<string>> optionalFields;
+  bool sourceNames = false;
 };
 void buildLinked(Program &, const fs::path &file, const string &top,
                  const std::map<string, int> &params, const LinkContext &links);
+// A negotiated node exposes ordered (Data, edge parameters) tuples to its
+// LazyModuleImp. The parent owns the auto ports and edge wires.
+struct BoundEdge {
+  string wire, type;
+  std::map<string, int> params;
+};
+struct BoundNode {
+  vector<BoundEdge> in, out;
+};
+void interpretDiplomacyBody(Module &, const fs::path &file, const string &outer,
+                            const string &impl,
+                            const std::map<string, BoundNode> &nodes);
 // Emit a submodule in an existing design. Named children may be supplied by
 // other frontends. Their argument-free constructors import their actual ports.
 void buildInterpreted(Program &,

@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
@@ -63,11 +64,33 @@ def inputs(fetch_only):
     return jars
 
 
+def chisel_sources(destination, fetch_only):
+    # Only source text enters the native compiler. The archive is a ZIP,
+    # readable without a Java installation or the jar command.
+    archive = artifact((HERE / "chisel-sources.lock").read_text())
+    if fetch_only:
+        return
+    target = destination / "chisel"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp, zipfile.ZipFile(archive) as z:
+        root = Path(tmp) / "unpacked"
+        for path in (
+            "chisel3/util/Arbiter.scala",
+            "chisel3/util/Counter.scala",
+            "chisel3/util/Decoupled.scala",
+            "chisel3/util/random/LFSR.scala",
+            "chisel3/util/random/PRNG.scala",
+            "chisel3/util/random/FibonacciLFSR.scala",
+        ):
+            z.extract(path, root / "src")
+        install_directory(root, target)
+
+
 def sources(destination, fetch_only=False, native=False):
-    for line in (HERE / "sources.lock").read_text().splitlines():
+    def extract(line):
         name, repo, rev, digest = line.split()
         if native and name not in ("boom", "rocket-chip", "hardfloat"):
-            continue
+            return
         archive = fetch(
             ARCHIVES / f"{name}-{rev}.tgz", f"https://codeload.github.com/{repo}/tar.gz/{rev}", digest
         )
@@ -79,6 +102,14 @@ def sources(destination, fetch_only=False, native=False):
                 unpacked.mkdir()
                 subprocess.run(["tar", "-xzf", archive, "-C", unpacked, "--strip-components=1"], check=True)
                 install_directory(unpacked, target)
+
+    # Each archive has its own destination. Extract concurrently on both
+    # paths and wait for every tree before publishing the inputs marker.
+    with ThreadPoolExecutor(max_workers=6) as workers:
+        library = workers.submit(chisel_sources, destination, fetch_only) if native else None
+        list(workers.map(extract, (HERE / "sources.lock").read_text().splitlines()))
+        if library:
+            library.result()
 
 
 def classpath(paths):
@@ -122,10 +153,13 @@ def main():
         # Separate from the reference, whose --force compilation replaces its inputs.
         target = TOOLS / "upstream"
         sources(target, native=True)
-        (target / ".inputs").write_bytes((HERE / "sources.lock").read_bytes())
+        (target / ".inputs").write_bytes(
+            (HERE / "sources.lock").read_bytes() + (HERE / "chisel-sources.lock").read_bytes()
+        )
         return
     if args.fetch_only:
         inputs(True)
+        chisel_sources(None, True)
         return
     java = reference_java()
     fingerprint = input_digest()

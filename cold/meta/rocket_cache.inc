@@ -230,7 +230,9 @@ void Run::rocketCache(const Tree &t, const Boundary &b, const Value &tile,
                     "malformed DCache arbiter instantiation");
             key +=
                 to_string(value(args.at(1)).count()) + "_" + args.at(0)[1].text;
-            inst(id, key, key + "_IO");
+            auto ports = types.ports(key);
+            require(ports.size() == 3 && ports.back().name == "io", "expected Arbiter IO");
+            inst(id, key, ports.back().type);
           } else if (key == "DCacheDataArray")
             inst(id, key, "RocketArrayIO");
           else if (key == "AMOALU")

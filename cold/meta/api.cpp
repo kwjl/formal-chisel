@@ -21,6 +21,7 @@
 #include "rocket_cache.h"
 #include "rocket_tile.h"
 #include <fstream>
+#include <future>
 #include <sstream>
 
 namespace native::upstream {
@@ -37,6 +38,56 @@ string summarize(const Config &cfg) {
   out << "]}";
   return out.str();
 }
+
+// Workers start from the same immutable declarations. Each builds private
+// types, bodies and annotations. No worker observes a sibling mid-construction.
+// Publish in dependency order and reject conflicting exports at the join.
+class Elaboration {
+  Program declarations;
+  vector<std::future<Program>> pending;
+
+public:
+  explicit Elaboration(const Program &p) {
+    declarations.top = p.top;
+    declarations.annotations = "[]";
+    declarations.bundles = p.bundles;
+    for (auto &[key, cls] : p.classes) {
+      auto &decl = declarations.classes[key];
+      decl.name = cls.name;
+      decl.base = cls.base;
+    }
+  }
+  template <typename F> void submit(F fn) {
+    pending.emplace_back(std::async(std::launch::async, [this, fn] {
+      Program local = declarations;
+      fn(local);
+      return local;
+    }));
+  }
+  void link(Program &target) {
+    for (auto &job : pending) {
+      Program local = job.get();
+      for (auto &[name, cls] : local.classes) {
+        if (cls.ports.empty() && cls.body.empty() && cls.scala.empty())
+          continue;
+        auto &dest = target.classes.at(name);
+        require(dest.ports.empty() && dest.body.empty() && dest.scala.empty(),
+                "duplicate module definition " + name);
+        dest = std::move(cls);
+      }
+      for (auto &[name, type] : local.bundles) {
+        auto [it, added] = target.bundles.try_emplace(name, std::move(type));
+        if (!added)
+          require(it->second.encoded == type.encoded,
+                  "conflicting linked interface " + name);
+      }
+      for (auto &[key, value] : local.directives)
+        require(target.directives.emplace(key, std::move(value)).second,
+                "duplicate module annotations " + key);
+    }
+    pending.clear();
+  }
+};
 
 struct Design {
   Tree tree;
@@ -71,6 +122,10 @@ struct Design {
     p.nMSHRs = dcache.at("nMSHRs").asInt();
     p.nMMIOs = dcache.at("nMMIOs").asInt();
     p.prefetch = icache.at("prefetch").asBool();
+    if (!boom) {
+      p.useVM = tile.at("core").at("useVM").asBool();
+      p.scratch = dcache.at("scratch").type != "None";
+    }
     p.dcacheRowBits = dcache.at("rowBits").asInt();
     p.icacheRowBits = icache.at("rowBits").asInt();
     p.fetchBytes = icache.at("fetchBytes").asInt();
@@ -279,7 +334,8 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   collapsingClasses(generated, d.boundary);
   multiplyClasses(generated, d.boundary);
   arraysClasses(generated, d.boundary);
-  libraryClasses(generated, d.boundary);
+  auto planning =
+      std::async(std::launch::async, [&] { return Library(tree, b, tile); });
   regfileClasses(generated, d.boundary);
   generated.insert("BoomNonBlockingDCache");
   generated.insert("FPU");
@@ -289,6 +345,8 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   p.top = "BoomTile";
   p.annotations = "[]";
   elaborateTypes(p, tree, b, tile);
+  auto library = planning.get();
+  generated.insert(library.keys.begin(), library.keys.end());
   declare();
   // These members are inherited vals in BoomCoreParams, outside its
   // case-class constructor. Resolve the same values as CoreModule.
@@ -335,27 +393,36 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   p.directives["plusarg_reader"].resource =
       p.annotations.substr(1, p.annotations.size() - 2);
   p.annotations = "[]";
-  buildPrediction(p, tree, d.boundary, tile);
-  buildCacheUnits(p, tree, d.boundary, tile);
-  buildPredictor(p, tree, core, extended);
-  buildBuffers(p, tree, d.boundary);
-  buildNetwork(p, tree, d.boundary, tile);
-  buildLibrary(p, tree, d.boundary, tile);
-  buildRegfile(p, tree, d.boundary, tile);
-  buildFP(p, tree, core);
-  buildFloatUnits(p, tree, core);
-  buildCompressed(p, tree, core);
-  buildProtection(p, tree, d.boundary, core);
-  buildExecution(p, tree, d.boundary, tile);
-  buildIssue(p, tree, d.boundary, tile);
-  buildCollapsing(p, tree, d.boundary, tile);
-  buildMultiply(p, tree, d.boundary, tile);
-  buildArrays(p, tree, d.boundary, tile);
-  buildBranch(p, tree, d.boundary, tile);
-  buildUnits(p, tree, core);
-  buildDCache(p, tree, d.boundary, tile);
-  buildCsr(p, tree, d.boundary, tile);
-  buildRename(p, tree, d.boundary, tile);
+  Elaboration groups(p);
+  groups.submit([&](Program &part) { buildExecution(part, tree, b, tile); });
+  groups.submit([&](Program &part) { buildCsr(part, tree, b, tile); });
+  groups.submit([&](Program &part) {
+    buildFP(part, tree, core);
+    buildFloatUnits(part, tree, core);
+    buildCompressed(part, tree, core);
+    buildProtection(part, tree, b, core);
+  });
+  groups.submit([&](Program &part) {
+    buildPrediction(part, tree, b, tile);
+    buildCacheUnits(part, tree, b, tile);
+    buildPredictor(part, tree, core, extended);
+    buildBuffers(part, tree, b);
+    buildNetwork(part, tree, b, tile);
+    library.build(part, tree, tile);
+  });
+  groups.submit([&](Program &part) {
+    buildRegfile(part, tree, b, tile);
+    buildIssue(part, tree, b, tile);
+    buildCollapsing(part, tree, b, tile);
+    buildMultiply(part, tree, b, tile);
+    buildArrays(part, tree, b, tile);
+    buildBranch(part, tree, b, tile);
+  });
+  buildRename(p, tree, b, tile, nullptr, [&] {
+    groups.link(p);
+    buildUnits(p, tree, core);
+    buildDCache(p, tree, b, tile);
+  });
   buildTile(p, tree, d.boundary, tile);
   return finish();
 }

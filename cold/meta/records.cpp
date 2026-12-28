@@ -1,5 +1,6 @@
 #include "records.h"
 #include "bundle_eval.h"
+#include <future>
 
 namespace native::upstream {
 namespace {
@@ -170,11 +171,24 @@ void resolveTypes(Program &program, const Records &declarations) {
 
 void elaborateTypes(Program &program, const Tree &tree, const Boundary &b,
                     const Value &tile) {
-  Records declarations;
-  arithmeticTypes(declarations, tree, b, tile);
+  // Record resolution already supports forward declarations. Evaluate the
+  // independent source scopes concurrently and unify their exports once.
+  Records declarations, arithmetic, boom;
+  auto units = std::async(std::launch::async,
+                          [&] { arithmeticTypes(arithmetic, tree, b, tile); });
+  auto core = std::async(std::launch::async, [&] {
+    if (tile.type != "RocketTileParams")
+      boomTypes(boom, tree, b, tile);
+  });
   interfaceTypes(declarations, tree, b, tile);
-  if (tile.type != "RocketTileParams")
-    boomTypes(declarations, tree, b, tile);
+  core.get();
+  units.get();
+  for (auto *group : {&arithmetic, &boom}) {
+    declarations.merge(*group);
+    for (auto &[name, fields] : *group)
+      require(declarations.at(name) == fields,
+              "conflicting Scala record " + name);
+  }
   resolveTypes(program, declarations);
 }
 } // namespace native::upstream

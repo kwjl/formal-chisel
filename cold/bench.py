@@ -30,6 +30,8 @@ BOOTSTRAP = COLD / "prepare.py"
 def native_digest(hybrid):
     """Hash only generator inputs used by the requested frontend."""
     files = [COLD / "sdk.sh"]
+    if hybrid:
+        files.extend([COLD / "prepare.py", COLD / "chisel-sources.lock"])
     for folder in ("native", "direct", "boom", "meta"):
         if folder == "boom" and hybrid:
             continue

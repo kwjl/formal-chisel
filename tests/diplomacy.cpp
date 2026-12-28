@@ -150,6 +150,54 @@ void expressions() {
             multiple[6].minLatency == 1 && multiple.back().dataBits == 32 &&
             multiple.back().sourceBits == 2,
         "curried by-name stages and star expansion");
+  Graph clients;
+  clients.manager("manager", {m, m});
+  elaborate(clients, R"(
+    def master(start: Int, end: Int) = TLMasterParameters.v1(
+      name = "stream", sourceId = IdRange(start, end))
+    val ports = Seq.tabulate(2) { i =>
+      TLMasterPortParameters.v1(
+          Seq(master(0, 1), master(1, 2 + i)),
+          minLatency = i + 2)
+    }
+    val selected = (0 until 4).filterNot(_ == 3).flatMap { i =>
+      Option.when(i < ports.size)(ports(i))
+    }
+    val source = TLClientNode(selected)
+    manager :=* source
+  )");
+  auto generated = clients.resolve();
+  check(generated.size() == 2 && generated[0].endSourceId == 2 &&
+            generated[1].endSourceId == 3 && generated[0].clientLatency == 2 &&
+            generated[1].clientLatency == 3,
+        "dynamic TL master and port constructors");
+  Graph invalid;
+  invalid.manager("out", {m});
+  rejected(
+      [&] {
+        elaborate(invalid, R"(
+      val x = TLMasterParameters.v1("cpu", IdRange(0, 3))
+      val y = TLMasterParameters.v1("dma", IdRange(2, 4))
+      val input = TLClientNode(Seq(TLMasterPortParameters.v1(Seq(x,y))))
+      out := input
+    )");
+      },
+      "overlapping or noncontiguous");
+  check(!invalid.contains("input"), "invalid client was registered");
+  rejected(
+      [&] {
+        elaborate(invalid, R"(
+       val x = TLMasterParameters.v1("cpu", requestFifo = true, requestFifo = false)
+     )");
+      },
+      "duplicate client parameter");
+  rejected(
+      [&] {
+        elaborate(invalid, R"(
+       val x = TLMasterPortParameters.v1(Seq(), requestFields = Seq(1))
+     )");
+      },
+      "unsupported nonempty TL client field");
   Graph atomic;
   atomic.client("a", {{2}});
   atomic.manager("b", {m});
@@ -298,6 +346,35 @@ void test(const path &root) {
   mutation = p;
   mutation.nMSHRs = 8;
   check(negotiate(scala, mutation).sourceBits == 5, "DCache client count");
+  // A port may be assembled in ordinary user code. Its ID ranges and
+  // latency have to follow the chosen sequence and its helper definitions.
+  auto viaMethod = edit(d, "protected def cacheClientParameters", R"(
+    private def advertised = Seq(2, 3).max
+    def clients = cacheClientParameters ++ mmioClientParameters
+    protected def cacheClientParameters)");
+  viaMethod = edit(viaMethod, "cacheClientParameters ++ mmioClientParameters,",
+                   "clients,");
+  viaMethod = edit(viaMethod, "minLatency = 1", "minLatency = advertised");
+  params = p;
+  params.dcacheScala = viaMethod;
+  auto custom = negotiate(scala, params);
+  check(custom.from("dcache.node").clientLatency == 3,
+        "source-defined client sequence and port latency");
+  rejected([&] { custom.requireLargeBoom(); }, "crossbar or cache ports");
+  auto helper = edit(
+      viaMethod, "def clients = cacheClientParameters ++ mmioClientParameters",
+      "def clients = Seq(cacheClientParameters, "
+      "mmioClientParameters).flatMap(xs => xs).filter(_.sourceId.end > 0)");
+  params.dcacheScala = helper;
+  check(negotiate(scala, params).json() == custom.json(),
+        "higher-order client selection");
+  auto key = edit(d, "private val tileParams = p(TileKey)",
+                  "private val tileParams = p(UnknownKey)");
+  params.dcacheScala = key;
+  rejected([&] { negotiate(scala, params); }, "UnknownKey");
+  auto fifo = edit(d, "requestFifo   = true", "requestFifo   = false");
+  params.dcacheScala = fifo;
+  rejected([&] { negotiate(scala, params); }, "unsupported DCache clients");
   auto rocket = root / "rocket-chip/src/main/scala";
   string rt = load(rocket / "tile/RocketTile.scala"),
          ri = load(rocket / "rocket/ICache.scala"),
@@ -318,6 +395,27 @@ void test(const path &root) {
         "standalone RocketBoundary.scala");
   check(rb.endSourceId == 3 && rb.shortName() == "a32d128s2k4z4c",
         "Rocket widths");
+  auto entryPoint = load("examples/RocketBoundary.scala");
+  // firstMMIO must be evaluated from the current HellaCache definition.
+  auto gap = edit(rd, "sourceId.end) :+ 0).max", "sourceId.end) :+ 0).max + 1");
+  auto badParams = p;
+  badParams.dcacheScala = gap;
+  rejected([&] { negotiate(entryPoint, badParams); },
+           "overlapping or noncontiguous");
+  auto reordered =
+      edit(rd, "clients = cacheClientParameters ++ mmioClientParameters,",
+           "clients = cacheClientParameters :+ mmioClientParameters.head,");
+  auto derived = p;
+  derived.dcacheScala = reordered;
+  check(negotiate(entryPoint, derived).json() == rb.json(),
+        "equivalent client selection changed negotiation");
+  derived.nMSHRs = 5;
+  check(negotiate(entryPoint, derived).from("dcache.node").endSourceId == 6,
+        "computed firstMMIO source range");
+  derived.useVM = false;
+  rejected([&] { negotiate(entryPoint, derived); }, "AMBAProtField");
+  derived.scratch = true;
+  rejected([&] { negotiate(entryPoint, derived); }, "scratchpad");
 }
 } // namespace
 int main(int argc, char **argv) {

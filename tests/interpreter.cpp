@@ -1,5 +1,6 @@
 #include "../cold/meta/interpreter.h"
 #include "../cold/meta/generator.h"
+#include "../cold/meta/units.h"
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -248,6 +249,155 @@ void parameters(TemporarySources &src) {
   )");
   rejects([&] { interpret({badCall}, "Unsafe"); }, "excessive collection size");
 }
+void linkedGenerators(const Tree &tree, TemporarySources &src) {
+  auto file = tree.rocket / "rocket/Breakpoint.scala";
+  auto generate = [](const fs::path &file, int count, int context) {
+    Program p;
+    record(p, "MStatus", {"debug: U1", "prv: U2"});
+    LinkContext links;
+    links.types["MStatus"] = {"MStatus", {}};
+    links.sourceNames = true;
+    buildLinked(p, file, "BreakpointUnit",
+                {{"n", count},
+                 {"xLen", 64},
+                 {"vaddrBits", 39},
+                 {"coreParams.useBPWatch", 1},
+                 {"coreParams.mcontextWidth", context},
+                 {"coreParams.scontextWidth", context}},
+                links);
+    return p;
+  };
+  auto disabled = generate(file, 0, 0);
+  auto enabled = generate(file, 2, 0);
+  const string bp = "BreakpointUnit";
+  require(disabled.classes.at(bp).body.size() == 6 &&
+              contains(enabled, bp, "val en_1 = and(") &&
+              contains(enabled, bp,
+                       "cat(io.bp[1].control.s, io.bp[1].control.u)") &&
+              contains(enabled, bp, "val _io_xcpt_ld_T_1 = eq(") &&
+              contains(enabled, bp, "io.bpwatch[1].rvalid[0] := 1.U"),
+          "active and inactive Rocket breakpoints");
+  auto extra = generate(file, 1, 7);
+  require(contains(extra, bp, "bits(io.mcontext, 6, 0)") &&
+              contains(extra, bp, "bits(io.scontext, 6, 0)") &&
+              !contains(enabled, bp, "bits(io.mcontext"),
+          "context-dependent Bundle methods");
+  auto source = readSource(file);
+  auto pos = source.find("def maskMax = 4");
+  require(pos != string::npos, "breakpoint mask mutation site");
+  source.replace(pos, 15, "def maskMax = 5");
+  auto changed = generate(src.write("WiderMask.scala", source), 2, 0);
+  require(!contains(enabled, bp, "bits(io.bp[1].address, 3, 3)") &&
+              contains(changed, bp, "bits(io.bp[1].address, 3, 3)"),
+          "scanLeft mask responds to changes in Scala method body");
+
+  Program passthrough;
+  record(passthrough, "HellaCacheIO", {"flip ready: U1", "valid: U1"});
+  hellaArbiter(passthrough, tree, 1);
+  require(passthrough.classes.at("HellaCacheArbiter").body ==
+              vector<string>{"io.mem := io.requestor[0]"},
+          "bulk connect between complementary port directions");
+
+  auto names = src.write("Names.scala", R"(
+    class Names extends Module {
+      val in = IO(Input(new Packet))
+      val out = IO(Output(Vec(3, Bool())))
+      val prefix = in.bits.tail.scanLeft(in.bits.head)(_ || _)
+      val alias = prefix
+      for (i <- 0 until 3) { out(i) := !alias(i) }
+      in.flag.foreach(x => out(0) := x)
+    }
+  )");
+  for (bool flag : {false, true}) {
+    Program p;
+    vector<string> fields{"bits: Vec(3, U1)"};
+    if (flag)
+      fields.push_back("flag: U1");
+    record(p, "Packet", fields);
+    LinkContext links;
+    links.types["Packet"] = {"Packet", {}};
+    links.optionalFields["Packet"] = {"flag"};
+    links.sourceNames = true;
+    buildLinked(p, names, "Names", {}, links);
+    require(contains(p, "Names", "val prefix_2 = or(prefix_1, in.bits[2])") &&
+                contains(p, "Names", "val _out_1_T = eq(prefix_1,") &&
+                contains(p, "Names", "out[0] := in.flag") == flag,
+            "Scala collection names, aliases and linked Option fields");
+  }
+}
+void templateIsolation(TemporarySources &src) {
+  auto file = src.write("Family.scala", R"(
+    class Packet extends Bundle { val payload = UInt(8.W) }
+    class Child extends Module { val flag = Reg(Bool()) }
+    class Span(n: Int, ticks: Range) {
+      def this(n: Int) = this(n, 0 until n)
+      require(ticks.step == -1 && ticks.size == 3)
+    }
+    class Meter(ticks: Range) extends AffectsChiselPrefix {
+      def this(n: Int) = { this(0 until n) }
+      val count = RegInit(ticks.last.U)
+      val child = Module(new Child)
+    }
+    class Family(n: Int) extends Module {
+      val in = IO(Input(new Packet))
+      val meter = new Meter(n)
+      val span = new Span(n, 3 to 1 by -1)
+      if (n == 1) {
+        val mem = Mem(2, new Packet)
+        mem(0) := in
+      } else {
+        val MPORT = Wire(new Packet)
+        MPORT := in
+      }
+    }
+  )");
+  Program p;
+  buildTemplates(p, file, "Family",
+                 {{"Memory", {1}}, {"Copy", {1}}, {"Plain", {2}}});
+  require(contains(p, "Memory", "MPORT := in") &&
+              contains(p, "Plain", "MPORT.payload := in.payload") &&
+              p.classes.at("Copy").body == p.classes.at("Memory").body,
+          "memory ports must stay local to a module specialization");
+  require(contains(p, "Child", "val flag = Reg(") &&
+              contains(p, "Plain", "val meter_count = RegInit("),
+          "constructor prefix must stay local to its owning module");
+  Program reversed;
+  buildTemplates(reversed, file, "Family", {{"Plain", {2}}, {"Memory", {1}}});
+  for (auto key : {"Child", "Memory", "Plain"})
+    require(p.classes.at(key).body == reversed.classes.at(key).body,
+            "specialization order changed " + string(key));
+}
+void diplomacyBody(const Tree &tree, TemporarySources &src) {
+  auto elaborate = [](const fs::path &file, int count) {
+    Program p;
+    p.classes["Switch"].name = "Switch";
+    Module m(p, "Switch", "Switch", "auto", "U1", false);
+    m.wire("a", vec(4));
+    m.wire("b", vec(3));
+    m.wire("c", vec(3));
+    m.wire("d", vec(3));
+    BoundNode links;
+    links.in = {{"a", vec(4), {{"source.num", count}}},
+                {"b", vec(3), {{"source.num", 1}}}};
+    links.out = {{"c", vec(3), {}}, {"d", vec(3), {}}};
+    interpretDiplomacyBody(m, file, "IntXbar", "Impl", {{"intnode", links}});
+    return p;
+  };
+  auto file = tree.rocket / "interrupts/Xbar.scala";
+  auto p = elaborate(file, 2);
+  require(contains(p, "Switch", "c[1] := a[1]") &&
+              contains(p, "Switch", "d[2] := b[0]"),
+          "ordered negotiated edges and fan-out");
+  rejects([&] { elaborate(file, 1); }, "Vec connect size mismatch");
+  auto source = readSource(file);
+  auto pos = source.find("i.take(e.source.num)");
+  require(pos != string::npos, "crossbar mutation site");
+  source.replace(pos, 6, "i.takeRight");
+  auto edited = elaborate(src.write("EditedXbar.scala", source), 2);
+  require(contains(edited, "Switch", "c[1] := a[3]") &&
+              contains(edited, "Switch", "d[2] := b[2]"),
+          "crossbar wiring follows the Scala implementation");
+}
 void examples(const Tree &tree, TemporarySources &src) {
   auto r = tree.rocket / "rocket", u = tree.rocket / "util";
   auto file = tree.boom / "ifu/bpd/ras.scala";
@@ -333,6 +483,9 @@ int main(int argc, char **argv) {
     TemporarySources files;
     custom(files);
     parameters(files);
+    linkedGenerators(Tree(argv[1]), files);
+    templateIsolation(files);
+    diplomacyBody(Tree(argv[1]), files);
     examples(Tree(argv[1]), files);
     std::cout << "Native Scala source-set, higher-order, child and mutation "
                  "tests passed\n";

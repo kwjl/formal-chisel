@@ -4,6 +4,7 @@
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -84,6 +85,76 @@ endmodule
     print("PASS: multi-file generator matches Scala Chisel over all 4096 input combinations")
 
 
+def compare_fanin(work):
+    # Compile the same standalone, parameterized design on both frontends.
+    # Depth 3 exercises the explicit rollover path in the Scala Counter.
+    util = ROOT / ".tools/upstream/chisel/src/chisel3/util"
+    native = work / "native.fcb"
+    subprocess.run(
+        [
+            ROOT / ".tools/cold/chisel",
+            "--generate",
+            native,
+            "BufferedFanIn",
+            ROOT / "examples/BufferedFanIn.scala",
+            util / "Arbiter.scala",
+            util / "Decoupled.scala",
+            util / "Counter.scala",
+            "n=3",
+            "width=17",
+            "depth=3",
+        ],
+        check=True,
+    )
+    bench = work / "fanin.sv"
+    bench.write_text("""module test;
+  reg clock = 0, reset = 1, take;
+  reg [2:0] send;
+  reg [16:0] a,b,c;
+  wire [2:0] ready;
+  wire valid;
+  wire [16:0] data;
+  BufferedFanIn dut(.clock(clock), .reset(reset),
+    .io_in_0_ready(ready[0]), .io_in_0_valid(send[0]), .io_in_0_bits(a),
+    .io_in_1_ready(ready[1]), .io_in_1_valid(send[1]), .io_in_1_bits(b),
+    .io_in_2_ready(ready[2]), .io_in_2_valid(send[2]), .io_in_2_bits(c),
+    .io_out_ready(take), .io_out_valid(valid), .io_out_bits(data));
+  integer i;
+  initial begin
+    send = 0; take = 0;
+    #2; clock=1; #2; clock=0; reset=0;
+    for (i=0; i<512; i=i+1) begin
+      send = (i < 8) ? 7 : (i*73) ^ (i>>2);
+      take = i >= 8 && (i % 5 != 0);
+      a = 17'h10000+i; b = 17'h0a000+i; c = i;
+      #2; $display("%b%b%h", ready, valid, valid ? data : 17'b0);
+      clock=1; #2; clock=0;
+    end
+  end
+endmodule
+""")
+
+    def trace(events):
+        out = work / events.stem
+        out.mkdir()
+        subprocess.run([ROOT / ".tools/cold/direct", events, "icarus"], cwd=out, check=True)
+        subprocess.run(
+            ["iverilog", "-g2012", "-s", "test", "-o", out / "sim", bench, *sorted(out.glob("*.sv"))],
+            check=True,
+        )
+        return subprocess.check_output(["vvp", out / "sim"], text=True).splitlines()
+
+    reference = trace(work / "fanInOracle.fcb")
+    observed = trace(native)
+    if (
+        len(reference) != 512
+        or reference != observed
+        or not all(re.fullmatch("[01]{4}[0-9a-f]{5}", row) for row in observed)
+    ):
+        raise SystemExit("BufferedFanIn differs from Scala Chisel or produced undefined output")
+    print("PASS: 512 cycles of Queue, Counter and Arbiter match Scala Chisel under backpressure")
+
+
 def main():
     java = (prepare.GEN / "java").read_text().strip()
     cp = (prepare.GEN / "classpath").read_text().strip()
@@ -108,6 +179,7 @@ def main():
                 tmp,
                 path,
                 ROOT / "tests/ConfigOracle.scala",
+                ROOT / "examples/BufferedFanIn.scala",
                 *files,
             ],
             check=True,
@@ -116,6 +188,7 @@ def main():
             [java, "-cp", tmp + os.pathsep + cp, "cold.ConfigOracle", tmp], text=True
         ).splitlines()
         compare_lanes(Path(tmp), files)
+        compare_fanin(Path(tmp))
         rocket_src = ROOT / ".tools/upstream/rocket-chip/src/main/scala/rocket"
         for bits in [32, 64, 128]:
             events = Path(tmp) / f"native-{bits}.fcb"

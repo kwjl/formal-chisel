@@ -94,6 +94,7 @@ struct Parameters {
       frontendScala; // Rocket separates front-end bindings into its own trait
   unsigned icacheRowBits = 128;
   std::string_view hierarchyScala;
+  bool useVM = true, scratch = false;
 };
 struct Boundary : Bundle {
   unsigned hartIdBits = 0, resetVectorBits = 0, interruptBits = 0;

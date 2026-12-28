@@ -202,6 +202,7 @@ void bufferClasses(std::set<string> &generated, const Boundary &b) {
 
 namespace {
 void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
+  QueueSites queues;
   const auto bundles = readSource(tree.rocket / "tilelink/Bundles.scala");
   Scala parameters(readSource(tree.rocket / "diplomacy/Parameters.scala"));
   parameters.seek("case class BufferParams(");
@@ -270,7 +271,7 @@ void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
       if (a.bypass)
         m.assign(dst + "." + ch, src + "." + ch);
       else
-        enqueue(m, dst + "_" + ch + "_q",
+        enqueue(queues, m, dst + "_" + ch + "_q",
                 "Queue" + to_string(depth) + "_" + c.payload, c.payload,
                 c.decoupled, src + "." + ch, dst + "." + ch, depth);
     };
@@ -300,6 +301,7 @@ void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
     require(connected.size() == (a.out.hasBCE ? 5 : 2),
             "incomplete TLBuffer binding");
   }
+  queues.elaborate(p, tree, false);
 }
 } // namespace
 

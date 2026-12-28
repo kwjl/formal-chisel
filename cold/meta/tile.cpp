@@ -1,5 +1,6 @@
 #include "generator.h"
 #include "rocket_tile.h"
+#include "units.h"
 #include <numeric>
 
 namespace native::upstream {
@@ -16,16 +17,6 @@ void interruptXbar(Program &p, const Tree &tree, const Boundary &b,
   auto format = in.next();
   require(format == R"("IntXbar_i${intnode.in.size}_o${intnode.out.size}")",
           "unsupported interrupt crossbar naming");
-  in.expect("val");
-  auto cat = in.id();
-  in.expect("= intnode.in.map { case (");
-  auto port = in.id();
-  in.expect(",");
-  auto edge = in.id();
-  in.expect(") => " + port + ".take(" + edge + ".source.num) }.flatten");
-  in.expect("intnode.out.foreach { case (");
-  auto out = in.id();
-  in.expect(", _) => " + out + " := " + cat + " } }");
   vector<string> fields;
   for (size_t i = b.interrupts.size(); i--;)
     fields.push_back("flip anon_in_" + to_string(i) + ": " +
@@ -39,11 +30,16 @@ void interruptXbar(Program &p, const Tree &tree, const Boundary &b,
   x.assign("auto.anon_out", "anonOut");
   for (unsigned i = 0; i < b.interrupts.size(); ++i)
     x.assign(numbered("anonIn", i), "auto.anon_in_" + to_string(i));
-  unsigned k = 0;
+  BoundNode node;
   for (unsigned i = 0; i < b.interrupts.size(); ++i)
-    for (unsigned j = 0; j < b.interrupts[i]; ++j)
-      x.assign(index("anonOut", k++), index(numbered("anonIn", i), j));
-  require(k == b.interruptBits, "crossbar width mismatch");
+    node.in.push_back({numbered("anonIn", i),
+                       vec(b.interrupts[i]),
+                       {{"source.num", int(b.interrupts[i])}}});
+  node.out.push_back({"anonOut",
+                      vec(b.interruptBits),
+                      {{"source.num", int(b.interruptBits)}}});
+  interpretDiplomacyBody(x, tree.rocket / "interrupts/Xbar.scala", "IntXbar",
+                         "Impl", {{"intnode", node}});
 }
 
 // The same bridge constructor handles the hart ID and reset vector. The
@@ -114,27 +110,6 @@ void interrupts(Module &m, const Tree &tree, const Boundary &b,
   } while (s.take("++"));
   s.expect(").zip(interrupts).foreach { case(c, i) => c := i } }");
   require(offset == b.interruptBits, "interrupt decoder and edge disagree");
-}
-
-// The pinned system has the PTW as its sole HellaCache client. The number
-// of requestors is computed from the ordered list in BoomTileModuleImp.
-void hellaArbiter(Program &p, const Tree &tree, size_t n) {
-  Scala s(readSource(tree.rocket / "rocket/HellaCacheArbiter.scala"));
-  s.seek(
-      "class HellaCacheArbiter(n:Int)(implicit p:Parameters) extends Module {"
-      "val io = IO(new Bundle {"
-      "val requestor = Flipped(Vec(n,new HellaCacheIO))"
-      "val mem = new HellaCacheIO }) if(n == 1) {");
-  require(n == 1, "multiple HellaCache clients require arbitration");
-  record(p, "NativeHellaCachePorts",
-         {"flip requestor: Vec(1, HellaCacheIO)", "mem: HellaCacheIO"});
-  Module a(p, "HellaCacheArbiter", "HellaCacheArbiter", "io",
-           "NativeHellaCachePorts");
-  auto dst = s.ref();
-  s.expect("<> io.requestor.head } else");
-  a.assign(dst, "io.requestor[0]");
-  s.skipBlock();
-  s.expect("}");
 }
 
 // Interpret the ordered constructor, list, connection and bulk assignment

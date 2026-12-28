@@ -119,11 +119,12 @@ inline void require(bool cond, const string &why) {
     throw std::runtime_error(why);
 }
 struct Tree {
-  fs::path boom, rocket, hardfloat;
+  fs::path boom, rocket, hardfloat, chisel;
   explicit Tree(const fs::path &sources)
       : boom(sources / "boom/src/main/scala/v4"),
         rocket(sources / "rocket-chip/src/main/scala"),
-        hardfloat(sources / "hardfloat/hardfloat/src/main/scala") {}
+        hardfloat(sources / "hardfloat/hardfloat/src/main/scala"),
+        chisel(sources / "chisel/src/chisel3") {}
 };
 
 void bufferClasses(std::set<string> &, const Boundary &);
