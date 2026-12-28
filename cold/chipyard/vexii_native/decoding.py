@@ -163,6 +163,9 @@ def proof(root, rows):
 def integerRows : List IntegerDecode.Row :=
   [{", ".join(entries)}]
 
+theorem integer_realizable : IntegerDecode.Realizable integerRows :=
+  IntegerDecode.realizable (by decide)
+
 theorem integer_unambiguous : IntegerDecode.Unambiguous integerRows :=
   IntegerDecode.checked (by decide)
 """

@@ -9,6 +9,18 @@ abbrev Row := Nat × Nat × Nat
 def matchesWord (r : Row) (word : Nat) : Prop :=
   word &&& r.2.1 = r.2.2
 
+def valid (r : Row) : Bool :=
+  decide (r.2.1 < 2^32) && decide (r.2.2 < 2^32) && (r.2.2 &&& r.2.1) == r.2.2
+
+def Realizable (xs : List Row) : Prop :=
+  ∀ r ∈ xs, r.2.1 < 2^32 ∧ ∃ word < 2^32, matchesWord r word
+
+theorem realizable {xs : List Row} (h : xs.all valid) : Realizable xs := by
+  intro r hr
+  have ok := List.all_eq_true.mp h r hr
+  simp only [valid, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at ok
+  exact ⟨ok.1.1, r.2.2, ok.1.2, ok.2⟩
+
 def compatible (x y : Row) : Bool :=
   x.1 == y.1 || (x.2.2 &&& y.2.1) != (y.2.2 &&& x.2.1)
 

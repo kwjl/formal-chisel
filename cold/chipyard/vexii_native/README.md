@@ -53,8 +53,9 @@ saved generator commands, FIRRTL or previously emitted Verilog.
 * The [integer decoder](decoding.py) reads the instruction masks and
   plugin registrations. Its 73 operations use 81 masks because software
   prefetch splits ORI into several patterns. The build records the table
-  in `fabric.json`. [Lean](../../../formal/Decode.lean) proves that any two
-  entries matching the same word identify the same operation. This covers
+  in `fabric.json`. [Lean](../../../formal/Decode.lean) proves that each mask
+  fits in 32 bits and admits a 32-bit instruction word, and any two entries
+  matching the same word identify the same operation. This covers
   the registered integer table, leaving full ISA and RTL equivalence open.
 * The [branch predictor](predictor.py) evaluates the GShare plugin's hash,
   4 KiB counter memory, synchronous read and bypass, learning updates and

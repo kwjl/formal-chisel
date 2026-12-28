@@ -670,6 +670,29 @@ def mutate(work, bus):
     print("PASS Vexii client routing, upstream Scala mutations and unsupported operation rejection")
 
 
+def check_decode_proof(out, rows):
+    """Exercise the emitted theorem independently of the generator's overlap check."""
+    local = ROOT / ".tools/lean/bin/lean"
+    lean = os.getenv("LEAN") or (str(local) if local.is_file() else "lean")
+    path = out / "Decode.lean"
+    args = [lean, "-DwarningAsError=true", path]
+    name, mask, word = rows[0]
+    # A more specific pattern may overlap when it selects the same operation.
+    exact = (1 << 32) - 1
+    path.write_text("import Std\n" + native.decoding.proof(ROOT, [*rows, (name, exact, word)]))
+    subprocess.run(args, check=True)
+    for extra, expected in (
+        (("other", exact, word), "IntegerDecode.check"),
+        ((name, mask, word | (1 << 32)), "IntegerDecode.valid"),
+        ((name, 0, 1), "IntegerDecode.valid"),
+    ):
+        path.write_text("import Std\n" + native.decoding.proof(ROOT, [*rows, extra]))
+        result = subprocess.run(args, capture_output=True, text=True)
+        diagnostics = result.stdout + result.stderr
+        if not result.returncode or expected not in diagnostics or "is false" not in diagnostics:
+            raise AssertionError(f"Lean did not reject {extra} as expected: {diagnostics}")
+
+
 def test(out, oracle):
     work = out / "tile"
     client, bus = system.compile_vexii(work, out, ["vexii"] * 2)
@@ -685,6 +708,7 @@ def test(out, oracle):
             continue
         raise AssertionError("Misrouted probe accepted")
 
+    check_decode_proof(out, bus["integerOpcodes"])
     mutate(work, bus)
 
     # Change a manager capability. It must reach the live Chisel program,
