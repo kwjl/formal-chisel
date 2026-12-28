@@ -1,14 +1,20 @@
 #include "../native/generic.h"
 #include "arrays.h"
 #include "branch.h"
+#include "cache_units.h"
 #include "collapsing.h"
+#include "csr.h"
+#include "execution.h"
 #include "fp.h"
 #include "generator.h"
 #include "issue.h"
 #include "library.h"
 #include "multiply.h"
 #include "network.h"
+#include "prediction.h"
+#include "protection.h"
 #include "regfile.h"
+#include "rename.h"
 #include <fstream>
 #include <sstream>
 
@@ -83,8 +89,8 @@ struct Design {
            ",\"boundary\":" + boundary.json() + "}";
   }
 
-  void checkPort(const fs::path &spec) const {
-    // The linked datapath only implements one parameter specialization. Check
+  void checkConfig(const fs::path &spec) const {
+    // The native generators implement one parameter specialization. Check
     // *all* resolved constructor fields, not just the tile's external widths.
     // The predictor closure is executed below, so its wiring may be edited.
     require(!cfg.monitorsEnabled && cfg.numTiles == 64 && cfg.hartBits == 10 &&
@@ -106,14 +112,15 @@ struct Design {
               "heterogeneous predictor graph");
       core.fields.erase("branchPredictor");
       require("[" + attachment.json() + "]" == expected,
-              "configuration is incompatible with the Large BOOM datapath "
-              "port. Inspect the resolved fields with fc config");
+              "configuration is incompatible with the Large BOOM "
+              "generator. Inspect the resolved fields with fc config");
     }
   }
 };
 
 const std::set<string> fixedClasses = {"BoomTile",
                                        "HellaCacheArbiter",
+                                       "RVCExpander",
                                        "PipelinedMulUnit",
                                        "FPUUnit",
                                        "BreakpointUnit",
@@ -143,30 +150,33 @@ string inspect(const fs::path &sources, const fs::path &design) {
 }
 
 Program hybrid(const fs::path &sources, const fs::path &design,
-               const fs::path &port, const fs::path &spec,
+               const fs::path &schema, const fs::path &spec,
                const fs::path &report) {
   Design d(sources, design);
-  d.checkPort(spec);
+  d.checkConfig(spec);
   auto generated = fixedClasses;
   bufferClasses(generated, d.boundary);
   networkClasses(generated, d.boundary);
   branchClasses(generated, d.boundary);
   issueClasses(generated, d.boundary);
+  executionClasses(generated, d.boundary);
+  predictionClasses(generated, d.boundary);
+  cacheUnitClasses(generated, d.boundary);
+  csrClasses(generated, d.boundary);
+  renameClasses(generated, d.boundary);
   collapsingClasses(generated, d.boundary);
   multiplyClasses(generated, d.boundary);
   arraysClasses(generated, d.boundary);
   libraryClasses(generated, d.boundary);
   regfileClasses(generated, d.boundary);
+  generated.insert("BoomNonBlockingDCache");
+  generated.insert("FPU");
+  generated.insert("FPToInt");
   fpClasses(generated, d.cfg.tiles.front().at("tileParams").at("core"));
-  Program p(port, generated);
-  require(p.top == "BoomTile", "hybrid source requires BoomTile");
-  const size_t specialized = p.classes.size();
-  std::ostringstream linked;
-  for (const auto &[key, cls] : p.classes) {
-    if (linked.tellp())
-      linked << ',';
-    linked << '"' << key << '"';
-  }
+  protectionClasses(generated, d.cfg.tiles.front().at("tileParams").at("core"));
+  Program p;
+  p.top = "BoomTile";
+  program_detail::loadSchema(p, schema);
   for (auto &key : generated) {
     Class cls;
     cls.name = cls.base = key;
@@ -181,7 +191,7 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   params.seek("case class BoomCoreParams(");
   params.seek("val xLen =");
   auto width = params.next();
-  require(width == "64", "the linked BOOM datapath requires RV64");
+  require(width == "64", "the native BOOM generator requires RV64");
   const int xlen = std::stoi(width);
   const auto feature = [&](const string &field) {
     auto decl = params;
@@ -211,31 +221,42 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   amo.scala = readSource(tree.rocket / "rocket/AMOALU.scala") + "\n" +
               readSource(tree.rocket / "rocket/Consts.scala");
   amo.params = {{"operandBits", xlen}};
-  for (auto &cls :
-       compileBarriers(p, readSource(tree.rocket / "util/package.scala")))
-    p.classes.at(cls.name) = std::move(cls);
   p.classes.at("plusarg_reader") =
       compilePlusArg(p, readSource(tree.rocket / "util/PlusArg.scala"),
                      readSource(tree.boom / "exu/core.scala"),
                      readSource(tree.rocket.parent_path() /
                                 "resources/vsrc/plusarg_reader.v"));
+  buildPrediction(p, tree, d.boundary, tile);
+  buildCacheUnits(p, tree, d.boundary, tile);
   buildPredictor(p, tree, core, extended);
   buildBuffers(p, tree, d.boundary);
   buildNetwork(p, tree, d.boundary, tile);
   buildLibrary(p, tree, d.boundary, tile);
   buildRegfile(p, tree, d.boundary, tile);
   buildFP(p, tree, core);
+  buildFloatUnits(p, tree, core);
+  buildCompressed(p, tree, core);
+  buildProtection(p, tree, d.boundary, core);
+  buildExecution(p, tree, d.boundary, tile);
   buildIssue(p, tree, d.boundary, tile);
   buildCollapsing(p, tree, d.boundary, tile);
   buildMultiply(p, tree, d.boundary, tile);
   buildArrays(p, tree, d.boundary, tile);
   buildUnits(p, tree, core);
   buildBranch(p, tree, d.boundary, tile);
+  buildDCache(p, tree, d.boundary, tile);
+  buildCsr(p, tree, d.boundary, tile);
+  buildRename(p, tree, d.boundary, tile);
   buildTile(p, tree, d.boundary, tile);
+  // Barrier payloads are inferred from their call sites in the generated TLBs.
+  for (auto &cls :
+       compileBarriers(p, readSource(tree.rocket / "util/package.scala")))
+    p.classes.at(cls.name) = std::move(cls);
+  require(p.classes.size() == generated.size(),
+          "unexpected generator definition");
   std::ofstream out(report);
   out.exceptions(std::ios::badbit | std::ios::failbit);
-  out << "{\"frontend\":\"hybrid\",\"portedClassCount\":" << specialized
-      << ",\"portedClasses\":[" << linked.str() << "],\"generatedClasses\":[";
+  out << R"({"frontend":"hybrid","portedClassCount":0,"portedClasses":[],"generatedClasses":[)";
   for (auto &key : generated) {
     auto &cls = p.classes.at(key);
     require(!cls.ports.empty() || !cls.scala.empty(),

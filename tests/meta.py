@@ -17,66 +17,13 @@ SPEC = ROOT / "cold/meta/large.json"
 DESIGN = ROOT / "cold/src/main/scala/Elaborate.scala"
 DEFAULT = ROOT / ".tools/upstream"
 
-# Check entire generator families against the independent source manifest,
-# including every specialization of the queue payloads and branch pipelines.
+# Keep the original inventory as an independent oracle. No module bodies
+# or even the manifest are available for the upstream build below.
 MANIFEST = {
     line.split()[1].split("(")[0]
     for line in (ROOT / "cold/boom/LargeBoom.nch").read_text().splitlines()
     if line.startswith(("include ", "scala "))
 }
-FAMILIES = {
-    "AMOALU",
-    "BankedRF",
-    "BasicDispatcher",
-    "BoomDuplicatedDataArray",
-    "BoomRAS",
-    "BoomTile",
-    "BranchKillablePipeline",
-    "BranchKillableQueue",
-    "BranchMaskGenerationLogic",
-    "BreakpointUnit",
-    "CompareRecFN",
-    "ComposedBranchPredictorBank",
-    "DivUnit",
-    "FPUUnit",
-    "ForwardingAgeLogic",
-    "FullyPortedRF",
-    "HellaCacheArbiter",
-    "IssueSlot",
-    "IssueUnitBanked",
-    "IssueUnitCollapsing",
-    "L1MetadataArray",
-    "MaxPeriodFibonacciLFSR",
-    "NullLocalBranchPredictorBank",
-    "NullPrefetcher",
-    "PMAChecker",
-    "PartiallyPortedRF",
-    "PipelinedMulUnit",
-    "PipelinedMultiplier",
-    "RecFNToRecFN",
-    "RocketALU",
-    "TLWidthWidget16",
-    "plusarg_reader",
-}
-PREFIXES = (
-    "Arbiter",
-    "BundleBridgeNexus_",
-    "DivSqrtRecFMToRaw_small_",
-    "DivSqrtRecFM_small_",
-    "FPUFMAPipe_",
-    "INToRecFN_",
-    "IntXbar_",
-    "MulAddRecFNPipe_",
-    "OptimizationBarrier_",
-    "Queue1_",
-    "Queue2_",
-    "Queue4_",
-    "RecFNToIN_",
-    "RoundRawFNToRecFN_",
-    "TLBuffer_",
-    "TLXbar_",
-)
-GENERATED = {name for name in MANIFEST if name.split("_Variant")[0] in FAMILIES or name.startswith(PREFIXES)}
 
 
 def check(ok, why):
@@ -96,7 +43,7 @@ def edit(file, before, after):
 
 
 def test(path, work):
-    check(len(MANIFEST) == 192 and len(GENERATED) == 119, "Unexpected generator inventory")
+    check(len(MANIFEST) == 192, "Unexpected generator inventory")
     # Never edit the user's source tree, the pinned reference or the original port.
     src = work / "sources"
     for component in ("boom", "rocket-chip", "hardfloat"):
@@ -150,11 +97,11 @@ def test(path, work):
             return None
         data = json.loads(report.read_text())
         check(
-            data["frontend"] == "hybrid" and sorted(data["generatedClasses"]) == sorted(GENERATED),
+            data["frontend"] == "hybrid" and sorted(data["generatedClasses"]) == sorted(MANIFEST),
             "Incorrect source-generated class set",
         )
         check(
-            data["portedClassCount"] == 73 and sorted(data["portedClasses"]) == sorted(MANIFEST - GENERATED),
+            data["portedClassCount"] == 0 and data["portedClasses"] == [],
             "Incorrect set of linked classes",
         )
         return hashlib.sha256(fcb.read_bytes()).digest(), data["design"]
@@ -188,10 +135,9 @@ def test(path, work):
 
     run(port, fcb)
     baseline = hashlib.sha256(fcb.read_bytes()).digest()
-    # If any claimed generator falls back to a port file the next build must fail.
-    for name in GENERATED:
-        suffix = ".scala" if name in {"ForwardingAgeLogic", "BoomRAS"} else ".nch"
-        (port / (name + suffix)).unlink()
+    for file in port.iterdir():
+        if file.name not in {"annotations.json", "Bundles.nch"} and file.is_file():
+            file.unlink()
     digest, actual = hybrid()
     check(actual == upstream and digest == baseline, "Native upstream generators changed the baseline")
 
@@ -236,6 +182,42 @@ def test(path, work):
         "new DivSqrtRawFN_small(expWidth, sigWidth, 16)",
     ):
         hybrid(reject=True)
+    for file, before, after in (
+        (
+            src / "boom/src/main/scala/v4/lsu/dcache.scala",
+            "mshrs.io.fence_rdy && !s1_valid.reduce",
+            "mshrs.io.fence_rdy || !s1_valid.reduce",
+        ),
+        (
+            rocket / "rocket/CSR.scala",
+            "ECALL->       List(Y,N,N,N,N,N,N,N,N)",
+            "ECALL->       List(N,Y,N,N,N,N,N,N,N)",
+        ),
+        (rocket / "rocket/RVC.scala", "0x13.U(7.W)", "0x12.U(7.W)"),
+        (
+            rocket / "rocket/PMP.scala",
+            "cur.cfg.r := aligned && (pmp.cfg.r || ignore)",
+            "cur.cfg.r := aligned && (pmp.cfg.r && ignore)",
+        ),
+        (hf / "RoundAnyRawFNToRecFN.scala", "io.invalidExc || io.in.isNaN", "io.invalidExc && io.in.isNaN"),
+        (hf / "MulAddRecFN.scala", "rawA.sign ^ rawB.sign ^ io.op(1)", "rawA.sign ^ rawB.sign ^ io.op(0)"),
+        (hf / "DivSqrtRecFN_small.scala", "rawOutValid && ! sqrtOp_Z", "rawOutValid && sqrtOp_Z"),
+        (hf / "rawFloatFromFN.scala", "Mux(isZeroExpIn, 2.U, 1.U)", "Mux(isZeroExpIn, 3.U, 1.U)"),
+        (rocket / "tile/FPU.scala", "isnan1 && isnan2", "isnan1 || isnan2"),
+        (
+            rocket / "tile/FPU.scala",
+            "i2f.io.signedIn := ~in.bits.typ(0)",
+            "i2f.io.signedIn := in.bits.typ(0)",
+        ),
+        (rocket / "tile/FPU.scala", "dcmp.io.signaling := !in.rm(1)", "dcmp.io.signaling := !in.rm(0)"),
+        (
+            src / "boom/src/main/scala/v4/exu/execution-units/fpu.scala",
+            "req.in3 := unbox(io_req.rs3_data",
+            "req.in3 := unbox(io_req.rs1_data",
+        ),
+    ):
+        with edit(file, before, after):
+            check(hybrid()[0] != digest, f"Source edit was ignored in {file.name}: {before}")
     with edit(hf / "RecFNToIN.scala", "rawIn.isNaN || rawIn.isInf", "rawIn.isNaN && rawIn.isInf"):
         check(hybrid()[0] != digest, "HardFloat integer conversion edit was ignored")
     with edit(rocket / "tile/FPU.scala", "fma.io.b := in.in2", "fma.io.b := in.in1"):
@@ -289,7 +271,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="fc-meta-") as tmp:
         test(args.sources.resolve(), Path(tmp))
     print(
-        f"PASS: CDE, BOOM and Rocket negotiation, {len(GENERATED)} generated classes, "
+        f"PASS: CDE, BOOM and Rocket negotiation, {len(MANIFEST)} generated classes, "
         "source mutations and rejected configurations"
     )
 

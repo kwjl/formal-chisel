@@ -3,6 +3,7 @@
 
 import json
 import os
+import struct
 import subprocess
 import tempfile
 from itertools import product
@@ -18,15 +19,91 @@ def build(directory, *options, env=None):
     return json.loads((directory / "metrics.json").read_text())
 
 
+def check_sharing(root):
+    """Small binary Chisel fixtures exercise the fast path and its guards."""
+
+    def word(n):
+        return struct.pack(">i", n)
+
+    def blob(data):
+        return word(len(data)) + data
+
+    def module(name, typ, body):
+        return b"\x01" + blob(name) + word(1) + blob(b"i") + b"\0" + typ + blob(body)
+
+    def instance(name, target, async_reset=False):
+        source = b"\x01" + blob(b"i")
+        if async_reset:
+            source = b"\x08" + blob(b"asAsyncReset") + word(1) + source + word(0)
+
+        return b"\x04" + blob(name) + blob(target) + b"\x06\x02\x01" + blob(name) + blob(b"i") + source
+
+    uint = b"\x01" + word(1)
+    for label, typ, second, annotations, expected in (
+        ("equal", uint, b"", [], 1),
+        ("different", uint, b"\x0e", [], 0),
+        ("inferred", b"\x01" + word(-1), b"", [], 0),
+        ("async", b"\x05", b"", [], 0),
+        # The leaves have the same abstract Reset port. Only the right-hand
+        # instance receives an asynchronous reset from a primitive in Root.
+        ("mixed", b"\x04", b"", [], 0),
+        ("annotated", uint, b"", [{"class": "firrtl.passes.InlineAnnotation", "target": "~Root|Leaf"}], 0),
+    ):
+        directory = root / label
+        directory.mkdir()
+        events = directory / "fixture.fcb"
+        events.write_bytes(
+            b"FCB1"
+            + blob(b"Root")
+            + blob(json.dumps(annotations).encode())
+            + word(3)
+            + module(b"Leaf", typ, b"")
+            + module(b"Duplicate", typ, second)
+            + module(
+                b"Root",
+                typ if typ == b"\x05" else uint,
+                instance(b"left", b"Leaf") + instance(b"right", b"Duplicate", label == "mixed"),
+            )
+        )
+        result = subprocess.run(
+            [BUILDER, events, "fast"], cwd=directory, capture_output=True, timeout=10, check=False
+        )
+        if result.returncode or json.loads(result.stdout)["shared_modules"] != expected:
+            raise SystemExit(f"Unexpected sharing for {label}: {result.stdout!r} {result.stderr!r}")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="fc-verify-") as tmp:
         root = Path(tmp)
+        check_sharing(root)
         invalid = root / "invalid"
         for bad in [b"FIRRTL version 3.3.0\n", b"FCB1\0\0\0\x08Boom"]:
             invalid.write_bytes(bad)
             test = subprocess.run([BUILDER, invalid, "fast"], cwd=root, check=False, capture_output=True)
             if test.returncode != 1 or b"direct MLIR:" not in test.stderr or (root / "filelist.f").exists():
                 raise SystemExit("Builder failed to reject malformed events cleanly")
+
+        # Wire elimination or propagation before cycle detection can silently
+        # erase a live feedback dependency. Exercise both CIRCT profiles.
+        cycle = root / "Cycle.scala"
+        cycle.write_text("""class Cycle extends Module {
+  val io = IO(new Bundle {
+    val a = Input(Bool())
+    val y = Output(Bool())
+  })
+  val loop = Wire(Bool())
+  loop := io.a ^ loop
+  io.y := loop
+}
+""")
+        events = root / "cycle.fcb"
+        subprocess.run([BUILDER.parent / "chisel", "--module", events, "Cycle", cycle], cwd=root, check=True)
+        for profile in ("fast", "release"):
+            result = subprocess.run(
+                [BUILDER, events, profile], cwd=root, capture_output=True, timeout=10, check=False
+            )
+            if result.returncode != 1 or b"combinational cycle" not in result.stderr:
+                raise SystemExit(f"{profile} failed to diagnose a live combinational cycle")
 
         # The JVM branch uses an absolute java path. An invalid launcher option
         # catches that fallback even if a working JDK is installed.
@@ -48,6 +125,7 @@ def main():
                 metrics["frontend"] != frontend
                 or metrics["ir"] != "direct"
                 or metrics["direct"]["mlir_ms"] <= 0
+                or bool(metrics["direct"]["shared_modules"]) != (profile == "fast")
             ):
                 raise SystemExit(f"{out.name} did not construct MLIR")
             if any(oracle[key] != metrics[key] for key in ("input_bytes", "input_digest")):

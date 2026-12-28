@@ -1,0 +1,16 @@
+#pragma once
+#include "generator.h"
+
+namespace native::upstream {
+void buildITLB(Program &, const Tree &, const Boundary &, const Value &tile);
+void buildNBDTLB(Program &, const Tree &, const Boundary &, const Value &tile);
+void buildPTW(Program &, const Tree &, const Boundary &, const Value &tile);
+void buildICache(Program &, const Tree &, const Boundary &, const Value &tile);
+void buildDivider(Program &, const Tree &, const Value &core);
+void buildFloatUnits(Program &, const Tree &, const Value &core);
+void executionClasses(std::set<string> &, const Boundary &);
+string emitCoreIeee(Module &, const Tree &, const Value &core,
+                    const string &scope, const string &x);
+void buildExecution(Program &, const Tree &, const Boundary &,
+                    const Value &tile);
+} // namespace native::upstream

@@ -3,6 +3,7 @@
 #include "../native/scala.h"
 #include <algorithm>
 #include <cctype>
+#include <memory>
 #include <stdexcept>
 #include <vector>
 
@@ -15,20 +16,23 @@ using std::vector;
 // Patterns go through the same lexer as the input, so layout and comments
 // don't affect evaluation. Only selected declarations are evaluated.
 class Scala {
-  vector<string> tokens;
+  // Backtracking and loop bodies copy a cursor, never a whole Scala file.
+  // Ownership is local to one compilation, even when the source was temporary.
+  std::shared_ptr<const vector<string>> tokens;
   size_t pos = 0;
 
   bool matches(const vector<string> &p) const {
-    return p.size() <= tokens.size() - pos &&
-           std::equal(p.begin(), p.end(), tokens.begin() + pos);
+    return p.size() <= tokens->size() - pos &&
+           std::equal(p.begin(), p.end(), tokens->begin() + pos);
   }
 
 public:
-  explicit Scala(string_view source) : tokens(scalaTokens(source)) {}
+  explicit Scala(string_view source)
+      : tokens(std::make_shared<const vector<string>>(scalaTokens(source))) {}
   [[noreturn]] void fail(const string &why) const {
     string near;
-    for (size_t i = pos; i < std::min(tokens.size(), pos + 10); ++i)
-      near += " " + tokens[i];
+    for (size_t i = pos; i < std::min(tokens->size(), pos + 10); ++i)
+      near += " " + (*tokens)[i];
     throw std::runtime_error(why + " near" +
                              (near.empty() ? " end of source" : near));
   }
@@ -46,19 +50,19 @@ public:
   void seek(string_view pattern) {
     auto p = scalaTokens(pattern);
     while (!matches(p)) {
-      if (pos == tokens.size())
+      if (pos == tokens->size())
         fail("missing " + string(pattern));
       ++pos;
     }
     pos += p.size();
   }
   string_view peek() const {
-    return pos < tokens.size() ? string_view(tokens[pos]) : string_view();
+    return pos < tokens->size() ? string_view((*tokens)[pos]) : string_view();
   }
   string next() {
-    if (pos == tokens.size())
+    if (pos == tokens->size())
       fail("unexpected end");
-    return tokens[pos++];
+    return (*tokens)[pos++];
   }
   string id() {
     auto s = next();

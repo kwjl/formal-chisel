@@ -44,7 +44,8 @@ int main(int argc, char **argv) {
   auto buf = llvm::MemoryBuffer::getFile(argv[1], false, false);
   if (!buf) direct::fail(buf.getError().message());
   StringRef top;
-  auto mod = direct::construct(ctx, (*buf)->getBuffer(), top);
+  unsigned shared = 0;
+  auto mod = direct::construct(ctx, (*buf)->getBuffer(), top, profile == "fast", shared);
   auto built = Clock::now();
   FirtoolOptions opts;
   opts.setOutputFilename(".").setBuildMode(FirtoolOptions::BuildModeRelease)
@@ -79,7 +80,8 @@ int main(int argc, char **argv) {
   if (timing) { scope.stop(); tm.print(); }
   auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
   llvm::outs() << "{\"mlir_ms\":" << ms(built - start)
-               << ",\"passes_ms\":" << ms(done - built) << "}\n";
+               << ",\"passes_ms\":" << ms(done - built)
+               << ",\"shared_modules\":" << shared << "}\n";
   llvm::outs().flush();
   // This single-shot compiler can reclaim the entire context at process exit.
   std::exit(0);

@@ -42,11 +42,13 @@ target/release/fc module --class ForwardingAgeLogic --param n=24 "$boom/lsu/lsu.
 
 The compiler selects the named class, accepts integer constructor or inherited values, elaborates the supported Chisel statements, builds MLIR directly and writes `build/modules/CLASS.sv`. It does not read the port. These standalone builds have no cluster-level Lean obligations. Unsupported class bodies such as `BoomCore` fail. The [Scala subset](../native/scala.cpp) covers IO, register and wire construction, vectors, conditionals, integer loops, selected sequence operations and recursive hardware functions used by these examples. For `RocketALU`, the Scala class is `ALU`. The compiler evaluates its inherited IO, operator definitions, tuple bindings, feature conditionals, lookup tables, reductions and bit operations. Specify RV32 or RV64 via `xLen`, and use 0 or 1 for each feature flag.
 
-## Build the linked cluster
+## Build the 64-tile cluster
 
 `make check-hybrid` produces `build/hybrid64/BoomCluster.sv` and imports it with CIRCT to check the 64 instances. The default `fc cold` continues to build the original specialized port. Select `--frontend hybrid` for the source-backed configuration and graph. This defaults to `build/hybrid64`. A native or JVM reference build rejects an explicit `--out` containing a hybrid proof or negotiation report to avoid leaving stale evidence beside unrelated RTL. Both compile one tile and instantiate it 64 times with separate memory interfaces.
 
-[The hybrid linker](api.cpp) skips 119 class files in the [port manifest](../boom/LargeBoom.nch) before opening them. A class here is a specialization in the manifest. A single Scala class may account for several rows in the manifest. Four classes use the standalone Scala compiler. The remaining generated classes use native library implementations or parsers for specific Scala constructors and statement forms.
+[The hybrid frontend](api.cpp) generates all **192 class specializations** for this design. It reads the pinned BOOM, Rocket and HardFloat sources without patching them. Each invocation starts with the shared [bundle definitions](../boom/Bundles.nch) and [annotations](../boom/annotations.json). It creates the module inventory directly, without opening the port manifest or its class definitions. The 192 entries expand to 420 module definitions in the Chisel event stream. A single Scala class may have several specializations.
+
+The implementation combines an interpreter for selected Scala expressions and statements, explicit native implementations of library primitives and constructors, and fixed logic for this configuration. The table counts the original manifest entries that each implementation replaces.
 
 | Class definitions | Implementation |
 | ---: | --- |
@@ -64,9 +66,16 @@ The compiler selects the named class, accepts integer constructor or inherited v
 | 3 | [Pipelined multiplier, divider wrapper and branch mask generator](multiply.cpp) |
 | 3 | [Duplicated data array, metadata array and physical memory attribute checker](arrays.cpp) |
 | 5 | [FPU and multiplier wrappers, disabled local predictor, null prefetcher and zero-breakpoint unit](units.cpp) |
-| 16 | [HardFloat comparison, integer and format conversions, rounding and divide/sqrt wrappers, and Rocket fused multiply-add pipelines](fp.cpp) |
+| 29 | [HardFloat arithmetic, rounding, divide and square root, Rocket conversions and FMA pipelines](fp.cpp) |
+| 2 | [BOOM FPU and Rocket FPToInt](execution.cpp) |
+| 3 | [Two PMP checkers](protection.cpp) and [compressed instruction expansion](compressed.cpp) |
+| 13 | [Branch predictor, BTB, BIM, loop and TAGE banks and tables](prediction.cpp) |
+| 6 | [Data cache](rename.cpp), [miss handling, probe and writeback units](cache_units.cpp) |
+| 19 | [BOOM frontend, fetch, decode, rename, reorder buffer, core and load/store unit](rename.cpp) |
+| 16 | [Execution units](execution.cpp), [divider](divider.cpp), [instruction cache](icache.cpp), [page table walker](ptw.cpp) and [TLBs](nbdtlb.cpp) |
+| 1 | [Rocket CSRFile](csr.cpp) and its [address and system decoders](csr_decode.cpp) |
 
-The remaining **73** class definitions, shared bundle types and annotations come from the [specialized port](../native/README.md). They include `BoomCore`, `Rob`, `LSU`, `CSRFile`, the cache and TLB controllers, and several HardFloat arithmetic stages. Those 73 files account for 4,016,919 of the original 4,615,538 bytes of class source. Class counts measure how many files were replaced. They give no estimate of gate count or remaining effort.
+The [expression evaluator](rename.cpp) distinguishes host integers and collections from hardware values, aggregates and instances. It handles scoped bindings, recursive helpers, generator loops and sequence operations. It reuses parsed syntax and immutable token buffers within a single invocation. All source reads, interpretation and circuit construction happen again on the next invocation. The [decoder minimizer](rename_decode.cpp) builds product terms for the branch, instruction and CSR truth tables, including output vectors wider than 64 bits.
 
 The [parameter contract](large.json) records the supported Large BOOM constructor fields. The compiler also checks tile IDs, boundary compatibility and predictor composition. For example, a divider option that changes the hardware but leaves the HardFloat module name unchanged is rejected. Inspect the complete class sets in `build/hybrid64/negotiation.json` after `make check-hybrid`.
 
@@ -81,13 +90,15 @@ for group in ("generatedClasses", "portedClasses"):
 PYTHON
 ```
 
-**Compatibility limit.** The parser visits selected declarations. Some constructors use explicit native implementations and fixed connection patterns. Changes to other Scala bodies can have no effect on generated RTL. There is no general Scala typechecker, compiler plugin or macro expansion, arbitrary LazyModule execution, or full upstream Rocket or BOOM core compilation. Changes to the remaining datapath require editing or extending the port.
+**Compatibility limit.** Coverage of all 192 entries applies to the pinned Large BOOM tile, including the Rocket components it uses. The compiler reads selected declarations. Some constructors and wiring are implemented in C++, so edits outside the interpreted expressions may be ignored or rejected. The shared bundle schema and annotations were derived from the original design. The frontend lacks a general Scala typechecker, compiler plugin, macro expansion and arbitrary LazyModule execution. It can negotiate the standalone Rocket boundary but cannot generate a complete RocketTile. Other tile configurations require more frontend work.
 
 ## Verification
 
 * Lean checks [hart IDs](../../formal/HartId.lean) and [TileLink source ID translation](../../formal/Diplomacy.lean) before publication. The generated `Diplomacy.lean` proves that the two negotiated intervals, `[0, 6)` and `[8, 9)`, cannot alias when truncated to the four-bit source port. The proof uses the negotiated graph. RTL routing, coherence and processor correctness remain outside its scope.
-* `make verify-meta` runs evaluator, negotiation, module and mutation tests. It removes all 119 replaced files from a temporary port and checks the full circuit against the original. It also forces a failure of the second Lean proof and checks publication is blocked.
+* `make verify-meta` runs evaluator, negotiation, module and mutation tests. It removes the manifest and every class file from a temporary port and checks the complete circuit against the original. It also forces a failure of the second Lean proof and checks publication is blocked.
 * As part of `make verify-meta`, [the arbiter test](../../tests/arbiter.py) translates the generated priority logic into `build/meta/Arbiter.lean`. Lean checks the chosen index, payload source, output validity and all handshakes for 25 specializations at eight fan-ins, including wider cache tests. This is a test of the generated statements before CIRCT lowering. The translation and the downstream compiler remain trusted.
+* [The decoder test](../../tests/decoder.py) exports the source truth tables and the minimized terms from the native generators. Lean checks 71 branch, instruction and system output bits over all 32-bit instructions, subject to each table's specified bits and defaults. It also checks all 152 output bits at every mapped CSR address. This covers the 12-bit address table. Unmapped addresses, virtualization, classification and subsequent selection are outside this proof. These checks run in `make verify-meta` and exclude the translator, emitted wiring and CIRCT.
+* `make verify-datapath` applies eight edits to temporary Scala sources. It requires each edit to change native events and compares the cumulative result against Scala Chisel with the edited classes recompiled. This is a differential test, separate from the timed workload.
 * `make check-jvm-free` rebuilds the tools in isolation and compiles both native paths. `make boot-hybrid` runs a program on one tile with three different hart IDs.
 * `make verify-config` requires the optional Scala reference. It compares selected constructor fields, including queue parameters and cache geometry, across 14 configurations. It also checks negotiated channel widths, ID sets and interrupt counts for both tile families, plus standalone AMOALU events at 32, 64 and 128 bits. The integer ALU comparison covers all 16 combinations of register width, Zbb, Zbs and conditional zero.
 * [The benchmark protocol](../README.md) explains the independent Scala baseline, direct event and RTL comparisons, timing boundaries and results.

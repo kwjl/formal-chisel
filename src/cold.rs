@@ -15,7 +15,7 @@ const HARTS: usize = 64;
 #[serde(rename_all = "lowercase")]
 pub enum Frontend {
     Native,
-    /// Unmodified upstream Scala configuration and selected modules plus the ported datapath.
+    /// Compile the pinned upstream Large BOOM sources and negotiate the tile boundary.
     Hybrid,
     Jvm,
 }

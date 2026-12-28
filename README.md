@@ -15,11 +15,11 @@ All three cluster paths compile one hardware definition and instantiate it acros
 
 ## Cold builds of 64 Large BOOM tiles
 
-The [hybrid frontend](cold/meta/README.md) reads the original BOOM and Rocket configuration mixins, negotiates TileLink and compiles selected unchanged Chisel classes without a JVM. The native implementations of the supported generators, library primitives and wiring replace 119 class definitions. The remaining **73 classes** use a specialized port derived during development from a one-time Chisel elaboration. These include the BOOM core, reorder buffer, load/store unit and CSR file. Full unmodified BOOM and Rocket core compilation remains unsupported.
+Use **`make check-hybrid`** to compile the pinned 64-tile Large BOOM configuration from unchanged upstream BOOM, Rocket and HardFloat sources without a JVM. The [native frontend](cold/meta/README.md) generates all **192 class specializations**, including BoomCore, ROB, LSU and Rocket CSRFile. It uses selected Scala interpreters, native constructors, a shared bundle schema and annotations. It reads no specialized class files, manifest or pre-elaborated FIRRTL. This covers the Rocket components used by BOOM. A standalone RocketTile and general Scala generator support remain outside the supported configuration.
 
-On an Apple M4 Pro, [three clean builds per frontend](benchmarks/generators-source.json) gave medians of **3.966 s for hybrid and 36.111 s for Scala Chisel**, a **9.11×** speedup. This includes fresh source extraction, generator compilation, elaboration, CIRCT, linking and Lean. Both sides reuse installed compiler tools and downloaded archives. The comparison excludes the original porting work. Both frontends produced identical circuit events and SystemVerilog. The 100× target requires 361 ms end to end. The hybrid CIRCT stage alone took 3.591 s.
+On an Apple M4 Pro, [three clean builds per case](benchmarks/datapath-source.json) gave medians of **4.165 s JVM-free** and **43.997 s Scala Chisel** with standard firtool, a **10.56×** speedup. With the same direct fast CIRCT backend, clean Scala took 37.887 s, giving **9.10×**. Each build includes fresh extraction, generator compilation, elaboration, CIRCT, linking and Lean 4. Both paths reuse installed compilers and downloaded archives. Both produced identical circuit events, SystemVerilog and hart-ID proofs.
 
-With [both native C++ tools rebuilt](benchmarks/generators-tools.json), a single run took 10.700 s against 36.002 s for Scala, or **3.36×**. With [precompiled Scala classes and identical direct CIRCT passes](benchmarks/generators.json), the medians were 3.745 s for hybrid and 6.987 s for Scala, or **1.87×**.
+**The 100× goal remains open.** It requires 440 ms end to end against the release baseline. The JVM-free CIRCT stage alone took 3.590 s. [Rebuilding both C++ tools](benchmarks/datapath-tools.json) as well took 15.186 s total against 41.557 s for Scala in one run. With [precompiled Scala classes and the same direct backend](benchmarks/datapath.json), the medians were 4.223 s JVM-free and 8.188 s for Scala, or 1.94×.
 
 ```sh
 make bootstrap                     # provision CIRCT and Lean 4
@@ -32,7 +32,7 @@ make check-jvm-free                # rebuild native tools in isolation with JVM 
 make boot-hybrid                   # run an Icarus program on one tile at three hart IDs
 ```
 
-`make check-hybrid` writes `BoomCluster.sv`, `negotiation.json`, `HartId.lean`, `Diplomacy.lean` and `metrics.json` in `build/hybrid64/`. Lean checks distinct ten-bit hart IDs and disjoint TileLink transaction IDs at the tile's master crossbar. These are properties of the identifiers and negotiated parameters. The report lists the generated and linked classes separately. `make verify-meta` also proves priority and handshake behavior for the generated fixed-priority arbiters. These checks leave instruction execution and protocol correctness unproved.
+`make check-hybrid` writes `BoomCluster.sv`, `negotiation.json`, `HartId.lean`, `Diplomacy.lean` and `metrics.json` in `build/hybrid64/`. Lean checks distinct ten-bit hart IDs and disjoint TileLink transaction IDs at the tile's master crossbar. These are properties of the identifiers and negotiated parameters. The report lists all generated classes and an empty ported class set. `make verify-meta` also checks generated fixed-priority arbiters, 71 minimized instruction outputs and all 152 mapped CSR addresses in Lean. These checks leave instruction execution and protocol correctness unproved.
 
 The default `make cold` still builds the [original specialized port](cold/native/README.md) in `build/cold64/`. Both native paths construct MLIR directly and require no GraalVM, pre-elaborated FIRRTL or hardware cache. See the [benchmark protocol](cold/README.md) for measurement boundaries and the [license notices](cold/boom-licenses/README.md) for upstream code.
 
@@ -40,7 +40,8 @@ The following comparisons require a JDK for the independent Scala reference.
 
 ```sh
 make verify-config                 # compare configuration fields and negotiated ports
-make bench-hybrid                  # three clean builds per frontend
+make verify-datapath               # compare edited sources with a fresh Scala elaboration
+make bench-hybrid                  # three clean builds per case, including matched CIRCT
 python3 cold/bench.py --hybrid --runs 3 --json build/cold/hybrid.json
 make verify-direct                 # compare both native frontends with JVM and firtool
 make verify-hybrid-scala PROVE=1   # Icarus and Z3 checks for two BOOM modules

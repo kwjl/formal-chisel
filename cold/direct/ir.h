@@ -12,6 +12,7 @@
 #include "mlir/IR/ImplicitLocOpBuilder.h"
 #include "mlir/IR/Threading.h"
 #include "mlir/IR/Verifier.h"
+#include <atomic>
 
 namespace direct {
 using namespace circt;
@@ -27,6 +28,7 @@ using namespace circt::chirrtl;
 // or temporary identifier strings are created while traversing the AST.
 struct Reader {
   StringRef bytes;
+  bool usesAsyncReset = false;
   StringRef take(size_t n) {
     if (n > bytes.size())
       fail("truncated Chisel event stream");
@@ -50,7 +52,7 @@ struct Reader {
     case 2: return SIntType::get(ctx, number());
     case 3: return ClockType::get(ctx);
     case 4: return ResetType::get(ctx);
-    case 5: return AsyncResetType::get(ctx);
+    case 5: usesAsyncReset = true; return AsyncResetType::get(ctx);
     case 6: {
       SmallVector<BundleType::BundleElement, 8> fields;
       for (auto n = count(); n; --n) {
@@ -159,6 +161,7 @@ class Body : Reader {
     return Op::create(b, ty, args[I]..., params[J]...).getResult();
   }
   Value primitive(StringRef op, ArrayRef<Value> args, ArrayRef<int64_t> params) {
+    if (op == "asAsyncReset") usesAsyncReset = true;
 #define PRIM(name, cls, n, m) \
     if (op == #name) return prim<cls##PrimOp>(args, params, \
         std::make_index_sequence<n>{}, std::make_index_sequence<m>{})
@@ -411,6 +414,7 @@ class Body : Reader {
   }
 
 public:
+  bool hasAsyncReset() const { return usesAsyncReset; }
   Body(StringRef body, FModuleOp mod, const Symbols &syms)
       : Reader{body}, b(mod.getLoc(), mod.getContext()), symbols(syms),
         entry(mod.getBodyBlock()), empty(b.getArrayAttr({})) {
@@ -421,7 +425,12 @@ public:
   }
 };
 
-inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input, StringRef &topName) {
+// Share only private definitions whose complete port and statement encodings
+// match in this invocation. Keep all instances, names of annotated modules,
+// and the stock CIRCT dedup pass for structurally equivalent definitions.
+inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input,
+                                StringRef &topName, bool share, unsigned &shared) {
+  shared = 0;
   Reader r{input};
   if (r.take(4) != "FCB1") fail("expected FCB1");
   topName = r.str();
@@ -444,6 +453,28 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input, StringR
   circuit->setAttr(rawAnnotations, b.getArrayAttr(annotations));
   auto cb = circuit.getBodyBuilder();
   auto empty = b.getArrayAttr({});
+  SmallVector<StringRef> targets;
+  if (share) {
+    // Only local annotations in the pinned dialect are eligible. Hierarchical
+    // targets could distinguish two otherwise identical instantiations.
+    if (auto *list = json->getAsArray()) {
+      for (const auto &item : *list) {
+        auto *obj = item.getAsObject();
+        if (!obj) { share = false; break; }
+        auto kind = obj->getString("class");
+        auto target = obj->getString("target");
+        if (!target || target->contains('/') ||
+            (kind != "firrtl.passes.InlineAnnotation" &&
+             kind != "firrtl.transforms.DontTouchAnnotation" &&
+             kind != "firrtl.transforms.BlackBoxInlineAnno")) {
+          share = false;
+          break;
+        }
+        targets.push_back(*target);
+      }
+    } else share = false;
+  }
+  llvm::DenseMap<StringRef, FModuleLike> definitions;
   Symbols symbols;
   SmallVector<std::pair<FModuleOp, StringRef>> bodies;
   for (auto n = r.count(); n; --n) {
@@ -452,20 +483,40 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input, StringR
     auto name = id.getValue();
     if (symbols.contains(name)) fail("duplicate module " + name);
     auto &proto = symbols[name];
+    auto start = r.bytes;
+    bool resolved = true;
     SmallVector<PortInfo> ports;
     for (auto count = r.count(); count; --count) {
       auto port = b.getStringAttr(r.str());
       auto dir = r.tag() ? Direction::Out : Direction::In;
       proto.index[port.getValue()] = ports.size();
-      ports.emplace_back(port, r.type(&ctx), dir, StringAttr{}, loc);
+      auto type = r.type(&ctx);
+      // E.g. the fetch queues have byte-identical bodies but different
+      // inferred bpd_meta widths at their two use sites.
+      resolved &= !type.hasUninferredWidth() && !type.containsAnalog();
+      ports.emplace_back(port, type, dir, StringAttr{}, loc);
     }
     bool top = name == circuit.getName();
     auto conv = ConventionAttr::get(&ctx, top || kind == 2
                                      ? Convention::Scalarized : Convention::Internal);
     if (kind == 1) {
+      auto body = r.str();
+      // The key spans port count, directions, types, body size and body.
+      // StringRef equality checks bytes on hash collisions.
+      auto key = start.drop_back(r.bytes.size());
+      bool candidate = share && resolved && !top &&
+          llvm::none_of(targets, [&](StringRef target) { return target.contains(name); });
+      if (candidate) {
+        if (auto it = definitions.find(key); it != definitions.end()) {
+          proto.op = it->second;
+          ++shared;
+          continue;
+        }
+      }
       auto mod = FModuleOp::create(cb, loc, id, conv, ports, empty, empty);
+      if (candidate) definitions.try_emplace(key, mod);
       proto.op = mod;
-      bodies.emplace_back(mod, r.str());
+      bodies.emplace_back(mod, body);
     } else if (kind == 2) {
       auto def = r.str();
       SmallVector<Attribute> params;
@@ -493,9 +544,18 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input, StringR
     fail("missing top or trailing bytes");
   // Build largest modules first to minimize the single-worker tail.
   llvm::sort(bodies, [](auto &a, auto &b) { return a.second.size() > b.second.size(); });
+  std::atomic<bool> asyncReset{r.usesAsyncReset};
   mlir::parallelForEach(&ctx, bodies, [&](auto &work) {
-    Body(work.second, work.first, symbols);
+    if (Body(work.second, work.first, symbols).hasAsyncReset())
+      asyncReset.store(true, std::memory_order_relaxed);
   });
+  // Abstract Reset ports may resolve differently across instances in a
+  // mixed-reset design. In FCB1 only AsyncReset types and asAsyncReset can
+  // introduce an asynchronous reset. Fall back before inference or lowering.
+  if (shared && asyncReset.load(std::memory_order_relaxed)) {
+    root.erase();
+    return construct(ctx, input, topName, false, shared);
+  }
   if (failed(mlir::verify(root))) fail("invalid MLIR");
   return root;
 }

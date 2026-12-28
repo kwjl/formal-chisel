@@ -55,6 +55,11 @@ def main():
             CARGO_NET_OFFLINE="true",
         )
         subprocess.run(["make", "-j3", "cold"], cwd=work, env=env, check=True)
+        # Force the upstream build to stand on its own. Keep only the
+        # shared interface types and annotations, no port or manifest.
+        for source in (work / "cold/boom").iterdir():
+            if source.suffix in {".nch", ".scala"} and source.name != "Bundles.nch":
+                source.unlink()
         subprocess.run(
             [work / "target/release/fc", "cold", "--frontend", "hybrid"],
             cwd=work,

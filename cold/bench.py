@@ -27,10 +27,13 @@ COLD = ROOT / "cold"
 BOOTSTRAP = COLD / "prepare.py"
 
 
-def native_digest():
-    """Include the editable port as well as the two native compilers."""
+def native_digest(hybrid):
+    """Hash only generator inputs used by the requested frontend."""
     files = [COLD / "sdk.sh"]
     for folder in ("native", "direct", "boom", "meta"):
+        if folder == "boom" and hybrid:
+            files.extend([COLD / folder / "Bundles.nch", COLD / folder / "annotations.json"])
+            continue
         files.extend(
             sorted(
                 path
@@ -71,6 +74,11 @@ def versions():
     java = Path((TOOLS / "cold/java").read_text().strip())
     result = {"java": version(java), "fc": version(FC)}
     result["direct_sdk_sha256"] = (TOOLS / "direct/.sdk-sha256").read_text().strip()
+    if platform.system() == "Darwin":
+        linked = subprocess.check_output(["otool", "-L", TOOLS / "cold/direct"], text=True)
+        result["direct_allocator"] = next(
+            (Path(line.split()[0]).name for line in linked.splitlines() if "libjemalloc" in line), "system"
+        )
     result["cxx"] = version(os.environ.get("CXX", "c++")).splitlines()[0]
     for package, tool in [("circt", "firtool"), ("circt", "circt-verilog"), ("lean", "lean")]:
         local = TOOLS / package / "bin" / tool
@@ -149,7 +157,9 @@ def invoke(case, out, from_source, rebuild_tools=False):
             or not proof
             or report["design"]["config"]["numTiles"] != 64
             or report.get("frontend") != "hybrid"
-            or not report["generatedClasses"]
+            or len(set(report["generatedClasses"])) != 192
+            or report["portedClassCount"] != 0
+            or report["portedClasses"]
         ):
             raise SystemExit("Missing source negotiation or proof")
         sample.update(
@@ -162,6 +172,7 @@ def invoke(case, out, from_source, rebuild_tools=False):
             }
         )
     if ir == "direct":
+        sample["shared_modules"] = data["direct"]["shared_modules"]
         for key in ("mlir_ms", "passes_ms"):
             value = data["direct"][key]
             if not math.isfinite(value) or value <= 0:
@@ -182,12 +193,17 @@ def main():
     parser.add_argument(
         "--hybrid",
         action="store_true",
-        help="evaluate upstream CDE, negotiate the graph and compile supported upstream modules with the port",
+        help="evaluate upstream CDE, negotiate the graph and compile the pinned Large BOOM modules",
     )
     parser.add_argument(
         "--from-source",
         action="store_true",
         help="also compile the Scala reference from scratch on each sample",
+    )
+    parser.add_argument(
+        "--match-backend",
+        action="store_true",
+        help="include a second clean Scala control using the same direct fast CIRCT backend",
     )
     parser.add_argument(
         "--rebuild-tools",
@@ -201,11 +217,15 @@ def main():
 
     if args.rebuild_tools:
         args.from_source = True
-    fingerprint = {"jvm": prepare.input_digest(), "native": native_digest()}
+    if args.match_backend and not args.from_source:
+        parser.error("--match-backend is for clean builds. Prepared builds already include JVM direct.")
+    fingerprint = {"jvm": prepare.input_digest(), "native": native_digest(args.hybrid)}
     engine = "hybrid" if args.hybrid else "native"
     fastest = f"{engine}_direct_fast"
     stock = f"{engine}_direct_stock"
-    cases = (BASE, fastest) if args.from_source else (BASE, JVM_DIRECT, stock, fastest)
+    cases = (BASE, JVM_DIRECT, stock, fastest)
+    if args.from_source:
+        cases = (BASE, JVM_DIRECT, fastest) if args.match_backend else (BASE, fastest)
     if args.hybrid and not args.from_source:
         subprocess.run(
             [sys.executable, BOOTSTRAP, "--native-sources"], cwd=ROOT, check=True, stdout=sys.stderr
@@ -250,7 +270,7 @@ def main():
                                 raise SystemExit(f"Unstable {key}")
                     samples.append(sample)
                     print(f"  {sample['wall_ms']:.1f} ms", file=sys.stderr)
-        if args.from_source:
+        if JVM_DIRECT not in cases:
             # The timed Scala reference uses textual FIRRTL. Check the binary
             # event digest against Chisel as well, after all timed invocations.
             print("Checking Chisel direct events outside timings", file=sys.stderr, flush=True)
@@ -264,7 +284,7 @@ def main():
             check=True,
         )
 
-    if fingerprint != {"jvm": prepare.input_digest(), "native": native_digest()}:
+    if fingerprint != {"jvm": prepare.input_digest(), "native": native_digest(args.hybrid)}:
         raise SystemExit("Generator inputs changed during the benchmark")
     stages = ("prepare_ms", *STAGES) if args.from_source else STAGES
     medians = {}
@@ -299,14 +319,13 @@ def main():
             else "Native C++ compilers preinstalled."
         ),
         "workload": "One homogeneous Large BOOM tile definition, 64 independent TileLink instances. "
-        "Native builds use the specialized source port in cold/boom. "
         "The reference uses the upstream general-purpose Scala Chisel generator. "
-        "One-time migration of the port is excluded."
         + (
-            " Hybrid runs compile supported upstream sources and negotiate the boundary with the remaining ported datapath."
-            " They also verify TileLink ID separation in Lean."
+            "Hybrid runs use the pinned upstream sources, a configuration-specific native frontend, "
+            "shared bundle definitions and annotations. No specialized class files are read. "
+            "They also verify TileLink ID separation in Lean."
             if args.hybrid
-            else ""
+            else "Native builds use the specialized source port in cold/boom. One-time migration is excluded."
         ),
         "generator_inputs_sha256": fingerprint,
         "sources": {

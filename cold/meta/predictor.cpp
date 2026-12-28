@@ -2,7 +2,6 @@
 #include <bit>
 
 namespace native::upstream {
-namespace {
 // Evaluate the parameterized IO declaration in the inherited predictor bank.
 // The aggregate leaf types are provided by the linked datapath.
 string bankIO(Program &p, Scala &src, const std::map<string, int> &widths) {
@@ -39,7 +38,8 @@ string bankIO(Program &p, Scala &src, const std::map<string, int> &widths) {
     fields.push_back((flip ? "flip " : "") + name + ": " + ty);
   }
   src.expect("})");
-  record(p, "PredictorIO", fields);
+  if (!p.bundles.contains("PredictorIO"))
+    record(p, "PredictorIO", fields);
   return "PredictorIO";
 }
 
@@ -98,6 +98,7 @@ void bankBase(Module &m, Scala &src, unsigned fetchBytes, unsigned bankBytes) {
   }
 }
 
+namespace {
 int metaSize(const Tree &tree, const Program &p, const string &bank) {
   // Read the override in the component and resolve getWidth against the
   // actual bound wire type. The metadata storage can be nested Vec/Bundle.

@@ -343,10 +343,16 @@ inline void loadClass(const Lines &src, Class &cls,
   expandPLA(cls.body);
 }
 
-inline void loadProgram(Program &program, const std::filesystem::path &dir,
-                        const std::set<string> &external) {
+// The upstream frontend shares type declarations and CIRCT annotations with
+// the native source port, but never loads its manifest or module bodies.
+inline void loadSchema(Program &program, const std::filesystem::path &dir) {
   program.annotations = compact(read(dir / "annotations.json"));
   loadBundles(lines(read(dir / "Bundles.nch")), program.bundles);
+}
+
+inline void loadProgram(Program &program, const std::filesystem::path &dir,
+                        const std::set<string> &external) {
+  loadSchema(program, dir);
   auto manifest = read(dir / "LargeBoom.nch");
   for (auto line : lines(manifest)) {
     auto [kind, arg] = split(line, " ");

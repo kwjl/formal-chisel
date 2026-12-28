@@ -52,7 +52,7 @@ native-tools: .tools/cold/chisel
 
 cold-tools: compiler direct-tools native-tools
 
-.PHONY: upstream-sources hybrid-tools hybrid check-hybrid verify-meta bench-hybrid verify-config boot-hybrid verify-hybrid-scala
+.PHONY: upstream-sources hybrid-tools hybrid check-hybrid verify-meta bench-hybrid verify-config verify-datapath boot-hybrid verify-hybrid-scala
 upstream-sources: .tools/upstream/.inputs
 
 .tools/upstream/.inputs: cold/sources.lock cold/prepare.py
@@ -67,10 +67,13 @@ check-hybrid: hybrid
 	python3 tests/boom.py --cores 64 --sv build/hybrid64/BoomCluster.sv
 
 bench-hybrid: hybrid-tools
-	python3 cold/bench.py --hybrid --from-source --runs 3 --json build/cold/hybrid-source.json
+	python3 cold/bench.py --hybrid --from-source --match-backend --runs 3 --json build/cold/hybrid-source.json
 
 verify-config: hybrid-tools scala-tools
 	python3 tests/config_oracle.py
+
+verify-datapath: hybrid-tools scala-tools
+	python3 tests/datapath_oracle.py
 
 METAFLAGS := -std=c++20 -O2 -Wall -Wextra -Werror -I cold/native -I cold/meta
 build/meta/test-config: tests/config.cpp cold/meta/config.cpp cold/meta/config.h
@@ -107,17 +110,27 @@ build/meta/test-multiply: build/meta/multiply.o build/meta/branch.o
 build/meta/test-collapsing: build/meta/collapsing.o build/meta/regfile.o
 build/meta/test-arrays: build/meta/arrays.o build/meta/diplomacy.o
 
-GENERATOR_TESTS := $(addprefix build/meta/test-,network library regfile branch multiply collapsing arrays)
+build/meta/test-prediction: build/meta/prediction.o build/meta/predictor.o build/meta/diplomacy.o build/meta/cache_units.o
+EXECUTION_OBJECTS := build/meta/execution.o build/meta/divider.o build/meta/ptw.o build/meta/nbdtlb.o build/meta/icache.o build/meta/diplomacy.o
+RENAME_OBJECTS := $(EXECUTION_OBJECTS) build/meta/cache_units.o build/meta/regfile.o build/meta/rename.o build/meta/rename_decode.o
+build/meta/test-rename: $(RENAME_OBJECTS)
+build/meta/test-decoder: tests/decoder.cpp build/meta/csr.o build/meta/csr_decode.o $(RENAME_OBJECTS) build/meta/config.o build/meta/scala.o
+	$(CXX) $(METAFLAGS) $^ -o $@
+build/meta/test-execution: $(EXECUTION_OBJECTS)
+build/meta/test-csr: build/meta/csr.o build/meta/csr_decode.o build/meta/rename_decode.o build/meta/diplomacy.o
+
+GENERATOR_TESTS := $(addprefix build/meta/test-,network library regfile branch multiply collapsing arrays prediction rename execution csr)
 $(GENERATOR_TESTS): build/meta/test-%: tests/%.cpp build/meta/config.o build/meta/scala.o
 	$(CXX) $(METAFLAGS) $^ -o $@
 
-verify-meta: hybrid-tools $(GENERATOR_TESTS) build/meta/test-config build/meta/test-diplomacy build/meta/test-rocket build/meta/test-scala
+verify-meta: hybrid-tools $(GENERATOR_TESTS) build/meta/test-decoder build/meta/test-config build/meta/test-diplomacy build/meta/test-rocket build/meta/test-scala
 	build/meta/test-config .tools/upstream
 	build/meta/test-diplomacy .tools/upstream
 	build/meta/test-rocket .tools/upstream
 	build/meta/test-scala .tools/upstream
 	for test in $(GENERATOR_TESTS); do $$test .tools/upstream || exit 1; done
 	python3 tests/arbiter.py --lean "$(LEAN)"
+	python3 tests/decoder.py --lean "$(LEAN)"
 	python3 tests/meta.py
 	python3 tests/modules.py
 

@@ -12,7 +12,7 @@ using ::meta::Value;
 using std::to_string;
 
 // Native generator intrinsics shared between the Scala-backed constructors and
-// the linked port. Every call goes through the same type and statement
+// the library implementations. Every call goes through the same type and statement
 // compiler.
 struct Module {
   Program &program;
@@ -104,8 +104,11 @@ struct Tree {
 
 void bufferClasses(std::set<string> &, const Boundary &);
 void buildBuffers(Program &, const Tree &, const Boundary &);
+string bankIO(Program &, Scala &, const std::map<string, int> &widths);
+void bankBase(Module &, Scala &, unsigned fetchBytes, unsigned bankBytes);
 void buildPredictor(Program &, const Tree &, const Value &core,
                     int addressWidth);
+void buildCompressed(Program &, const Tree &, const Value &core);
 void buildUnits(Program &, const Tree &, const Value &core);
 void buildTile(Program &, const Tree &, const Boundary &, const Value &params);
 } // namespace native::upstream
