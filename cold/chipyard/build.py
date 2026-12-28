@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Build selected standalone CPUs or opt into Scala ChipyardSystem elaboration."""
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from sources import ROOT, circt_verilog
+
+SODOR = {"sodor1": (1, 2), "sodor2": (2, 2), "sodor3": (3, 2),
+         "sodor3-single": (3, 1), "sodor5": (5, 2), "sodor-ucode": (0, 1)}
+NATIVE = ("rocket", "boom", "ibex", "cva6", *SODOR)
+SYSTEM = (*NATIVE, "boom3", "mixed", "shuttle", "shuttle3", "vexii")
+
+
+def configurations(args):
+    allowed = SYSTEM if args.system_reference else NATIVE
+    if not args.system_reference and (args.harts is not None or args.include_boom64):
+        raise ValueError("--harts and --include-boom64 require --system-reference")
+    jobs = []
+    for core in args.cores or allowed:
+        if core not in allowed:
+            raise ValueError(f"{core} requires --system-reference. JVM-free choices are {', '.join(NATIVE)}")
+        if args.system_reference:
+            n = args.harts if args.harts is not None else (2 if core == "mixed" else 1)
+            if not 1 <= n <= 64 or (core in SODOR and n != 1) or (core == "mixed" and n < 2):
+                raise ValueError(f"Invalid hart count {n} for {core}")
+        else:
+            n = 64 if core in ("boom", "rocket") else 1
+        jobs.append((core, n))
+    if args.include_boom64:
+        jobs.insert(0, ("boom", 64))
+    return list(dict.fromkeys(jobs))
+
+
+def lean(out, filename, code):
+    binary = ROOT / ".tools/lean/bin/lean"
+    lean = os.getenv("LEAN") or (str(binary) if binary.exists() else "lean")
+    path = out / filename
+    path.write_text(code)
+    subprocess.run([lean, "-DwarningAsError=true", path], cwd=ROOT, check=True)
+
+
+def native(core, n, out):
+    if core in ("boom", "rocket"):
+        top = core.title() + "Cluster"
+        design = ["--design", "examples/RocketBoundary.scala"] if core == "rocket" else []
+        subprocess.run([ROOT / "target/release/fc", "cold", "--frontend", "hybrid", *design,
+                        "--out", out], cwd=ROOT, check=True)
+        (out / "filelist.f").write_text(top + ".sv\n")
+        subprocess.run([sys.executable, "tests/boom.py", "--cores", str(n), "--tile", core,
+                        "--sv", out / f"{top}.sv"], cwd=ROOT, check=True)
+        return top
+    if core in SODOR:
+        import sodor
+        top = sodor.build(out, *SODOR[core])
+        lean(out, "TrapAddress.lean", sodor.proof(out))
+    elif core == "ibex":
+        import ibex
+        top = ibex.build(out)
+        lean(out, "BootAddress.lean", ibex.proof(out))
+    elif core == "cva6":
+        import cva6
+        top = cva6.build(out)
+        lean(out, "MemoryMap.lean", cva6.proof(out))
+    else:
+        raise ValueError(core)
+    subprocess.run([circt_verilog(), "--ir-hw", "--single-unit", f"--top={top}",
+                    "@filelist.f", "-o", os.devnull], cwd=out, check=True)
+    return top
+
+
+def publish(out, dest, core, n, top, mode):
+    files = (out / "filelist.f").read_text().splitlines()
+    if not files or any(Path(f).name != f or not (out / f).is_file() for f in files):
+        raise ValueError(f"Invalid file list for {top}")
+    manifest = dict(builder="formal-chisel/chipyard", core=core, harts=n, top=top,
+                    mode=mode, rtl=files, lean=sorted(f.name for f in out.glob("*.lean")),
+                    sha256={})
+    for f in sorted(out.iterdir()):
+        if f.is_file():
+            with f.open("rb") as data:
+                manifest["sha256"][f.name] = hashlib.file_digest(data, "sha256").hexdigest()
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    old = out.parent / "old"
+    if dest.exists():
+        marker = dest / "manifest.json"
+        if dest.is_symlink() or not marker.is_file() or json.loads(marker.read_text()).get("builder") != manifest["builder"]:
+            raise ValueError(f"Refusing to replace unmanaged directory {dest}")
+        dest.rename(old)
+    try:
+        out.rename(dest)
+    except OSError:
+        if old.exists():
+            old.rename(dest)
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cores", nargs="+", choices=SYSTEM, help="default: all CPUs for the selected mode")
+    parser.add_argument("--system-reference", action="store_true", help="explicitly enable Scala, JDK and SoC fabric")
+    parser.add_argument("--harts", type=int, help="system hart count (default 1, mixed 2)")
+    parser.add_argument("--include-boom64", action="store_true", help="also build the 64-hart BOOM system")
+    parser.add_argument("--out", type=Path, default=ROOT / "build/chipyard")
+    args = parser.parse_args()
+    try:
+        jobs = configurations(args)
+    except ValueError as e:
+        parser.error(str(e))
+    mode = "systems" if args.system_reference else "native"
+    base = args.out.absolute() / mode
+    base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=base, prefix=".tools-") as tmp:
+        if args.system_reference:
+            from reference import SystemBuilder
+            builder = SystemBuilder(Path(tmp))
+        for core, n in jobs:
+            dest = base / (f"{core}-{n}" if args.system_reference else core)
+            print(f"Building {mode} {core} (harts={n})", flush=True)
+            with tempfile.TemporaryDirectory(dir=base, prefix=".build-") as work:
+                out = Path(work) / "new"
+                out.mkdir()
+                if args.system_reference:
+                    top = builder.build(core, n, out)
+                    from verify_system import check
+                    lean(out, "HartId.lean", check(out, core, n))
+                else:
+                    top = native(core, n, out)
+                publish(out, dest, core, n, top, mode)
+                print(f"PASS {top} -> {dest}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

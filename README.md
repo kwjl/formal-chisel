@@ -13,6 +13,17 @@ Build RISC-V SystemVerilog through CIRCT. The Rust binary `fc` supports the foll
 
 The cluster paths compile one hardware definition and instantiate it across all harts. **The clusters require an external memory system.** They expose independent interfaces and omit a shared coherent fabric and platform peripherals. `fc boom` and `fc build` can reuse a compiled tile across count changes. `fc cold` always elaborates and lowers from scratch.
 
+## Chipyard CPUs and integrated systems
+
+| Command | What it builds | JVM |
+| --- | --- | --- |
+| `make chipyard-cores` | 64-hart Big Rocket and Large BOOM v4 clusters, Ibex, CVA6 and six Sodor variants | No |
+| `make chipyard-soc-reference` | 15 integrated ChipyardSystem configurations, including BOOM v3, mixed Rocket and BOOM, two Shuttle widths and VexiiRiscv | Yes |
+| `make chipyard-boom64` | 64 Large BOOM v4 harts sharing a coherent memory system, with boot ROM and devices | Yes |
+| `make chipyard-all` | Both sets plus the 64-hart BOOM system | Yes |
+
+Run `make bootstrap` first. Select cores with `CY_CORES="ibex cva6 sodor5"` on either of the first two targets. Each output in `build/chipyard/` includes RTL, a relocatable file list, a checked Lean 4 proof and a manifest. Integrated systems also include the device tree. The [Chipyard build guide](cold/chipyard/README.md) lists dependencies, supported boundaries, the standalone Sodor adaptations and verification scope.
+
 ## Cold builds of 64 Large BOOM or Rocket tiles
 
 Use **`make check-hybrid`** to compile the pinned 64-tile Large BOOM configuration from unchanged upstream BOOM, Rocket, HardFloat and Chisel utility sources without a JVM. The [native frontend](cold/meta/README.md) generates all **192 class specializations**, including BoomCore, ROB, LSU and Rocket CSRFile. The frontend evaluates Scala bundle declarations and Diplomacy edges, constructs annotations and builds MLIR directly from fresh Chisel events. Both upstream builds work with the entire legacy `cold/boom` directory removed. They use no pre-elaborated FIRRTL.
