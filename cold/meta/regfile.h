@@ -336,7 +336,8 @@ struct Eval {
     v.n = hi - lo + 1;
     return v;
   }
-  Val popcount(const string &scope, std::span<const Val> v) {
+  Val popcount(const string &scope, std::span<const Val> v,
+               const string &bind = {}) {
     if (v.size() == 0)
       return sig(literal(0));
     if (v.size() == 1)
@@ -344,7 +345,7 @@ struct Eval {
     auto a = popcount(scope, v.first(v.size() / 2));
     auto b = popcount(scope, v.subspan(v.size() / 2));
     auto sum = op(scope, "add(" + a.signal() + ", " + b.signal() + ")");
-    return bitsAt(scope, sum, std::bit_width(v.size()) - 1, 0);
+    return bitsAt(scope, sum, std::bit_width(v.size()) - 1, 0, bind);
   }
   vector<Val> expand(const string &scope, const Val &v, int n) {
     if (v.kind == Val::List)

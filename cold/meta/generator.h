@@ -17,6 +17,7 @@ using std::to_string;
 struct Module {
   Program &program;
   Class &cls;
+  Module(Program &p, Class &target) : program(p), cls(target) {}
   Module(Program &p, const string &key, const string &name, const string &port,
          const string &type, bool clocked = true, bool top = false,
          bool raw = false)

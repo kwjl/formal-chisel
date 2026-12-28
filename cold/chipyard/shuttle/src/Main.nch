@@ -1,22 +1,5 @@
 // Native Chisel source port. See ../README.md for attribution and licenses.
 top ShuttleTile
-include ShuttleICache
-include ShuttleBTB
-include ShuttleFrontend
-include WritebackUnit
-include MultiWritebackUnit
-include ProbeUnit
-include ShuttleDCacheMSHR
-include ShuttleDCacheMSHR_Variant2
-include ShuttleDCacheMSHR_Variant3
-include ShuttleDCacheMSHR_Variant4
-include IOHandler
-include ShuttleDCacheMSHRFile
 include ShuttleDCache
-include TLWidthWidget8_Variant3
-include CSRFile
-include FPToInt
-include ShuttleFPPipe
 include ShuttleDTLB
 include ShuttleCore
-include ShuttleTile

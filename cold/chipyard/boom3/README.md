@@ -27,37 +27,49 @@ targets for this hierarchy.
 Every build recompiles 173 constructor specializations and instantiates
 356 modules per tile definition. The `boom3.json` report records both sets.
 
-* 128 classes use native metaprogramming and shared generators. The
-  interpreter evaluates the pinned Scala for register renaming, including
-  virtual method dispatch, sequence operations and all six integer and
-  floating-point busy, map and free tables. It interprets the original integer,
-  floating-point and predicate register file call sites and constructors with
-  the issue widths and execution-unit bypass mask. Other examples include the fetch
-  buffer, branch decoder, dispatch, double-precision divide and square root,
-  page-table walker and both TLBs. Shared C++ generators implement selected
-  source patterns in the predictor, cache, CSR file and interconnect. The
-  branch queues use the caller's flush predicate, forwarding mode and depth.
-* 45 classes use editable native Chisel sources listed in
-  [Main.nch](Main.nch). They include the core, ROB, LSU, miss handling,
-  instruction cache, execution units and several predictor banks.
-  [Bundles.nch](Bundles.nch) declares the specialized interfaces. Changes
-  to upstream Scala bodies for these classes require updating their native
-  ports. This is a specialized frontend with partial Scala compatibility.
+* 168 classes use source evaluation or shared native generators. The
+  [BOOM v3 interpreter](../../meta/boom3.inc) evaluates the pinned Scala
+  execution-lane constructors, including named arguments, defaults,
+  `is_nth` selections and the inherited `supportedFuncUnits` method.
+  It elaborates the integer and floating-point execution units, register
+  read, register files, issue slots and queues, decode tables and the
+  floating-point pipeline. The shared frontend also handles the fetch
+  buffer, fetch target queue, renaming, dispatch, TLBs and page-table walker.
+  C++ generators recognize selected source patterns in the predictor banks,
+  cache arrays, miss-handling logic, CSR file and interconnect.
+  For example, [the ICache lowerer](../../meta/icache.cpp) expands
+  the two source-level SRAM maps into one array per way and bank.
+  [The cache generators](../../meta/cache_units.cpp) implement the v3
+  replay queue connection and line-buffer arbitration. The shared
+  [floating-point helpers](../../meta/execution.cpp) lower boxing,
+  unboxing, recoding, IEEE conversion and NaN handling for the selected
+  single- and double-precision formats. Constructor linking still depends
+  on known class names and parameter relationships.
+* Five classes use editable native Chisel sources listed in
+  [Main.nch](Main.nch). These are `BoomCore`, `BoomFrontend`,
+  `BoomNonBlockingDCache`, `LSU` and `Rob`. Edits to the upstream bodies of
+  these classes require corresponding changes in their native ports.
+  [Bundles.nch](Bundles.nch) also provides specialized interfaces used by
+  both the ports and the source interpreter. Support for Scala and Chisel
+  remains specific to the patterns and interfaces used by this configuration.
 
 The one-time migration used the [Chisel source extractor](../../port/Extract.scala)
 and [loop and bulk-connection recovery](../../port/lift.py) on the v3 package
 at the same boundary as [Elaborate.scala](../../src/main/scala/Elaborate.scala).
-The remaining native constructors contain 749 recovered loops. The build
+The remaining native constructors contain 377 recovered loops. The build
 consumes no Scala class files, saved events, FIRRTL or generated RTL.
 
 ## Validation
 
-The test changes the RAS read index, a queue's flush closure, the register
-file bypass comparison and the TAGE usefulness counter period in copies of the upstream sources. It verifies that
-the corresponding RTL changes, including two distinct table variants. It also
-changes DCache source ranges and checks that Diplomacy rejects the incompatible
-port. To check the complete tile against a separately compiled
-Scala Chisel reference, use the optional JDK-based test.
+The mutation test changes upstream Scala copies and checks the resulting
+SystemVerilog. It exercises the execution lane selection, ALU comparison,
+floating-point decoder, issue-slot initialization, register-file bypass,
+fetch target queue, branch predictors, cache banks, line-buffer addressing
+and replay queue flush closure. It also changes the DCache source range
+and checks that Diplomacy rejects the incompatible port.
+
+To check the complete tile against a separately compiled Scala Chisel
+reference, use the optional JDK-based test.
 
 ```sh
 python3 cold/prepare.py

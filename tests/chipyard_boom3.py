@@ -67,6 +67,16 @@ def check(root, oracle):
             "DivSqrtRecF64ToRaw_mulAddZ31", "BranchKillableQueue_Variant5",
             "RegisterFileSynthesizable", "RegisterFileSynthesizable_Variant2",
             "RegisterFileSynthesizable_Variant3", "TageTable_Variant6", "BranchPredictor", "PipelinedMultiplier"} <= generated
+    assert {"BoomMSHR", "BoomMSHRFile", "FAMicroBTBBranchPredictorBank",
+            "ICache", "TageBranchPredictorBank", "BIMBranchPredictorBank", "BTBBranchPredictorBank",
+            "FetchTargetQueue", "DecodeUnit", "FPU", "FPUUnit", "FPUExeUnit",
+            "FpPipeline", "FMADecoder", "UOPCodeFDivDecoder", "UOPCodeFPUDecoder",
+            "FDivSqrtUnit", "IntToFPUnit", "MemAddrCalcUnit", "PipelinedMulUnit",
+            "DivUnit"} <= generated
+    for family, n in {"IssueSlot": 2, "IssueUnitCollapsing": 3, "RegisterRead": 2,
+                      "RegisterReadDecode": 5, "ALUUnit": 3, "ALUExeUnit": 4}.items():
+        assert family in generated
+        assert all(f"{family}_Variant{i}" in generated for i in range(2, n + 1))
     ported = {p.stem for p in boom3.HERE.glob("*.nch")} - {"Bundles", "Main"}
     assert not generated & ported and ported == set(report["portedClasses"])
     assert report["portedClassCount"] == len(ported) and len(ported | generated) == 173
@@ -88,6 +98,32 @@ def check(root, oracle):
     regfile = tree / "exu/register-read/regfile.scala"
     regfile.write_text(regfile.read_text().replace(
         "x.bits.addr === read_addrs(i)", "x.bits.addr =/= read_addrs(i)"))
+    # Change expressions in the original generators, including a host-side
+    # execution-unit selection, a table row and the FTQ read loop.
+    edits = [
+        ("ifu/bpd/faubtb.scala", "entry_meta.ctr(1)", "entry_meta.ctr(0)"),
+        ("lsu/mshrs.scala", "io.idx.valid := state =/= s_invalid", "io.idx.valid := state === s_invalid"),
+        ("lsu/mshrs.scala", "def lb_addr = Cat(id, offset)", "def lb_addr = Cat(offset, id)"),
+        ("ifu/icache.scala", "Mux(s2_bankid,", "Mux(!s2_bankid,"),
+        ("ifu/bpd/tage.scala", "ctr === 3.U || ctr === 4.U", "ctr === 2.U || ctr === 4.U"),
+        ("ifu/bpd/bim.scala", "Seq.fill(bankWidth) { 2.U }", "Seq.fill(bankWidth) { 1.U }"),
+        ("ifu/bpd/btb.scala", "extendedNSets: Int = 128", "extendedNSets: Int = 64"),
+        ("exu/execution-units/execution-units.scala", "hasCSR         = is_nth(1)",
+         "hasCSR         = is_nth(0)"),
+        ("exu/execution-units/fpu.scala", 'BitPat(uopFSUB_S)   -> List(BitPat("b01"))',
+         'BitPat(uopFSUB_S)   -> List(BitPat("b00"))'),
+        ("exu/issue-units/issue-slot.scala", "val p1    = RegInit(false.B)",
+         "val p1    = RegInit(true.B)"),
+        ("exu/execution-units/functional-unit.scala", "val br_eq  = (rs1 === rs2)",
+         "val br_eq  = (rs1 =/= rs2)"),
+        ("ifu/fetch-target-queue.scala", "val next_idx = WrapInc(idx, num_entries)",
+         "val next_idx = WrapInc(enq_ptr, num_entries)"),
+    ]
+    for path, old, new in edits:
+        source = tree / path
+        current = source.read_text()
+        assert current.count(old) == 1, path
+        source.write_text(current.replace(old, new))
     alternative = root / "alternative"
     alternative.mkdir()
     events = alternative / "events.fcb"
@@ -97,7 +133,11 @@ def check(root, oracle):
     assert (work / "events.fcb").read_bytes() != events.read_bytes()
     subprocess.run([boom3.TOOLS / "direct", events, "fast"], cwd=alternative, check=True)
     for file in ("BoomRAS.sv", "BranchKillableQueue.sv", "TageTable.sv", "TageTable_5.sv",
-                 "RegisterFileSynthesizable_1.sv"):
+                 "RegisterFileSynthesizable_1.sv", "ALUExeUnit_2.sv", "ALUExeUnit_1.sv",
+                 "FMADecoder.sv", "ALUUnit.sv", "IssueSlot.sv", "IssueSlot_24.sv",
+                 "BoomMSHR.sv", "BoomMSHRFile.sv", "FAMicroBTBBranchPredictorBank.sv",
+                 "ICache.sv", "TageBranchPredictorBank.sv", "FetchTargetQueue.sv",
+                 "BIMBranchPredictorBank.sv", "BTBBranchPredictorBank.sv"):
         assert (work / file).read_bytes() != (alternative / file).read_bytes(), file
 
     dcache = tree / "lsu/dcache.scala"

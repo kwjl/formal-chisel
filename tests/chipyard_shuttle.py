@@ -84,6 +84,27 @@ def check(root, kind, width, java):
     # Widen their saturating stall counter and its all-ones comparison.
     tags = work / "shuttle/src/main/scala/dmem/TagArray.scala"
     tags.write_text(tags.read_text().replace("0.U(2.W)", "0.U(3.W)"))
+    # All four MSHR source IDs share one upstream state machine.
+    mshr = work / "shuttle/src/main/scala/dmem/MSHR.scala"
+    mshr.write_text(mshr.read_text().replace("meta_hazard = RegInit(0.U(2.W))",
+                                              "meta_hazard = RegInit(0.U(3.W))"))
+    # A linked Bundle's rd method reads the constructor's own constants.
+    op = work / "shuttle/src/main/scala/common/MicroOp.scala"
+    op.write_text(op.read_text().replace("RD_MSB  = 11", "RD_MSB  = 12")
+                               .replace("RD_LSB  = 7", "RD_LSB  = 8"))
+    btb = work / "shuttle/src/main/scala/ifu/BTB.scala"
+    btb.write_text(btb.read_text().replace("isValid := 0.U", "isValid := 1.U"))
+    icache = work / "shuttle/src/main/scala/ifu/ICache.scala"
+    icache.write_text(icache.read_text().replace("s2_valid && s2_hit", "s2_valid && !s2_hit"))
+    tile_source = work / "shuttle/src/main/scala/common/Tile.scala"
+    tile_source.write_text(tile_source.read_text().replace(
+        "dcachePorts(0).req.valid := ptw.io.mem.req.valid",
+        "dcachePorts(0).req.valid := !ptw.io.mem.req.valid"))
+    core = work / "shuttle/src/main/scala/exu/Core.scala"
+    core.write_text(core.read_text().replace("CSRs.marchid, BigInt(34)", "CSRs.marchid, BigInt(35)"))
+    frontend = work / "shuttle/src/main/scala/ifu/Frontend.scala"
+    frontend.write_text(frontend.read_text().replace("fetchAlign(addr) + fetchBytes.U",
+                                                     "fetchAlign(addr) + (2 * fetchBytes).U"))
     changed = work / "changed"
     changed.mkdir()
     cmd = [shuttle.TOOLS / "chisel", "--shuttle", work, work / "design", str(width),
@@ -95,6 +116,28 @@ def check(root, kind, width, java):
 
     assert "stall_ctr != 2'h3" in (work / "L1MetadataArrayBank.sv").read_text()
     assert "stall_ctr != 3'h7" in (changed / "L1MetadataArrayBank.sv").read_text()
+
+    for index in range(4):
+        name = "ShuttleDCacheMSHR" + (f"_{index}" if index else "") + ".sv"
+        assert "meta_hazard <= 2'h0" in (work / name).read_text()
+        assert "meta_hazard <= 3'h0" in (changed / name).read_text()
+
+    assert "io_out_rd_r <= io_in_bits_inst[11:7]" in (work / "ShuttleFPPipe.sv").read_text()
+    assert "io_out_rd_r <= io_in_bits_inst[12:8]" in (changed / "ShuttleFPPipe.sv").read_text()
+
+    assert "isValid <= 32'h1" not in (work / "ShuttleBTB.sv").read_text()
+    assert "isValid <= 32'h1" in (changed / "ShuttleBTB.sv").read_text()
+
+    assert "assign io_resp_valid = s2_valid & s2_hit" in (work / "ShuttleICache.sv").read_text()
+    assert "assign io_resp_valid = s2_valid & ~s2_hit" in (changed / "ShuttleICache.sv").read_text()
+
+    assert (work / "ShuttleTile.sv").read_bytes() != (changed / "ShuttleTile.sv").read_bytes()
+
+    assert "? 64'h22" in (work / "CSRFile.sv").read_text()
+    assert "? 64'h23" in (changed / "CSRFile.sv").read_text()
+
+    assert " + 40'h8" in (work / "ShuttleFrontend.sv").read_text()
+    assert " + 40'h10" in (changed / "ShuttleFrontend.sv").read_text()
 
     # A changed client range must be renegotiated and rejected before the
     # remaining fixed interfaces are used. Never edit the shared source tree.

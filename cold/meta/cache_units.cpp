@@ -30,13 +30,14 @@ struct Cache {
   const Boundary &b;
   const diplomacy::Edge &edge;
   unsigned rows, ways, block, rowBits, mshrs, cycles;
+  bool shuttle;
   Cache(const Boundary &boundary, const Value &dc, bool rocket = false,
-        bool buffered = true)
+        bool buffered = true, bool shuttle = false)
       : b(boundary), edge(b.from("dcache.node")), rows(dc.at("nSets").asInt()),
         ways(dc.at("nWays").asInt()), block(dc.at("blockBytes").asInt()),
         rowBits(dc.at("rowBits").asInt()), mshrs(dc.at("nMSHRs").asInt()),
-        cycles(0) {
-    if (rocket)
+        cycles(0), shuttle(shuttle) {
+    if (rocket || shuttle)
       b.requireManagers();
     else
       b.requireLargeBoom(buffered);
@@ -44,8 +45,9 @@ struct Cache {
             "invalid cache beat size");
     cycles = block / edge.beatBytes;
     require(block == edge.probeBytes && rowBits == edge.dataBits &&
-                rows == 64 && ways == (rocket ? 4u : 8u) &&
-                dc.at("nMMIOs").asInt() == 1 && mshrs + 2 == edge.endSourceId,
+                rows == 64 && ways == (rocket || shuttle ? 4u : 8u) &&
+                dc.at("nMMIOs").asInt() == 1 &&
+                mshrs + (shuttle ? 1 : 2) == edge.endSourceId,
             "incompatible cache writeback shape");
   }
 };
@@ -64,18 +66,26 @@ string cachePorts(Program &p, Scala &s, const Cache &c, const string &name,
     require(flip || direction == "Output" || direction == "Decoupled",
             "unsupported cache IO: " + direction);
     s.expect("(");
-    bool isVec = s.take("Vec(lsuWidth,");
+    bool isVec = s.take("Vec(lsuWidth,") || s.take("Vec(memWidth,");
     bool decoupled = direction == "Decoupled" || s.take("Decoupled(");
     bool valid = s.take("Valid(");
     string ty;
     if (s.take("Bool()"))
       ty = "U1";
-    else if (s.take("UInt(")) {
+    else if (s.take("UInt(") || s.take("Bits(")) {
       if (s.take(")"))
         ty = "U";
       else {
         auto width = s.id();
-        if (width == "robAddrSz")
+        if (width == "paddrBits")
+          ty = bits(c.b.addressBits);
+        else if (width == "tagBits")
+          ty = bits(c.b.addressBits - logBits(c.rows) - logBits(c.block));
+        else if (width == "coreDataBits")
+          ty = bits(c.rowBits);
+        else if (width == "coreDataBytes")
+          ty = bits(c.rowBits / 8);
+        else if (width == "robAddrSz")
           ty = "U7";
         else if (width == "nWays")
           ty = bits(c.ways);
@@ -95,6 +105,12 @@ string cachePorts(Program &p, Scala &s, const Cache &c, const string &name,
       else
         s.take("()");
     }
+    if (linked.empty()) {
+      if (ty == "TLBundleA" || ty == "TLBundleD")
+        ty += "_2";
+      if (ty == "L1RefillReq")
+        ty = "L1DataReadReq";
+    }
     if (decoupled)
       ty = "DecoupledIO_" + ty;
     if (valid)
@@ -110,7 +126,8 @@ string cachePorts(Program &p, Scala &s, const Cache &c, const string &name,
   }
   s.expect("})");
   record(p, name + "IO", fields);
-  require(p.bundles.at(name + "IO").encoded == p.bundles.at(linked).encoded,
+  require(linked.empty() ||
+              p.bundles.at(name + "IO").encoded == p.bundles.at(linked).encoded,
           name + " incompatible with linked cache IO");
   return name + "IO";
 }
@@ -321,14 +338,22 @@ struct Machine {
   }
   virtual ~Machine() = default;
   virtual string atom(const string &t) {
+    if (s.take("isRead(req.cmd)"))
+      return access(t, true, false, "req.cmd");
+    if (s.take("isAMO(req.cmd)"))
+      return access(t, false, false, "req.cmd");
+    if (s.take("isWrite(req.cmd)"))
+      return isWrite(t, "req.cmd");
     if (s.take("isRead(req.uop.mem_cmd)"))
       return access(t, true);
     if (s.take("isAMO(req.uop.mem_cmd)"))
       return access(t, false);
     if (s.take("wordFromBeat(req.addr,io.mem_ack.bits.data)")) {
       unsigned word = 8;
-      auto idx = slice("_grant_word_shift_T", "req.addr",
-                       logBits(cache.edge.beatBytes) - 1, logBits(word));
+      auto idx = cache.edge.beatBytes == word
+                     ? zero
+                     : slice("_grant_word_shift_T", "req.addr",
+                             logBits(cache.edge.beatBytes) - 1, logBits(word));
       auto shift = op("grant_word_shift", "cat", idx,
                       literal(0, logBits(word) + logBits(word)));
       return slice(t, op(t, "dshr", "io.mem_ack.bits.data", shift),
@@ -336,7 +361,9 @@ struct Machine {
     }
     if (s.take("!"))
       return neg(t, atom(t));
-    if (s.take("Mux(")) {
+    if (s.take("(refillCycles > 1).B"))
+      return literal(cache.cycles > 1);
+    if (s.take("Mux(") || s.take("Mux[UInt](")) {
       auto sel = expr(t);
       s.expect(",");
       auto yes = expr(t);
@@ -437,6 +464,13 @@ struct Machine {
     }
     auto rhs = expr(temp(base));
     static const std::map<string, string> payload = {
+        {"io.meta_write.bits", "L1MetaWriteReq"},
+        {"io.mem_acquire.bits", "TLBundleA"},
+        {"io.refill.bits", "L1DataWriteReq"},
+        {"io.replay.bits", "BoomDCacheReqInternal"},
+        {"io.wb_req.bits", "WritebackReq"},
+        {"io.resp.bits", "BoomDCacheResp"},
+        {"io.lb_write.bits", "LineBufferWriteReq"},
         {"io.release.bits", "TLBundleC"},
         {"io.meta_read.bits", "L1MetaReadReq"},
         {"io.data_req.bits", "L1DataReadReq"},
@@ -446,14 +480,30 @@ struct Machine {
     else
       m.assign(lhs, rhs);
   }
-  void body() {
-    s.expect("{");
+  void bind(const string &id) {
+    auto t = temp(id);
+    auto value = expr(t);
+    if (next[t] && value == numbered(t, next[t] - 1)) {
+      auto &line = m.cls.body.back();
+      require(line.starts_with("val " + value + " = "),
+              "unexpected cache binding " + id);
+      --next[t];
+      line.replace(4, value.size(), id);
+      value = id;
+    }
+    signals[id] = value;
+  }
+  void statements() {
     while (!s.take("}")) {
       if (s.take("when"))
         conditional();
       else
         assignment();
     }
+  }
+  void body() {
+    s.expect("{");
+    statements();
   }
   void conditional() {
     s.expect("(");
@@ -499,7 +549,7 @@ string tlBeats(Machine &g, const string &port, char channel,
 }
 string beats(Machine &fsm, const string &port = "io.release",
              char channel = 'C', const string &scope = "",
-             const vector<string> &results = {}) {
+             const vector<string> &results = {}, bool validOnly = false) {
   auto &e = fsm.cache.edge;
   Scala count(fsm.tl.edges);
   count.seek("def numBeats1(x: TLChannel)");
@@ -512,7 +562,7 @@ string beats(Machine &fsm, const string &port = "io.release",
              "val done=last && fire val count=(beats1 & ~counter1) "
              "when(fire){counter:=Mux(first,beats1,counter1)}");
   auto prefix = scope.empty() ? "r" : scope;
-  auto fired = fsm.fire(temp(scope), port);
+  auto fired = validOnly ? port + ".valid" : fsm.fire(temp(scope), port);
   auto n = tlBeats(fsm, port, channel, prefix + "_beats1");
   auto width = logBits(e.maxTransfer / e.beatBytes);
   string counter = prefix + "_counter", dec = prefix + "_counter1";
@@ -705,16 +755,23 @@ void shrink(Machine &g, const Tree &tree, const string &state,
 
 void emitProbe(Program &p, const Tree &tree, const string &source, Scala s,
                const Cache &c, const TileLink &tl) {
-  s.seek("class BoomProbeUnit");
-  auto io = cachePorts(p, s, c, probe,
-                       tree.boom.filename() == "v3" ? "Bundle_4" : "Bundle_2");
-  Module m(p, probe, probe, "io", io);
+  bool rocket = c.shuttle;
+  auto name = rocket ? string("ProbeUnit") : probe;
+  s.seek("class " + name);
+  auto io = cachePorts(p, s, c, name,
+                       rocket                         ? ""
+                       : tree.boom.filename() == "v3" ? "Bundle_4"
+                                                      : "Bundle_2");
+  Module m(p, name, name, "io", io);
   Machine g(m, s, c, tl);
   g.states();
   s.expect(
       "val req=Reg(new TLBundleB(edge.bundle)) val "
       "req_idx=req.address(idxMSB,idxLSB) val req_tag=req.address >> untagBits "
-      "val way_en=Reg(UInt()) val tag_matches=way_en.orR "
+      "val way_en=Reg(");
+  s.expect(rocket ? "Bits()" : "UInt()");
+  s.expect(
+      ") val tag_matches=way_en.orR "
       "val old_coh=Reg(new ClientMetadata) val miss_coh=ClientMetadata.onReset "
       "val reply_coh=Mux(tag_matches,old_coh,miss_coh) val "
       "(is_dirty,report_param,new_coh)=reply_coh.onProbe(req.param)");
@@ -753,13 +810,14 @@ void emitProbe(Program &p, const Tree &tree, const string &source, Scala s,
   g.when(g.neg("_T", ok));
   m.def("printf",
         "printf(clock,\"Assertion failed: " + msg.substr(1, msg.size() - 2) +
-            "\\n    at dcache.scala:" + line + " " + assertion + "\\n\")");
+            "\\n    at " + (rocket ? "NBDcache.scala:" : "dcache.scala:") +
+            line + " " + assertion + "\\n\")");
   g.end();
   m.def("assert", "assert(clock," + ok + ",\"\")");
   g.end();
   while (s.peek() == "io")
     g.assignment();
-  g.finish();
+  g.statements();
 }
 const string ioMshr = "BoomIOMSHR";
 
@@ -995,61 +1053,77 @@ void memoryAssert(Machine &g, const string &source, const string &condition,
 
 void emitIoMshr(Program &p, const Tree &tree, const Cache &c,
                 const TileLink &tl) {
-  auto source = readSource(tree.boom / "lsu/mshrs.scala");
-  Scala s(source), creation(source);
-  creation.seek("val mmios=(0 until nIOMSHRs) map {i=>val id=cfg.nMSHRs+1+i "
-                "val mshr=Module(new BoomIOMSHR(id))");
-  auto id = c.mshrs + 1;
+  bool shuttle = c.shuttle;
+  auto dir = shuttle ? tree.shuttle() / "dmem" : tree.boom / "lsu";
+  string file = shuttle ? "IOHandler.scala" : "mshrs.scala";
+  string name = shuttle ? "IOHandler" : ioMshr;
+  auto source = readSource(dir / file);
+  Scala s(source), creation(readSource(dir / (shuttle ? "MSHRs.scala" : file)));
+  creation.seek("val mmios=(0 until nIOMSHRs) map {i=>val id=cfg.nMSHRs+");
+  auto extra = creation.take("1+");
+  creation.expect("i val mshr=Module(new " + name + "(id))");
+  auto id = c.mshrs + extra;
   require(id < c.edge.endSourceId,
           "IO MSHR source ID exceeds negotiated range");
-  s.seek("class BoomIOMSHR(id:Int)");
-  auto io = cachePorts(p, s, c, ioMshr,
-                       tree.boom.filename() == "v3" ? "Bundle_8" : "Bundle_6");
-  Module m(p, ioMshr, ioMshr, "io", io);
+  s.seek("class " + name + "(id:Int)");
+  auto io = cachePorts(p, s, c, name,
+                       shuttle                        ? ""
+                       : tree.boom.filename() == "v3" ? "Bundle_8"
+                                                      : "Bundle_6");
+  Module m(p, name, name, "io", io);
   Machine g(m, s, c, tl);
   Commands commands(tree);
   g.commands = &commands;
   checkMaskGenerator(tree);
   checkLoadGen(tree);
-  s.expect(
-      "def beatOffset(addr:UInt)=addr.extract(beatOffBits-1,wordOffBits)"
-      "def wordFromBeat(addr:UInt,dat:UInt)={val "
-      "shift=Cat(beatOffset(addr),0.U((wordOffBits+log2Ceil(wordBytes)).W))"
-      "(dat>>shift)(wordBits-1,0)} val req=Reg(new BoomDCacheReq) val "
-      "grant_word=Reg(UInt(wordBits.W))");
+  s.expect("def beatOffset(addr:UInt)=addr.extract(beatOffBits-1,wordOffBits)"
+           "def wordFromBeat(addr:UInt,dat:UInt)={val "
+           "shift=Cat(beatOffset(addr),0.U((wordOffBits+");
+  if (!s.take("log2Up"))
+    s.expect("log2Ceil");
+  s.expect("(wordBytes)).W))(dat>>shift)(wordBits-1,0)} val req=Reg(new");
+  auto type = s.id();
+  s.expect(") val grant_word=Reg(UInt(wordBits.W))");
   constexpr unsigned bytes = 8;
-  g.reg("req", "BoomDCacheReq");
+  g.reg("req", type);
   g.reg("grant_word", bits(bytes * 8));
   g.states();
   g.assignment();
-  s.expect(
-      "val loadgen=new "
-      "LoadGen(req.uop.mem_size,req.uop.mem_signed,req.addr,grant_word,false.B,"
-      "wordBytes)"
-      "val a_source=id.U val a_address=req.addr val a_size=req.uop.mem_size "
-      "val a_data=Fill(beatWords,req.data)");
+  s.expect("val loadgen=new LoadGen(");
+  auto size = s.ref();
+  s.expect(",");
+  auto sign = s.ref();
+  s.expect(",req.addr,grant_word,false.B,wordBytes)"
+           "val a_source=id.U val a_address=req.addr val a_size=" +
+           size + " val a_data=Fill(beatWords,req.data)");
   m.def("size", "Wire(" + bits(logBits(logBits(bytes) + 1)) + ")");
-  m.assign("size", "req.uop.mem_size");
-  require(c.edge.beatBytes == 2 * bytes,
-          "requires two words per TileLink beat");
-  g.op("a_data", "cat", "req.data", "req.data");
+  m.assign("size", size);
+  require(c.edge.beatBytes == bytes || c.edge.beatBytes == 2 * bytes,
+          "unsupported words per TileLink beat");
+  string data = "req.data";
+  if (c.edge.beatBytes == 2 * bytes)
+    data = g.op("a_data", "cat", "req.data", "req.data");
   s.expect("val get=edge.Get(a_source,a_address,a_size)._2 val "
            "put=edge.Put(a_source,a_address,a_size,a_data)._2");
-  accessPayload(g, "get", id, false);
-  accessPayload(g, "put", id, true);
+  string channel = shuttle ? "TLBundleA_2" : "TLBundleA";
+  accessPayload(g, "get", id, false, {channel, literal(id), "req.addr", size});
+  accessPayload(g, "put", id, true,
+                {channel, literal(id), "req.addr", size, data});
   s.expect("val atomics=if(edge.manager.anySupportLogical)");
   // The negotiated TRACKED/UNCACHED managers advertise neither logical nor
   // arithmetic operations. Evaluate the assertion and zero payload branch.
   s.skipBlock();
   s.expect("else {");
-  string atomic = "assert(state === s_idle || !isAMO(req.uop.mem_cmd))";
+  string command = shuttle ? "req.cmd" : "req.uop.mem_cmd";
+  string atomic = "assert(state === s_idle || !isAMO(" + command + "))";
   s.expect(atomic);
   string t = "_atomics_T";
   auto idle = g.op(t, "eq", "state", g.signals.at("s_idle"));
-  auto allowed = g.op(t, "or", idle, g.neg(t, g.access(t, false)));
-  memoryAssert(g, source, atomic, allowed, "atomics");
+  auto allowed =
+      g.op(t, "or", idle, g.neg(t, g.access(t, false, false, command)));
+  memoryAssert(g, source, atomic, allowed, "atomics", file);
   s.expect("(0.U).asTypeOf(new TLBundleA(edge.bundle)) }");
-  m.def("atomics", "Wire(TLBundleA)");
+  m.def("atomics", "Wire(" + channel + ")");
   std::map<string, unsigned> widths = {{"opcode", 3},
                                        {"param", 3},
                                        {"size", c.edge.sizeBits},
@@ -1058,15 +1132,27 @@ void emitIoMshr(Program &p, const Tree &tree, const Cache &c,
                                        {"mask", c.edge.beatBytes},
                                        {"data", c.edge.dataBits},
                                        {"corrupt", 1}};
-  for (auto &[field, flip] : p.bundles.at("TLBundleA").leaves)
+  for (auto &[field, flip] : p.bundles.at(channel).leaves)
     m.assign("atomics" + field, literal(0, widths.at(field.substr(1))));
   g.signals["atomics"] = "atomics";
-  string sc = "assert(state === s_idle || req.uop.mem_cmd =/= M_XSC)";
+  string sc = "assert(state === s_idle || " + command + " =/= M_XSC)";
   s.expect(sc);
   auto valid = g.op("_T", "eq", "state", g.signals.at("s_idle"));
-  auto normal =
-      g.op("_T", "neq", "req.uop.mem_cmd", commands.codes.at("M_XSC"));
-  memoryAssert(g, source, sc, g.op("_T", "or", valid, normal), "");
+  auto normal = g.op("_T", "neq", command, commands.codes.at("M_XSC"));
+  memoryAssert(g, source, sc, g.op("_T", "or", valid, normal), "", file);
+  if (shuttle) {
+    g.signals["get"] = "get";
+    g.signals["put"] = "put";
+    while (s.peek() == "io") {
+      if (s.take("io.resp.bits.data:=loadgen.data"))
+        m.assign("io.resp.bits.data",
+                 loadData(g, bytes, "grant_word", "req.addr", sign));
+      else
+        g.assignment();
+    }
+    g.statements();
+    return;
+  }
   g.assignment();
   g.assignment();
   s.expect("val send_resp=isRead(req.uop.mem_cmd)");
@@ -1088,10 +1174,23 @@ void emitIoMshr(Program &p, const Tree &tree, const Cache &c,
 
 // The one-lane LSU instantiation. Caches exchange decoupled bundles made
 // up of both input and output fields, so a bulk connect follows each leaf.
+// branch.cpp elaborates the queue predicate at this same constructor site.
+// The caller only needs to consume the closure to reach the next argument.
+void flushClosure(Scala &s) {
+  auto param = s.id();
+  s.expect("=>" + param + ".");
+  auto field = s.id();
+  require(field == "uses_ldq" || field == "uses_stq",
+          "unknown MSHR queue flush predicate");
+}
+
 const string mshrFile = "BoomMSHRFile";
 struct MshrFile : Machine {
   const Tree &tree;
   unsigned sdq;
+  bool v3 = tree.boom.filename() == "v3";
+  string widthParam = v3 ? "memWidth" : "lsuWidth",
+         request = v3 ? "io.req[0]" : "req";
   MshrFile(Module &mod, Scala &src, const Cache &c, const TileLink &tl,
            const Tree &files, unsigned n)
       : Machine(mod, src, c, tl), tree(files), sdq(n) {}
@@ -1152,14 +1251,67 @@ struct MshrFile : Machine {
       out.push_back(slice(t, src, i, i));
     return out;
   }
+  // Resolve v3's shared SRAM and arbitration from the two LineBufferReq
+  // constructors. Read and write are mutually exclusive in the Scala body.
+  void lineBuffer() {
+    Scala params(readSource(tree.boom / "common/parameters.scala"));
+    params.seek("val nLBEntries=dcacheParams.nMSHRs");
+    Scala request(readSource(tree.boom / "lsu/mshrs.scala"));
+    request.seek("class LineBufferReadReq");
+    request.seek("def lb_addr=Cat(");
+    auto hi = request.id();
+    request.expect(",");
+    auto lo = request.id();
+    request.expect(")");
+    auto address = [&](string scope, string owner) {
+      auto bits = owner + ".io.out.bits.";
+      return op(scope, "cat", bits + hi, bits + lo);
+    };
+    s.expect("val lb=Mem(nLBEntries*cacheDataBeats,UInt(encRowBits.W))");
+    m.def("lb", "Mem(" + to_string(cache.mshrs * cache.cycles) + "," +
+                    bits(cache.rowBits) + ")");
+    for (int i = 0; i < 2; ++i) {
+      s.expect("val");
+      auto name = s.id();
+      s.expect("=Module(new Arbiter(new");
+      auto ty = s.id();
+      s.expect(",cfg.nMSHRs))");
+      m.instantiate(name, "Arbiter" + to_string(cache.mshrs) + "_" + ty);
+    }
+    assignment();
+    assignment();
+    s.expect("val lb_read_data=WireInit(0.U(encRowBits.W))");
+    m.def("lb_read_data", "Wire(" + bits(cache.rowBits) + ")");
+    m.assign("lb_read_data", literal(0, cache.rowBits));
+    s.expect("when(lb_write_arb.io.out.fire){lb.write(lb_write_arb.io.out.bits."
+             "lb_addr,lb_write_arb.io.out.bits.data)}.otherwise{");
+    when(fire("_T", "lb_write_arb.io.out"));
+    auto addr = address("_T", "lb_write_arb");
+    m.def("MPORT_1", "memPort(lb,write," + addr + ",clock)");
+    m.assign("MPORT_1", "lb_write_arb.io.out.bits.data");
+    m.emit("} else {");
+    assignment();
+    s.expect("when(lb_read_arb.io.out.fire){lb_read_data:=lb.read(lb_read_arb."
+             "io.out.bits.lb_addr)}}");
+    when(fire("_T", "lb_read_arb.io.out"));
+    addr = address("_lb_read_data_T", "lb_read_arb");
+    m.def("lb_read_data_MPORT", "memPort(lb,read," + addr + ",clock)");
+    m.assign("lb_read_data", "lb_read_data_MPORT");
+    end();
+    end();
+  }
   void initial(const Value &core) {
-    s.expect("val req_idx=OHToUInt(io.req.map(_.valid)) val "
-             "req=WireInit(io.req(req_idx)) "
-             " val req_is_probe=io.req_is_probe(0) for(w<-0 until lsuWidth) "
-             "io.req(w).ready:=false.B");
-    m.def("req", "Wire(DecoupledIO_BoomDCacheReqInternal)");
-    for (string part : {".bits", ".valid", ".ready"})
-      m.assign("req" + part, "io.req[0]" + part);
+    s.expect("val req_idx=OHToUInt(io.req.map(_.valid)) val req=");
+    if (v3)
+      s.expect("io.req(req_idx)");
+    else {
+      s.expect("WireInit(io.req(req_idx))");
+      m.def("req", "Wire(DecoupledIO_BoomDCacheReqInternal)");
+      for (string part : {".bits", ".valid", ".ready"})
+        m.assign("req" + part, "io.req[0]" + part);
+    }
+    s.expect("val req_is_probe=io.req_is_probe(0) for(w<-0 until " +
+             widthParam + ") io.req(w).ready:=false.B");
     m.assign("io.req[0].ready", zero);
     s.expect("val prefetcher:DataPrefetcher=if(enablePrefetching) Module(new "
              "NLPrefetcher) else Module(new");
@@ -1181,7 +1333,7 @@ struct MshrFile : Machine {
                      ? op(t, "eq", size, literal(logBits(r.acquireB.max)))
                      : zero;
       auto supports = op(t, "or", zero, hit);
-      auto x = op(t, "xor", "req.bits.addr", literal(r.base));
+      auto x = op(t, "xor", request + ".bits.addr", literal(r.base));
       auto v = op(t, "and", op(t, "cvt", x),
                   "(" + to_string(mask) + ").S(" +
                       to_string(std::bit_width(mask) + 1) + ".W)");
@@ -1202,23 +1354,27 @@ struct MshrFile : Machine {
              perBit(t, op(t, "not", slice(t, "sdq_val", sdq - 1, 0)), sdq));
     neg("sdq_rdy", op("_sdq_rdy_T", "andr", "sdq_val"));
     t = "_sdq_enq_T";
-    auto enq = op(t, "and", fire(t, "req"), "cacheable");
-    op("sdq_enq", "and", enq, isWrite(t, "req.bits.uop.mem_cmd"));
+    auto enq = op(t, "and", fire(t, request), "cacheable");
+    op("sdq_enq", "and", enq, isWrite(t, request + ".bits.uop.mem_cmd"));
     m.def("sdq", "Mem(" + to_string(sdq) + ",U64)");
     when("sdq_enq");
     m.def("MPORT", "memPort(sdq,infer,sdq_alloc_id,clock)");
-    m.assign("MPORT", "req.bits.data");
+    m.assign("MPORT", request + ".bits.data");
     end();
-    s.expect(
-        "val lb=Reg(Vec(nLBEntries,Vec(cacheDataBeats,UInt(encRowBits.W))))"
-        " def widthMap[T <: Data](f:Int=>T)=VecInit((0 until "
-        "lsuWidth).map(f))");
     auto n = cache.mshrs;
-    reg("lb", "Vec(" + to_string(n) + ",Vec(" + to_string(cache.cycles) + "," +
-                  bits(cache.rowBits) + "))");
+    if (v3)
+      lineBuffer();
+    else {
+      s.expect(
+          "val lb=Reg(Vec(nLBEntries,Vec(cacheDataBeats,UInt(encRowBits.W))))");
+      reg("lb", "Vec(" + to_string(n) + ",Vec(" + to_string(cache.cycles) +
+                    "," + bits(cache.rowBits) + "))");
+    }
+    s.expect("def widthMap[T <: Data](f:Int=>T)=VecInit((0 until " +
+             widthParam + ").map(f))");
     for (string name : {"idx", "tag", "way"}) {
-      s.expect("val " + name +
-               "_matches=Wire(Vec(lsuWidth,Vec(cfg.nMSHRs,Bool())))");
+      s.expect("val " + name + "_matches=Wire(Vec(" + widthParam +
+               ",Vec(cfg.nMSHRs,Bool())))");
       def(name + "_matches", "Wire(Vec(1, " + vec(n) + "))");
     }
     for (string name : {"tag", "idx", "way"}) {
@@ -1271,7 +1427,7 @@ struct MshrFile : Machine {
     def("pri_rdy", "Wire(U1)");
     m.assign("pri_rdy", zero);
     t = "_pri_val_T";
-    auto ready = op(t, "and", "req.valid", "sdq_rdy");
+    auto ready = op(t, "and", request + ".valid", "sdq_rdy");
     ready = op(t, "and", ready, "cacheable");
     op("pri_val", "and", ready, neg(t, "idx_match[0]"));
   }
@@ -1286,8 +1442,8 @@ struct MshrFile : Machine {
     auto n = cache.mshrs;
     s.expect("val mshr=Module(new");
     m.instantiate(name, s.id());
-    s.expect(
-        ") mshr.io.id:=i.U(log2Ceil(cfg.nMSHRs).W) for(w<-0 until lsuWidth){");
+    s.expect(") mshr.io.id:=i.U(log2Ceil(cfg.nMSHRs).W) for(w<-0 until " +
+             widthParam + "){");
     m.assign(port + "id", literal(i, logBits(n)));
     string addr = "io.req[0].bits.addr";
     auto offset = logBits(cache.block), untag = logBits(cache.rows) + offset;
@@ -1329,12 +1485,12 @@ struct MshrFile : Machine {
              "  mshr.io.req:=req.bits mshr.io.req_is_probe:=req_is_probe "
              "mshr.io.req.sdq_id:=sdq_alloc_id");
     auto match = index("idx_matches[0]", i);
-    auto sec =
-        joined("_mshr_io_req_sec_val_T",
-               {"req.valid", "sdq_rdy", "tag_match[0]", match, "cacheable"}, "",
-               "and");
+    auto sec = joined(
+        "_mshr_io_req_sec_val_T",
+        {request + ".valid", "sdq_rdy", "tag_match[0]", match, "cacheable"}, "",
+        "and");
     m.assign(port + "req_sec_val", sec);
-    m.connect("BoomDCacheReqInternal", port + "req", "req.bits");
+    m.connect("BoomDCacheReqInternal", port + "req", request + ".bits");
     m.assign(port + "req_is_probe", "io.req_is_probe[0]");
     m.assign(port + "req.sdq_id", "sdq_alloc_id");
     s.expect("mshr.io.clear_prefetch:=((io.clear_all && !req.valid) || "
@@ -1342,8 +1498,9 @@ struct MshrFile : Machine {
              "!tag_match(req_idx)) || "
              " (req_is_probe && idx_matches(req_idx)(i)))");
     t = "_mshr_io_clear_prefetch_T";
-    auto clear = op(t, "and", "io.clear_all", neg(t, "req.valid"));
-    auto same = op(t, "and", op(t, "and", "req.valid", match), "cacheable");
+    auto clear = op(t, "and", "io.clear_all", neg(t, request + ".valid"));
+    auto same =
+        op(t, "and", op(t, "and", request + ".valid", match), "cacheable");
     clear = op(t, "or", clear, op(t, "and", same, neg(t, "tag_match[0]")));
     clear = op(t, "or", clear, op(t, "and", "io.req_is_probe[0]", match));
     m.assign(port + "clear_prefetch", clear);
@@ -1371,16 +1528,23 @@ struct MshrFile : Machine {
     arb("wb_req");
     arb("replay");
     arb("refill");
-    s.expect(
-        "mshr.io.lb_resp:=lb(i)(mshr.io.lb_read.offset) "
-        "when(mshr.io.lb_write.valid){"
-        " lb(i)(mshr.io.lb_write.bits.offset):=mshr.io.lb_write.bits.data}");
-    auto line = index("lb", i);
-    m.assign(port + "lb_resp", line + "[" + port + "lb_read.offset]");
-    when(port + "lb_write.valid");
-    m.assign(line + "[" + port + "lb_write.bits.offset]",
-             port + "lb_write.bits.data");
-    end();
+    if (v3) {
+      arb("lb_read");
+      s.expect("mshr.io.lb_resp:=lb_read_data");
+      m.assign(port + "lb_resp", "lb_read_data");
+      arb("lb_write");
+    } else {
+      s.expect(
+          "mshr.io.lb_resp:=lb(i)(mshr.io.lb_read.offset) "
+          "when(mshr.io.lb_write.valid){"
+          " lb(i)(mshr.io.lb_write.bits.offset):=mshr.io.lb_write.bits.data}");
+      auto line = index("lb", i);
+      m.assign(port + "lb_resp", line + "[" + port + "lb_read.offset]");
+      when(port + "lb_write.valid");
+      m.assign(line + "[" + port + "lb_write.bits.offset]",
+               port + "lb_write.bits.data");
+      end();
+    }
     for (string kind : {"val", "addr", "coh"}) {
       auto field = "commit_" + kind;
       s.expect(field + "s(i):=mshr.io." + field);
@@ -1401,7 +1565,9 @@ struct MshrFile : Machine {
                    op("_T", "and", port + "req_sec_rdy", port + "req_sec_val"));
     arb("resp");
     s.expect("when(!mshr.io.req_pri_rdy){io.fence_rdy:=false.B}"
-             " for(w<-0 until lsuWidth){when(!mshr.io.probe_rdy && "
+             " for(w<-0 until " +
+             widthParam +
+             "){when(!mshr.io.probe_rdy && "
              "idx_matches(w)(i) && io.req_is_probe(w)){"
              " io.probe_rdy:=false.B}}mshr }");
     when(neg("_T", port + "req_pri_rdy"));
@@ -1477,7 +1643,7 @@ struct MshrFile : Machine {
     m.assign(input + "valid", pre + "req.ready");
     m.assign(input + "bits", "DontCare");
     m.assign(pre + "req.valid", input + "ready");
-    m.connect("BoomDCacheReq", pre + "req.bits", "req.bits");
+    m.connect("BoomDCacheReq", pre + "req.bits", request + ".bits");
     mmio = op("_T", "or", zero, pre + "req.ready");
     s.expect(
         "mshr.io.mem_ack.bits:=io.mem_grant.bits "
@@ -1501,7 +1667,7 @@ struct MshrFile : Machine {
     end();
     t = "_mmio_alloc_arb_io_out_ready_T";
     m.assign("mmio_alloc_arb.io.out.ready",
-             op(t, "and", "req.valid", neg(t, "cacheable")));
+             op(t, "and", request + ".valid", neg(t, "cacheable")));
     acquire.push_back(pre + "mem_access");
   }
   string readyPolicy(const vector<string> &requests) {
@@ -1626,6 +1792,8 @@ struct MshrFile : Machine {
     m.assign(sink + ".valid", op(t, "mux", idle, any, active));
     base = baseName + "_bits";
     string wire = "_" + base + "_WIRE", type = string("TLBundle") + channel;
+    if (channel == 'A' && cache.shuttle)
+      type += "_2";
     auto out = def(wire, "Wire(" + type + ")");
     std::map<string, unsigned> widths = {{".corrupt", 1},
                                          {".data", e.dataBits},
@@ -1672,16 +1840,22 @@ struct MshrFile : Machine {
   }
   void responses() {
     s.expect("val respq=Module(new BranchKillableQueue(new "
-             "BoomDCacheResp,4,u=>u.uses_ldq))"
+             "BoomDCacheResp,4,");
+    flushClosure(s);
+    if (v3)
+      s.expect(",flow=false");
+    s.expect("))"
              " respq.io.brupdate:=io.brupdate respq.io.flush:=io.exception "
              "respq.io.enq <> resp_arb.io.out");
-    m.instantiate("respq", "BranchKillableQueue_Variant3");
+    m.instantiate("respq", v3 ? "BranchKillableQueue_Variant2"
+                              : "BranchKillableQueue_Variant3");
     m.connect("BrUpdateInfo", "respq.io.brupdate", "io.brupdate");
     m.assign("respq.io.flush", "io.exception");
     m.assign("respq.io.enq", "resp_arb.io.out");
     channel("io.resp", "respq.io.deq");
     s.expect(
-        "for(w<-0 until lsuWidth){io.req(w).ready:=(w.U === req_idx) &&"
+        "for(w<-0 until " + widthParam +
+        "){io.req(w).ready:=(w.U === req_idx) &&"
         " Mux(!cacheable,mmio_rdy,sdq_rdy && Mux(idx_match(w),tag_match(w) && "
         "sec_rdy,pri_rdy))"
         " io.secondary_miss(w):=idx_match(w) && way_match(w) && !tag_match(w)"
@@ -1764,13 +1938,16 @@ void emitMshrFile(Program &p, const Tree &tree, const Cache &c,
                   const TileLink &tl, const Value &tile) {
   Scala s(readSource(tree.boom / "lsu/mshrs.scala"));
   s.seek("class BoomMSHRFile");
-  auto io = cachePorts(p, s, c, mshrFile, "Bundle_8");
+  auto io = cachePorts(p, s, c, mshrFile,
+                       tree.boom.filename() == "v3" ? "Bundle_10" : "Bundle_8");
   Module m(p, mshrFile, mshrFile, "io", io);
   auto &core = tile.at("core");
   unsigned n = tile.at("dcache").at("nSDQ").asInt();
-  require(core.at("lsuWidth").asInt() == 1 && n > 1 && n < 32 &&
-              logBits(n) == 5,
-          "unsupported cache LSU shape");
+  require(
+      core.at(tree.boom.filename() == "v3" ? "memWidth" : "lsuWidth").asInt() ==
+              1 &&
+          n > 1 && n < 32 && logBits(n) == 5,
+      "unsupported cache LSU shape");
   MshrFile f(m, s, c, tl, tree, n);
   Commands cmds(tree);
   f.commands = &cmds;
@@ -1784,8 +1961,8 @@ struct Metadata : Machine {
   const string metadata;
   std::map<string, string> values;
   std::map<string, std::pair<string, string>> categories;
-  const string request = "req.uop.mem_cmd", incoming = "io.req.uop.mem_cmd",
-               pending = "rpq.io.deq.bits.uop.mem_cmd";
+  string request = "req.uop.mem_cmd", incoming = "io.req.uop.mem_cmd",
+         pending = "rpq.io.deq.bits.uop.mem_cmd";
   Metadata(Module &mod, Scala &src, const Cache &c, const TileLink &tl,
            const Tree &files)
       : Machine(mod, src, c, tl), tree(files),
@@ -2190,6 +2367,15 @@ struct Miss : Metadata {
     return Machine::atom(t);
   }
   void assignment() override {
+    if (s.take("io.mem_finish.bits:=DontCare")) {
+      m.assign("io.mem_finish.bits.sink", "DontCare");
+      return;
+    }
+    if (s.take("io.lb_read.bits:=DontCare")) {
+      m.assign("io.lb_read.bits.offset", "DontCare");
+      m.assign("io.lb_read.bits.id", "DontCare");
+      return;
+    }
     if (s.take("io.resp.bits:=rpq.io.deq.bits")) {
       for (string field : {"is_hella", "data", "uop"})
         m.assign("io.resp.bits." + field, "rpq.io.deq.bits." + field);
@@ -2259,9 +2445,14 @@ struct Miss : Metadata {
     signals["sec_rdy"] =
         op("sec_rdy", "and", req, neg(t, contains(t, "state", busy)));
     s.expect("val rpq=Module(new BranchKillableQueue(new "
-             "BoomDCacheReqInternal,cfg.nRPQ,u=>u.uses_ldq,fastDeq=true))"
-             " rpq.io.brupdate:=io.brupdate rpq.io.flush:=io.exception");
-    m.instantiate("rpq", "BranchKillableQueue_Variant2");
+             "BoomDCacheReqInternal,cfg.nRPQ,");
+    flushClosure(s);
+    s.expect(",");
+    auto v3 = tree.boom.filename() == "v3";
+    s.expect(v3 ? "false" : "fastDeq=true");
+    s.expect(")) rpq.io.brupdate:=io.brupdate rpq.io.flush:=io.exception");
+    m.instantiate("rpq",
+                  v3 ? "BranchKillableQueue" : "BranchKillableQueue_Variant2");
     m.connect("BrUpdateInfo", "rpq.io.brupdate", "io.brupdate");
     m.assign("rpq.io.flush", "io.exception");
     string check = "assert(!(state === s_invalid && !rpq.io.empty))";
@@ -2304,7 +2495,8 @@ void emitMiss(Program &p, const Tree &tree, const Cache &c, const TileLink &tl,
   auto text = readSource(tree.boom / "lsu/mshrs.scala");
   Scala s(text);
   s.seek("class BoomMSHR(");
-  auto io = cachePorts(p, s, c, missName, "Bundle_5");
+  auto io = cachePorts(p, s, c, missName,
+                       tree.boom.filename() == "v3" ? "Bundle_7" : "Bundle_5");
   Module m(p, missName, missName, "io", io);
   Miss miss(m, s, c, tl, tree, text);
   Commands cmds(tree);
@@ -2452,6 +2644,252 @@ string cacheIntrinsic(Module &m, const Tree &tree, const Boundary &b,
   return result;
 }
 
+namespace {
+void rocketWriteback(Program &p, const Tree &tree, Scala s, const Cache &c,
+                     const TileLink &tl) {
+  s.seek("class WritebackUnit");
+  string name = "WritebackUnit";
+  auto ports = cachePorts(p, s, c, name, "");
+  Module m(p, name, name, "io", ports);
+  Machine g(m, s, c, tl);
+  s.expect("val req=Reg(new WritebackReq(edge.bundle))");
+  g.reg("req", "WritebackReq");
+  while (s.take("val")) {
+    auto id = s.id();
+    s.expect("=RegInit(");
+    if (s.take("false.B)"))
+      g.init(id, 1, zero);
+    else {
+      s.expect("0.U(log2Up(refillCycles+1).W))");
+      auto width = logBits(c.cycles + 1);
+      g.init(id, width, literal(0, width));
+      break;
+    }
+  }
+  s.expect(
+      "val (_,last_beat,all_beats_done,beat_count)=edge.count(io.release)");
+  beats(g);
+  while (s.peek() != "val") {
+    if (s.take("when"))
+      g.conditional();
+    else
+      g.assignment();
+  }
+  s.expect("val fire=");
+  g.bind("fire");
+  while (s.peek() == "io")
+    g.assignment();
+  s.expect("val r_address=Cat(req.tag,req.idx)<<blockOffBits");
+  g.op("r_address", "shl", g.op("_r_address_T", "cat", "req.tag", "req.idx"),
+       to_string(logBits(c.block)));
+  for (bool release : {false, true}) {
+    s.expect("val");
+    auto id = s.id();
+    s.expect(release ? "=edge.Release(" : "=edge.ProbeAck(");
+    s.expect("fromSource=req.source,toAddress=r_address,lgSize="
+             "lgCacheBlockBytes.U,");
+    s.expect(release ? "shrinkPermissions" : "reportPermissions");
+    s.expect("=req.param,data=");
+    auto data = s.ref();
+    s.expect(")");
+    if (release)
+      s.expect("._2 ");
+    auto size = literal(logBits(c.block));
+    if (release)
+      legalRelease(g, tree, size, id + "_legal");
+    tl.reply(m, id, release ? "ReleaseData" : "ProbeAckData", "req.param", size,
+             "req.source", "r_address", data);
+    g.signals[id] = id;
+  }
+  g.statements();
+}
+
+struct ShuttleMiss : Miss {
+  unsigned id = 0, rpq = 0;
+  vector<string> before;
+  using Miss::Miss;
+  string atom(const string &t) override {
+    if (s.take("id.U"))
+      return literal(id);
+    if (s.take("state.isOneOf(states_before_refill)"))
+      return contains(t, "state", before);
+    if (s.take("isPrefetch(io.req_bits.cmd)")) {
+      auto read = op(t, "eq", incoming, commands->codes.at("M_PFR"));
+      return op(t, "or", read,
+                op(t, "eq", incoming, commands->codes.at("M_PFW")));
+    }
+    if (s.take("req_block_addr | refill_address_inc"))
+      return op(t, "or", "req_block_addr", "refill_address_inc");
+    if (s.take("RegNext(")) {
+      auto v = expr(t);
+      s.expect(")");
+      auto out = def("state_REG", "Reg(U1,clock)");
+      m.assign(out, v);
+      return out;
+    }
+    if (s.take("edge.AcquireBlock(")) {
+      s.expect("fromSource=id.U,toAddress=Cat(io.tag,req_idx)<<blockOffBits,"
+               "lgSize=lgCacheBlockBytes.U,growPermissions=grow_param)._2 ");
+      auto addr =
+          op(t, "shl", op(t, "cat", "io.tag", "req_idx"), to_string(offset()));
+      accessPayload(
+          *this, "io_mem_acquire_bits", id, false,
+          {"TLBundleA_2", literal(id), addr, literal(offset()), "grow_param"},
+          &tree);
+      return "io_mem_acquire_bits_a";
+    }
+    if (s.take("Cat(io.tag,req_idx,rpq.io.deq.bits.addr(blockOffBits-1,0))")) {
+      auto low = slice(t, "rpq.io.deq.bits.addr", offset() - 1, 0);
+      return op(t, "cat",
+                op("io_replay_bits_addr_hi", "cat", "io.tag", "req_idx"), low);
+    }
+    return Miss::atom(t);
+  }
+  void assignment() override {
+    if (s.take("val (is_hit,_,coh_on_hit)=old_coh.onAccess(io.req_bits.cmd)")) {
+      auto [hit, v] = onAccess(signals.at("old_coh"), incoming);
+      signals["is_hit"] = hit;
+      signals["coh_on_hit"] = v;
+    } else if (s.take("val needs_wb=old_coh.onCacheControl(M_FLUSH)._1")) {
+      signals["needs_wb"] =
+          control(signals.at("old_coh"), "needs_wb_r", "needs_wb",
+                  "needs_wb_r_2", "needs_wb_meta");
+    } else if (s.take("val")) {
+      auto key = s.id();
+      s.expect("=");
+      if (s.take("Reg(Bool())"))
+        reg(key, "U1");
+      else if (s.take("RegInit(0.U(")) {
+        auto n = natural(s);
+        s.expect(".W))");
+        init(key, n, literal(0, n));
+      } else if (s.take("Module(new Queue(")) {
+        string target;
+        if (s.take("new ShuttleMSHRReq,cfg.nRPQ"))
+          target = "Queue" + to_string(rpq) + "_ShuttleMSHRReq";
+        else {
+          s.expect("new TLBundleE(edge.bundle),1");
+          target = "Queue1_TLBundleE_" + cache.edge.shortName();
+        }
+        s.expect("))");
+        m.instantiate(key, target);
+        signals[key] = key;
+      } else
+        bind(key);
+    } else
+      Machine::assignment();
+  }
+  void run(unsigned sourceId, unsigned depth) {
+    id = sourceId;
+    rpq = depth;
+    request = "req.cmd";
+    incoming = "io.req_bits.cmd";
+    states();
+    s.expect("val req=Reg(new ShuttleMSHRReq) val "
+             "req_idx=req.addr(untagBits-1,blockOffBits) val "
+             "req_tag=req.addr>>untagBits "
+             "val req_block_addr=(req.addr>>blockOffBits)<<blockOffBits");
+    reg("req", "ShuttleMSHRReq");
+    slice("req_idx", "req.addr", untag() - 1, offset());
+    op("req_tag", "shr", "req.addr", to_string(untag()));
+    op("req_block_addr", "shl",
+       op("_req_block_addr_T", "shr", "req.addr", to_string(offset())),
+       to_string(offset()));
+    for (auto name : {"idx_match", "probe_idx_match"}) {
+      s.expect(string("val ") + name + "=req_idx===");
+      auto src = s.ref();
+      s.expect("(untagBits-1,blockOffBits)");
+      op(name, "eq", "req_idx", slice(temp(name), src, untag() - 1, offset()));
+    }
+    s.expect(
+        "val new_coh=RegInit(ClientMetadata.onReset)"
+        "val "
+        "(_,shrink_param,coh_on_clear)=req.old_meta.coh.onCacheControl(M_FLUSH)"
+        "val grow_param=new_coh.onAccess(req.cmd)._2 "
+        "val coh_on_grant=new_coh.onGrant(req.cmd,io.mem_grant.bits.param)"
+        "val "
+        "(cmd_requires_second_acquire,is_hit_again,_,dirtier_coh,dirtier_cmd)="
+        "new_coh.onSecondaryAccess(req.cmd,io.req_bits.cmd)");
+    auto rst = client("new_coh_meta", values.at("Nothing"));
+    def("new_coh", "RegInit(ClientMetadata,clock,reset," + rst + ")");
+    control("req.old_meta.coh", "r", "r_1", "shrink_param", "coh_on_clear");
+    onAccess("new_coh", request, "grow_param_", true);
+    grant();
+    secondaryAccess();
+    s.expect("val states_before_refill=Seq(");
+    do
+      before.push_back(signals.at(s.id()));
+    while (s.take(","));
+    s.expect(
+        ") val "
+        "(_,_,refill_done,refill_address_inc)=edge.addr_inc(io.mem_grant)");
+    beats(*this, "io.mem_grant", 'D', "", {}, true);
+    op("refill_address_inc", "shl", "r_4", to_string(row()));
+    for (string x :
+         {"req_idx", "req_tag", "req_block_addr", "idx_match",
+          "probe_idx_match", "new_coh", "coh_on_clear", "shrink_param",
+          "grow_param", "coh_on_grant", "cmd_requires_second_acquire",
+          "is_hit_again", "dirtier_coh", "dirtier_cmd", "refill_done",
+          "refill_address_inc"})
+      signals[x] = x;
+    statements();
+  }
+};
+} // namespace
+void buildShuttleCacheUnits(Program &p, const Tree &tree, const Boundary &b,
+                            const Value &tile) {
+  auto &dc = tile.at("dcache");
+  Cache c(b, dc, false, false, true);
+  TileLink tl(tree);
+  auto source = readSource(tree.rocket / "rocket/NBDcache.scala");
+  Scala s(source);
+  rocketWriteback(p, tree, s, c, tl);
+  emitProbe(p, tree, source, s, c, tl);
+  emitIoMshr(p, tree, c, tl);
+  Commands cmd(tree);
+  auto misses = readSource(tree.shuttle() / "dmem/MSHR.scala");
+  for (unsigned i = 0; i < c.mshrs; ++i) {
+    string key = "ShuttleDCacheMSHR";
+    Scala miss(misses);
+    miss.seek("class ShuttleDCacheMSHR(id:Int)");
+    auto id = i ? key + "_Variant" + to_string(i + 1) : key;
+    auto io = cachePorts(p, miss, c, id, "");
+    Module m(p, id, key, "io", io);
+    ShuttleMiss g(m, miss, c, tl, tree, misses);
+    g.commands = &cmd;
+    g.run(i, dc.at("nRPQ").asInt());
+  }
+}
+
+string linkedCacheCall(Program &p, Class &cls, const CacheContext &ctx,
+                       std::map<string, unsigned> &names, const string &fn,
+                       const string &scope, const vector<string> &args) {
+  const auto &tree = ctx.tree;
+  Cache c(ctx.boundary, ctx.tile.at("dcache"), false, false, true);
+  TileLink tl(tree);
+  Scala s("");
+  Module m(p, cls);
+  MshrFile g(m, s, c, tl, tree, 0);
+  Commands commands(tree);
+  g.commands = &commands;
+  string result;
+  g.next.swap(names);
+  if (fn == "isWrite")
+    result = g.isWrite(temp(scope), args.at(0));
+  else if (fn == "supportsAcquireBFast") {
+    legalRelease(g, tree, args.at(1), scope, args.at(0));
+    result = scope;
+  } else if (fn == "lowestFromSeq") {
+    require(args.at(1) == "TLBundleA_2" || args.at(1) == "TLBundleE",
+            "unsupported arbitration channel");
+    g.arbitrate(readSource(tree.rocket / "tilelink/Arbiter.scala"), args.at(0),
+                vector<string>(args.begin() + 2, args.end()), args.at(1).at(8));
+  } else
+    throw std::runtime_error("unsupported cache helper " + fn);
+  g.next.swap(names);
+  return result;
+}
+
 void cacheUnitClasses(std::set<string> &keys, const Boundary &) {
   keys.insert({probe, writeback, ioMshr, mshrFile, missName});
 }
@@ -2465,8 +2903,6 @@ void buildCacheUnits(Program &p, const Tree &tree, const Boundary &b,
   emitWriteback(p, tree, s, c, tl);
   emitProbe(p, tree, source, s, c, tl);
   emitIoMshr(p, tree, c, tl);
-  if (v3)
-    return;
   emitMshrFile(p, tree, c, tl, tile);
   emitMiss(p, tree, c, tl, tile);
 }

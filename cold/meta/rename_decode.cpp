@@ -227,7 +227,8 @@ vector<WideTerm> minimizeWide(const std::map<string, string> &rows,
 Table minimize(const std::map<string, string> &rows, const string &defaults) {
   require(defaults.size() <= 64, "decoder output does not fit word");
   Table table{{}, defaults};
-  for (auto &term : minimizeWide(rows, defaults, 32)) {
+  for (auto &term : minimizeWide(
+           rows, defaults, rows.empty() ? 0u : rows.begin()->first.size())) {
     uint64_t outputs = 0;
     for (char c : term.outputs)
       outputs = (outputs << 1) | (c == '1');

@@ -14,8 +14,8 @@ python3 tests/chipyard_shuttle.py
 
 * The [native CDE evaluator](../../meta/config.cpp) reads the pinned
   `WithNShuttleCores` mixin, its auxiliary constructor, the tile and core
-  parameters, and Rocket Chip's cache parameters. The outer native system
-  replicates the resulting tile and supplies each hart's identity.
+  parameters, and Rocket Chip's cache and branch predictor parameters.
+  The outer native system replicates the resulting tile and supplies each hart's identity.
 * [Native Diplomacy](../../meta/shuttle.cpp) evaluates the cache client
   declarations, connects the width widgets, buffers and crossbar from
   `common/Tile.scala`, and checks the resulting graph against the supported
@@ -23,49 +23,48 @@ python3 tests/chipyard_shuttle.py
   64-bit cache ports feed a 128-bit external port with D-cache source IDs
   0–4 and I-cache source ID 8. The tile has 10 hart ID bits, a 32-bit
   reset vector and interrupt groups of 1, 2, 1 and 1 bits.
-* The [native Chisel interpreter](../../meta/interpreter.cpp) executes the
-  unchanged Shuttle fetch buffer, data banks, metadata banks and cache
-  arbiter. Fetch-buffer imports resolve to the original Scala helpers,
-  instruction patterns and immediate constants. The tag array invokes
-  the cache's reset method as a closure and instantiates nested banks
-  and arbiters. Chisel's Queue, Arbiter and LFSR also run from source.
-* The native frontend also evaluates Rocket Chip and HardFloat source for
-  the integer ALUs, multiply and divide, compressed instructions, FPU
-  decoder, half/single/double arithmetic and format conversions, page-table walker,
-  instruction
-  TLB, protection checks, TileLink crossbars and buffers. Some of these
-  use generator-specific Scala evaluators with restrictions on source
-  structure and supported configurations.
-* [Main.nch](src/Main.nch) links 20 remaining native source ports to 111
-  Scala-derived classes and specializations per width. The two core
-  pipelines have separate source bodies. They share the other generators,
-  including retirement-dependent bundle fields, trace and frontend wiring,
-  and one MSHR source instantiated with four source IDs. The compiler
+* The [native Chisel interpreter](../../meta/interpreter.cpp) runs the
+  upstream tile wiring, frontend, instruction cache, branch predictor,
+  fetch buffer, floating-point pipe, data and metadata banks, cache arbiter
+  and MSHR file. It resolves imported helpers, calls methods on Chisel
+  bundles and elaborates nested modules. These include Rocket Chip's
+  branch history table and pseudo-LRU replacement logic. The 64-to-128-bit
+  TileLink converter uses the negotiated edge parameters and evaluates the
+  width widget and mask generation logic from Scala.
+* The native frontend also evaluates the Scala sources for the four
+  miss-status entries, I/O handler, probes and writeback, integer ALUs,
+  multiply and divide, compressed instructions, CSR file, FPU decoder,
+  half/single/double arithmetic and conversions, page-table walker,
+  instruction TLB, protection checks, TileLink crossbars and buffers.
+  Some use generator-specific evaluators with restrictions on source
+  structure and supported configurations. For instance, the Rocket Chip
+  CSR evaluator reads Shuttle's custom `marchid` from `exu/Core.scala`.
+* [Main.nch](src/Main.nch) links three remaining native source ports to
+  128 Scala-derived classes and specializations per width. The compiler
   builds a fresh hierarchy of 193 or 196 instances. It sends the resulting
   commands to direct MLIR construction and CIRCT and writes the complete
   hierarchy to `ShuttleTile.sv`.
 
 ## Scope and validation
 
-These are source ports of the two pinned scalar configurations. The native
-compiler does not yet interpret every upstream class unchanged. The
-remaining ports cover the core and tile, CSR file, cache and frontend
-control, data TLB, FPToInt, ShuttleFPPipe and the external 64-to-128-bit
-width converter. Those files and the linked bundle schemas originated
-in a one-time migration using the Chisel
-command adapter in [Extract.scala](../../port/Extract.scala) and the
-constructor, connection and loop recovery in [lift.py](../../port/lift.py).
-Source locations appear at the top of the class files. The migration
-shared bundle names across widths, factored the width-dependent loops and
-MSHR parameters, and removed classes handled by the interpreter. Production
-builds use no Scala compiler, JVM, migration data, saved event streams,
-saved FIRRTL or previously emitted SystemVerilog.
+Support covers two pinned scalar configurations. The remaining source ports
+are `ShuttleCore` (one body per width), `ShuttleDCache` and `ShuttleDTLB`.
+They use 178 shared [bundle schemas](src/Bundles.nch). These files originated
+in a one-time migration using the Chisel command adapter in
+[Extract.scala](../../port/Extract.scala) and the constructor, connection
+and loop recovery in [lift.py](../../port/lift.py). Source locations appear
+at the top of the class files. Production builds use no Scala compiler,
+JVM, migration data, saved event streams, saved FIRRTL or previously
+emitted SystemVerilog.
 
-The default test edits the original Scala for the fetch-buffer depth and
-a nested tag bank's stall counter. It checks both changes in the emitted
-hardware. It also changes the I-cache ID range and verifies that the
-unsupported negotiated port fails. For an independent differential test,
-run the following commands.
+The default test edits upstream Scala in a temporary directory and checks
+the generated hardware at both widths. It changes fetch-buffer depth,
+a nested tag bank's stall counter, the hazard counter in all four miss
+handlers, instruction field selection in the floating-point pipe, branch
+predictor invalidation, instruction cache response logic, tile wiring,
+`marchid` and the frontend fetch stride. It also changes the I-cache ID
+range and checks that negotiation rejects the unsupported port. Run the
+following commands for an independent differential test.
 
 ```sh
 make scala-tools

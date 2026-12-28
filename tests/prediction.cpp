@@ -196,6 +196,14 @@ void check(const fs::path &root) {
             "ignored predictor change");
   require(count(changed, "BIMBranchPredictorBank", "SyncReadMem(") == 4,
           "edited column count");
+  // The local bimWrite method is called once per fetch slot.
+  patch("bim.scala", "v === 3.U", "v === 2.U");
+  auto threshold = build();
+  auto twos = [&](const Program &p) {
+    return count(p, "BIMBranchPredictorBank", "2.U(2.W)");
+  };
+  require(twos(threshold) == twos(reference) + 4,
+          "ignored saturation threshold in bimWrite");
   patch("tage.scala", "uBitPeriod: Int = 2048", "uBitPeriod: Int = 513");
   try {
     build();

@@ -76,6 +76,11 @@ void interpretDiplomacyBody(Module &, const fs::path &file, const string &outer,
                             const DiplomacyContext &context);
 void interpretDiplomacyBody(Module &, const fs::path &file, const string &outer,
                             const string &impl,
+                            const std::map<string, BoundNode> &nodes,
+                            const DiplomacyContext &context,
+                            const std::map<string, vector<int>> &unusedSources);
+void interpretDiplomacyBody(Module &, const fs::path &file, const string &outer,
+                            const string &impl,
                             const std::map<string, BoundNode> &nodes);
 // Emit a submodule in an existing design. Named children may be supplied by
 // other frontends. Their argument-free constructors import their actual ports.

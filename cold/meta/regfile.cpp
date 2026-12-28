@@ -46,6 +46,17 @@ Val Eval::binary(const string &o, const Val &a, const Val &b,
       return int(x % y);
     reject("invalid operation " + o);
   }
+  if ((o == "+" || o == "-") && a.kind == Val::Sig && b.kind == Val::Sig) {
+    bool sign = a.fields.contains("signed");
+    auto full = op(scope, string(o == "+" ? "add(" : "sub(") + a.signal() +
+                              "," + b.signal() + ")");
+    auto result = op(scope, "tail(" + full.signal() + ",1)", sign ? "" : bind);
+    if (sign) {
+      result = op(scope, "asSInt(" + result.signal() + ")", bind);
+      result.fields["signed"] = 1;
+    }
+    return result;
+  }
   static const std::map<string, string> ops = {
       {"||", "or"}, {"|", "or"},   {"&&", "and"}, {"===", "eq"}, {"=/=", "neq"},
       {"<", "lt"},  {">>", "shr"}, {"<<", "shl"}, {"&", "and"}};
@@ -176,7 +187,7 @@ Val Eval::expr(Code s, const string &scope, const string &bind) {
   if (id == "{")
     v = valueBlock(first.args, scope, bind);
   else if (id == "(")
-    v = expr(first.args, scope, bind);
+    v = expr(first.args, scope, r.code.empty()?bind:"");
   else if (id == "true" || id == "false")
     v = int(id == "true");
   else if (id == "None")
@@ -321,7 +332,8 @@ Val Eval::expr(Code s, const string &scope, const string &bind) {
       auto src = arg(1).signal();
       auto t = vectors.contains(src) ? vectors.at(src) : "U";
       m().def(key, "Reg(" + t + ", clock)");
-      m().assign(key, src);
+      if (!connect || !connect(key, src))
+        m().assign(key, src);
       v = sig(key);
     } else if (id == "PopCount")
       v = popcount(scope, arg(1).seq);
@@ -353,6 +365,8 @@ Val Eval::expr(Code s, const string &scope, const string &bind) {
         v = std::move(item);
       } else if (v.kind == Val::Mem)
         v = access(v, idx, scope);
+      else if (idx.kind == Val::Sig)
+        v = sig(v.signal() + "[" + idx.signal() + "]");
       else
         v = sig(index(v.signal(), idx.count()));
       continue;
@@ -396,7 +410,18 @@ Val Eval::expr(Code s, const string &scope, const string &bind) {
       std::erase_if(v.seq, [](auto &x) { return x.kind == Val::None; });
     else if (member == "W" || member == "get")
       v.integer();
-    else if (member == "B" || member == "U") {
+    else if (member == "S") {
+      int n = v.count();
+      v = sig("(" + to_string(n) + ").S(" +
+              to_string(1 + std::bit_width(unsigned(n))) + ".W)");
+      v.fields["signed"] = 1;
+    } else if ((member == "asUInt" || member == "asSInt") &&
+               v.kind == Val::Sig) {
+      v = op(scope, member + "(" + v.signal() + ")",
+             r.code.empty() ? bind : "");
+      if (member == "asSInt")
+        v.fields["signed"] = 1;
+    } else if (member == "B" || member == "U") {
       int w = r.is("(")
                   ? expr(r.need("(")).count()
                   : std::max(1, int(std::bit_width(unsigned(v.integer()))));

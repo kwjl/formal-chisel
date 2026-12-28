@@ -1187,23 +1187,10 @@ bundle Valid {
   bits: Vec(16, U1)
 }
 
-bundle AutoBundle_7 {
-  master_out: TLBundle
-}
-
 bundle DecoupledIO_U39 {
   flip ready: U1
   valid: U1
   bits: U39
-}
-
-bundle Bundle {
-  flip req: DecoupledIO_U39
-  flip s1_kill: U1
-  flip s2_kill: U1
-  flip s1_paddr: U32
-  flip invalidate: U1
-  resp: Valid_U64
 }
 
 bundle TLBReq {
@@ -1257,24 +1244,10 @@ bundle Valid_BHTUpdate {
   bits: BHTUpdate
 }
 
-bundle Bundle_7 {
-  flip req: Valid_BTBReq
-  resp: Valid_BTBResp
-  flip btb_update: Valid_ShuttleBTBUpdate
-  flip bht_update: Valid_BHTUpdate
-  flip bht_advance: Valid_BTBResp
-  flip flush: U1
-}
-
 bundle DecoupledIO_ShuttleUOP {
   flip ready: U1
   valid: U1
   bits: ShuttleUOP
-}
-
-bundle AutoBundle_8 {
-  icache_master_out: TLBundle
-  flip reset_vector_sink_in: U32
 }
 
 bundle RASUpdate {
@@ -1301,11 +1274,6 @@ bundle ShuttleFrontendIO {
   ras_update: Valid_RASUpdate
 }
 
-bundle ShuttleFrontendBundle {
-  flip cpu: ShuttleFrontendIO
-  ptw: TLBPTWIO
-}
-
 bundle DecoupledIO_WritebackReq {
   flip ready: U1
   valid: U1
@@ -1324,23 +1292,6 @@ bundle DecoupledIO_L1DataReadReq {
   bits: L1DataReadReq
 }
 
-bundle Bundle_10 {
-  flip req: DecoupledIO_WritebackReq
-  meta_read: DecoupledIO_L1MetaReadReq
-  data_req: DecoupledIO_L1DataReadReq
-  flip data_resp: U64
-  release: DecoupledIO_TLBundleC
-}
-
-bundle Bundle_11 {
-  flip req: DecoupledIO_WritebackReq
-  occupied: Vec(2, U1)
-  meta_read: DecoupledIO_L1MetaReadReq
-  data_req: DecoupledIO_L1DataReadReq
-  flip data_resp: U64
-  release: DecoupledIO_TLBundleC
-}
-
 bundle L1MetaWriteReq {
   idx: U6
   way_en: U4
@@ -1354,17 +1305,6 @@ bundle DecoupledIO_L1MetaWriteReq {
   bits: L1MetaWriteReq
 }
 
-bundle Bundle_12 {
-  flip req: DecoupledIO_TLBundleB
-  rep: DecoupledIO_TLBundleC
-  meta_read: DecoupledIO_L1MetaReadReq
-  meta_write: DecoupledIO_L1MetaWriteReq
-  wb_req: DecoupledIO_WritebackReq
-  flip way_en: U4
-  flip mshr_rdy: U1
-  flip block_state: ClientMetadata
-}
-
 bundle DecoupledIO_ShuttleMSHRReq {
   flip ready: U1
   valid: U1
@@ -1376,59 +1316,10 @@ bundle Valid_TLBundleD_2 {
   bits: TLBundleD_2
 }
 
-bundle Bundle_13 {
-  flip req_pri_val: U1
-  req_pri_rdy: U1
-  flip req_sec_val: U1
-  req_sec_rdy: U1
-  flip req_bits: ShuttleMSHRReq
-  flip probe_addr: U32
-  idx_match: U1
-  tag: U20
-  mem_acquire: DecoupledIO_TLBundleA_2
-  flip mem_grant: Valid_TLBundleD_2
-  mem_finish: DecoupledIO_TLBundleE
-  refill: L1DataReadReq
-  meta_write: DecoupledIO_L1MetaWriteReq
-  replay: DecoupledIO_ShuttleMSHRReq
-  wb_req: DecoupledIO_WritebackReq
-  probe_rdy: U1
-}
-
 bundle DecoupledIO_ShuttleDMemResp {
   flip ready: U1
   valid: U1
   bits: ShuttleDMemResp
-}
-
-bundle Bundle_14 {
-  flip req: DecoupledIO_ShuttleDMemReq
-  resp: DecoupledIO_ShuttleDMemResp
-  mem_access: DecoupledIO_TLBundleA_2
-  flip mem_ack: Valid_TLBundleD_2
-  replay_next: U1
-  store_pending: U1
-}
-
-bundle Bundle_15 {
-  flip req: DecoupledIO_ShuttleMSHRReq
-  flip req_data: U64
-  flip req_mask: U8
-  flip probe_addr: U32
-  resp: DecoupledIO_ShuttleDMemResp
-  secondary_miss: U1
-  mem_acquire: DecoupledIO_TLBundleA_2
-  flip mem_grant: Valid_TLBundleD_2
-  mem_finish: DecoupledIO_TLBundleE
-  refill: L1DataReadReq
-  meta_write: DecoupledIO_L1MetaWriteReq
-  replay: DecoupledIO_ShuttleMSHRReq
-  replay_way: U4
-  wb_req: DecoupledIO_WritebackReq
-  probe_rdy: U1
-  fence_rdy: U1
-  replay_next: U1
-  store_pending: U1
 }
 
 bundle L1DataWriteReq {
@@ -1442,11 +1333,6 @@ bundle AutoBundle_11 {
   out: TLBundle_2
 }
 
-bundle AutoBundle_15 {
-  flip anon_in: TLBundle_3
-  anon_out: TLBundle_5
-}
-
 bundle CoreInterrupts {
   debug: U1
   mtip: U1
@@ -1454,13 +1340,6 @@ bundle CoreInterrupts {
   meip: U1
   seip: U1
   lip: Vec(0, U1)
-}
-
-bundle Bundle_22 {
-  flip addr: U12
-  flip cmd: U3
-  rdata: U64
-  flip wdata: U64
 }
 
 bundle CSRDecodeIO {
@@ -1483,53 +1362,6 @@ bundle PerfCounterIO {
   flip inc: U2
 }
 
-bundle Bundle_23 {
-  flip ungated_clock: Clock
-  flip interrupts: CoreInterrupts
-  flip hartid: U10
-  rw: Bundle_22
-  decode: Vec(4, CSRDecodeIO)
-  csr_stall: U1
-  rw_stall: U1
-  eret: U1
-  trap_return: U1
-  singleStep: U1
-  status: MStatus
-  hstatus: HStatus
-  gstatus: MStatus
-  ptbr: PTBR
-  hgatp: PTBR
-  vsatp: PTBR
-  evec: U40
-  flip exception: U1
-  flip retire: U2
-  flip cause: U64
-  flip pc: U40
-  flip tval: U40
-  flip htval: U40
-  flip mhtinst_read_pseudo: U1
-  flip gva: U1
-  time: U64
-  fcsr_rm: U3
-  flip fcsr_flags: Valid_U5
-  flip set_fs_dirty: U1
-  flip rocc_interrupt: U1
-  interrupt: U1
-  interrupt_cause: U64
-  bp: Vec(0, BP)
-  pmp: Vec(0, PMP)
-  counters: Vec(0, PerfCounterIO)
-  csrw_counter: U32
-  inhibit_cycle: U1
-  flip inst: Vec(@retireWidth@, U32)
-  trace: Vec(@retireWidth@, TracedInstruction)
-  mcontext: U0
-  scontext: U0
-  fiom: U1
-  customCSRs: Vec(1, CustomCSRIO)
-  roccCSRs: Vec(0, CustomCSRIO)
-}
-
 bundle Output {
   in: FPInput
   lt: U1
@@ -1541,28 +1373,6 @@ bundle Output {
 bundle Valid_Output {
   valid: U1
   bits: Output
-}
-
-bundle Bundle_28 {
-  flip in: Valid_FPInput
-  out: Valid_Output
-}
-
-bundle Bundle_54 {
-  flip in: Valid_ShuttleUOP
-  flip frs1_data: U65
-  flip frs2_data: U65
-  flip frs3_data: U65
-  flip fcsr_rm: U3
-  flip s1_kill: U1
-  s1_store_data: U64
-  s1_fpiu_toint: U64
-  s1_fpiu_fexc: U
-  s1_fpiu_fdiv: FPInput
-  flip s2_kill: U1
-  out: Valid_FPResult
-  out_rd: U5
-  out_tag: U2
 }
 
 bundle MultiplierResp {
@@ -1781,19 +1591,4 @@ bundle Bundle_67 {
   trace: TraceBundle
   fcsr_rm: U3
   flip traceStall: U1
-}
-
-bundle AutoBundle_16 {
-  buffer_out: TLBundle_5
-  wfi_out: Vec(1, U1)
-  cease_out: Vec(1, U1)
-  halt_out: Vec(1, U1)
-  flip int_local_in_3: Vec(1, U1)
-  flip int_local_in_2: Vec(1, U1)
-  flip int_local_in_1: Vec(2, U1)
-  flip int_local_in_0: Vec(1, U1)
-  trace_core_source_out: TraceCoreInterface
-  trace_source_out: TraceBundle
-  flip reset_vector_in: U32
-  flip hartid_in: U10
 }

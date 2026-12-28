@@ -1,7 +1,7 @@
 // Source-set elaboration. Only declarations reachable from the chosen top are
 // evaluated. Class and method bodies are spans into the original syntax tree.
 // Hardware is emitted at the point where a Scala expression constructs Data.
-#include "interpreter.h"
+#include "cache_units.h"
 #include "regfile.h"
 #include "rename_link.h"
 #include "rocket_tile.h"
@@ -120,14 +120,15 @@ struct ValueRef {
     Memory,
     Params,
     Real,
-    Pattern
+    Pattern,
+    Wide
   } kind = Unit;
   int64_t i = 0;
   double decimal = 0;
   string name, ty;
   bool flip = false, lazy = false, unforcedLiteral = false;
   // Port identity belongs to the value, not its module-local emitted name.
-  bool memoryPort = false, uintLiteral = false;
+  bool memoryPort = false, uintLiteral = false, sintLiteral = false;
   int registerInputWidth = 0;
   vector<ValueRef> items;
   Scope *env = nullptr;
@@ -199,6 +200,7 @@ V lit(int64_t n, int w = 0, bool sign = false) {
                       width + ".W)",
                   (sign ? "S" : "U") + width);
   value.uintLiteral = !sign;
+  value.sintLiteral = sign;
   value.i = n;
   return value;
 }
@@ -252,18 +254,25 @@ struct Circuit {
     pending.push_back(prefix.empty() ? "_T" : "_" + prefix + "_T");
     return string(1, '\0') + to_string(slot) + '\0';
   }
-  void suggest(const V &result, size_t first, const string &name) {
+  void suggest(const V &result, size_t first, const string &name,
+               bool tupleElement = false) {
     if (result.kind == V::List || result.kind == V::Option) {
       for (size_t j = 0; j < result.items.size(); ++j)
         suggest(result.items[j], first,
-                result.kind == V::Option ? name : name + "_" + to_string(j));
-    } else if ((result.kind == V::Signal || result.kind == V::Memory) &&
+                result.kind == V::Option
+                    ? name
+                    : name + "_" + to_string(j + (result.name == "Tuple")),
+                result.name == "Tuple");
+    } else if ((result.kind == V::Signal || result.kind == V::Memory ||
+                result.kind == V::Instance) &&
                result.name.starts_with('\0') &&
                result.name.find('\0', 1) == result.name.size() - 1) {
       auto slot = std::stoul(result.name.substr(1));
-      if (slot >= first && (pending.at(slot) == "_" + prefix + "_T" ||
-                            pending.at(slot) == prefix + "_REG" ||
-                            pending.at(slot).starts_with(name + "_")))
+      if (slot >= first &&
+          (tupleElement || result.kind == V::Instance ||
+           pending.at(slot) == (prefix.empty() ? "_T" : "_" + prefix + "_T") ||
+           pending.at(slot) == prefix + "_REG" ||
+           pending.at(slot).starts_with(name + "_")))
         pending[slot] = name;
     }
   }
@@ -297,6 +306,29 @@ struct Interpreter {
   Program &program;
   explicit Interpreter(Program &p) : program(p) {}
   bool standalone = true;
+  const Boundary *tileBoundary = nullptr;
+  const Tree *tileTree = nullptr;
+  const Boundary *icacheBoundary = nullptr;
+  const CacheContext *cacheContext = nullptr;
+  map<string, unsigned> cacheNames;
+  string cacheCall(const string &fn, const vector<string> &args) {
+    require(cacheContext, "missing TileLink context for " + fn);
+    auto &c = module();
+    auto begin = c.cls->body.size();
+    for (const auto &[key, count] : c.serial)
+      if (count > 0)
+        cacheNames[key] = std::max(cacheNames[key], unsigned(count));
+    auto value = linkedCacheCall(program, *c.cls, *cacheContext, cacheNames, fn,
+                                 c.prefix, args);
+    for (size_t k = begin; k < c.cls->body.size(); ++k) {
+      auto &line = c.cls->body[k];
+      if (line.starts_with("val ")) {
+        auto name = line.substr(4, line.find(' ', 4) - 4);
+        require(c.used.insert(name).second, "duplicate cache binding " + name);
+      }
+    }
+    return value;
+  }
   bool splitMemoryWrites = false;
   bool linkedConnections = false;
   const DiplomacyContext *diplomacy = nullptr;
@@ -435,6 +467,9 @@ struct Interpreter {
     require(lo >= 0 && lo <= hi && hi < 65536 &&
                 (inferred(a) || hi < widthOf(a)),
             "invalid slice of " + a.name + " (" + a.ty + ")");
+    if (sourceNames && a.uintLiteral && hi < 63)
+      return lit((uint64_t(a.i) >> lo) & ((uint64_t(1) << (hi - lo + 1)) - 1),
+                 hi - lo + 1);
     return op("bits", {a}, bits(hi - lo + 1), {hi, lo});
   }
   V joinBits(V hi, V lo, string bind = {}) {
@@ -502,7 +537,7 @@ struct Interpreter {
         if (ch == '.' || ch == '[')
           ch = '_';
       std::erase(prefix, ']');
-      if (nestNames && prefix.starts_with('\0')) {
+      if ((nestNames || cacheContext) && prefix.starts_with('\0')) {
         auto end = prefix.find('\0', 1);
         prefix.replace(
             0, end + 1,
@@ -598,7 +633,7 @@ V Interpreter::select(V x, const string &key) {
     require(x.env && x.env->vars.contains(key),
             "unknown member " + x.name + "." + key);
     auto m = x.env->vars.at(key);
-    if (x.kind == V::Instance) {
+    if (x.kind == V::Instance && m.kind == V::Signal) {
       m.name = x.name + "." + key;
       m.flip = !m.flip;
     }
@@ -658,6 +693,8 @@ V Interpreter::select(V x, const string &key) {
         v.env = env;
     return env->vars.at(key);
   }
+  if (icacheBoundary && x.ty == "TLBundleA" && (key == "user" || key == "echo"))
+    return V(V::Unit, "emptyMetadata");
   reject("missing Bundle member " + key + " in " + x.name);
 }
 
@@ -698,6 +735,18 @@ V Interpreter::subscript(V x, vector<V> args) {
       return xs.at(i.count());
     }
     require(!xs.empty(), "empty hardware selection");
+    if (nestNames) {
+      V acc = xs.front();
+      for (size_t j = 1; j < std::bit_ceil(xs.size()); ++j) {
+        auto idx = j;
+        // Chisel fills incomplete power-of-two subtrees by repeating
+        // the last populated subtree of equal size.
+        while (idx >= xs.size())
+          idx ^= std::bit_floor(idx ^ (xs.size() - 1));
+        acc = mux(binary("===", i, lit(j)), xs[idx], acc);
+      }
+      return acc;
+    }
     V acc = xs.back();
     for (int j = int(xs.size()) - 2; j >= 0; --j)
       acc = mux(binary("===", i, lit(j)), xs[j], acc);
@@ -714,7 +763,9 @@ V Interpreter::subscript(V x, vector<V> args) {
       if (n == 1)
         idx = "0";
       else {
-        if (widthOf(i) > width(n))
+        if (inferred(i))
+          i = slice(binary("|", i, lit(0, width(n))), width(n) - 1, 0);
+        else if (widthOf(i) > width(n))
           i = slice(i, width(n) - 1, 0);
         idx = i.ref();
       }
@@ -771,9 +822,16 @@ V Interpreter::asUInt(V x) {
       fields.push_back(asUInt(select(x, key)));
     return pack(fields);
   }
+  if (sourceNames && x.sintLiteral && widthOf(x) < 63) {
+    auto n = widthOf(x);
+    return lit(x.i & ((int64_t{1} << n) - 1), n);
+  }
   return op("asUInt", {x}, inferred(x) ? "U" : bits(widthOf(x)));
 }
 void Interpreter::connect(V dst, V src, bool bulk, bool lane) {
+  if (dst.kind == V::Unit && dst.name == "emptyMetadata" &&
+      src.name == "DontCare")
+    return;
   // Structural payloads write their immediate fields, including each
   // record of a Vec. Equivalent passive library types can connect as a unit.
   if (dst.memoryPort && src.kind == V::Signal && layouts.contains(dst.ty) &&
@@ -898,9 +956,21 @@ void Interpreter::connect(V dst, V src, bool bulk, bool lane) {
 V Interpreter::binary(string k, V a, V b) {
   if (k == "->")
     return list({a, b});
+  if ((k == "==" || k == "!=") && a.kind == V::Object && b.kind == V::Object) {
+    bool equal = a.env == b.env;
+    if (!equal && a.name == b.name && classes.contains(a.name) &&
+        classes.at(a.name).product) {
+      equal = true;
+      for (auto field : split(classes.at(a.name).constructor)) {
+        auto key = field.front().text;
+        equal &= binary("==", a.env->vars.at(key), b.env->vars.at(key)).truth();
+      }
+    }
+    return int(k == "==" ? equal : !equal);
+  }
   if (k == "contains") {
     for (auto &x : items(a))
-      if (x.host() == b.host())
+      if (binary("==", x, b).truth())
         return 1;
     return 0;
   }
@@ -963,6 +1033,21 @@ V Interpreter::binary(string k, V a, V b) {
       return real(x / y);
     reject("unsupported real arithmetic " + k);
   }
+  if (a.kind == V::Wide || b.kind == V::Wide) {
+    auto widen = [](const V &x) -> __int128 {
+      return x.kind == V::Wide ? __int128(std::stoull(x.name)) : x.host();
+    };
+    auto x = widen(a), y = widen(b);
+    __int128 z;
+    if (k == "+")
+      z = x + y;
+    else if (k == "-")
+      z = x - y;
+    else
+      reject("unsupported wide BigInt operation " + k);
+    require(z >= 0 && z <= UINT64_MAX, "BigInt outside supported range");
+    return V(V::Wide, to_string(uint64_t(z)));
+  }
   if (a.kind == V::Int && b.kind == V::Int) {
     int64_t x = a.i, y = b.i;
     auto safe = [](__int128 value) {
@@ -980,8 +1065,12 @@ V Interpreter::binary(string k, V a, V b) {
       require(y && !(x == INT64_MIN && y == -1), "invalid integer division");
       return k == "/" ? x / y : x % y;
     }
-    if (k == "<<")
-      return safe(__int128(x) * (__int128(1) << b.count(62)));
+    if (k == "<<") {
+      auto z = __int128(x) * (__int128(1) << b.count(63));
+      if (a.name == "BigInt" && z > INT64_MAX && z <= UINT64_MAX)
+        return V(V::Wide, to_string(uint64_t(z)));
+      return safe(z);
+    }
     if (k == ">>")
       return x >> b.count(62);
     if (k == "&")
@@ -1012,6 +1101,8 @@ V Interpreter::binary(string k, V a, V b) {
       return a.truth() && b.truth();
     reject("unknown Scala operator " + k);
   }
+  if (k == "##" && a.kind == V::Option)
+    return a.items.empty() ? b : joinBits(asUInt(a.items[0]), asUInt(b));
   if (k == "##")
     return joinBits(asUInt(a), asUInt(b));
   if (k == "<<" || k == ">>") {
@@ -1134,8 +1225,11 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
   }
   if (id == "isPow2")
     return int(std::has_single_bit(unsigned(arg(1).count())));
-  if (id == "BigInt")
-    return arg(1).host();
+  if (id == "BigInt") {
+    V n(arg(1).host());
+    n.name = "BigInt";
+    return n;
+  }
   if (id == "BitPat") {
     auto x = arg(1);
     require(x.kind == V::Text && x.name.starts_with("b") && x.name.size() > 1 &&
@@ -1240,9 +1334,42 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
     x.kind = V::Memory;
     return x;
   }
+  if (id == "LFSR" && links.contains("MaxPeriodFibonacciLFSR")) {
+    auto width = arg(2).count();
+    auto gen = build("MaxPeriodFibonacciLFSR", {{"", width}},
+                     module().prefix + "_prng");
+    auto io = select(gen, "io"), seed = select(io, "seed");
+    connect(select(seed, "valid"), lit(0));
+    connect(select(seed, "bits"), V(V::Unit, "DontCare"));
+    connect(select(io, "increment"), args[1]);
+    return asUInt(select(io, "out"));
+  }
+  if (id == "Pipe" && args.size() == 3) {
+    auto valid = args[0], payload = args[1];
+    auto name = module().prefix;
+    for (int j = 0; j < args[2].count(); ++j) {
+      name += "_pipe";
+      auto en = valid;
+      valid = primitive("RegNext", {en, lit(0)}, name + "_v");
+      payload = primitive("RegEnable", {payload, en}, name + "_b");
+    }
+    auto out = primitive("Wire", {primitive("Valid", {payload.asType()}, "")},
+                         name + "_out");
+    connect(select(out, "valid"), valid);
+    connect(select(out, "bits"), payload);
+    return out;
+  }
   if (id == "Pipe") {
     auto x = arg(1);
     auto valid = select(x, "valid"), payload = select(x, "bits");
+    if (sourceNames && !bind.empty()) {
+      auto v = primitive("RegNext", {valid, lit(0)}, bind + "_pipe_v");
+      auto b = primitive("RegEnable", {payload, valid}, bind + "_pipe_b");
+      auto out = primitive("Wire", {x.asType()}, bind);
+      connect(select(out, "valid"), v);
+      connect(select(out, "bits"), b);
+      return out;
+    }
     auto out = primitive("Wire", {x.asType()}, bind);
     connect(select(out, "valid"), primitive("RegNext", {valid, lit(0)}, ""));
     connect(select(out, "bits"), primitive("RegEnable", {payload, valid}, ""));
@@ -1265,8 +1392,13 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
         (id == "RegInit" || id == "WireDefault" || id == "WireInit"))
       t.resize(1);
     auto name = bind.empty() ? (wire ? "_wire" : "_reg") : bind;
+    if (nestNames && bind.empty() && id == "RegInit" &&
+        !module().prefix.empty())
+      name = module().prefix;
     if (sourceNames && bind.empty() && enable)
-      name = "r"; // RegEnable.apply declares val r = Reg(...).
+      name =
+          (nestNames && !module().prefix.empty() ? module().prefix + "_" : "") +
+          string("r"); // RegEnable.apply declares val r = Reg(...).
     if (sourceNames && next && !reset &&
         (t.starts_with("U") || t.starts_with("S")) &&
         (t.size() == 1 || std::isdigit(static_cast<unsigned char>(t[1])))) {
@@ -1276,6 +1408,8 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
       if (bind.empty())
         name = (module().prefix.empty() ? "" : module().prefix + "_") + "REG";
     }
+    if (nestNames && bind.empty() && next && !reset && !module().prefix.empty())
+      name = module().prefix + "_REG";
     auto &constructorPrefix = module().constructorPrefix;
     if (!constructorPrefix.empty())
       name = constructorPrefix + "_" + (bind.empty() ? module().prefix : bind);
@@ -1355,6 +1489,18 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
     connect(v, list(std::move(xs)));
     return v;
   }
+  if (id == "ShiftRegister") {
+    require(args.size() == 2 || args.size() == 3,
+            "expected ShiftRegister(data,count[,enable])");
+    auto value = args.front();
+    auto enable = args.size() == 3 ? args.back() : lit(1);
+    for (int j = 0; j < args[1].count(); ++j)
+      value = primitive("RegEnable", {value, enable},
+                        sourceNames && !module().prefix.empty()
+                            ? module().prefix + "_r"
+                            : "");
+    return value;
+  }
   if (id == "Fill" || id == "FillInterleaved") {
     auto n = arg(2).count();
     require(n > 0, "zero Fill count");
@@ -1379,6 +1525,28 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
     }
     return pack(powers);
   }
+  if (id == "OHToUInt" && sourceNames && arg(1).ty.starts_with("U")) {
+    auto x = arg(1);
+    int n = widthOf(x);
+    if (n == 1)
+      return lit(0);
+    int size = std::bit_ceil(unsigned(n));
+    if (n < size)
+      x = joinBits(lit(0, size - n), x);
+    vector<V> upper;
+    auto prefix = module().prefix.empty() ? string{} : module().prefix + "_";
+    for (int half = size / 2; half > 1; half /= 2) {
+      auto hi =
+          op("bits", {x}, bits(half), {half * 2 - 1, half}, prefix + "hi");
+      auto lo = op("bits", {x}, bits(half), {half - 1, 0}, prefix + "lo");
+      upper.push_back(op("orr", {hi}, "U1"));
+      x = binary("|", hi, lo);
+    }
+    x = slice(x, 1, 1);
+    for (auto j = upper.rbegin(); j != upper.rend(); ++j)
+      x = joinBits(*j, x);
+    return x;
+  }
   if (id == "OHToUInt") {
     auto xs = items(arg(1));
     require(!xs.empty(), "empty one-hot");
@@ -1391,6 +1559,14 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
   if (id == "PriorityEncoder" || id == "PriorityEncoderOH") {
     auto xs = items(arg(1));
     require(!xs.empty(), "empty Encoder input");
+    // Chisel PriorityEncoderOH selects directly from the one-hot masks,
+    // with an explicit zero choice for the all-clear case.
+    if (id == "PriorityEncoderOH" && sourceNames && xs.size() < 63) {
+      V v = lit(0, xs.size());
+      for (int j = int(xs.size()) - 1; j >= 0; --j)
+        v = mux(xs[j], lit(int64_t{1} << j, xs.size()), v);
+      return v;
+    }
     V v = lit(xs.size() - 1, std::max(1, width(xs.size())));
     for (int j = int(xs.size()) - 2; j >= 0; --j)
       v = mux(xs[j], lit(j), v);
@@ -1399,6 +1575,29 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
                  primitive("UIntToOH", {v, int(xs.size())}, ""), lit(0));
     return v;
   }
+  if (cacheContext && id == "isWrite") {
+    return hw(cacheCall(id, {arg(1).ref()}), "U1");
+  }
+  if (id == "numBeats1" && global.vars.contains("firstlastHelper")) {
+    auto bundle = arg(1);
+    auto edge = global.vars.at("edge");
+    int width = select(edge, "maxLgSize").count();
+    int bytes = select(select(edge, "manager"), "beatBytes").count();
+    require(width > 0 && width < 31 && std::has_single_bit(unsigned(bytes)),
+            "invalid TileLink transfer size");
+    if (bundle.ty.starts_with("TLBundleE"))
+      return lit(0);
+    auto shifted =
+        binary("<<", lit((1 << width) - 1, width), select(bundle, "size"));
+    auto mask = op("not", {slice(shifted, width - 1, 0)}, bits(width));
+    auto decoded = binary(">>", mask, V(std::countr_zero(unsigned(bytes))));
+    auto opcode = select(bundle, "opcode");
+    bool request = bundle.ty.starts_with("TLBundleA") ||
+                   bundle.ty.starts_with("TLBundleB");
+    auto valid = request ? binary("===", slice(opcode, 2, 2), lit(0))
+                         : slice(opcode, 0, 0);
+    return mux(valid, decoded, lit(0));
+  }
   if (id == "UIntToOH") {
     require(args.size() == 1 || args.size() == 2, "UIntToOH arity");
     auto x = args[0];
@@ -1406,8 +1605,14 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
       x.ty = bits(x.registerInputWidth);
     if (args.size() == 2 && args[1].count() == 1)
       return lit(1);
-    if (args.size() == 2 && widthOf(x) > width(args[1].count()))
-      x = slice(x, width(args[1].count()) - 1, 0);
+    if (args.size() == 2 && widthOf(x) > width(args[1].count())) {
+      int n = width(args[1].count());
+      if (nestNames && !module().prefix.empty())
+        x = op("bits", {x}, bits(n), {n - 1, 0},
+               module().prefix + "_shiftAmount");
+      else
+        x = slice(x, n - 1, 0);
+    }
     auto result = binary("<<", lit(1), x);
     if (args.size() == 2) {
       int n = args[1].count();
@@ -1720,6 +1925,11 @@ void Interpreter::init(const Decl &d, Scope *s, Args args, set<string> &seen,
     return;
   }
   bind(s, d.constructor, std::move(args), root);
+  if (d.product) {
+    V self(V::Object, d.name);
+    self.env = s;
+    s->vars["this"] = self;
+  }
   if (!d.context.empty())
     bind(s, d.context, {});
   Initializers initializers;
@@ -1751,6 +1961,8 @@ void Interpreter::init(const Decl &d, Scope *s, Args args, set<string> &seen,
     }
     if (name == "AffectsChiselPrefix" || importedTraits.contains(name))
       seen.insert(name);
+    else if (linkedConnections && name == "FPUModule")
+      seen.insert("Module");
     else if (classes.contains(name)) {
       if (!(d.kind == "trait" && seen.contains(name) && parentArgs.empty()))
         init(classes.at(name), s, std::move(parentArgs), seen, false, defer);
@@ -1844,8 +2056,14 @@ V Interpreter::construct(string name, Args args, Scope *local) {
   string saved;
   if (prefixed)
     saved = std::exchange(module().constructorPrefix, module().prefix);
+  bool isolate = nestNames && circuit && !prefixed && !decl.product;
+  string outer;
+  if (isolate)
+    outer = std::exchange(module().prefix, "");
   set<string> seen;
   init(decl, s, std::move(args), seen);
+  if (isolate)
+    module().prefix = std::move(outer);
   if (prefixed)
     module().constructorPrefix = std::move(saved);
   require(!seen.contains("Module") && !seen.contains("RawModule"),
@@ -1862,6 +2080,17 @@ V Interpreter::instantiate(string name, Args args, bool root) {
     // Resolve external child constructors by their Scala values and the
     // structural ABI of their Data arguments. Equivalent payload names can
     // occur in different scopes even on a single negotiated link.
+    // Flatten Scala case-class constructor arguments just as in a linked
+    // module with a single specialization. Keep public vals on the child.
+    Args actual = std::move(args);
+    for (auto &[key, value] : actual) {
+      if (value.kind == V::Object && classes.contains(value.name) &&
+          classes.at(value.name).product) {
+        for (auto field : split(classes.at(value.name).constructor))
+          args.emplace_back(key, value.env->vars.at(field.front().text));
+      } else
+        args.emplace_back(key, value);
+    }
     for (const auto &site : families->at(name)) {
       if (site.arguments.size() != args.size())
         continue;
@@ -1883,6 +2112,17 @@ V Interpreter::instantiate(string name, Args args, bool root) {
         continue;
       V child(V::Instance, "", site.key);
       child.env = childPorts.at(site.key);
+      if (classes.contains(name) && !actual.empty()) {
+        auto declarations = split(classes.at(name).constructor);
+        if (declarations.size() == actual.size()) {
+          auto *instance = scope(nullptr);
+          instance->vars = child.env->vars;
+          for (size_t j = 0; j < actual.size(); ++j)
+            if (declarations[j].size() >= 2 && declarations[j][0].text == "val")
+              instance->vars.emplace(declarations[j][1].text, actual[j].second);
+          child.env = instance;
+        }
+      }
       return child;
     }
     reject("unlinked specialization " + name);
@@ -2008,7 +2248,11 @@ V Interpreter::build(const string &name, Args args, string bind) {
     auto index = m.serial[m.prefix + "[]"]++;
     bind = m.prefix + "_" + to_string(index);
   }
-  child.name = module().fresh(bind.empty() ? name : bind);
+  if (cacheContext && !bind.empty()) {
+    child.name = module().temporary();
+    module().pending.back() = bind;
+  } else
+    child.name = module().fresh(bind.empty() ? name : bind);
   if (diplomacy && diplomacy->absent.contains(name))
     for (const auto &path : diplomacy->absent.at(name))
       missingPaths.insert(child.name + "." + path);
@@ -2249,6 +2493,23 @@ V Interpreter::collection(Scope *s, V x, string key, Reader &r) {
       xs.erase(xs.begin(), xs.begin() + len);
     return list(std::move(xs));
   }
+  if (key == "unzip") {
+    vector<V> left, right;
+    for (auto &row : xs) {
+      require(row.kind == V::List && row.items.size() == 2,
+              "unzip expects pairs");
+      left.push_back(row.items[0]);
+      right.push_back(row.items[1]);
+    }
+    return list({list(std::move(left)), list(std::move(right))});
+  }
+  if (key == "indexOf" || key == "contains") {
+    auto item = evaluate(s, r.need("("));
+    for (int j = 0; j < n; ++j)
+      if (binary("==", xs[j], item).truth())
+        return key == "contains" ? 1 : j;
+    return key == "contains" ? 0 : -1;
+  }
   if (key == "zipWithIndex") {
     for (int j = 0; j < n; ++j)
       xs[j] = list({xs[j], j});
@@ -2340,11 +2601,50 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
     while (!cases.empty()) {
       Reader arm{cases};
       arm.need("case");
-      auto pred = arm.next().text;
+      auto patternToken = arm.next();
+      auto pred = patternToken.text;
+      if (pred == "(" || arm.is(":")) {
+        auto *branch = scope(s);
+        auto typed = [&](Reader &r, const V &value) {
+          auto bind = r.next().text;
+          r.need(":");
+          auto expected = r.next().text;
+          if (bind != "_")
+            branch->vars[bind] = value;
+          return (expected == "TLDataChannel" &&
+                  value.ty.starts_with("TLBundle") && value.ty.size() > 8 &&
+                  value.ty[8] != 'E') ||
+                 value.ty == expected || value.ty.starts_with(expected + "_");
+        };
+        bool match = true;
+        if (pred == "(") {
+          auto parts = split(patternToken.args);
+          match =
+              subject.kind == V::List && subject.items.size() == parts.size();
+          for (size_t j = 0; match && j < parts.size(); ++j) {
+            Reader member{parts[j]};
+            match = typed(member, subject.items[j]);
+            member.done();
+          }
+        } else {
+          Reader member{cases.subspan(1)};
+          match = typed(member, subject);
+          arm = member;
+        }
+        arm.need("=>");
+        auto end = find(arm.code, "case");
+        if (match)
+          return block(branch, arm.code.first(end));
+        cases = arm.code.subspan(end);
+        continue;
+      }
       auto payload = pred == "Some" ? arm.need("(") : Code{};
       arm.need("=>");
       auto stop = find(arm.code, "case");
-      bool matches = pred == "_";
+      bool variable = !pred.empty() &&
+                      std::islower(static_cast<unsigned char>(pred.front())) &&
+                      pred != "true" && pred != "false";
+      bool matches = pred == "_" || variable;
       if (!matches) {
         if (pred == "Some" || pred == "None") {
           require(subject.kind == V::Option, "expected Option pattern");
@@ -2366,6 +2666,8 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
       }
       if (matches) {
         auto *branch = scope(s);
+        if (variable)
+          branch->vars[pred] = subject;
         if (pred == "Some")
           pattern(branch, payload, subject.items.at(0));
         return block(branch, arm.code.first(stop));
@@ -2407,7 +2709,7 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
   size_t pos = 0;
   int best = 100;
   for (size_t j = 1; j + 1 < c.size(); ++j) {
-    if (c[j - 1].text == ".")
+    if (c[j - 1].text == "." || c[j + 1].text == ".")
       continue;
     auto it = precedence.find(c[j].text);
     if (it == precedence.end())
@@ -2599,6 +2901,22 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
     m.prefix += ident(prefix.name);
     v = block(scope(s), r.need("{"));
     m.prefix = std::move(saved);
+  } else if (cacheContext && id == "TLArbiter") {
+    r.need(".");
+    r.need("lowestFromSeq");
+    auto args = arguments(s, r.need("("));
+    require(args.size() == 3 && args[0].second.name == "edge" &&
+                args[2].second.kind == V::List,
+            "invalid TLArbiter request");
+    auto sink = args[1].second;
+    auto payload = select(sink, "bits").ty;
+    vector<string> channels{sink.ref(), payload};
+    for (auto &channel : args[2].second.items) {
+      require(select(channel, "bits").ty == payload,
+              "inconsistent TileLink arbitration");
+      channels.push_back(channel.ref());
+    }
+    cacheCall("lowestFromSeq", channels);
   } else if (id == "DescribedSRAM") {
     map<string, V> named;
     for (auto &[key, value] : arguments(s, r.need("(")))
@@ -2649,6 +2967,7 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
       for (auto code : parts)
         values.push_back(evaluate(s, code));
       v = list(std::move(values));
+      v.name = "Tuple";
     }
   } else if (id == "{")
     v = block(scope(s), first.args);
@@ -2705,6 +3024,13 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
     if (ctor.is("["))
       ctor.need("[");
     auto args = ctor.is("(") ? arguments(s, ctor.need("(")) : Args{};
+    if (tileBoundary && ctor.is("(")) {
+      auto supplied = arguments(s, ctor.need("("));
+      require(!supplied.empty() && supplied.back().second.kind == V::Params &&
+                  (supplied.size() == 1 ||
+                   (supplied.size() == 2 && supplied[0].second.name == "edge")),
+              "invalid implicit constructor arguments");
+    }
     ctor.done();
     v = build(target, std::move(args), bindName);
   } else if (id == "new") {
@@ -2811,7 +3137,7 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
       "drop",      "takeRight",  "dropRight",   "isEmpty",      "nonEmpty",
       "isDefined", "forall",     "exists",      "sum",          "product",
       "toSeq",     "toList",     "toVector",    "toArray",      "indexWhere",
-      "distinct",  "transpose"};
+      "distinct",  "transpose",  "unzip",       "indexOf",      "contains"};
   for (;;) {
     if (v.kind == V::Function && !v.name.empty() && v.groups.empty()) {
       auto fn = std::move(v);
@@ -2855,6 +3181,31 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
         if (key == method)
           opt.items.push_back(select(v, method));
       v = std::move(opt);
+      continue;
+    }
+    if (cacheContext && method == "supportsAcquireBFast" &&
+        v.name == "manager") {
+      auto args = arguments(s, r.need("("));
+      require(args.size() == 2, "invalid supportsAcquireBFast arguments");
+      v = hw(cacheCall(method, {args[0].second.ref(), args[1].second.ref()}),
+             "U1");
+      continue;
+    }
+    if (method == "done" && v.kind == V::Object && v.name == "edge" &&
+        global.vars.contains("firstlastHelper")) {
+      auto args = arguments(s, r.need("("));
+      require(args.size() == 1, "expected channel in edge.done");
+      auto channel = args.front().second;
+      auto valid = select(channel, "valid");
+      if (std::any_of(layouts.at(channel.ty).begin(),
+                      layouts.at(channel.ty).end(),
+                      [](const auto &field) { return field.first == "ready"; }))
+        valid = binary("&&", select(channel, "ready"), valid);
+      auto result = call(global.vars.at("firstlastHelper"),
+                         {{"", select(channel, "bits")}, {"", valid}});
+      require(result.kind == V::List && result.items.size() == 4,
+              "invalid firstlastHelper result");
+      v = result.items[2];
       continue;
     }
     if (method == "copy" && v.kind == V::Object && classes.contains(v.name) &&
@@ -2937,7 +3288,13 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
       int w = r.is("(") ? evaluate(s, r.need("(")).count() : 0;
       if (method == "B")
         v.truth();
-      v = lit(v.host(), w, method == "S");
+      if (v.kind == V::Wide) {
+        require(method == "U" && (!w || w >= 64),
+                "invalid BigInt hardware literal");
+        auto width = to_string(w ? w : 64);
+        v = hw(v.name + ".U(" + width + ".W)", "U" + width);
+      } else
+        v = lit(v.host(), w, method == "S");
       v.unforcedLiteral = !w && method != "B";
       continue;
     }
@@ -3020,6 +3377,83 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
           groups.push_back(slice(v, std::min(n, j + size) - 1, j));
       }
       v = list(std::move(groups));
+      continue;
+    }
+    if (tileBoundary && method == "decodeCoreInterrupts" && v.name == "outer") {
+      auto args = arguments(s, r.need("("));
+      require(args.size() == 1, "expected interrupt port");
+      Module m(program, *module().cls);
+      rocketInterrupts(m, *tileTree, *tileBoundary, args[0].second.ref());
+      return {};
+    }
+    if (tileBoundary && method == "findSafe" && v.name == "manager") {
+      auto a = evaluate(s, r.need("("));
+      require(widthOf(a) < 63, "unsupported TileLink address width");
+      vector<V> hits;
+      auto regions = tileBoundary->regions;
+      std::sort(regions.begin(), regions.end(),
+                [](const auto &x, const auto &y) { return x.base < y.base; });
+      for (auto &region : regions) {
+        auto address = binary("^", a, lit(region.base));
+        auto matches =
+            binary("&", address,
+                   lit((~region.mask) & ((uint64_t(1) << widthOf(a)) - 1)));
+        hits.push_back(binary("===", matches, lit(0)));
+      }
+      v = list(std::move(hits));
+      continue;
+    }
+    if (tileBoundary && method == "fastProperty" && v.name == "manager") {
+      auto args = split(r.need("("));
+      require(args.size() == 3, "invalid fastProperty");
+      auto test = lambda(s, args[1]);
+      auto project = lambda(s, args[2]);
+      bool ok = true;
+      for (auto &region : tileBoundary->regions) {
+        V param(V::Object, "manager");
+        param.env = scope(nullptr);
+        param.env->vars["supportsGet"] = region.get.max > 0;
+        ok &= call(test, {{"", param}}).truth();
+      }
+      require(ok, "PTW manager without Get");
+      v = call(project, {{"", int(ok)}});
+      continue;
+    }
+    if (tileBoundary && method == "asBool" && v.name == "TransferSizes") {
+      v = evaluate(s, r.need("("));
+      continue;
+    }
+    if (method == "bitSet") {
+      auto a = arguments(s, r.need("("));
+      require(a.size() == 2, "bitSet index and value required");
+      auto m = binary("<<", lit(1), a[0].second);
+      auto yes = binary("|", v, m);
+      auto neg = [&](V value) { return op("not", {value}, value.ty); };
+      auto no = neg(binary("|", neg(v), m));
+      v = mux(a[1].second, yes, no);
+      continue;
+    }
+    if (icacheBoundary && method == "supportsGetFast" && v.name == "manager") {
+      auto a = arguments(s, r.need("("));
+      require(a.size() == 2, "invalid Get arguments");
+      auto address = a[0].second, size = a[1].second;
+      auto hit = lit(0);
+      for (auto &region : icacheBoundary->regions)
+        if (region.get.max) {
+          auto lo = binary("<=", lit(width(region.get.min)), size);
+          auto high = binary("<=", size, lit(width(region.get.max)));
+          auto aligned = binary("^", address, lit(region.base));
+          auto mask = lit(~region.mask &
+                          ((uint64_t(1) << icacheBoundary->addressBits) - 1));
+          auto matches = binary("===", binary("&", aligned, mask), lit(0));
+          hit =
+              binary("||", hit, binary("&&", binary("&&", lo, high), matches));
+        }
+      v = hit;
+      continue;
+    }
+    if (method == "log2" && v.kind == V::Int) {
+      v = primitive("log2Ceil", {v}, "");
       continue;
     }
     if (method == "toInt" || method == "toBigInt") {
@@ -3188,9 +3622,13 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
       v = v.items.empty() ? evaluate(s, fallback) : V(v.items.at(0));
       continue;
     }
-    if ((method == "_1" || method == "_2" || method == "_3") &&
+    if (method.size() > 1 && method.front() == '_' &&
+        method.find_first_not_of("0123456789", 1) == string::npos &&
         v.kind == V::List) {
-      v = V(v.items.at(method[1] - '1'));
+      auto index = number(method.substr(1));
+      require(index > 0 && size_t(index) <= v.items.size(),
+              "tuple selector outside bounds");
+      v = V(v.items.at(index - 1));
       continue;
     }
     if (collections.contains(method) &&
@@ -3251,7 +3689,15 @@ V Interpreter::statement(Scope *s, Code code) {
       reject("invalid value declaration " + name);
     auto rhs = r.code.subspan(eq + 1);
     if (name == "(") {
-      pattern(s, code.subspan(1, 1), evaluate(s, rhs));
+      auto start = circuit ? module().pending.size() : 0;
+      auto value = evaluate(s, rhs);
+      if (nestNames && circuit && value.kind == V::List) {
+        auto keys = split(code[1].args);
+        for (size_t j = 0; j < keys.size() && j < value.items.size(); ++j)
+          if (!keys[j].empty() && keys[j][0].text != "_")
+            module().suggest(value.items[j], start, keys[j][0].text);
+      }
+      pattern(s, code.subspan(1, 1), value);
       return {};
     }
     if (name == "decode_table" && decoder) {
@@ -3443,6 +3889,9 @@ V Interpreter::statement(Scope *s, Code code) {
       // A Seq assignment to a Vec connects its elements individually.
       if (vectorType(dest.ty))
         prefix.clear();
+      else if (nestNames && prefix.ends_with(']') &&
+               prefix.find('[') != string::npos)
+        prefix.resize(prefix.find('['));
       auto src = named(s, code.subspan(i + 1), prefix, true);
       if (key == "<>" && diplomacy) {
         // Signal direction inside a bundle is relative to its node. Normalize
@@ -3657,7 +4106,15 @@ void buildLinked(Program &p, const fs::path &file, const string &top,
 void buildLinked(Program &p, const fs::path &file, const string &top,
                  const map<string, int> &params, const LinkContext &links,
                  const std::map<string, vector<LinkedClass>> &families) {
+  buildLinkedCache(p, file, top, params, links, families, nullptr);
+}
+void buildLinkedCache(Program &p, const fs::path &file, const string &top,
+                      const std::map<string, int> &params,
+                      const LinkContext &links,
+                      const std::map<string, vector<LinkedClass>> &families,
+                      const CacheContext *context) {
   Interpreter i(p);
+  i.cacheContext = context;
   auto bind = [&](const auto &table, auto &dest) {
     for (auto &[name, spec] : table) {
       dest[name] = spec.key;
@@ -3745,12 +4202,20 @@ void buildLinked(Program &p, const fs::path &file, const string &top,
     auto body = classBody(methodFiles.at(method.file), method.owner);
     bool found = false;
     for (size_t j = 0; j + 1 < body.size(); ++j) {
-      if (body[j].text != "def" || body[j + 1].text != method.name)
+      if ((body[j].text != "def" && body[j].text != "val") ||
+          body[j + 1].text != method.name)
         continue;
       require(!found, "ambiguous source method " + method.name);
       auto code = body.subspan(j);
-      i.block(&i.global, statementOf(code));
-      auto &fn = i.global.vars.at(method.name);
+      auto *owner = &i.global;
+      if (i.typeLinks.contains(method.owner)) {
+        auto &type = i.typeLinks.at(method.owner);
+        if (!i.bundleScopes.contains(type))
+          i.bundleScopes[type] = i.scope(&i.global);
+        owner = i.bundleScopes.at(type);
+      }
+      i.block(owner, statementOf(code));
+      auto &fn = owner->vars.at(method.name);
       if (method.etaExpand && fn.groups.empty())
         fn.groups.emplace_back();
       found = true;
@@ -3776,6 +4241,16 @@ void buildLinked(Program &p, const fs::path &file, const string &top,
   i.instantiate(ident(top), {}, true);
 }
 
+// Import only the overloads used by the negotiated TileLink client.
+static void importUIntToOH1(Interpreter &i) {
+  auto body = i.objects.at("util").body;
+  for (size_t j = 0; j + 1 < body.size(); ++j)
+    if (body[j].text == "def" && body[j + 1].text == "UIntToOH1") {
+      auto rest = body.subspan(j);
+      i.block(&i.global, statementOf(rest));
+    }
+  i.objects.erase("util");
+}
 void interpretDiplomacyBody(Module &m, const fs::path &file,
                             const string &outer, const string &impl,
                             const map<string, BoundNode> &nodes) {
@@ -3786,7 +4261,15 @@ void interpretDiplomacyBody(Module &m, const fs::path &file,
                             const string &outer, const string &impl,
                             const map<string, BoundNode> &nodes,
                             const DiplomacyContext &context) {
+  interpretDiplomacyBody(m, file, outer, impl, nodes, context, {});
+}
+void interpretDiplomacyBody(Module &m, const fs::path &file,
+                            const string &outer, const string &impl,
+                            const map<string, BoundNode> &nodes,
+                            const DiplomacyContext &context,
+                            const map<string, vector<int>> &unusedSources) {
   Interpreter i(m.program);
+  i.nestNames = !unusedSources.empty();
   i.diplomacy = &context;
   i.families = &context.modules;
   i.linkedConnections = i.sourceNames = true;
@@ -3806,7 +4289,7 @@ void interpretDiplomacyBody(Module &m, const fs::path &file,
 
   // Use the same dotted-path parameter binding as a top-level constructor.
   // Each edge gets a distinct lexical object, even for repeated wire types.
-  auto *env = i.scope(nullptr);
+  auto *env = i.scope(&i.global);
   for (auto &[key, binding] : context.values) {
     Args args;
     for (auto &arg : binding.arguments) {
@@ -3825,7 +4308,27 @@ void interpretDiplomacyBody(Module &m, const fs::path &file,
       for (const auto &edge : edges) {
         auto id = "edge" + to_string(i.global.vars.size());
         V metadata(V::Object, id);
-        metadata.env = i.scope(nullptr);
+        metadata.env = i.scope(&i.global);
+        if (unusedSources.contains(edge.wire)) {
+          auto *client = i.scope(nullptr);
+          vector<V> ids;
+          for (auto id : unusedSources.at(edge.wire))
+            ids.emplace_back(id);
+          client->vars["unusedSources"] = list(std::move(ids));
+          auto &value = metadata.env->vars["client"];
+          value = V(V::Object, "client");
+          value.env = client;
+          auto code = i.classes.at("TLEdge").body;
+          set<string> need{"size",    "hasData", "staticHasData",
+                           "corrupt", "data",    "mask"};
+          for (size_t j = 0; j + 1 < code.size() && !need.empty(); ++j) {
+            if (code[j].text != "def" || !need.erase(code[j + 1].text))
+              continue;
+            auto rest = code.subspan(j);
+            i.block(metadata.env, statementOf(rest));
+          }
+          require(need.empty(), "incomplete TLEdge source");
+        }
         i.global.vars.emplace(id, metadata);
         for (auto &[path, value] : edge.params)
           params.emplace(id + "." + path, value);
@@ -3845,6 +4348,8 @@ void interpretDiplomacyBody(Module &m, const fs::path &file,
     obj = V(V::Object, key);
     obj.env = body;
   }
+  if (!unusedSources.empty())
+    importUIntToOH1(i);
   i.inputs(params);
   auto code = i.classes.at(outer).body;
   while (!code.empty()) {
@@ -3857,6 +4362,202 @@ void interpretDiplomacyBody(Module &m, const fs::path &file,
     }
   }
   reject("missing implementation " + outer + "." + impl);
+}
+
+void buildShuttleICache(Program &p, const Tree &tree, const Boundary &b,
+                        const Value &tile, int randomWidth) {
+  // The implementation receives outer.icacheParams and masterNode.out.
+  // Evaluate the unmodified LazyModuleImp with the negotiated D and A
+  // channels and bind its random generator through the Chisel PRNG API.
+  auto &edge = b.from("frontend.masterNode");
+  auto &ic = tile.at("icache");
+  auto &core = tile.at("core");
+  auto sets = ic.at("nSets").asInt(), ways = ic.at("nWays").asInt();
+  auto block = ic.at("blockBytes").asInt();
+  auto off = width(block), idx = width(sets), tag = off + idx;
+  require(edge.beatBytes == unsigned(ic.at("fetchBytes").asInt()) &&
+              !edge.hasBCE && tag <= 12,
+          "unsupported ICache geometry");
+  Interpreter i(p);
+  DiplomacyContext ctx;
+  i.diplomacy = &ctx;
+  i.sourceNames = i.linkedConnections = i.nestNames = true;
+  i.recordPrefix = "ShuttleICache_";
+  i.aliases["ShuttleICacheModule"] = "ShuttleICache";
+  i.importedTraits.insert("HasL1ICacheParameters");
+  i.import({{"MaxPeriodFibonacciLFSR", "MaxPeriodFibonacciLFSR"}});
+  i.expectedArgs["MaxPeriodFibonacciLFSR"] = {randomWidth};
+  for (auto file : {"util/Misc.scala", "tilelink/Edges.scala",
+                    "tilelink/Bundles.scala", "util/package.scala"})
+    i.read(tree.rocket / file);
+  i.labelFile = i.sources.size();
+  i.sourceLabel = "ICache.scala";
+  i.read(tree.shuttle() / "ifu/ICache.scala");
+  importUIntToOH1(i);
+  map<string, int> params{
+      {"outer.icacheParams.fetchBytes", ic.at("fetchBytes").asInt()},
+      {"outer.icacheParams.latency", ic.at("latency").asInt()},
+      {"outer.icacheParams.prefetch", ic.at("prefetch").asBool()},
+      {"vaddrBits", 12 + core.at("pgLevels").asInt() * 9},
+      {"paddrBits", int(edge.addressBits)},
+      {"nSets", sets},
+      {"nWays", ways},
+      {"pgIdxBits", 12},
+      {"idxBits", idx},
+      {"blockOffBits", off},
+      {"pgUntagBits", tag},
+      {"untagBits", tag},
+      {"tagBits", int(edge.addressBits) - tag},
+      {"usingVM", core.at("useVM").asBool()},
+      {"isDM", ways == 1},
+      {"cacheBlockBytes", block},
+      {"lgCacheBlockBytes", off},
+      {"edge.bundle", int(edge.dataBits)},
+      {"edge.manager.minLatency", int(edge.minLatency)},
+      {"edge.manager.beatBytes", int(edge.beatBytes)},
+      {"edge.maxTransfer", int(edge.maxTransfer)},
+      {"edge.maxLgSize", width(edge.maxTransfer)}};
+  for (auto f : {"Arithmetic", "Logical", "PutFull", "PutPartial", "Get",
+                 "Hint", "AcquireT", "AcquireB"})
+    params[string("edge.manager.anySupport") + f] = 0;
+  for (auto &r : b.regions) {
+    params["edge.manager.anySupportGet"] |= r.get.max > 0;
+    params["edge.manager.anySupportPutFull"] |= r.putFull.max > 0;
+    params["edge.manager.anySupportPutPartial"] |= r.putPartial.max > 0;
+    params["edge.manager.anySupportAcquireT"] |= r.acquireT.max > 0;
+    params["edge.manager.anySupportAcquireB"] |= r.acquireB.max > 0;
+  }
+  i.inputs(params);
+  auto metadata = i.global.vars.at("edge");
+  metadata.env->outer = &i.global;
+  for (string owner : {"TLEdge", "TLEdgeOut"}) {
+    auto code = i.classes.at(owner).body;
+    set<string> need = owner == "TLEdge"
+                           ? set<string>{"size", "hasData",   "staticHasData",
+                                         "mask", "numBeats1", "firstlastHelper",
+                                         "count"}
+                           : set<string>{"Get"};
+    for (size_t j = 0; j + 1 < code.size(); ++j) {
+      auto name = code[j + 1].text;
+      if (code[j].text != "def" || !need.contains(name))
+        continue;
+      // Include both count(bits, fire) and count(x: DecoupledIO).
+      if (name != "count" ||
+          (j + 2 < code.size() &&
+           find(code[j + 2].args, "DecoupledIO") < code[j + 2].args.size()))
+        need.erase(name);
+      auto rest = code.subspan(j);
+      i.block(metadata.env, statementOf(rest));
+    }
+    require(need.empty(), "incomplete Instruction TileLink edge methods");
+  }
+  i.typeLinks["TLBundleA"] = "TLBundleA";
+  i.linkedArguments["TLBundleA"] = [&](const Args &a) {
+    return a.size() == 1 && a.front().second.host() == edge.dataBits;
+  };
+  require(b.addressBits < 63, "unsupported address range for fast Get");
+  i.icacheBoundary = &b;
+  auto outer = i.global.vars.at("outer");
+  auto &master = outer.env->vars["masterNode"];
+  master = V(V::Object, "masterNode");
+  master.env = i.scope(nullptr);
+  auto wire = hw("masterNodeOut", "Bus_" + edge.shortName());
+  master.env->vars["out"] = list({list({wire, metadata})});
+  for (char ch : string("BCE"))
+    ctx.zeroDefaults[wire.name + "." + char(ch - 'A' + 'a')] =
+        "Decoupled_TLBundle" + string(1, ch) + "_" + edge.shortName();
+  record(p, "ShuttleICacheAuto", {"master_out: " + wire.ty});
+  i.beforeRoot = [&](Scope *) {
+    i.primitive("IO", {data("ShuttleICacheAuto")}, "auto");
+    auto &m = i.module();
+    m.ports->vars[wire.name] = wire;
+    Module module(p, *m.cls);
+    module.wire(wire.name, wire.ty);
+    module.assign("auto.master_out", wire.name);
+  };
+  i.instantiate("ShuttleICacheModule", {}, true);
+  p.classes.at("ShuttleICache").base = "ShuttleICache";
+}
+
+void buildShuttleTile(Program &p, const Tree &tree, const Boundary &b,
+                      const Value &tile) {
+  auto m = buildShuttleBoundary(p, tree, b, tile);
+  Interpreter i(p);
+  i.sourceNames = i.linkedConnections = i.nestNames = true;
+  i.import({{"ShuttleCore", "ShuttleCore"},
+            {"ShuttleFrontend", "ShuttleFrontend"},
+            {"ShuttleDCache", "ShuttleDCache"},
+            {"PTW", "PTW"},
+            {"ShuttleDCacheArbiter", "ShuttleDCacheArbiter"}});
+  auto file = tree.shuttle() / "common/Tile.scala";
+  i.read(file);
+  Scala src(readSource(file));
+  src.seek("val nPTWPorts = ");
+  int ports = program_detail::integer(src.next());
+  src.expect("+ roccs.map(_.nPTWPorts).sum");
+  src.seek("val sgtcmXbar = LazyModule(new TLXbar())");
+  require(ports == 2 && tile.at("traceParams").type == "None",
+          "unsupported Shuttle PTW or trace parameters");
+  i.inputs({{"outer.nPTWPorts", ports},
+            {"outer.usingPTW", tile.at("core").at("useVM").asBool()}});
+  i.expectedArgs["ShuttleDCacheArbiter"] = {2};
+  i.expectedArgs["PTW"] = {ports};
+  i.typeLinks["ShuttleDCacheIO"] = "ShuttleDCacheIO";
+  i.typeLinks["TLBPTWIO"] = "TLBPTWIO";
+  auto outer = i.global.vars.at("outer");
+  i.linkedArguments["ShuttleCore"] = [&](const Args &args) {
+    return args.size() == 2 && args[0].second.env == outer.env &&
+           args[1].second.name == "edge";
+  };
+  auto object = [&](const string &name) {
+    V v(V::Object, name);
+    v.env = i.scope(nullptr);
+    return v;
+  };
+  i.global.vars["TransferSizes"] = object("TransferSizes");
+  auto &fields = outer.env->vars;
+  fields["p"] = V(V::Params, "p");
+  fields["vector_unit"] = V(V::Option);
+  fields["roccs"] = list({});
+  fields["shuttleParams"] = object("shuttleParams");
+  fields["shuttleParams"].env->vars["traceParams"] = V(V::Option);
+  auto edge = object("edge");
+  edge.env->vars["manager"] = object("manager");
+  Circuit instance{&m.cls, i.scope(nullptr), {}, {}, {}, {}};
+  i.circuit = &instance;
+  for (auto &line : m.cls.body)
+    if (line.starts_with("val "))
+      instance.used.insert(line.substr(4, line.find(' ', 4) - 4));
+  for (string name : {"frontend", "dcache"}) {
+    string child = name == "dcache" ? "ShuttleDCache" : "ShuttleFrontend";
+    auto obj = object(name);
+    V port(V::Instance, name, child);
+    port.env = i.childPorts.at(child);
+    instance.instances.insert(name);
+    if (name == "dcache") {
+      port.env->vars["edge"] = edge;
+      auto node = object("node"), edges = object("edges");
+      edges.env->vars["out"] = list({edge});
+      node.env->vars["edges"] = edges;
+      obj.env->vars["node"] = node;
+    }
+    obj.env->vars["module"] = port;
+    fields[name] = obj;
+  }
+  for (auto &[node, path, ty] : vector<std::tuple<string, string, string>>{
+           {"traceSourceNode", "traceSourceNodeOut", "TraceBundle"},
+           {"traceAuxSinkNode", "traceAuxSinkNodeIn", "TraceAux"},
+           {"hartIdSinkNode", "hartIdSinkNodeIn", bits(b.hartIdBits)}}) {
+    auto obj = object(node);
+    obj.env->vars["bundle"] = hw(path, ty);
+    fields[node] = obj;
+  }
+  i.tileBoundary = &b;
+  i.tileTree = &tree;
+  auto *scope = i.scope(&i.global);
+  auto &d = i.classes.at("ShuttleTileModuleImp");
+  i.block(scope, d.body, &d);
+  instance.resolveNames(p);
 }
 
 void rocketFrontendClasses(set<string> &keys, const Boundary &) {
@@ -3939,6 +4640,82 @@ static void rocketParameters(Interpreter &i, const Tree &t, const Value &tile) {
   root["btb"] =
       i.primitive("Some", {i.construct("BTBParams", std::move(args))}, "");
 }
+void buildShuttleFrontend(Program &p, const Tree &t, const Boundary &b,
+                          const Value &tile) {
+  Interpreter i(p);
+  i.import({{"ShuttleICache", "ShuttleICache"},
+            {"TLB", "ITLB"},
+            {"ShuttleBTB", "ShuttleBTB"},
+            {"RVCExpander", "RVCExpander"},
+            {"ShuttleFetchBuffer", "ShuttleFetchBuffer"}});
+  auto &core = tile.at("core");
+  auto &ic = tile.at("icache");
+  auto fetchBytes = ic.at("fetchBytes").asInt();
+  int nSets = ic.at("nTLBSets").asInt(), ways = ic.at("nTLBWays").asInt(),
+      sectors = ic.at("nTLBBasePageSectors").asInt(),
+      superpages = ic.at("nTLBSuperpages").asInt();
+  i.expectedArgs["TLB"] = {1,    width(fetchBytes), nSets,
+                           ways, sectors,           superpages};
+  i.read(t.rocket / "rocket/TLB.scala");
+  i.read(t.rocket / "rocket/Instructions.scala");
+  i.read(t.shuttle() / "common/Consts.scala");
+  i.read(t.shuttle() / "ifu/Frontend.scala");
+  i.importedTraits = {"HasL1ICacheParameters", "HasCoreParameters"};
+  i.sourceNames = i.linkedConnections = i.nestNames = true;
+  i.recordPrefix = "ShuttleFrontend_";
+  i.aliases["ShuttleFrontendModule"] = "ShuttleFrontend";
+  for (auto type :
+       {"ShuttleFrontendIO", "TLBPTWIO", "TLBResp", "ShuttleFetchBundle"})
+    i.typeLinks[type] = type;
+  i.inputs({{"tileParams.btb.get.nRAS", tile.at("btb").at("nRAS").asInt()},
+            {"tileParams.icache.get.fetchBytes", fetchBytes},
+            {"vaddrBitsExtended", 13 + core.at("pgLevels").asInt() * 9},
+            {"paddrBits", int(b.addressBits)},
+            {"fetchWidth", core.at("fetchWidth").asInt()},
+            {"fetchBytes", fetchBytes},
+            {"coreInstBytes", core.at("instBits").asInt() / 8},
+            {"nTLBSets", nSets},
+            {"nTLBWays", ways}});
+  auto *methods = i.scope(&i.global);
+  auto code = classBody(
+      i.sources.emplace_back(t.rocket / "rocket/BTB.scala").root, "BHTResp");
+  for (size_t n = 0; n + 1 < code.size(); ++n)
+    if (code[n].text == "def" && code[n + 1].text == "taken") {
+      auto rest = code.subspan(n);
+      i.block(methods, statementOf(rest));
+    }
+  i.bundleScopes["BHTResp"] = methods;
+  auto &root = i.global.vars.at("tileParams").env->vars;
+  i.beforeRoot = [&](Scope *env) {
+    auto cache = i.build("ShuttleICache", {}, "icache");
+    auto cachePort = i.select(i.select(cache, "auto"), "master_out");
+    auto autoType = i.recordType(
+        {{"icache_master_out", data(cachePort.ty)},
+         {"reset_vector_sink_in", data(bits(b.resetVectorBits), true)}});
+    auto port = i.primitive("IO", {autoType}, "auto");
+    i.connect(i.select(port, "icache_master_out"), cachePort, true);
+    auto reset = i.select(port, "reset_vector_sink_in");
+    auto host = [&](map<string, V> fields) {
+      V obj(V::Object);
+      obj.env = i.scope(nullptr);
+      obj.env->vars = std::move(fields);
+      return obj;
+    };
+    auto outer =
+        host({{"p", V(V::Params, "p")},
+              {"icache", host({{"module", cache}})},
+              {"icacheParams", root.at("icache").items.at(0)},
+              {"resetVectorSinkNode", host({{"bundle", reset}})},
+              {"masterNode",
+               host({{"edges",
+                      host({{"out", list({V(V::Object, "TLEdgeOut")})}})}})}});
+    i.global.vars["outer"] = outer;
+    env->vars["outer"] = outer;
+  };
+  i.instantiate("ShuttleFrontendModule", {}, true);
+  p.classes.at("ShuttleFrontend").base = "ShuttleFrontend";
+}
+
 void buildRocketFrontend(Program &p, const Tree &t, const Boundary &b,
                          const Value &tile) {
   Interpreter i(p);

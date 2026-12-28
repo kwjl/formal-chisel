@@ -42,19 +42,14 @@ def _prepare(work, width):
     (work / "shuttle").symlink_to(tree, target_is_directory=True)
     src = HERE / "src"
     for path in src.glob("*.nch"):
-        if path.stem in ("ShuttleCore2", "ShuttleCore3", "ShuttleDCacheMSHR"):
+        if path.stem in ("ShuttleCore2", "ShuttleCore3"):
             continue
         dst = design / path.name
-        if path.stem in ("Bundles", "CSRFile", "ShuttleFrontend"):
+        if path.stem == "Bundles":
             dst.write_text(path.read_text().replace("@retireWidth@", str(width)))
         else:
             dst.symlink_to(path)
     (design / "ShuttleCore.nch").symlink_to(src / f"ShuttleCore{width}.nch")
-    mshr = (src / "ShuttleDCacheMSHR.nch").read_text()
-    for index in range(4):
-        name = "ShuttleDCacheMSHR" + (f"_Variant{index + 1}" if index else "")
-        (design / (name + ".nch")).write_text(mshr.replace("@name@", name).replace(
-            "@id@", str(index)).replace("@idWidth@", str(max(1, index.bit_length()))))
     (design / "annotations.json").write_text(json.dumps(_annotations(width)))
     return design
 

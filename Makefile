@@ -120,7 +120,7 @@ build/meta/test-multiply: build/meta/multiply.o build/meta/branch.o
 build/meta/test-collapsing: build/meta/collapsing.o build/meta/regfile.o
 build/meta/test-arrays: build/meta/arrays.o build/meta/diplomacy.o
 
-build/meta/test-prediction: build/meta/prediction.o build/meta/predictor.o build/meta/diplomacy.o build/meta/cache_units.o
+build/meta/test-prediction: build/meta/prediction.o build/meta/predictor.o build/meta/diplomacy.o build/meta/cache_units.o build/meta/regfile.o
 EXECUTION_OBJECTS := build/meta/execution.o build/meta/divider.o build/meta/ptw.o build/meta/nbdtlb.o build/meta/icache.o build/meta/diplomacy.o
 RENAME_OBJECTS := $(EXECUTION_OBJECTS) build/meta/cache_units.o build/meta/regfile.o build/meta/rename.o build/meta/rename_decode.o
 build/meta/test-rename: $(RENAME_OBJECTS)
@@ -136,6 +136,7 @@ build/meta/test-csr: build/meta/csr.o build/meta/csr_decode.o build/meta/rename_
 build/meta/test-interface_types: build/meta/interface_types.o build/meta/diplomacy.o
 build/meta/test-bundle_eval: build/meta/boom_types.o build/meta/records.o build/meta/interface_types.o build/meta/diplomacy.o
 INTERPRETER_OBJECTS := build/meta/interpreter.o build/meta/rocket_decode.o build/meta/csr_decode.o build/meta/rename_decode.o
+INTERPRETER_OBJECTS += build/meta/tile.o build/meta/cache_units.o build/meta/diplomacy.o
 build/meta/test-arrays build/meta/test-regfile build/meta/test-collapsing build/meta/test-rename build/meta/test-prediction build/meta/test-interpreter build/meta/test-network build/meta/test-library build/meta/test-rocket_cache build/meta/test-decoder: $(INTERPRETER_OBJECTS)
 build/meta/test-rocket_cache: build/meta/records.o build/meta/boom_types.o build/meta/interface_types.o $(RENAME_OBJECTS) build/meta/rocket_cache.o build/meta/rocket_tile.o build/meta/buffer.o build/meta/queue.o build/meta/library.o build/meta/tile.o build/meta/network.o
 GENERATOR_TESTS := $(addprefix build/meta/test-,interface_types bundle_eval rocket_cache interpreter network library regfile branch multiply collapsing arrays prediction rename execution csr)

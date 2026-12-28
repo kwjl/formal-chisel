@@ -554,8 +554,12 @@ struct Engine : Module {
     }
     return v;
   }
+  bool halfPrecision() const {
+    const auto &fpu = ctx.core.at("fpu");
+    return fpu.fields.contains("minFLen") && fpu.at("minFLen").asInt() == 16;
+  }
   // Lower HardFloat's parameterized rawFloatFromRecFN and fNFromRecFN
-  // expressions. Use one implementation for both widths in Rocket's ieee.
+  // expressions. Use one implementation for all widths in Rocket's ieee.
   string unrecoded(const string &name, const string &x, int e, int sig) {
     Scala raw(readSource(ctx.tree.hardfloat / "rawFloatFromRecFN.scala"));
     raw.seek("object rawFloatFromRecFN");
@@ -584,7 +588,11 @@ struct Engine : Module {
     bind(special, op("eq", select(exp, e, e - 1), specialCode));
     auto rawPrefix = in;
     in = fresh(in);
-    def(in, e == 11 ? "Wire(RawFloat_2)" : "Wire(RawFloat_3)");
+    auto type = halfPrecision() ? (e == 11  ? "RawFloat"
+                                   : e == 8 ? "RawFloat_2"
+                                            : "RawFloat_3")
+                                : (e == 11 ? "RawFloat_2" : "RawFloat_3");
+    def(in, string("Wire(") + type + ")");
     target = rawPrefix + "_out_isNaN";
     assign(in + ".isNaN", op("and", special, select(exp, e - 2)));
     target = rawPrefix + "_out_isInf";
@@ -647,11 +655,12 @@ struct Engine : Module {
     auto hi = bind(fresh(name + "_hi"), op("cat", in + ".sign", expOut));
     return bind(fresh(name), op("cat", hi, fract));
   }
-  string unswizzle(const string &id, const string &x) {
+  string unswizzle(const string &id, const string &x, int prevWidth = 32,
+                   int sig = 53) {
     target = id;
-    auto sign = select(x, 31);
-    auto upper = select(x, 52);
-    auto low = select(x, 30, 0);
+    auto sign = select(x, prevWidth - 1);
+    auto upper = select(x, sig - 1);
+    auto low = select(x, prevWidth - 2, 0);
     auto hi = bind(fresh(id + "_hi"), op("cat", sign, upper));
     return bind(fresh(id), op("cat", hi, low));
   }
@@ -666,15 +675,22 @@ struct Engine : Module {
         "Cat(unrecoded >> "
         "prevT.ieeeWidth,Mux(t.isNaN(x),prevUnrecoded,unrecoded(prevT."
         "ieeeWidth-1,0))) } }");
-    auto save = target;
-    auto wide = unrecoded(save + "_unrecoded", x, 11, 53);
-    auto prev = unswizzle(save + "_prevRecoded", x);
-    auto narrow = unrecoded(save + "_prevUnrecoded", prev, 8, 24);
-    target = save;
-    auto hi = op("shr", wide, "32");
-    auto boxed = op("andr", select(x, 63, 61));
-    auto lo = op("mux", boxed, narrow, select(wide, 31, 0));
-    return op("cat", hi, lo);
+    return ieee(x, target, 11, 53);
+  }
+  string ieee(const string &x, string prefix, int e, int sig) {
+    auto bits = e + sig;
+    if (bits == (halfPrecision() ? 16 : 32))
+      return unrecoded(prefix, x, e, sig);
+    auto wide = unrecoded(prefix + "_unrecoded", x, e, sig);
+    auto prev = unswizzle(prefix + "_prevRecoded", x, bits / 2, sig);
+    auto narrow = ieee(prev, prefix + "_prevUnrecoded", bits == 64 ? 8 : 5,
+                       bits == 64 ? 24 : 11);
+    target = prefix;
+    auto hi = op("shr", wide, to_string(bits / 2));
+    auto boxed = op("andr", select(x, bits - 1, bits - 3));
+    auto lo = op("mux", boxed, narrow, select(wide, bits / 2 - 1, 0));
+    auto out = op("cat", hi, lo);
+    return bits == 64 ? out : bind(fresh(prefix), out);
   }
   // FType.unsafeConvert resizes the significand and rebiases the
   // exponent, preserving the special codes in the upper three bits.
@@ -689,20 +705,26 @@ struct Engine : Module {
     sign = fresh(sign);
     bind(sign, select(x, fromE + fromS));
     target = frac;
+    frac = fresh(frac);
     bind(frac, select(x, fromS - 2, 0));
     target = exp;
+    exp = fresh(exp);
     bind(exp, select(x, fromE + fromS - 1, fromS - 1));
     auto fract = prefix + "_fractOut", out = prefix + "_expOut";
     target = fract;
+    fract = fresh(fract);
     bind(fract, op("shr", op("shl", frac, to_string(toS)), to_string(fromS)));
     auto code = out + "_expCode";
     target = code;
+    code = fresh(code);
     bind(code, select(exp, fromE, fromE - 2));
     auto common = out + "_commonCase";
     target = common;
+    common = fresh(common);
     auto sum = op("tail", op("add", exp, lit(1u << toE)), "1");
     bind(common, op("tail", op("sub", sum, lit(1u << fromE)), "1"));
     target = out;
+    out = fresh(out);
     auto isZero = op("eq", code, zero);
     auto special = op("or", isZero, op("geq", code, lit(6)));
     auto high = op("cat", code, select(common, toE - 3, 0));
@@ -794,11 +816,12 @@ struct Engine : Module {
         bind(fresh(bigger), op("mux", test, swizzled, all + ".U(65.W)"));
     target = outer;
     auto narrow = bind(fresh(outer + "_opts_0"), op("or", wide, zero));
-    auto selectTag =
-        op("eq",
-           (cls.base == "IntToFPUnit" || cls.base == "FPU") ? tag
-                                                            : truncIndex(tag),
-           one);
+    auto selectTag = op("eq",
+                        (cls.base == "IntToFPUnit" || cls.base == "FPU" ||
+                         cls.base == "FDivSqrtUnit")
+                            ? tag
+                            : truncIndex(tag),
+                        one);
     return op("mux", selectTag, x, narrow);
   }
   string sanitize(const string &x) {
@@ -1763,6 +1786,15 @@ struct Engine : Module {
     require(parts.size() == 10, "FCLASS must produce ten bits");
     return concat(target, parts, true);
   }
+  // Chisel pads the final entry of a three-format Seq to four indices.
+  string selectFormat(const string &tag, const string &h, const string &s,
+                      const string &d) {
+    if (h.empty())
+      return op("mux", op("eq", truncIndex(tag), one), d, s);
+    auto a = op("mux", op("eq", tag, one), s, h);
+    auto b = op("mux", op("eq", tag, lit(2)), d, a);
+    return op("mux", op("eq", tag, lit(3)), d, b);
+  }
   void fpToInt() {
     Scala s(readSource(ctx.tree.rocket / "tile/FPU.scala"));
     s.seek("def classify(x:UInt) = {");
@@ -1801,10 +1833,17 @@ struct Engine : Module {
       s.expect("ieee(");
       auto input = ref(s);
       s.expect(")(t.ieeeWidth-1,0))): Seq[UInt])(tag)");
+      string shortValue;
+      if (halfPrecision()) {
+        auto h = select(ieee(input), 15, 0);
+        auto pair =
+            prefix == "toint_ieee" ? extend(h, 16, 32) : op("cat", h, h);
+        shortValue = op("cat", pair, pair);
+      }
       auto half = select(ieee(input), 31, 0);
       auto fill = op("cat", half, half);
       auto full = select(ieee(input), 63, 0);
-      return op("mux", op("eq", truncIndex(tag), one), full, fill);
+      return selectFormat(tag, shortValue, fill, full);
     };
     s.expect(
         "val toint_ieee=(floatTypes.map(t=>if(t==FType.H) "
@@ -1848,10 +1887,15 @@ struct Engine : Module {
     auto x = ref(s);
     s.expect(",t))):Seq[UInt])(tag)");
     target = "classify_out";
+    string half;
+    if (halfPrecision()) {
+      auto h = convert(x, 11, 53, 5, 11, "classify_out");
+      half = classify(classifyBody, h, 5, 11);
+    }
     auto narrow = convert(x, 11, 53, 8, 24, "classify_out");
     auto c0 = classify(classifyBody, narrow, 8, 24);
     auto c1 = classify(classifyBody, x, 11, 53);
-    bind(target, op("mux", op("eq", truncIndex(tag), one), c1, c0));
+    bind(target, selectFormat(tag, half, c0, c1));
     ints["minXLen"] = 32;
     ints["maxExpWidth"] = 11;
     ints["maxSigWidth"] = 53;
@@ -2193,7 +2237,8 @@ struct Engine : Module {
 };
 } // namespace
 void buildFloatUnits(Program &p, const Tree &tree, const Value &core) {
-  if (core.type == "RocketCoreParams" || tree.boom.filename() == "v3") {
+  if (core.type == "RocketCoreParams" || core.type == "ShuttleCoreParams" ||
+      tree.boom.filename() == "v3") {
     Context ctx(tree, core, Context::FloatingPoint{});
     Engine(p, ctx, "FPToInt").fpToInt();
     if (core.type == "RocketCoreParams")
@@ -2221,9 +2266,34 @@ void executionClasses(std::set<string> &keys, const Boundary &) {
   keys.insert("UniqueExeUnit");
   keys.insert("ALUUnit");
 }
+// The expression evaluator and the shared floating-point lowerer use the
+// same Chisel names, including counters for repeated calls in a nested Mux.
+string emitCoreFloat(Module &parent, const Tree &tree, const Value &core,
+                     std::map<string, unsigned> &names, const string &scope,
+                     const string &op, const string &data, const string &tag,
+                     const string &format) {
+  Context ctx(tree, core, Context::FloatingPoint{});
+  Engine converter(parent, ctx);
+  converter.target = scope;
+  converter.serial.swap(names);
+  string result;
+  if (op == "box")
+    result = converter.box(data, tag);
+  else if (op == "recode")
+    result = converter.recode(data, tag);
+  else if (op == "unbox")
+    result = converter.unbox(data, tag, format);
+  else if (op == "sanitizeNaN") {
+    converter.ints["t"] = format == "D";
+    result = converter.sanitize(data);
+  } else
+    require(false, "unsupported FP operator " + op);
+  converter.serial.swap(names);
+  return result;
+}
 string emitCoreIeee(Module &parent, const Tree &tree, const Value &core,
                     const string &scope, const string &x) {
-  Context ctx(tree, core);
+  Context ctx(tree, core, Context::FloatingPoint{});
   Engine converter(parent, ctx);
   converter.target = scope;
   return converter.ieee(x);

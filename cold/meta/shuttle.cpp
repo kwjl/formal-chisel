@@ -1,7 +1,9 @@
 #include "shuttle.h"
 #include "../native/generic.h"
 #include "arrays.h"
+#include "cache_units.h"
 #include "config.h"
+#include "csr.h"
 #include "diplomacy.h"
 #include "execution.h"
 #include "fp.h"
@@ -172,7 +174,19 @@ Program build(const fs::path &sources, const fs::path &dir, unsigned width,
                     "L1MetadataArrayBanked", "PMAChecker", "PMPChecker_s3"});
   auto &master = b.from("tlMasterXbar.node");
   generated.insert("TLXbar_MasterXbar_ShuttleTile_i2_o1_" + master.shortName());
-  Program p(dir);
+  generated.insert({"ShuttleDCacheMSHRFile", "MultiWritebackUnit", "IOHandler",
+                    "WritebackUnit", "ProbeUnit"});
+  for (int i = 0; i < mshr; ++i)
+    generated.insert(i ? "ShuttleDCacheMSHR_Variant" + to_string(i + 1)
+                       : "ShuttleDCacheMSHR");
+  generated.insert({"FPToInt", "ShuttleFPPipe"});
+  generated.insert("ShuttleBTB");
+  generated.insert("TLWidthWidget8_Variant3");
+  generated.insert("ShuttleICache");
+  generated.insert("ShuttleTile");
+  generated.insert("CSRFile");
+  generated.insert("ShuttleFrontend");
+  Program p(dir, {"ShuttleTile"});
   for (auto &key : generated) {
     require(!p.classes.contains(key), "duplicate Shuttle generator " + key);
     auto &cls = p.classes[key];
@@ -185,8 +199,56 @@ Program build(const fs::path &sources, const fs::path &dir, unsigned width,
                       {dcache.shortName(), "TLBundle_2"},
                       {b.shortName(), "TLBundle_5"}});
   buildLocalNetwork(p, tree, b, tile, p.top, "TLXbar_i0_o0_a1d8s1k1z1u");
-  buildSignalBridges(p, tree, b);
+
   buildTemplates(p, tree.rocket / "util/Repeater.scala", "Repeater", repeaters);
+  {
+    auto &out = b.from(master.sink);
+    require(master.beatBytes * 2 == out.beatBytes && out.hasBCE &&
+                master.hasBCE,
+            "invalid external Shuttle adapter");
+    auto inType = "Bus_" + master.shortName(),
+         outType = "Bus_" + out.shortName();
+    record(p, "ExternalWidthPorts",
+           {"flip anon_in: " + inType, "anon_out: " + outType});
+    Module m(p, "TLWidthWidget8_Variant3", "TLWidthWidget8", "auto",
+             "ExternalWidthPorts");
+    m.wire("anonIn", inType);
+    m.wire("anonOut", outType);
+    m.assign("auto.anon_out", "anonOut");
+    m.assign("anonIn", "auto.anon_in");
+    DiplomacyContext ctx;
+    auto node = adapterNode(b, master, out, "anon", ctx);
+    for (auto *e : {&node.in.front(), &node.out.front()}) {
+      for (auto owner : {"manager", "client"})
+        for (auto f : {"Arithmetic", "Logical", "PutFull", "PutPartial", "Get",
+                       "Hint", "AcquireT"})
+          e->params[string(owner) + ".anySupport" + f] = 0;
+      for (auto &region : b.regions) {
+        e->params["manager.anySupportGet"] |= region.get.max > 0;
+        e->params["manager.anySupportPutFull"] |= region.putFull.max > 0;
+        e->params["manager.anySupportPutPartial"] |= region.putPartial.max > 0;
+        e->params["manager.anySupportAcquireT"] |= region.acquireT.max > 0;
+      }
+    }
+    vector<int> unused;
+    for (unsigned id = 0; id < master.endSourceId; ++id) {
+      bool present = false;
+      for (auto &edge : b.edges)
+        if (edge.sink == master.source)
+          present |= id >= edge.sourceOffset &&
+                     id - edge.sourceOffset < edge.endSourceId;
+      if (!present)
+        unused.push_back(id);
+    }
+    ctx.sources = {tree.rocket / "util/Repeater.scala",
+                   tree.rocket / "util/Misc.scala",
+                   tree.rocket / "tilelink/Edges.scala",
+                   tree.rocket / "util/package.scala"};
+    ctx.modules["Repeater"] = repeaters;
+    interpretDiplomacyBody(m, tree.rocket / "tilelink/WidthWidget.scala",
+                           "TLWidthWidget", "Impl", {{"node", node}}, ctx,
+                           {{"anonIn", unused}, {"anonOut", unused}});
+  }
   buildCompressed(p, tree, core, shuttle / "common/Consts.scala");
   Scala cpu(readSource(shuttle / "exu/Core.scala"));
   cpu.seek("new PipelinedMultiplier(");
@@ -216,8 +278,141 @@ Program build(const fs::path &sources, const fs::path &dir, unsigned width,
   auto bits = program_detail::integer(ic.next());
   ic.expect(", refill_fire)");
   fibonacci(p, tree, {{"MaxPeriodFibonacciLFSR", {bits}}});
+  buildShuttleICache(p, tree, b, tile, bits);
   buildDivider(p, tree, core, shuttle / "exu/Core.scala");
   buildPMA(p, tree, b);
+  buildShuttleCacheUnits(p, tree, b, tile);
+  Scala edge(readSource(tree.rocket / "tilelink/Edges.scala"));
+  edge.seek("def numBeats1(x: TLChannel)");
+  edge.seek("val decode = UIntToOH1(size(bundle), maxLgSize) >> "
+            "log2Ceil(manager.beatBytes) Mux(hasData(bundle), decode, 0.U)");
+  edge.seek(
+      "def done(bits:TLChannel,fire:Bool):Bool=firstlastHelper(bits,fire)._3");
+  edge.expect("def done(x:DecoupledIO[TLChannel]):Bool=done(x.bits,x.fire)");
+  LinkContext wb;
+  wb.sourceNames = true;
+  wb.methods.push_back(
+      {tree.rocket / "tilelink/Edges.scala", "TLEdge", "firstlastHelper"});
+  wb.modules["WritebackUnit"] = {"WritebackUnit", {}};
+  for (auto t : {"L1MetaReadReq", "L1DataReadReq"})
+    wb.types[t] = {t, {}};
+  for (auto t : {"TLBundleC", "WritebackReq"})
+    wb.types[t] = {t, {int(dcache.dataBits)}};
+  buildLinked(p, shuttle / "dmem/MultiWritebackUnit.scala",
+              "MultiWritebackUnit",
+              {{"n", dcp.at("nWbs").asInt()},
+               {"edge.bundle", int(dcache.dataBits)},
+               {"edge.maxLgSize",
+                int(std::bit_width(unsigned(dcache.maxTransfer - 1)))},
+               {"edge.manager.beatBytes", int(dcache.beatBytes)},
+               {"maxTransfer", int(dcache.maxTransfer)},
+               {"manager.beatBytes", int(dcache.beatBytes)},
+               {"encRowBits", dc.at("rowBits").asInt()}},
+              wb);
+  LinkContext misses;
+  misses.sourceNames = misses.sourceLocations = true;
+  misses.types["L1RefillReq"] = {"L1DataReadReq", {}};
+  for (auto t : {"ShuttleMSHRReq", "ShuttleDMemResp", "L1MetaWriteReq"})
+    misses.types[t] = {t, {}};
+  for (auto t : {"TLBundleA", "TLBundleD", "TLBundleE", "WritebackReq"}) {
+    bool narrow = string(t) == "TLBundleA" || string(t) == "TLBundleD";
+    misses.types[t] = {string(t) + (narrow ? "_2" : ""),
+                       {int(dcache.dataBits)}};
+  }
+  misses.modules["IOHandler"] = {"IOHandler", {int(mshr)}};
+  std::map<string, vector<LinkedClass>> modules{{"Arbiter", arb}};
+  for (int i = 0; i < mshr; ++i)
+    modules["ShuttleDCacheMSHR"].push_back(
+        {i ? "ShuttleDCacheMSHR_Variant" + to_string(i + 1)
+           : "ShuttleDCacheMSHR",
+         {i}});
+  CacheContext cacheContext{tree, b, tile};
+  int blockOffset = std::bit_width(unsigned(dc.at("blockBytes").asInt() - 1));
+  int untagged =
+      blockOffset + std::bit_width(unsigned(dc.at("nSets").asInt() - 1));
+  buildLinkedCache(p, shuttle / "dmem/MSHRs.scala", "ShuttleDCacheMSHRFile",
+                   {{"coreDataBits", core.at("xLen").asInt()},
+                    {"coreDataBytes", core.at("xLen").asInt() / 8},
+                    {"paddrBits", int(b.addressBits)},
+                    {"nWays", dc.at("nWays").asInt()},
+                    {"edge.bundle", int(dcache.dataBits)},
+                    {"edge.manager.beatBytes", int(dcache.beatBytes)},
+                    {"cfg.nMSHRs", mshr},
+                    {"nIOMSHRs", mmio},
+                    {"cfg.nSDQ", dc.at("nSDQ").asInt()},
+                    {"tagBits", int(b.addressBits) - untagged},
+                    {"untagBits", untagged},
+                    {"lgCacheBlockBytes", blockOffset}},
+                   misses, modules, &cacheContext);
+  buildFloatUnits(p, tree, core);
+  LinkContext fpipe;
+  auto fpu = tree.rocket / "tile/FPU.scala";
+  fpipe.dependencies = {fpu};
+  fpipe.sourceNames = true;
+  fpipe.symbol = "ShuttleFPPipe";
+  for (auto method : {"unbox", "isBox", "floatTypes", "maxType", "minType",
+                      "prevType", "typeTag", "typeTagGroup"})
+    fpipe.methods.push_back({fpu, "HasFPUParameters", method, false});
+  for (auto type : {"ShuttleUOP", "FPInput", "FPResult"})
+    fpipe.types[type] = {type, {}};
+  for (auto key : {"RD_MSB", "RD_LSB", "rd"})
+    fpipe.methods.push_back(
+        {shuttle / "common/MicroOp.scala", "ShuttleUOP", key, false});
+  auto &fp = core.at("fpu");
+  int fpLatency = fp.at("dfmaLatency").asInt();
+  fpipe.modules["FPToInt"] = {"FPToInt", {}};
+  for (auto module : {"IntToFP", "FPToFP"})
+    fpipe.modules[module] = {module, {fpLatency}};
+  std::vector<LinkedClass> fmas;
+  for (auto [exp, sig] : {std::pair(11, 53), {8, 24}, {5, 11}})
+    fmas.push_back(
+        {"FPUFMAPipe_l" + to_string(fpLatency) + "_f" + to_string(exp + sig),
+         {fpLatency, exp, sig}});
+  buildLinked(p, shuttle / "exu/FPU.scala", "ShuttleFPPipe",
+              {{"tileParams.core.fpu.get.dfmaLatency", fpLatency},
+               {"minFLen", fp.at("minFLen").asInt()},
+               {"fLen", fp.at("fLen").asInt()}},
+              fpipe, {{"FPUFMAPipe", fmas}});
+  LinkContext predictor;
+  auto &btb = tile.at("btb");
+  auto &bht = btb.at("bhtParams");
+  auto targetSource = tree.rocket / "rocket/BTB.scala";
+  predictor.dependencies = {targetSource,
+                            tree.rocket / "util/Replacement.scala",
+                            tree.rocket / "util/Misc.scala"};
+  // The linked Shuttle parameters below supply this inherited trait.
+  // Rocket evaluates the same trait directly in its own parameter scope.
+  predictor.traits.insert({"ReplacementPolicy", "HasBtbParameters"});
+  predictor.sourceNames = true;
+  predictor.symbol = "ShuttleBTB";
+  for (auto type :
+       {"BTBReq", "BTBResp", "BHTUpdate", "BHTResp", "ShuttleBTBUpdate"})
+    predictor.types[type] = {type, {}};
+  predictor.methods.push_back({targetSource, "BHTResp", "taken", false});
+  for (auto name : {"entries", "nPages", "updatesOutOfOrder"})
+    predictor.methods.push_back(
+        {targetSource, "HasBtbParameters", name, false});
+  auto fetchBytes = tile.at("icache").at("fetchBytes").asInt();
+  auto lineCount = tile.at("icache").at("nSets").asInt();
+  auto matchBits = std::max(
+      btb.at("nMatchBits").asInt(),
+      int(std::bit_width(unsigned(c.cacheBlockBytes * lineCount - 1))));
+  std::map<string, int> predictorInputs{
+      {"fetchWidth", core.at("fetchWidth").asInt()},
+      {"fetchBytes", fetchBytes},
+      {"coreInstBytes", fetchBytes / core.at("fetchWidth").asInt()},
+      {"matchBits", matchBits},
+      {"vaddrBits", 12 + core.at("pgLevels").asInt() * 9}};
+  for (auto name : {"nEntries", "nPages"})
+    predictorInputs[string("btbParams.") + name] = btb.at(name).asInt();
+  predictorInputs["btbParams.updatesOutOfOrder"] =
+      btb.at("updatesOutOfOrder").asBool();
+  for (auto name :
+       {"nEntries", "historyBits", "historyLength", "counterLength"})
+    predictorInputs[string("btbParams.bhtParams.get.") + name] =
+        bht.at(name).asInt();
+  buildLinked(p, shuttle / "ifu/BTB.scala", "ShuttleBTB", predictorInputs,
+              predictor);
   buildITLB(p, tree, b, tile);
   buildPTW(p, tree, b, tile);
   LinkContext pmp;
@@ -309,6 +504,9 @@ Program build(const fs::path &sources, const fs::path &dir, unsigned width,
   for (auto &cls :
        compileBarriers(p, readSource(tree.rocket / "util/package.scala")))
     p.classes.at(cls.name) = std::move(cls);
+  buildCsr(p, tree, b, tile);
+  buildShuttleFrontend(p, tree, b, tile);
+  buildShuttleTile(p, tree, b, tile);
   for (const auto &key : generated) {
     auto &cls = p.classes.at(key);
     require(!cls.scala.empty() || !cls.ports.empty(),

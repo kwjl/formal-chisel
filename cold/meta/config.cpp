@@ -341,7 +341,7 @@ struct Evaluator {
 
   path boom;
   void importBoom();
-  path shuttle;
+  path shuttle, predictorSource;
   void importShuttle();
   void load(const path &file);
   void extend(Slice s, const Env &scope);
@@ -392,6 +392,8 @@ void Evaluator::load(const path &file) {
         // evaluator's import scope. Other Scala code in the files is inert.
         static const std::set<string> known = {"BoomTileParams",
                                                "BoomTileAttachParams",
+                                               "BTBParams",
+                                               "BHTParams",
                                                "ShuttleTileParams",
                                                "ShuttleTileAttachParams",
                                                "ShuttleCrossingParams",
@@ -488,6 +490,7 @@ void Evaluator::importShuttle() {
   for (auto file : {"common/Configs.scala", "common/Parameters.scala",
                     "common/Tile.scala", "dmem/DCache.scala"})
     load(shuttle / file);
+  load(predictorSource);
   shuttle.clear();
 }
 
@@ -495,6 +498,7 @@ Evaluator::Evaluator(const path &sources, int beat, int blockSize, int bits)
     : boom(sources / "boom/src/main/scala/v4") {
   shuttle = sources / "shuttle/src/main/scala";
   auto rocket = sources / "rocket-chip/src/main/scala";
+  predictorSource = rocket / "rocket/BTB.scala";
   for (auto path :
        {"rocket/Configs.scala", "rocket/RocketCore.scala",
         "rocket/HellaCache.scala", "rocket/ICache.scala",
@@ -776,6 +780,12 @@ void Evaluator::derive(V &v) {
              key == "haveCFlush" || key == "nPTECacheEntries" || key == "fpu" ||
              key == "nPMPs" || key == "nBreakpoints" || key == "mulDiv" ||
              key == "useCompressed" || key == "useZbb" || key == "useZbs" ||
+             key == "haveBasicCounters" || key == "mcontextWidth" ||
+             key == "scontextWidth" || key == "misaWritable" ||
+             key == "mtvecInit" || key == "mtvecWritable" ||
+             key == "nLocalInterrupts" || key == "nPerfCounters" ||
+             key == "useRVE" || key == "useUser" || key == "useDebug" ||
+             key == "useNMI" || key == "haveFSDirty" ||
              key == "useConditionalZero")) &&
           !(v.type == "ShuttleTileParams" && key == "dcache"))
         continue;

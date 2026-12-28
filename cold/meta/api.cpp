@@ -445,6 +445,9 @@ Program hybrid(const fs::path &sources, const fs::path &design,
                  "TLBuffer_" + b.shortName()};
     generated.insert({"LoopBranchPredictorBank", "LoopBranchPredictorColumn",
                       "BranchPredictor", "TageTable"});
+    generated.insert({"BIMBranchPredictorBank", "BTBBranchPredictorBank",
+                      "TageBranchPredictorBank",
+                      "FAMicroBTBBranchPredictorBank"});
     for (unsigned i = 2; i <= 6; ++i)
       generated.insert("TageTable_Variant" + to_string(i));
     for (string family :
@@ -457,6 +460,39 @@ Program hybrid(const fs::path &sources, const fs::path &design,
                       "FetchBuffer", "BranchDecode", "BranchKillableQueue"});
     for (unsigned i = 2; i <= 5; ++i)
       generated.insert("BranchKillableQueue_Variant" + to_string(i));
+    generated.insert({"BoomMSHRFile",
+                      "BoomMSHR",
+                      "ICache",
+                      "FetchTargetQueue",
+                      "FpPipeline",
+                      "FPU",
+                      "FDivSqrtUnit",
+                      "IntToFPUnit",
+                      "DecodeUnit",
+                      "FPUExeUnit",
+                      "ALUExeUnit",
+                      "ALUExeUnit_Variant2",
+                      "ALUExeUnit_Variant3",
+                      "ALUExeUnit_Variant4",
+                      "MemAddrCalcUnit",
+                      "ALUUnit",
+                      "ALUUnit_Variant2",
+                      "ALUUnit_Variant3",
+                      "PipelinedMulUnit",
+                      "DivUnit",
+                      "FPUUnit",
+                      "IssueUnitCollapsing",
+                      "IssueUnitCollapsing_Variant2",
+                      "IssueUnitCollapsing_Variant3",
+                      "IssueSlot",
+                      "IssueSlot_Variant2",
+                      "RegisterRead",
+                      "RegisterRead_Variant2",
+                      "FMADecoder",
+                      "UOPCodeFPUDecoder",
+                      "UOPCodeFDivDecoder"});
+    for (int i = 1; i <= 5; ++i)
+      generated.insert(elab::variant("RegisterReadDecode", i));
     generated.insert({"RegisterFileSynthesizable",
                       "RegisterFileSynthesizable_Variant2",
                       "RegisterFileSynthesizable_Variant3"});
@@ -493,8 +529,8 @@ Program hybrid(const fs::path &sources, const fs::path &design,
     buildMultiply(p, tree, b, linked);
     buildArrays(p, tree, b, linked);
     buildCacheUnits(p, tree, b, linked);
+    buildICache(p, tree, b, linked);
     buildRegfile(p, tree, b, linked);
-    buildRename(p, tree, b, linked);
     buildBranch(p, tree, b, linked);
     buildIssue(p, tree, b, linked);
     buildCsr(p, tree, b, linked);
@@ -508,6 +544,7 @@ Program hybrid(const fs::path &sources, const fs::path &design,
     buildPTW(p, tree, b, linked);
     library.build(p, tree, tile);
     buildPredictor(p, tree, core, extended);
+    buildRename(p, tree, b, linked);
     buildTile(p, tree, b, tile);
     p.directives.clear();
     return finish();

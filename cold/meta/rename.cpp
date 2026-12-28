@@ -164,7 +164,8 @@ struct Inputs {
       if (src[i].text != "object" || src[i + 2].text != "{")
         continue;
       auto id = src[i + 1].text;
-      if (id != "MaskUpper" && id != "ImmGen" && id != "SelectFirstN" &&
+      if (id != "ImmGenRm" && id != "ImmGenTyp" && id != "MaskUpper" &&
+          id != "ImmGen" && id != "SelectFirstN" &&
           id != "GetNewUopAndBrMask" && id != "WrapInc" && id != "WrapDec" &&
           id != "MaskLower" && id != "Sext" && id != "IsOlder" &&
           id != "IsYoungerMask" && id != "GetNewBrMask" &&
@@ -232,30 +233,9 @@ struct Inputs {
   const Factory *lsuSource = nullptr;
   const Factory *blockingSource = nullptr;
   const Factory *dcacheSource = nullptr;
-  string filename(Factory &f) {
-    if (&f == lsuSource)
-      return "lsu.scala";
-    if (&f == blockingSource)
-      return "DCache.scala";
-    if (&f == dcacheSource)
-      return "dcache.scala";
-    if (&f == &rob)
-      return "rob.scala";
-    if (&f == &cpu)
-      return "core.scala";
-    if (&f == &front)
-      return "frontend.scala";
-    if (&f == &ftq)
-      return "fetch-target-queue.scala";
-    if (&f == &fetch)
-      return "fetch-buffer.scala";
-    if (&f == &busy)
-      return "rename-busytable.scala";
-    if (&f == &map)
-      return "rename-maptable.scala";
-    if (&f == &free)
-      return "rename-freelist.scala";
-    return "rename-stage.scala";
+  string filename(const Factory &f) const {
+    require(!f.filename.empty(), "unbound source file");
+    return f.filename;
   }
   string build(const string &family, const vector<V> &args);
 };
@@ -269,11 +249,12 @@ Code nextStmt(Code &s) {
       break;
     if (s[i].line != s[i - 1].line && s[i].text != "." && s[i].text != "else" &&
         s[i].text != "||" && s[i].text != "|" && s[i].text != "&" &&
-        s[i].text != "{" && s[i - 1].text != "&&" && s[i - 1].text != "||" &&
+        s[i].text != "{" && s[i - 1].text != "|" && s[i - 1].text != "&&" &&
+        s[i - 1].text != "||" && s[i - 1].text != "else" &&
         s[i - 1].text != ":=" && s[i - 1].text != "=" &&
         !(s[0].text == "if" && i == 2) && !(s[0].text == "for" && i == 2) &&
         s[i].text != "&&" && s[i].text != "+" && s[i].text != "-" &&
-        s[i - 1].text != "+" &&
+        s[i - 1].text != "+" && s[i - 1].text != "++" &&
         !(s[i].text == "(" && !s[i - 1].args.empty() &&
           s[i - 1].args.back().line == s[i].line))
       break;
@@ -287,6 +268,8 @@ Code nextStmt(Code &s) {
 }
 
 struct Run : Eval {
+  std::function<V(Reader &, string)> instantiateSource;
+  int collectionBase = 0;
   vector<rename_decode::Case> *proofs = nullptr;
   rename_decode::Table minimize(const std::map<string, string> &rows,
                                 const string &defaults) {
@@ -452,8 +435,9 @@ struct Run : Eval {
                                           : "and") +
                             "(" + a.ref() + ", " + b.ref() + ")");
       if (o == "+") {
-        z = node(sc, "tail(" + z.ref() + ", 1)", linked ? "" : bind, t);
-        if (!linked)
+        z = node(sc, "tail(" + z.ref() + ", 1)",
+                 linked || instantiateSource ? "" : bind, t);
+        if (!linked && !instantiateSource)
           return z;
       }
       return node(sc, "asSInt(" + z.ref() + ")", bind, t);
@@ -480,7 +464,8 @@ struct Run : Eval {
     if (o == "==" || o == "!=")
       reject("host equality on Chisel value");
     bool mask = o == "|" || o == "&";
-    auto t = mask        ? bits(std::max(a.width(), b.width()))
+    auto t = mask && (a.ty == "U" || b.ty == "U") ? "U"
+             : mask      ? bits(std::max(a.width(), b.width()))
              : o == ">>" ? bits(std::max(1, a.width() - b.count()))
                          : "U1";
     if (o == "<=")
@@ -631,6 +616,7 @@ struct Run : Eval {
     m().assign(id, z.ref());
     return hw(id, z.ty);
   }
+  void checkExceptions(Code &body);
   void decodeUnit(const Tree &, Code, Code, Code);
   const Tree *tree = nullptr;
   const Value *coreValue = nullptr;
@@ -702,6 +688,28 @@ string Run::kind(Code code, bool &flip) {
   }
   if (r.take("new")) {
     auto cls = r.next().text;
+    if (cls == "boom" && r.code.size() > 1 && r.code[1].text == "v3") {
+      for (string x : {".", "v3", ".", "common", "."})
+        r.need(x);
+      cls = r.next().text;
+    }
+    if (instantiateSource && cls == "tile") {
+      r.need(".");
+      auto cls = r.next().text;
+      require(input.p.bundles.contains(cls), "unknown tile class " + cls);
+      return cls;
+    }
+    if (instantiateSource && cls == "RegisterFileWritePort") {
+      auto args = split(r.need("("));
+      require(value(args.at(0)).count() == integer("fpregSz") &&
+                  value(args.at(1)).count() == integer("fLen") + 1,
+              "register-file write width");
+      return cls;
+    }
+    if (instantiateSource && cls == "FuncUnitReq")
+      return cls;
+    if (cls == "CtrlSignals" || cls == "BrResolutionInfo")
+      return cls;
     if (isLsu()) {
       if (cls == "rocket") {
         r.need(".");
@@ -800,6 +808,9 @@ string Run::kind(Code code, bool &flip) {
         cls == "BranchPredictionBundle" || cls == "BranchPredictionRequest")
       return cls;
     if (cls == "ValidIO") {
+      if (instantiateSource && args.size() == 1 &&
+          find(args[0], "FFlagsResp") < args[0].size())
+        return "Valid_FFlagsResp";
       require(args.size() == 1, "ValidIO type arity");
       return input.valid(kind(args[0], flip));
     }
@@ -871,7 +882,7 @@ string Run::kind(Code code, bool &flip) {
   }
   if (f == "FlushTypes" && call.empty())
     return bits(integer("SZ"));
-  if (f == "UInt" && call.empty())
+  if ((f == "UInt" || f == "Bits") && call.empty())
     return "U";
   if (f == "Vec") {
     auto a = split(call);
@@ -880,10 +891,15 @@ string Run::kind(Code code, bool &flip) {
     auto n = value(a[0]).count();
     return vecOf(n, kind(a[1], flip));
   }
+  if (f == "Valid" && instantiateSource &&
+      find(call, "RegisterFileWritePort") < call.size())
+    return "Valid_" + kind(call, flip);
   if (f == "Valid")
     return input.valid(kind(call, flip));
   if (f == "Bool" && call.empty())
     return "U1";
+  if (call.size() >= 2 && call[0].text == "width" && call[1].text == "=")
+    call = call.subspan(2);
   if (f == "Bits" || f == "UInt")
     return bits(value(call).count());
   reject("unsupported Chisel type " + f);
@@ -1341,9 +1357,10 @@ V Run::member(V base, const string &name, const string &sc,
   if (base.kind == V::Inst && name == "io")
     return hw(base.name + ".io", base.ty);
   if (base.ty == "MicroOp" && !input.members.at(base.ty).contains(name) &&
-      (name == "is_jal" || name == "starts_bsy" || name == "starts_unsafe" ||
-       name == "allocate_brtag" || name == "is_sfb_br" ||
-       name == "is_sfb_shadow" || name == "is_br" || name == "is_jalr")) {
+      (name == "rf_wen" || name == "is_jal" || name == "starts_bsy" ||
+       name == "starts_unsafe" || name == "allocate_brtag" ||
+       name == "is_sfb_br" || name == "is_sfb_shadow" || name == "is_br" ||
+       name == "is_jalr")) {
     auto old = vars.extract("this");
     vars["this"] = base;
     auto body = definition(classBody(input.micro.root, "MicroOp"), name, "def");
@@ -1467,9 +1484,10 @@ V Run::sequence(V base, Reader &r, const string &name, const string &sc,
       declare("_", item);
     else
       unpackPattern(pat, item);
-    auto target = bind.empty() || !r.code.empty() || fold
-                      ? ""
-                      : bind + "_" + to_string(i + int(scan && !right));
+    auto target =
+        bind.empty() || !r.code.empty() || fold
+            ? ""
+            : bind + "_" + to_string(collectionBase + i + int(scan && !right));
     if (fold && r.code.empty() && j + 1 == n)
       target = bind;
     if (scan && !bind.empty() && r.code.size() == 3 &&
@@ -1515,8 +1533,11 @@ V Run::apply(Code method, const vector<V> &args, const string &sc,
     reject("wrong arguments to " + name);
   if (decl.is("("))
     decl.need("(");
-  if (decl.take(":"))
+  if (decl.take(":")) {
     decl.next();
+    while (decl.take("."))
+      decl.next();
+  }
   if (decl.is("["))
     decl.need("[");
   decl.need("=");
@@ -1554,6 +1575,44 @@ V Run::make(const string &id, Code args, const string &sc, const string &bind,
       reject("wrong arity for " + id);
     return values.at(0);
   };
+  if (instantiateSource) {
+    if (id == "Some")
+      return arg(1);
+    if (id == "recode" || id == "box" || id == "unbox" || id == "sanitizeNaN") {
+      auto x = arg(id == "unbox" ? 3 : 2).ref();
+      auto tag = id == "sanitizeNaN" ? "" : values[1].ref();
+      auto fmt = id == "box" || id == "recode" ? "" : values.back().name;
+      require(fmt.empty() || fmt == "D" || fmt == "S", "unsupported FP format");
+      return hw(
+          emitCoreFloat(m(), *tree, *coreValue, names, sc, id, x, tag, fmt),
+          id == "unbox" && fmt == "S" ? "U33" : "U65");
+    }
+    if (id == "Pipe") {
+      auto valid = arg(3).ref(), data = values[1].ref();
+      auto ty = values[1].ty;
+      auto name = sc;
+      auto stages = values[2].count();
+      require(stages > 0 && stages < 64, "unsupported Pipe length");
+      for (int i = 0; i < stages; ++i) {
+        name += "_pipe";
+        m().def(name + "_v", "RegInit(U1, clock, reset, 0.U(1.W))");
+        m().assign(name + "_v", valid);
+        m().def(name + "_b", "Reg(" + ty + ", clock)");
+        m().emit("when (" + valid + ") {");
+        m().assign(name + "_b", data);
+        m().emit("}");
+        valid = name + "_v";
+        data = name + "_b";
+      }
+      name = bind.empty() ? name + "_out" : bind;
+      m().def(name, "Wire(Valid_" + ty + ")");
+      m().assign(name + ".valid", valid);
+      m().assign(name + ".bits", data);
+      return hw(name, "Valid_" + ty);
+    }
+  }
+  if (instantiateSource && id == "ieee")
+    return hw(emitCoreIeee(m(), *tree, *coreValue, sc, arg(1).ref()), "U64");
   if (linked) {
     if (id == "Some")
       return arg(1);
@@ -1621,6 +1680,16 @@ V Run::make(const string &id, Code args, const string &sc, const string &bind,
   if (id == "Range") {
     arg(2);
     return logic("until", values[0], values[1], sc, bind);
+  }
+  if (id == "PriorityMux" && values.size() == 1) {
+    auto &rows = arg(1);
+    require(rows.size() > 0, "empty priority selector");
+    auto z = rows.at(rows.size() - 1).at(1);
+    for (int j = rows.size() - 2; j >= 0; --j) {
+      auto row = rows.at(j);
+      z = mux(row.at(0), row.at(1), z, sc, j ? "" : bind);
+    }
+    return z;
   }
   if (id == "PriorityMux" || id == "PriorityEncoder") {
     auto select = unpack(arg(id == "PriorityMux" ? 2 : 1), sc);
@@ -1784,7 +1853,10 @@ V Run::make(const string &id, Code args, const string &sc, const string &bind,
     vector<Val> controls;
     for (auto &x : xs)
       controls.push_back(sig(x.ref()));
-    return hw(popcount(sc, controls).name, bits(width(xs.size() + 1)));
+    return hw(popcount(sc, controls,
+                       factory.filename.starts_with("issue-") ? bind : "")
+                  .name,
+              bits(width(xs.size() + 1)));
   }
   if (id == "Cat") {
     std::reverse(values.begin(), values.end());
@@ -1797,6 +1869,15 @@ V Run::value(Code c, const string &sc, const string &bind) {
   if (rocketCacheImpl)
     if (auto result = cacheExpression(c, sc, bind))
       return *result;
+  if (instantiateSource && c.size() == 3 && c[0].text == "(" &&
+      c[1].text == "." && c[2].text == "asBool") {
+    auto v = value(c[0].args, sc, bind);
+    require(v.ty == "U1", "expected one-bit asBool");
+    return v;
+  }
+  if (instantiateSource && c.size() == 4 && c[0].text == "Cat" &&
+      c[2].text == "." && c[3].text == "asUInt")
+    return value(c.first(2), sc, bind);
   Reader r{c};
   if (r.is("-") && r.code.size() == 4 && r.code[3].text == "S") {
     r.need("-");
@@ -1804,7 +1885,9 @@ V Run::value(Code c, const string &sc, const string &bind) {
     r.need(".");
     r.need("S");
     r.done();
-    return hw("(-" + to_string(n) + ").S(1.W)", "S1");
+    int w = 1 + std::bit_width(unsigned(std::max(1, n) - 1));
+    return hw("(-" + to_string(n) + ").S(" + to_string(w) + ".W)",
+              "S" + to_string(w));
   }
   if (r.take("-")) {
     if (r.code.size() != 1)
@@ -1945,7 +2028,7 @@ V Run::value(Code c, const string &sc, const string &bind) {
       return value(r.code, sc, bind);
     }
   }
-  if (r.take("tile")) {
+  if (!instantiateSource && r.take("tile")) {
     r.need(".");
     r.need("FPConstants");
     r.need(".");
@@ -1964,6 +2047,8 @@ V Run::value(Code c, const string &sc, const string &bind) {
     r.done();
     return make(method, args, sc, bind);
   }
+  if (r.is("this") && r.code.size() > 1 && r.code[1].text == ".")
+    return value(r.code.subspan(2), sc, bind);
   if (r.take("freechips")) {
     r.need(".");
     r.need("rocketchip");
@@ -1987,6 +2072,10 @@ V Run::value(Code c, const string &sc, const string &bind) {
     r.need("rocket");
     r.need(".");
     auto cls = r.next().text;
+    if (cls == "CSR" && r.code.size() == 2) {
+      r.need(".");
+      return lookup("CSR_" + r.next().text);
+    }
     if (cls == "Causes") {
       r.need(".");
       r.need("all");
@@ -2024,7 +2113,7 @@ V Run::value(Code c, const string &sc, const string &bind) {
     }
     return value(arm, sc, bind);
   }
-  if (isLsu())
+  if (isLsu() || instantiateSource)
     for (size_t j = 1; j + 1 < c.size(); ++j)
       if (c[j].text == "->" || (c[j].text == "-" && c[j + 1].text == ">")) {
         auto a = value(c.first(j), sc);
@@ -2056,9 +2145,15 @@ V Run::value(Code c, const string &sc, const string &bind) {
     return result;
   }
   if (pos) {
-    auto a =
-        value(c.first(pos), sc, isLsu() && c[pos].text == "++" ? bind : "");
-    auto b = value(c.subspan(pos + 1), sc);
+    bool namedConcat = factory.filename.starts_with("issue-") &&
+                       c[pos].text == "++" && !bind.empty();
+    auto a = value(c.first(pos), sc,
+                   namedConcat || (isLsu() && c[pos].text == "++") ? bind : "");
+    auto start = collectionBase;
+    if (namedConcat)
+      collectionBase += a.size();
+    auto b = value(c.subspan(pos + 1), sc, namedConcat ? bind : "");
+    collectionBase = start;
     if (c[pos].text == "++") {
       auto v = V(V::List);
       v.seq = a.values();
@@ -2104,7 +2199,9 @@ V Run::value(Code c, const string &sc, const string &bind) {
       r.need("module");
       v = V(V::Inst, key, "ICache_IO");
     }
-  } else if (id == "Nil" || id == "None")
+  } else if (id == "None" && vars.contains(id))
+    v = lookup(id);
+  else if (id == "Nil" || id == "None")
     v = V(V::List);
   else if ((id == "Array" || id == "Seq") && r.take(".")) {
     r.need("fill");
@@ -2112,8 +2209,47 @@ V Run::value(Code c, const string &sc, const string &bind) {
     auto expr = r.is("{") ? r.need("{") : r.need("(");
     v = V(V::List);
     for (int i = 0; i < n; ++i)
-      v.seq.push_back(
-          value(expr, sc, bind.empty() ? "" : bind + "_" + to_string(i)));
+      v.seq.push_back(value(
+          expr, sc,
+          id == "Array" && factory.filename.starts_with("issue-") ? "_WIRE"
+          : bind.empty() ? ""
+                         : bind + "_" + to_string(i)));
+  } else if (coreValue && id == "p" && r.is("(")) {
+    Reader key{r.need("(")};
+    key.need("tile");
+    key.need(".");
+    key.need("TileKey");
+    key.done();
+    r.need(".");
+    r.need("core");
+    r.need(".");
+    r.need("fpu");
+    auto &fpu = coreValue->at("fpu");
+    if (r.take(".")) {
+      r.need("get");
+      r.need(".");
+      v = fpu.at(r.next().text).asInt();
+    } else
+      v = int(fpu.type != "None");
+  } else if (instantiateSource && id == "tile") {
+    r.need(".");
+    r.need("FType");
+    r.need(".");
+    v = V(V::Data, r.next().text);
+  } else if (id == "ArrayBuffer") {
+    r.need("[");
+    Reader{r.need("(")}.done();
+    v = V(V::List);
+  } else if (id == "MuxLookup") {
+    auto args = split(r.need("("));
+    auto key = value(args.at(0), sc);
+    v = value(args.at(1), sc);
+    auto rows = value(r.need("("), sc);
+    for (int j = 0; j < rows.size(); ++j) {
+      auto row = rows.at(j);
+      v = mux(logic("===", row.at(0), key, sc), row.at(1), v, sc,
+              j + 1 == rows.size() ? bind : "");
+    }
   } else if (id == "(") {
     Code part = first.args;
     if (find(part, ",") < part.size()) {
@@ -2177,6 +2313,9 @@ V Run::value(Code c, const string &sc, const string &bind) {
     for (int j = 0; j < n; j++)
       m().assign(index(tag, j), vals[j].ref());
     v = hw(tag, t);
+  } else if (id == "NullMicroOp" && input.functions.contains(id)) {
+    r.take("(");
+    v = apply(input.functions.at(id), {}, sc, bind);
   } else if (id == "NullMicroOp") {
     auto key = fresh("_" + sc + "_WIRE");
     m().def(key, "Wire(MicroOp)");
@@ -2225,6 +2364,8 @@ V Run::value(Code c, const string &sc, const string &bind) {
     v = number(id);
   else if (id == "Module") {
     Reader ctor{r.need("(")};
+    if (instantiateSource)
+      return instantiateSource(ctor, bind);
     if (isLsu()) {
       r.done();
       return lsuInstance(ctor, sc, bind);
@@ -2247,13 +2388,27 @@ V Run::value(Code c, const string &sc, const string &bind) {
     for (auto arg : split(ctor.need("(")))
       params.push_back(value(arg));
     ctor.done();
+    if (family == "RegisterReadDecode") {
+      auto key = variant(family, params.at(0).count());
+      auto instance = fresh(bind);
+      m().instantiate(instance, key);
+      return V(V::Inst, instance, "RRdPorts");
+    }
     auto key = input.build(family, params);
     if (module)
       m().instantiate(bind, key);
     v = V(V::Inst, bind, key + "_RenamePorts");
-  } else if (vars.contains(id))
+  } else if (vars.contains("this") && lookup("this").ty == "MicroOp" &&
+             input.members.at("MicroOp").contains(id))
+    v = member(lookup("this"), id, sc, r.code.empty() ? bind : "");
+  else if (vars.contains(id))
     v = lookup(id);
-  else if (vars.contains("this") && !r.is("("))
+  else if (input.functions.contains(id) && !r.is("(")) {
+    auto expr = input.functions.at(id);
+    require(expr.size() > 3 && expr[2].text == "=",
+            "invalid parameterless method " + id);
+    v = value(expr.subspan(3), sc, bind);
+  } else if (vars.contains("this") && !r.is("("))
     v = member(lookup("this"), id, sc, r.code.empty() ? bind : "");
   else {
     if (!r.is("("))
@@ -2329,6 +2484,33 @@ V Run::value(Code c, const string &sc, const string &bind) {
       require(args.size() == 2, "extract arguments");
       auto hi = value(args[0]).count(), lo = value(args[1]).count();
       v = extract(v, hi, lo, sc, r.code.empty() ? bind : "");
+    } else if (instantiateSource && vars.contains(v.name + "." + method)) {
+      v = lookup(v.name + "." + method);
+    } else if (method == "withFilter" || method == "count") {
+      v = sequence(v, r, "filter", sc, bind);
+      if (method == "count")
+        v = v.size();
+    } else if (instantiateSource && method == "viewAsSupertype") {
+      Reader arg{r.need("(")};
+      arg.need("new");
+      arg.need("tile");
+      arg.need(".");
+      v.ty = arg.next().text;
+      arg.done();
+    } else if (instantiateSource && method == "t" && v.kind == V::Inst) {
+      v = lookup(v.name + ".t");
+    } else if (method == "fu_code_is" && v.ty == "MicroOp") {
+      auto arg = value(r.need("("), sc);
+      Frame frame(*this);
+      declare("this", v);
+      auto code = classBody(input.micro.root, "MicroOp");
+      for (size_t i = 0; i + 4 < code.size(); ++i)
+        if (code[i].text == "def" && code[i + 1].text == method) {
+          auto body = code.subspan(i);
+          v = apply(nextStmt(body), {arg}, sc, bind);
+          break;
+        }
+      require(v.ty == "U1", "missing MicroOp.fu_code_is");
     } else if (method == "indexWhere") {
       Reader arg{r.need("{")};
       auto x = arg.next().text;
@@ -2497,9 +2679,12 @@ V Run::value(Code c, const string &sc, const string &bind) {
     } else if (method == "asSInt") {
       v = node(sc, "asSInt(" + v.ref() + ")", final,
                "S" + to_string(v.width()));
-    } else if (method == "asBool")
-      v = node(sc, "asUInt(" + v.ref() + ")", final);
-    else if (method == "asBools" && v.ref() == uintLit(1).name) {
+    } else if (method == "litValue") {
+      v = number(v.ref().substr(0, v.ref().find('.')));
+    } else if (method == "asBool") {
+      if (v.ty != "U1")
+        v = node(sc, "asUInt(" + v.ref() + ")", final);
+    } else if (method == "asBools" && v.ref() == uintLit(1).name) {
       auto x = v;
       v = V(V::List);
       v.seq.push_back(x);
@@ -2546,6 +2731,55 @@ V Run::value(Code c, const string &sc, const string &bind) {
 }
 
 void Run::connect(const V &dst, const V &src) {
+  if (instantiateSource) {
+    if (dst.ty == "FPUCtrlSigs" ||
+        ((dst.ty == "FPInput" || dst.ty == "IntToFPInput") &&
+         dst.name.find(".io.") != string::npos)) {
+      m().connect(dst.ty, dst.ref(), src.ref());
+      return;
+    }
+    if (dst.ty == "Valid_RegisterFileWritePort" &&
+        dst.name.find(".io.") != string::npos) {
+      m().connect(dst.ty, dst.ref(), src.ref());
+      return;
+    }
+    if (dst.vectorType() && src.vectorType() && dst.size() != 0 &&
+        dst.element() != "MicroOp") {
+      m().assign(dst.ref(), src.ref());
+      return;
+    }
+    if (dst.ty == "Valid_FFlagsResp" && dst.name.find(".io.") != string::npos &&
+        src.name != "DontCare") {
+      m().connect(dst.ty, dst.ref(), src.ref());
+      return;
+    }
+    if (dst.ty.starts_with("Valid_") && src.ty.starts_with("DecoupledIO")) {
+      for (string field : {".bits", ".valid"})
+        m().assign(dst.ref() + field, src.ref() + field);
+      return;
+    }
+  }
+  if ((dst.ty == "MStatus" && instantiateSource) ||
+      dst.ty.starts_with("IssueSlotIO")) {
+    m().connect(dst.ty, dst.ref(), src.ref());
+    return;
+  }
+  if (dst.ty == "MicroOp" &&
+      (dst.name.find(".io.") != string::npos ||
+       (dst.name.ends_with(".fflags.bits.uop") &&
+        src.name.starts_with("io.")) ||
+       dst.name.starts_with("issue_slots[")) &&
+      src.name != "DontCare") {
+    m().connect(dst.ty, dst.ref(), src.ref());
+    return;
+  }
+  if (dst.vectorType() && dst.element().starts_with("RegisterFileReadPortIO") &&
+      src.name == "DontCare") {
+    for (int j = 0; j < dst.size(); ++j)
+      for (string member : {"data", "addr"})
+        m().assign(dst.at(j).ref() + "." + member, src.ref());
+    return;
+  }
   if (rocketCacheImpl && input.p.bundles.contains(dst.ty)) {
     if (src.name == "DontCare")
       m().emit("invalidate(" + dst.ty + ", " + dst.ref() + ")");
@@ -2678,12 +2912,16 @@ void Run::connect(const V &dst, const V &src) {
       reject("aggregate vector lengths differ");
     for (int i = 0; i < dst.size(); ++i) {
       auto d = dst.at(i), s = src.at(i);
-      if (d.ty.starts_with("RenameValid_U")) {
+      if (d.ty.starts_with("RenameValid_U") || d.ty.starts_with("Valid_U")) {
         m().assign(d.name + ".bits", s.name + ".bits");
         m().assign(d.name + ".valid", s.name + ".valid");
       } else
         m().connect(d.ty, d.name, s.name);
     }
+  } else if (dst.ty.starts_with("Valid_U") &&
+             factory.filename.starts_with("issue-")) {
+    for (string f : {".bits", ".valid"})
+      m().assign(dst.ref() + f, src.ref() + f);
   } else if (dst.ty == "BrUpdateInfo")
     m().connect(dst.ty, dst.ref(), src.ref());
   else
@@ -2727,6 +2965,32 @@ V Run::block(Code c, bool returns, const string &bind) {
 }
 
 void Run::execute(Code s) {
+  if (s.size() == 1 && s.front().text == ";")
+    return;
+  if (s.size() > 3 && s[1].text == "++" && s[2].text == "=") {
+    auto valueList = value(s.subspan(3));
+    auto &list = vars.at(s[0].text).seq;
+    for (auto &a : valueList.seq)
+      list.push_back(a);
+    return;
+  }
+  if (s.size() > 2 && s[0].text != "val" && s[1].text == "(" &&
+      s[2].text == "=") {
+    auto idx = value(s[1].args).count();
+    vars.at(s[0].text).seq.at(idx) = value(s.subspan(3));
+    return;
+  }
+  if (s.size() > 2 &&
+      (s[1].text == "+=" || (s[1].text == "+" && s[2].text == "="))) {
+    if (vars.contains(s[0].text) && vars.at(s[0].text).kind == V::List) {
+      vars.at(s[0].text).seq.push_back(
+          value(s.subspan(s[1].text == "+=" ? 2 : 3)));
+      return;
+    }
+    vars[s[0].text] =
+        integer(s[0].text) + value(s.subspan(s[1].text == "+=" ? 2 : 3)).host();
+    return;
+  }
   if (rocketCacheImpl && cacheStatement(s))
     return;
   if (cache && s[0].text == "replacer") {
@@ -2798,18 +3062,6 @@ void Run::execute(Code s) {
         return;
       }
     }
-    if (s.size() > 2 && s[0].text != "val" && s[1].text == "(" &&
-        s[2].text == "=") {
-      auto idx = value(s[1].args).count();
-      vars.at(s[0].text).seq.at(idx) = value(s.subspan(3));
-      return;
-    }
-    if (s.size() > 2 &&
-        (s[1].text == "+=" || (s[1].text == "+" && s[2].text == "="))) {
-      vars[s[0].text] = integer(s[0].text) +
-                        value(s.subspan(s[1].text == "+=" ? 2 : 3)).host();
-      return;
-    }
     if (s[0].text == "idle_cycles" && s.size() > 2 && s[1].text == ":=") {
       auto v = value(s.subspan(2));
       m().assign("small", v.ref());
@@ -2817,7 +3069,7 @@ void Run::execute(Code s) {
       return;
     }
   }
-  if (isLsu() && s.front().text == "val" && find(s, "Enum") < s.size()) {
+  if (s.front().text == "val" && find(s, "Enum") < s.size()) {
     r.need("val");
     vector<string> symbols;
     while (!r.take("Nil")) {
@@ -2845,6 +3097,16 @@ void Run::execute(Code s) {
   }
   if (auto n = find(s, "<>"); n < s.size()) {
     auto a = value(s.first(n)), b = value(s.subspan(n + 1));
+    if (instantiateSource) {
+      if (b.name == "DontCare")
+        m().emit("invalidate(" + a.ty + ", " + a.ref() + ")");
+      else if (a.ty.starts_with("DecoupledIO") &&
+               b.name.find(".io.") != string::npos && a.name.starts_with("io."))
+        m().connectReadyValid(a.ref(), b.ref());
+      else
+        m().assign(a.ref(), b.ref());
+      return;
+    }
     if (linked && a.ty != "TLBPTWIO") {
       if (a.ty == "CustomCSRIO")
         m().connect(a.ty, a.ref(), b.ref());
@@ -2925,6 +3187,14 @@ void Run::execute(Code s) {
   }
   if (r.take("val") || r.take("var")) {
     auto name = r.next().text;
+    if (r.take(":")) {
+      r.next();
+      r.need("=");
+      r.need("null");
+      r.done();
+      declare(name, V(V::Signal), true);
+      return;
+    }
     r.need("=");
 
     string scope = join(prefix, name);
@@ -2970,16 +3240,19 @@ void Run::execute(Code s) {
       input.functions[method] = s;
       return;
     }
-    if (method != "encodeVirtualAddress" && method != "isRVC" &&
-        method != "inc" && method != "rotateLeft" && method != "GetRowIdx" &&
-        method != "GetBankIdx" && method != "compact_to_uop" &&
-        method != "uop_to_compact" && method != "MatchBank")
+    if (method != "fuInput" && method != "upconvert" &&
+        method != "is_invalid" && method != "is_valid" &&
+        method != "SaturatingCounterOH" && method != "encodeVirtualAddress" &&
+        method != "isRVC" && method != "inc" && method != "rotateLeft" &&
+        method != "GetRowIdx" && method != "GetBankIdx" &&
+        method != "compact_to_uop" && method != "uop_to_compact" &&
+        method != "MatchBank")
       reject("unsupported method " + method);
     input.functions[method] = s;
     return;
   }
   if (r.take("require")) {
-    if (!value(r.need("(")).host())
+    if (!value(split(r.need("(")).at(0)).host())
       reject("failed require");
     r.done();
     return;
@@ -3016,8 +3289,8 @@ void Run::execute(Code s) {
       auto start = value(range.first(to)).count(),
            end = value(range.subspan(to + 1, by - to - 1)).count();
       auto step = value(range.subspan(by + 1)).host();
-      require(step == -1, "descending range step");
-      for (int i = start; i >= end; --i)
+      require(step == -1 || step == 1, "range step");
+      for (int i = start; step > 0 ? i <= end : i >= end; i += step)
         items.seq.emplace_back(i);
     } else
       items = value(range);
@@ -3144,6 +3417,10 @@ void Run::execute(Code s) {
                  (s[n + 1].text == "VecInit" || s[n + 1].text == "widthMap"))
             ? ""
             : flat(name);
+    if (root.starts_with("_WIRE") ||
+        (instantiateSource && !root.empty() &&
+         std::isupper(static_cast<unsigned char>(root[0]))))
+      sc = "";
     if (cache && n + 3 < s.size() && s[n + 1].text == "new" &&
         s[n + 2].text == "StoreGen") {
       auto args = split(s[n + 3].args);
@@ -3188,14 +3465,17 @@ V Run::pla(const string &name, const V &addr,
     return base + "_andMatrixOutputs_" + to_string(i) + "_2";
   };
   for (auto &term : table.terms)
-    m().def(product(term.index),
-            "product(" + src + ", " + inv + ", \"" + term.pattern + "\")");
+    if (term.pattern.find_first_not_of('?') != string::npos)
+      m().def(product(term.index),
+              "product(" + src + ", " + inv + ", \"" + term.pattern + "\")");
   vector<V> outputs;
   for (int i = 0; i < size; ++i) {
     vector<V> hits;
     for (auto &term : table.terms)
       if (term.outputs >> i & 1)
-        hits.push_back(hw(product(term.index)));
+        hits.push_back(term.pattern.find_first_not_of('?') == string::npos
+                           ? uintLit(1)
+                           : hw(product(term.index)));
     if (hits.empty()) {
       outputs.push_back(uintLit(0));
       continue;
@@ -3910,6 +4190,59 @@ void Run::coreBody(const Tree &t, const Boundary &boundary, const Value &tile,
   input.serial["BoomCore"] = 1;
 }
 
+void Run::checkExceptions(Code &body) {
+  Reader check{nextStmt(body)};
+  check.need("def");
+  check.need("checkExceptions");
+  check.need("(");
+  check.need("=");
+  auto terms = split(check.need("("));
+  check.done();
+  require(terms.size() == 2, "expected priority selector");
+  Reader any{terms.at(0)};
+  any.need("x");
+  any.need(".");
+  any.need("map");
+  Reader lambda{any.need("(")};
+  lambda.need("_");
+  lambda.need(".");
+  lambda.need("_1");
+  lambda.done();
+  any.need(".");
+  any.need("reduce");
+  Reader opx{any.need("(")};
+  any.done();
+  opx.need("_");
+  auto reduction = opx.next().text;
+  opx.need("_");
+  opx.done();
+  Reader priority{terms[1]};
+  priority.need("PriorityMux");
+  Reader px{priority.need("(")};
+  priority.done();
+  px.need("x");
+  px.done();
+  Reader exc{nextStmt(body)};
+  exc.need("val");
+  Reader pair{exc.need("(")};
+  auto valid = pair.next().text;
+  pair.need(",");
+  auto cause = pair.next().text;
+  pair.done();
+  exc.need("=");
+  exc.need("checkExceptions");
+  auto cases = value(exc.need("("));
+  exc.done();
+  vector<V> flags;
+  for (auto &e : cases.seq)
+    flags.push_back(e.at(0));
+  vars[valid] = reduce(flags, reduction, "", valid);
+  V z = cases.at(cases.size() - 1).at(1);
+  for (int i = cases.size() - 2; i >= 0; --i)
+    z = mux(flags[i], cases.at(i).at(1), z, "", i ? "" : cause);
+  vars[cause] = z;
+}
+
 void Run::decodeUnit(const Tree &t, Code root, Code instructionRoot,
                      Code instructions) {
   auto tables = objectBody(root, "DecodeTables");
@@ -4147,56 +4480,7 @@ void Run::decodeUnit(const Tree &t, Code root, Code instructionRoot,
   vars = std::move(saved);
   while (!body.empty() && body[0].text != "def")
     block(nextStmt(body));
-  Reader check{nextStmt(body)};
-  check.need("def");
-  check.need("checkExceptions");
-  check.need("(");
-  check.need("=");
-  auto terms = split(check.need("("));
-  check.done();
-  require(terms.size() == 2, "expected priority selector");
-  Reader any{terms.at(0)};
-  any.need("x");
-  any.need(".");
-  any.need("map");
-  Reader lambda{any.need("(")};
-  lambda.need("_");
-  lambda.need(".");
-  lambda.need("_1");
-  lambda.done();
-  any.need(".");
-  any.need("reduce");
-  Reader opx{any.need("(")};
-  any.done();
-  opx.need("_");
-  auto reduction = opx.next().text;
-  opx.need("_");
-  opx.done();
-  Reader priority{terms[1]};
-  priority.need("PriorityMux");
-  Reader px{priority.need("(")};
-  priority.done();
-  px.need("x");
-  px.done();
-  Reader exc{nextStmt(body)};
-  exc.need("val");
-  Reader pair{exc.need("(")};
-  auto valid = pair.next().text;
-  pair.need(",");
-  auto cause = pair.next().text;
-  pair.done();
-  exc.need("=");
-  exc.need("checkExceptions");
-  auto cases = value(exc.need("("));
-  exc.done();
-  vector<V> flags;
-  for (auto &e : cases.seq)
-    flags.push_back(e.at(0));
-  vars[valid] = reduce(flags, reduction, "", valid);
-  V z = cases.at(cases.size() - 1).at(1);
-  for (int i = cases.size() - 2; i >= 0; --i)
-    z = mux(flags[i], cases.at(i).at(1), z, "", i ? "" : cause);
-  vars[cause] = z;
+  checkExceptions(body);
   block(body);
   native::expandPLA(local.cls.body);
 }
@@ -4381,6 +4665,53 @@ static void fetchAndDecode(Inputs &in, const Tree &t, Run &fetch,
   branch.branchDecode(t);
 }
 
+static Run queueParameters(Inputs &in, Run &fetch, Code scalar, Code history,
+                           Code params) {
+  Run queue(in, in.ftq);
+  queue.vars = fetch.vars;
+  queue.vars["blockOffBits"] = width(queue.integer("icBlockBytes"));
+  queue.vars["numChunks"] =
+      queue.integer("icBlockBytes") / queue.integer("bankBytes");
+  for (string key : {"CFI_JAL", "CFI_JALR"})
+    queue.vars[key] = queue.value(definition(scalar, key));
+  for (auto src : {history, params}) {
+    for (size_t i = 0; i + 2 < src.size(); ++i)
+      if (src[i].text == "def") {
+        auto key = src[i + 1].text;
+        if (key == "update" || key == "histories" ||
+            key == "mayNotBeDualBanked" || key == "isLastBankInBlock")
+          in.functions[key] = src.subspan(i);
+      }
+  }
+  in.functions["bank"] = definition(params, "bank", "def");
+  return queue;
+}
+static void fetchQueue(Inputs &in, Run &queue, bool v3 = false) {
+  auto ftq = classBody(in.ftq.source.root, "FetchTargetQueue");
+  queue.execute(nextStmt(ftq));
+  Reader idx{nextStmt(ftq)};
+  idx.need("private");
+  queue.execute(idx.code);
+  Reader ioDef{nextStmt(ftq)};
+  ioDef.need("val");
+  ioDef.need("io");
+  ioDef.need("=");
+  ioDef.need("IO");
+  Reader bundle{ioDef.need("(")};
+  ioDef.done();
+  bundle.need("new");
+  bundle.need("BoomBundle");
+  auto fields = bundle.need("{");
+  auto queuePort =
+      v3 ? string("Bundle_33") : queue.bundle(fields, "FTQ_RenamePorts");
+  bundle.done();
+  Module q(in.p, "FetchTargetQueue", "FetchTargetQueue", "io", queuePort);
+  queue.module = &q;
+  queue.vars["io"] = hw("io", queuePort);
+  queue.block(ftq);
+  in.serial["FetchTargetQueue"] = 1;
+}
+#include "boom3.inc"
 void buildRename(Program &p, const Tree &t, const Boundary &boundary,
                  const Value &tile, vector<rename_decode::Case> *proofs,
                  const std::function<void()> &linkChildren) {
@@ -4416,6 +4747,18 @@ void buildRename(Program &p, const Tree &t, const Boundary &boundary,
         classBody(in.front.source.root, "HasBoomFrontendParameters");
     Run fetch = fetchParameters(in, frontendParams);
     fetchAndDecode(in, t, fetch, proofs);
+    vars["bankBytes"] = fetch.integer("bankBytes");
+    for (string key : {"bpdMaxMetaLength", "globalHistoryLength",
+                       "localHistoryNSets", "localHistoryLength"})
+      fetch.vars[key] = core.at(key).asInt();
+    fetch.vars["ftqSz"] = core.at("ftq").at("nEntries").asInt();
+    fetch.vars["nRasEntries"] = std::max(2, core.at("numRasEntries").asInt());
+    fetch.vars["useLHist"] = int(fetch.integer("localHistoryNSets") > 1 &&
+                                 fetch.integer("localHistoryLength") > 1);
+    auto history = classBody(in.front.source.root, "GlobalHistory");
+    Run queue = queueParameters(in, fetch, scalar, history, frontendParams);
+    fetchQueue(in, queue, true);
+    buildV3Opcodes(in, t, core);
     for (string id : {"RT_FIX", "RT_FLT"})
       vars[id] = constants.value(definition(scalar, id));
     vars["ftqSz"] = core.at("ftq").at("nEntries").asInt();
@@ -4552,23 +4895,7 @@ void buildRename(Program &p, const Tree &t, const Boundary &boundary,
   in.members["Br1"] = {{"resolve_mask", uop["br_mask"]}};
   in.members["Br2"] = {{"uop", "MicroOp"}, {"mispredict", "U1"}};
   in.members["Br2"]["taken"] = "U1";
-  Run queue(in, in.ftq);
-  queue.vars = fetch.vars;
-  queue.vars["blockOffBits"] = width(queue.integer("icBlockBytes"));
-  queue.vars["numChunks"] =
-      queue.integer("icBlockBytes") / queue.integer("bankBytes");
-  for (string key : {"CFI_JAL", "CFI_JALR"})
-    queue.vars[key] = queue.value(definition(scalar, key));
-  for (auto src : {history, params}) {
-    for (size_t i = 0; i + 2 < src.size(); ++i)
-      if (src[i].text == "def") {
-        auto key = src[i + 1].text;
-        if (key == "update" || key == "histories" ||
-            key == "mayNotBeDualBanked" || key == "isLastBankInBlock")
-          in.functions[key] = src.subspan(i);
-      }
-  }
-  in.functions["bank"] = definition(params, "bank", "def");
+  Run queue = queueParameters(in, fetch, scalar, history, params);
   Source predictor(t.boom / "ifu/bpd/predictor.scala");
   auto bpu = classBody(predictor.root, "BranchPredictionUpdate");
   vector<Node> bpFields;
@@ -4584,27 +4911,7 @@ void buildRename(Program &p, const Tree &t, const Boundary &boundary,
     queue.bundle(classBody(in.ftq.source.root, key), key);
   Run front(in, in.front);
   front.vars = queue.vars;
-  auto ftq = classBody(in.ftq.source.root, "FetchTargetQueue");
-  queue.execute(nextStmt(ftq));
-  Reader idx{nextStmt(ftq)};
-  idx.need("private");
-  queue.execute(idx.code);
-  Reader ioDef{nextStmt(ftq)};
-  ioDef.need("val");
-  ioDef.need("io");
-  ioDef.need("=");
-  ioDef.need("IO");
-  Reader bundle{ioDef.need("(")};
-  ioDef.done();
-  bundle.need("new");
-  bundle.need("BoomBundle");
-  auto queuePort = queue.bundle(bundle.need("{"), "FTQ_RenamePorts");
-  bundle.done();
-  Module q(p, "FetchTargetQueue", "FetchTargetQueue", "io", queuePort);
-  queue.module = &q;
-  queue.vars["io"] = hw("io", queuePort);
-  queue.block(ftq);
-  in.serial["FetchTargetQueue"] = 1;
+  fetchQueue(in, queue);
   front.frontend(t, boundary, tile, predictor.root);
   Source fp(t.boom / "exu/fp-pipeline.scala");
   auto &cpu = in.cpu.source;

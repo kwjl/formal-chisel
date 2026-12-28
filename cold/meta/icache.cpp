@@ -43,14 +43,16 @@ struct Cache : Module {
   std::map<string, unsigned> serial;
   string target, assertion;
   unsigned line = 0;
-  bool rocket;
+  bool rocket, v3;
   unsigned opcode;
   Cache(Program &p, const Tree &tree, const Boundary &b, const Value &tile)
       : Module(p, "ICache", "ICache", "auto",
                tile.type == "RocketTileParams" ? "RocketICacheAuto"
+               : tree.boom.filename() == "v3"  ? "AutoBundle_9"
                                                : "AutoBundle_11"),
         boundary(b), edge(b.from("frontend.masterNode")), tree(tree),
-        core(tile.at("core")), rocket(tile.type == "RocketTileParams") {
+        core(tile.at("core")), rocket(tile.type == "RocketTileParams"),
+        v3(!rocket && tree.boom.filename() == "v3") {
     auto &cfg = tile.at("icache");
     ways = cfg.at("nWays").asInt();
     sets = cfg.at("nSets").asInt();
@@ -351,12 +353,14 @@ struct Cache : Module {
   }
   string read(const string &mem, const string &addr, const string &enable,
               bool tags) {
-    auto id = node(tags || rocket ? "_" + target + "_WIRE" : "_WIRE",
+    auto id = node(tags || rocket || v3 ? "_" + target + "_WIRE" : "_WIRE",
                    "Wire(" + bits(lg(tags ? sets : depth)) + ")");
     assign(id, "DontCare");
     when(enable);
     assign(id, addr);
-    auto out = node(tags || rocket ? target : "MPORT",
+    auto out = node(tags || rocket ? target
+                    : v3           ? target + "_MPORT"
+                                   : "MPORT",
                     "memPort(" + mem + ", read, " + id + ", clock)");
     emit("}");
     return out;
@@ -383,8 +387,18 @@ struct Cache : Module {
       throw std::runtime_error("unknown ICache name " + v);
     return it->second;
   }
+  string arrayName(Scala &s) {
+    auto id = s.id();
+    if (v3 && id.starts_with("dataArraysB")) {
+      s.expect("(");
+      auto idx = number(expr(s));
+      s.expect(")");
+      id += to_string(idx);
+    }
+    return lookup(id);
+  }
   string ref(Scala &s) {
-    auto x = lookup(s.id());
+    auto x = arrayName(s);
     while (s.take(".")) {
       auto field = s.id();
       if (rocket) {
@@ -500,6 +514,10 @@ struct Cache : Module {
                     ? target + "_REG"
                 : target.empty() ? "REG"
                                  : target;
+      if (v3 && target.starts_with("s2_dout_")) {
+        id = target + "_REG";
+        type = "U";
+      }
       return reg(id, type, x, init);
     }
     if (s.take("RegEnable(")) {
@@ -742,11 +760,19 @@ struct Cache : Module {
     names[target] = named(target, v);
   }
   void memoryWrite(Scala &s) {
-    auto mem = lookup(s.id());
+    auto mem = arrayName(s);
     s.expect(".write(");
     target.clear();
     auto addr = expr(s);
     s.expect(",");
+    if (v3 && mem != "tag_array") {
+      auto data = expr(s);
+      s.expect(")");
+      auto port =
+          node("MPORT", "memPort(" + mem + ", write, " + addr + ", clock)");
+      assign(port, data);
+      return;
+    }
     string data;
     vector<string> mask;
     if (s.take("VecInit(Seq.fill(nWays)(")) {
@@ -794,7 +820,8 @@ struct Cache : Module {
           statements(iteration);
         }
         names.erase(loop);
-      } else if (s.peek() == "tag_array" || s.peek() == "array_0" ||
+      } else if ((v3 && s.peek().starts_with("dataArraysB")) ||
+                 s.peek() == "tag_array" || s.peek() == "array_0" ||
                  s.peek() == "array_1") {
         memoryWrite(s);
       } else if (s.peek() == "mem_idx0" || s.peek() == "mem_idx1") {
@@ -825,6 +852,77 @@ struct Cache : Module {
       }
     }
     require(!block, "unterminated ICache block");
+  }
+  // The earlier ICache uses a separate unmasked SRAM per way and bank.
+  // The linked edge returns a whole fetch word, so both banks refill together.
+  void bankedArrays(Scala &s) {
+    require(word == edge.dataBits && !core.at("enableICacheDelay").asBool(),
+            "unsupported banked ICache timing");
+    s.expect("val ramDepth=if(refillsToOneBank && nBanks==2)");
+    s.skipBlock();
+    s.expect("else{nSets*refillCycles} val dataArrays=if(nBanks==1)");
+    s.skipBlock();
+    s.expect("else{");
+    vector<string> arrays;
+    for (unsigned bank = 0; bank < 2; ++bank) {
+      if (bank)
+        s.expect("++");
+      s.expect("(0 until nWays).map{x=>DescribedSRAM(name=s");
+      auto naming = s.next();
+      require(naming.starts_with("\"") && naming.ends_with("${x}\""),
+              "unsupported ICache naming");
+      auto stem = naming.substr(1, naming.size() - 6);
+      s.expect(",desc=");
+      s.next();
+      s.expect(",size=ramDepth,data=UInt((wordBits/nBanks).W))}");
+      for (unsigned i = 0; i < ways; ++i)
+        arrays.push_back(node(stem + to_string(i), "SyncReadMem(" +
+                                                       to_string(depth) + ", " +
+                                                       bits(word / 2) + ")"));
+    }
+    s.expect("} if(nBanks==1)");
+    s.skipBlock();
+    s.expect("else {");
+    for (unsigned bank = 0; bank < 2; ++bank) {
+      s.expect("val");
+      auto name = s.id();
+      s.expect("=dataArrays.");
+      s.expect(bank ? "drop(nWays)" : "take(nWays)");
+      for (unsigned i = 0; i < ways; ++i)
+        names[name + to_string(i)] = arrays.at(bank * ways + i);
+    }
+    s.expect("require(nBanks==2)");
+    for (unsigned bank = 0; bank < 2; ++bank) {
+      s.expect(bank ? "def b1Row" : "def b0Row");
+      s.expect("(addr:UInt)=if(refillsToOneBank)");
+      s.skipBlock();
+      s.expect("else {addr(untagBits-1,blockOffBits-log2Ceil(refillCycles))");
+      if (!bank)
+        s.expect("+bank(addr)");
+      s.expect("}");
+    }
+    Scala select(s.before("for("));
+    statements(select);
+    s.expect("for(");
+    auto index = s.id();
+    s.expect("<-0 until nWays)");
+    auto loop = s;
+    s.skipBlock();
+    s.expect("}");
+    for (unsigned i = 0; i < ways; ++i) {
+      auto body = loop;
+      body.expect("{");
+      names[index] = to_string(i);
+      Scala controls(body.before("var mem_idx0"));
+      statements(controls);
+      body.expect(
+          "var mem_idx0:UInt=null var mem_idx1:UInt=null if(refillsToOneBank)");
+      body.skipBlock();
+      body.expect("else{");
+      statements(body, true);
+      statements(body, true);
+    }
+    names.erase(index);
   }
   void dataArrays(Scala &s) {
     s.expect("val ramDepth = nSets*refillCycles val "
@@ -879,8 +977,9 @@ struct Cache : Module {
     front.seek("val bankBytes=fetchBytes/nBanks");
     front.seek(
         "def bank(addr:UInt)=if(nBanks==2)addr(log2Ceil(bankBytes)) else 0.U");
-    front.seek("val icache=LazyModule(new "
-               "boom.v4.ifu.ICache(icacheParams,staticIdForMetadataUseOnly))");
+    front.seek("val icache=LazyModule(new boom." +
+               tree.boom.filename().string() +
+               ".ifu.ICache(icacheParams,staticIdForMetadataUseOnly))");
     auto source = readSource(tree.boom / "ifu/icache.scala");
     auto pos = source.find("assert(PopCount");
     require(pos != string::npos, "missing ICache PopCount assertion");
@@ -889,23 +988,35 @@ struct Cache : Module {
     line = 1 + std::count(source.begin(), source.begin() + pos, '\n');
     Scala s(source);
     s.seek("class ICacheModule(outer: ICache) extends LazyModuleImp(outer) "
-           "with HasBoomFrontendParameters {"
-           "override def tlBundleParams=outer.masterNode.out.head._2.bundle "
-           "val "
-           "enableICacheDelay=tileParams.core.asInstanceOf[BoomCoreParams]."
-           "enableICacheDelay "
-           "val "
-           "icacheSinglePorted=tileParams.core.asInstanceOf[BoomCoreParams]."
-           "icacheSinglePorted "
-           "val io=IO(new ICacheBundle(outer)) "
-           "val(tl_out,edge_out)=outer.masterNode.out(0)"
-           "require(isPow2(nSets) && isPow2(nWays)) require(usingVM) "
-           "require(pgIdxBits >= untagBits)"
-           "val wordBits=outer.icacheParams.fetchBytes*8 "
-           "require(tl_out.d.bits.data.getWidth == wordBits)");
+           "with HasBoomFrontendParameters {");
+    if (!v3)
+      s.expect(
+          "override def tlBundleParams=outer.masterNode.out.head._2.bundle");
+    s.expect("val "
+             "enableICacheDelay=tileParams.core.asInstanceOf[BoomCoreParams]."
+             "enableICacheDelay");
+    if (!v3)
+      s.expect("val "
+               "icacheSinglePorted=tileParams.core.asInstanceOf[BoomCoreParams]"
+               ".icacheSinglePorted");
+    s.expect("val io=IO(new ICacheBundle(outer)) "
+             "val(tl_out,edge_out)=outer.masterNode.out(0)"
+             "require(isPow2(nSets) && isPow2(nWays)) require(usingVM) "
+             "require(pgIdxBits >= untagBits)"
+             "val wordBits=outer.icacheParams.fetchBytes*8 "
+             "require(tl_out.d.bits.data.getWidth == wordBits");
+    if (v3)
+      s.expect(
+          "||(2*tl_out.d.bits.data.getWidth==wordBits&&nBanks==2))"
+          "val refillsToOneBank=(2*tl_out.d.bits.data.getWidth==wordBits)");
+    else
+      s.expect(")");
     Scala tags(s.before("val ramDepth"));
     statements(tags);
-    dataArrays(s);
+    if (v3)
+      bankedArrays(s);
+    else
+      dataArrays(s);
     Scala response(s.before("override def toString:"));
     statements(response);
   }

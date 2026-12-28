@@ -1,4 +1,5 @@
 #include "prediction.h"
+#include "regfile.h"
 #include <bit>
 
 namespace native::upstream {
@@ -841,7 +842,8 @@ string lower(Emit &g, const string &t, const string &id, unsigned width) {
 string replicate(Emit &g, const string &t, unsigned n, const string &bit) {
   return g.op(t, "mux", bit, u((1u << n) - 1, n), u(0, n));
 }
-void tageComponent(Program &p, Scala base, Scala s, unsigned bank, unsigned n) {
+void tageComponent(Program &p, Scala base, Scala s, unsigned bank, unsigned n,
+                   const fs::path &path) {
   Module m(p, tageBank, tageBank, "io", "PredictorIO");
   bankBase(m, base, bank * 4, bank * 2);
   Emit g(m);
@@ -875,10 +877,15 @@ void tageComponent(Program &p, Scala base, Scala s, unsigned bank, unsigned n) {
   };
   meta("");
   s.seek("val tt=params.tableInfo map { case (n,l,s) => { val t=Module(new "
-         "TageTable(n,s,l,params.uBitPeriod,params.singlePorted))"
-         "t.io.f1_req_valid:=RegNext(io.f0_valid) "
-         "t.io.f1_req_pc:=RegNext(bankAlign(io.f0_pc)) "
-         "t.io.f1_req_ghist:=io.f1_ghist");
+         "TageTable(n,s,l,params.uBitPeriod");
+  s.take(",params.singlePorted");
+  s.expect(
+      ")) t.io.f1_req_valid:=RegNext(io.f0_valid) t.io.f1_req_pc:=RegNext(");
+  const bool align = s.take("bankAlign(");
+  s.expect("io.f0_pc");
+  if (align)
+    s.expect(")");
+  s.expect(") t.io.f1_req_ghist:=io.f1_ghist");
   vector<string> tables;
   for (unsigned i = 0; i < n; ++i) {
     string id = "tt_" + to_string(i) + "_1", io = id + ".io.";
@@ -887,18 +894,29 @@ void tageComponent(Program &p, Scala base, Scala s, unsigned bank, unsigned n) {
     m.assign(io + "f1_req_valid",
              g.next("t_io_f1_req_valid_REG", "io.f0_valid", "U1"));
     string t = "_t_io_f1_req_pc_T";
-    auto pc = g.op(t, "not",
+    auto pc =
+        !align
+            ? string("io.f0_pc")
+            : g.op(t, "not",
                    g.op(t, "or", g.op(t, "not", "io.f0_pc"), u(bank * 2 - 1)));
     m.assign(io + "f1_req_pc", g.next("t_io_f1_req_pc_REG", pc));
     m.assign(io + "f1_req_ghist", "io.f1_ghist");
   }
-  s.seek("val f2_resps=VecInit(tables.map(_.io.f2_resp)) val "
-         "f3_resps=RegNext(f2_resps)");
+  s.seek("val mems=tt.map(_._2).flatten val");
+  auto stage = s.id();
+  require(stage == "f2_resps" || stage == "f3_resps",
+          "unsupported TAGE response stage");
+  const bool pipelined = stage == "f2_resps";
+  auto output = stage.substr(0, stage.size() - 1);
+  s.expect("=VecInit(tables.map(_.io." + output + "))");
   auto resp = vecOf(n, vecOf(bank, "Valid_TageResp"));
-  g.wire("f2_resps", resp);
+  g.wire(stage, resp);
   for (unsigned i = 0; i < n; ++i)
-    m.assign(index("f2_resps", i), tables[i] + "f2_resp");
-  g.next("f3_resps", "f2_resps", resp);
+    m.assign(index(stage, i), tables[i] + output);
+  if (pipelined) {
+    s.expect("val f3_resps=RegNext(f2_resps)");
+    g.next("f3_resps", "f2_resps", resp);
+  }
   s.expect(
       "val s1_update_meta=s1_update.bits.meta.asTypeOf(new TageMeta)"
       "val s1_update_mispredict_mask=UIntToOH(s1_update.bits.cfi_idx.bits) & "
@@ -943,49 +961,99 @@ void tageComponent(Program &p, Scala base, Scala s, unsigned bank, unsigned n) {
     for (unsigned j = 0; j < n; ++j)
       for (unsigned k = 0; k < bank; ++k)
         m.assign(index(index(prefix + v, j), k), "DontCare");
-  s.seek("for (w <- 0 until bankWidth) { var s2_provided=false.B var "
-         "s2_provider=0.U var s2_alt_provided=false.B var s2_alt_provider=0.U "
-         "for (i <- 0 until tageNTables) { val hit=f2_resps(i)(w).valid "
-         "s2_alt_provided=s2_alt_provided || (s2_provided && hit) "
-         "s2_provided=s2_provided || hit "
-         "s2_alt_provider=Mux(hit,s2_provider,s2_alt_provider) "
-         "s2_provider=Mux(hit,i.U,s2_provider) }");
+  // Execute the direct-response provider fold in its original Scala scope.
+  // The pipelined variant uses the delayed second provider instead.
+  elab::Factory factory(p);
+  elab::Code direct;
+  if (!pipelined) {
+    factory.source = elab::Source(path);
+    auto cls = elab::classBody(factory.source.root, "TageBranchPredictorBank");
+    while (!cls.empty()) {
+      auto line = elab::statement(cls);
+      if (line.size() != 3 || line[0].text != "for" || line[2].text != "{")
+        continue;
+      auto body = elab::Code(line[2].args);
+      if (body.size() > 1 && body[0].text == "var" &&
+          body[1].text == "altpred") {
+        auto rem = body;
+        while (!rem.empty()) {
+          auto st = elab::statement(rem);
+          if (st.size() > 1 && st[1].text == "allocatable_slots") {
+            direct = body.first(st.data() - body.data());
+            break;
+          }
+        }
+      }
+    }
+    require(!direct.empty(), "missing TAGE provider fold");
+  } else
+    s.seek(
+        "for (w <- 0 until bankWidth) { var s2_provided=false.B var "
+        "s2_provider=0.U var s2_alt_provided=false.B var s2_alt_provider=0.U "
+        "for (i <- 0 until tageNTables) { val hit=f2_resps(i)(w).valid "
+        "s2_alt_provided=s2_alt_provided || (s2_provided && hit) "
+        "s2_provided=s2_provided || hit "
+        "s2_alt_provider=Mux(hit,s2_provider,s2_alt_provider) "
+        "s2_provider=Mux(hit,i.U,s2_provider) }");
   s.seek("val alloc_lfsr=random.LFSR(tageNTables max 2)");
   s.expect("val first_entry=PriorityEncoder(allocatable_slots) val "
            "masked_entry=PriorityEncoder(allocatable_slots & alloc_lfsr)");
   for (unsigned w = 0; w < bank; ++w) {
-    string provided = zero, provider = zero, other = zero, alternate = zero;
-    for (unsigned j = 0; j < n; ++j) {
-      auto hit = index(index("f2_resps", j), w) + ".valid";
-      other = g.op("_T", "or", other, g.op("_T", "and", provided, hit));
-      provided = g.op("_T", "or", provided, hit);
-      alternate = g.op("_T", "mux", hit, provider, alternate);
-      provider = g.op("_T", "mux", hit, u(j), provider);
-    }
-    auto valid = g.next("s3_provided", provided, "U1");
-    auto which = g.next("s3_provider", provider);
-    auto altvalid = g.next("s3_alt_provided", other, "U1");
-    g.next("s3_alt_provider", alternate);
-    auto pred = g.next("prov", index("f2_resps[" + provider + "]", w) + ".bits",
-                       "TageResp");
-    auto alt = g.next("alt", index("f2_resps[" + alternate + "]", w) + ".bits",
-                      "TageResp");
-    auto t = "_io_resp_f3_" + to_string(w) + "_taken_T";
-    auto weak = g.op(t, "eq", pred + ".ctr", u(3));
-    weak = g.op(t, "or", weak, g.op(t, "eq", pred + ".ctr", u(4)));
-    auto prev = index("io.resp_in[0].f3", w) + ".taken";
-    auto fallback = g.op(t, "mux", altvalid, g.bit(t, alt + ".ctr", 2), prev);
-    auto pick = g.op(t, "mux", weak, fallback, g.bit(t, pred + ".ctr", 2));
-    auto dst = index("io.resp.f3", w) + ".taken";
-    m.assign(dst, g.op(t, "mux", valid, pick, prev));
     string meta = index("f3_meta.provider", w);
-    m.assign(meta + ".valid", valid);
-    m.assign(meta + ".bits", which);
-    t = "_f3_meta_alt_differs_" + to_string(w) + "_T";
-    auto diff = g.op(t, "neq", g.bit(t, alt + ".ctr", 2), dst);
-    m.assign(index("f3_meta.alt_differs", w), g.op(t, "and", altvalid, diff));
-    m.assign(index("f3_meta.provider_u", w), pred + ".u");
-    m.assign(index("f3_meta.provider_ctr", w), pred + ".ctr");
+    string validRef = meta + ".valid", indexRef = meta + ".bits", t;
+    if (!pipelined) {
+      elab::Eval vm(factory, {{"w", int(w)},
+                              {"tageNTables", int(n)},
+                              {"io", elab::sig("io")},
+                              {"f3_meta", elab::sig("f3_meta")},
+                              {"f3_resps", elab::sig("f3_resps")}});
+      vm.module = &m;
+      vm.names.swap(g.ids);
+      vm.ports = {"resp_in",    "resp",       "taken",    "f3",
+                  "ctr",        "u",          "provider", "provider_ctr",
+                  "provider_u", "alt_differs"};
+      auto pred = index("io.resp_in[0].f3", w) + ".taken";
+      vm.env[pred] = elab::sig(pred, 1);
+      for (unsigned i = 0; i < n; ++i)
+        vm.packed.insert(index(index("f3_resps", i), w) + ".bits.ctr");
+      vm.block(direct);
+      vm.names.swap(g.ids);
+      indexRef = vm.var("provider").signal();
+      validRef = vm.var("provided").signal();
+    } else {
+      string provided = zero, provider = zero, other = zero, alternate = zero;
+      for (unsigned j = 0; j < n; ++j) {
+        auto hit = index(index("f2_resps", j), w) + ".valid";
+        other = g.op("_T", "or", other, g.op("_T", "and", provided, hit));
+        provided = g.op("_T", "or", provided, hit);
+        alternate = g.op("_T", "mux", hit, provider, alternate);
+        provider = g.op("_T", "mux", hit, u(j), provider);
+      }
+      auto valid = g.next("s3_provided", provided, "U1");
+      auto which = g.next("s3_provider", provider);
+      auto altvalid = g.next("s3_alt_provided", other, "U1");
+      g.next("s3_alt_provider", alternate);
+      auto pred = g.next(
+          "prov", index("f2_resps[" + provider + "]", w) + ".bits", "TageResp");
+      auto alt = g.next(
+          "alt", index("f2_resps[" + alternate + "]", w) + ".bits", "TageResp");
+      auto t = "_io_resp_f3_" + to_string(w) + "_taken_T";
+      auto weak = g.op(t, "eq", pred + ".ctr", u(3));
+      weak = g.op(t, "or", weak, g.op(t, "eq", pred + ".ctr", u(4)));
+      auto prev = index("io.resp_in[0].f3", w) + ".taken";
+      auto fallback = g.op(t, "mux", altvalid, g.bit(t, alt + ".ctr", 2), prev);
+      auto pick = g.op(t, "mux", weak, fallback, g.bit(t, pred + ".ctr", 2));
+      auto dst = index("io.resp.f3", w) + ".taken";
+      m.assign(dst, g.op(t, "mux", valid, pick, prev));
+
+      m.assign(meta + ".valid", valid);
+      m.assign(meta + ".bits", which);
+      t = "_f3_meta_alt_differs_" + to_string(w) + "_T";
+      auto diff = g.op(t, "neq", g.bit(t, alt + ".ctr", 2), dst);
+      m.assign(index("f3_meta.alt_differs", w), g.op(t, "and", altvalid, diff));
+      m.assign(index("f3_meta.provider_u", w), pred + ".u");
+      m.assign(index("f3_meta.provider_ctr", w), pred + ".ctr");
+    }
     t = "_allocatable_slots_T";
     vector<string> slots;
     for (unsigned i = 0; i < n; ++i) {
@@ -995,8 +1063,8 @@ void tageComponent(Program &p, Scala base, Scala s, unsigned bank, unsigned n) {
     }
     auto wire = g.fill("_allocatable_slots_WIRE", "U1", slots);
     auto available = g.pack(t, g.elems(wire, n));
-    auto mask = lower(g, t, meta + ".bits", 1u << lg(n));
-    auto used = g.op(t, "and", mask, replicate(g, t, n, meta + ".valid"));
+    auto mask = lower(g, t, indexRef, 1u << lg(n));
+    auto used = g.op(t, "and", mask, replicate(g, t, n, validRef));
     auto free =
         g.op("allocatable_slots", "and", available, g.op(t, "not", used));
     auto lfsr = g.fresh("alloc_lfsr_prng");
@@ -1128,40 +1196,59 @@ string onehot(Emit &g, const string &t, const string &w,
     v = g.op(t, "or", v, masked[j]);
   return g.wire(w, ty, v);
 }
-string bimValue(Emit &g, const string &name, const string &old,
-                const string &taken) {
-  auto t = tmp(name);
-  auto hi = g.op(name + "_old_bim_sat_taken", "eq", old, u(3));
-  auto lo = g.inv(name + "_old_bim_sat_ntaken", old);
-  auto freezeHi = g.op(t, "and", hi, taken);
-  auto freezeLo = g.op(t, "and", lo, g.inv(t, taken));
-  auto plus = g.inc(t, old);
-  auto value = g.op(t, "mux", taken, plus, g.inc(t, old, one, true));
-  value = g.op(t, "mux", freezeLo, zero, value);
-  return g.op(t, "mux", freezeHi, u(3), value);
+// Run the upstream local def in the calling expression's lexical name scope.
+string bimValue(elab::Factory &factory, const string &cls, Emit &g,
+                const string &name, const string &old, const string &taken) {
+  auto body = elab::classBody(factory.source.root, cls);
+  auto fn = elab::definition(body, "bimWrite", "def");
+  require(fn.size() == 1 && fn[0].text == "{", "expected bimWrite block");
+  auto lines = elab::Code(fn[0].args);
+  elab::Eval vm(factory, {{"v", elab::sig(old)}, {"taken", elab::sig(taken)}});
+  vm.module = &g.m;
+  vm.names.swap(g.ids);
+  while (!lines.empty()) {
+    auto line = elab::statement(lines);
+    if (lines.empty()) {
+      auto result = vm.expr(line, name).signal();
+      vm.names.swap(g.ids);
+      return result;
+    }
+    elab::Reader reader{line};
+    reader.need("val");
+    auto id = reader.next().text;
+    reader.need("=");
+    auto key = name + "_" + id;
+    vm.env[id] = vm.expr(reader.code, key, key);
+  }
+  elab::reject("empty bimWrite");
 }
 
-void bim(Program &p, Scala base, Scala s, unsigned bank) {
+void bim(Program &p, Scala base, const fs::path &file, unsigned bank) {
+  Scala s(readSource(file));
+  elab::Factory factory(p, file);
   s.seek("case class BoomBIMParams(nSets:Int=");
   auto sets = number(s);
-  s.expect(",nCols:Int=");
-  auto cols = number(s);
-  s.expect(",");
-  bool single = param(s, "singlePorted");
-  s.expect(",");
-  require(!param(s, "useFlops"), "requires SRAM BIM");
-  s.expect(",");
-  bool slow = param(s, "slow");
+  bool banked = s.take(",");
+  unsigned cols = 1;
+  bool single = false, slow = false;
+  if (banked) {
+    s.expect("nCols:Int=");
+    cols = number(s);
+    s.expect(",");
+    single = param(s, "singlePorted");
+    s.expect(",");
+    require(!param(s, "useFlops"), "requires SRAM BIM");
+    s.expect(",");
+    slow = param(s, "slow");
+  }
   s.expect(")");
   require(std::has_single_bit(sets) && std::has_single_bit(cols) &&
-              cols < sets && cols > 1 && cols <= 16,
+              cols < sets && (!banked || cols > 1) && cols <= 16,
           "invalid BIM dimensions");
   auto rows = sets / cols;
   s.seek("class BIMBranchPredictorBank");
   s.seek("val nWrBypassEntries=2");
-  s.seek("val old_bim_sat_taken=v === 3.U val old_bim_sat_ntaken=v === 0.U "
-         "Mux(old_bim_sat_taken && taken,3.U,Mux(old_bim_sat_ntaken && "
-         "!taken,0.U,Mux(taken,v+1.U,v-1.U)))");
+
   s.seek("val s2_meta=Wire(new BIMMeta) override val "
          "metaSz=s2_meta.asUInt.getWidth");
   Module m(p, bimBank, bimBank, "io", "PredictorIO");
@@ -1170,47 +1257,69 @@ void bim(Program &p, Scala base, Scala s, unsigned bank) {
   g.wire("s2_meta", "BIMMeta");
   g.pack("_T", g.elems("s2_meta.bims", bank));
   g.reset(rows);
-  s.seek("val s0_col_mask=UIntToOH(s0_idx(log2Ceil(nCols)-1,0)) & "
-         "Fill(nCols,s0_valid)"
-         "val s1_col_mask=RegNext(s0_col_mask)");
-  auto slice = g.slice("_s0_col_mask_T", "s0_idx", lg(cols) - 1, 0);
-  auto select = g.op("_s0_col_mask_T", "dshl", one, slice);
-  g.op("s0_col_mask", "and", select,
-       replicate(g, "_s0_col_mask_T", cols, "io.f0_valid"));
-  g.next("s1_col_mask", "s0_col_mask");
-  g.op("s0_col_idx", "shr", "s0_idx", to_string(lg(cols)));
-  g.next("s1_col_idx", "s0_col_idx");
   auto row = vecOf(bank, "U2");
-  string rd = "s2_req_rdata", t = tmp(rd);
-  g.wire(rd + "_all", vecOf(cols, row));
-  auto selectReg = g.next(rd + "_REG", "s1_col_mask");
-  auto selects = g.bools(t, selectReg, cols);
-  g.wire(rd, row);
-  for (unsigned i = 0; i < bank; ++i) {
-    auto data = g.elems(rd + "_all", cols, "[" + to_string(i) + "]");
-    m.assign(index(rd, i),
-             onehot(g, t, "_s2_req_rdata_WIRE", selects, data, "U2"));
+  string rd = "s2_req_rdata", t = tmp(rd), data;
+  if (!banked) {
+    s.seek("val data=SyncReadMem(nSets,Vec(bankWidth,UInt(2.W)))");
+    data = g.op("data", "SyncReadMem", to_string(rows), row);
+    s.seek("val s2_req_rdata=RegNext(data.read(s0_idx,s0_valid))");
+    g.next(rd,
+           g.read(rd, data, "s0_idx", "io.f0_valid", lg(rows),
+                  40 - lg(bank * 4), true),
+           row);
+  } else {
+    s.seek("val s0_col_mask=UIntToOH(s0_idx(log2Ceil(nCols)-1,0)) & "
+           "Fill(nCols,s0_valid)"
+           "val s1_col_mask=RegNext(s0_col_mask)");
+    auto slice = g.slice("_s0_col_mask_T", "s0_idx", lg(cols) - 1, 0);
+    auto select = g.op("_s0_col_mask_T", "dshl", one, slice);
+    g.op("s0_col_mask", "and", select,
+         replicate(g, "_s0_col_mask_T", cols, "io.f0_valid"));
+    g.next("s1_col_mask", "s0_col_mask");
+    g.op("s0_col_idx", "shr", "s0_idx", to_string(lg(cols)));
+    g.next("s1_col_idx", "s0_col_idx");
+    g.wire(rd + "_all", vecOf(cols, row));
+    auto selectReg = g.next(rd + "_REG", "s1_col_mask");
+    auto selects = g.bools(t, selectReg, cols);
+    g.wire(rd, row);
+    for (unsigned i = 0; i < bank; ++i) {
+      auto data = g.elems(rd + "_all", cols, "[" + to_string(i) + "]");
+      m.assign(index(rd, i),
+               onehot(g, t, "_s2_req_rdata_WIRE", selects, data, "U2"));
+    }
   }
+  auto publish = [&](unsigned i) {
+    auto f2 = index("io.resp.f2", i) + ".taken";
+    auto r = index("s2_resp", i);
+    if (!slow)
+      m.assign(f2, r);
+    m.assign(index("io.resp.f3", i) + ".taken",
+             g.next("io_resp_f3_" + to_string(i) + "_taken_REG",
+                    banked ? r : f2, "U1"));
+  };
+  auto publishMeta = [&]() {
+    m.assign("io.f3_meta",
+             g.next("io_f3_meta_REG",
+                    g.pack("_io_f3_meta_T", g.elems("s2_meta.bims", bank))));
+  };
   g.wire("s2_resp", vec(bank));
   s.seek("s2_resp(w) := s2_valid && s2_req_rdata(w)(1) && !doing_reset "
-         "s2_meta.bims(w) := s2_req_rdata(w) "
-         "if(!params.slow){io.resp.f2(w).taken:=s2_resp(w)}"
-         "io.resp.f3(w).taken:=RegNext(s2_resp(w)) } "
-         "io.f3_meta:=RegNext(s2_meta.asUInt)");
+         "s2_meta.bims(w) := s2_req_rdata(w)");
+  if (banked)
+    s.expect("if(!params.slow){io.resp.f2(w).taken:=s2_resp(w)}"
+             "io.resp.f3(w).taken:=RegNext(s2_resp(w)) } "
+             "io.f3_meta:=RegNext(s2_meta.asUInt)");
   for (unsigned i = 0; i < bank; ++i) {
     string t = "_s2_resp_" + to_string(i) + "_T";
     auto pred = g.op(t, "and", "s2_valid", g.bit(t, index(rd, i), 1));
     auto r = index("s2_resp", i);
     m.assign(r, g.op(t, "and", pred, g.inv(t, "doing_reset")));
     m.assign(index("s2_meta.bims", i), index(rd, i));
-    if (!slow)
-      m.assign(index("io.resp.f2", i) + ".taken", r);
-    m.assign(index("io.resp.f3", i) + ".taken",
-             g.next("io_resp_f3_" + to_string(i) + "_taken_REG", r, "U1"));
+    if (banked)
+      publish(i);
   }
-  m.assign("io.f3_meta",
-           g.next("io_f3_meta_REG",
-                  g.pack("_io_f3_meta_T", g.elems("s2_meta.bims", bank))));
+  if (banked)
+    publishMeta();
   g.wire("s1_update_wdata", row);
   g.wire("s1_update_wmask", vec(bank));
   g.wire("s1_update_meta", "BIMMeta");
@@ -1218,9 +1327,13 @@ void bim(Program &p, Scala base, Scala s, unsigned bank) {
   for (unsigned i = 0; i < bank; ++i)
     m.assign(index("s1_update_meta.bims", i),
              g.slice("_s1_update_meta_T", meta, 2 * i + 1, 2 * i));
-  auto col = g.slice("_s1_update_col_mask_T", "s1_update_idx", lg(cols) - 1, 0);
-  g.op("s1_update_col_mask", "dshl", one, col);
-  g.op("s1_update_col_idx", "shr", "s1_update_idx", to_string(lg(cols)));
+  if (banked) {
+    auto col =
+        g.slice("_s1_update_col_mask_T", "s1_update_idx", lg(cols) - 1, 0);
+    g.op("s1_update_col_mask", "dshl", one, col);
+    g.op("s1_update_col_idx", "shr", "s1_update_idx", to_string(lg(cols)));
+  } else
+    s.seek("val s1_update_index=s1_update_idx");
   g.reg("wrbypass_idxs", vecOf(2, bits(lg(sets))));
   g.reg("wrbypass", vecOf(2, row));
   g.init("wrbypass_enq_idx", 1);
@@ -1263,51 +1376,77 @@ void bim(Program &p, Scala base, Scala s, unsigned bank) {
                     index("s1_update_meta.bims", w));
     m.assign(index("s1_update_wmask", w), one);
     string name = "s1_update_wdata_" + to_string(w);
-    m.assign(index("s1_update_wdata", w), bimValue(g, name, old, taken));
+    m.assign(index("s1_update_wdata", w),
+             bimValue(factory, bimBank, g, name, old, taken));
     g.end();
   }
-  s.seek("val (ren,ridx)=if(params.slow)(s1_col_mask(c),s1_col_idx) else "
-         "(s0_col_mask(c),s0_col_idx)"
-         "val wen=WireInit(doing_reset || (s1_update.valid && "
-         "s1_update.bits.is_commit_update && s1_update_col_mask(c) && !ren))");
-  s.seek("val data=SyncReadMem(nSetsPerCol,Vec(bankWidth,UInt(2.W))) "
-         "data.suggestName(s\"bim_col_${c}\")"
-         "val r=if(params.singlePorted) data.read(ridx,ren && !wen) else "
-         "data.read(ridx,ren) rdata:=r "
-         "when(wen){val widx=Mux(doing_reset,reset_idx,s1_update_col_idx) val "
-         "wdata=Mux(doing_reset,VecInit(Seq.fill(bankWidth){");
-  unsigned init = number(s);
-  s.expect(".U}),s1_update_wdata)");
-  require(init < 4, "invalid BIM initialization");
-  for (unsigned c = 0; c < cols; ++c) {
-    auto rdata = g.wire("rdata", row);
-    for (auto &x : g.elems(rdata, bank))
-      m.assign(x, "DontCare");
-    string stage = slow ? "s1" : "s0";
-    auto ren = g.bit("ren", stage + "_col_mask", c);
-    auto ridx = stage + "_col_idx";
-    string t = "_wen_T";
+  if (!banked) {
+    s.seek("when(doing_reset || (s1_update.valid && "
+           "s1_update.bits.is_commit_update)) { data.write("
+           "Mux(doing_reset,reset_idx,s1_update_index),Mux(doing_reset,VecInit("
+           "Seq.fill(bankWidth){");
+    unsigned init = number(s);
+    require(init < 4, "invalid BIM initialization");
+    s.expect(".U}),s1_update_wdata),Mux(doing_reset,(~(0.U(bankWidth.W))),s1_"
+             "update_wmask.asUInt).asBools)}");
+    string t = "_T";
     auto write = g.op(t, "and", "s1_update.valid", commit(g, t));
-    write = g.op(t, "and", write, g.bit(t, "s1_update_col_mask", c));
-    write = g.op(t, "and", write, g.inv(t, ren));
-    auto wen = g.wire("wen", "U1", g.op(t, "or", "doing_reset", write));
-    m.assign(index(rd + "_all", c), slow ? rdata : g.next("REG", rdata, row));
-    auto mem =
-        g.op("bim_col_" + to_string(c), "SyncReadMem", to_string(rows), row);
-    auto read = single ? g.op("_r_T", "and", ren, g.inv("_r_T", wen)) : ren;
-    m.assign(rdata, g.read("r", mem, ridx, read, lg(rows),
-                           40 - lg(bank * 4) - lg(cols)));
-    g.when(wen);
-    auto wi =
-        g.op("widx", "mux", "doing_reset", "reset_idx", "s1_update_col_idx");
-    auto reset = g.fill("_wdata_WIRE", "U2", vector<string>(bank, u(init)));
-    auto wd = g.op("wdata", "mux", "doing_reset", reset, "s1_update_wdata");
-    auto all = g.op("_wmask_T", "not", u(0, bank));
-    auto packed = g.pack("_wmask_T", g.elems("s1_update_wmask", bank));
-    auto wm = g.op("wmask", "mux", "doing_reset", all, packed);
-    auto enables = g.bools("_T", wm, bank);
-    g.write(mem, g.resize("_T", wi, lg(rows)), wd, enables);
+    g.when(g.op(t, "or", "doing_reset", write));
+    auto wi = g.op(t, "mux", "doing_reset", "reset_idx", "s1_update_idx");
+    auto reset = g.fill("_WIRE", "U2", vector<string>(bank, u(init)));
+    auto wd = g.op(t, "mux", "doing_reset", reset, "s1_update_wdata");
+    auto all = g.op(t, "not", u(0, bank));
+    auto packed = g.pack(t, g.elems("s1_update_wmask", bank));
+    auto wm = g.op(t, "mux", "doing_reset", all, packed);
+    auto enables = g.bools(t, wm, bank);
+    g.write(data, g.resize(t, wi, lg(rows)), wd, enables);
     g.end();
+  } else {
+    s.seek(
+        "val (ren,ridx)=if(params.slow)(s1_col_mask(c),s1_col_idx) else "
+        "(s0_col_mask(c),s0_col_idx)"
+        "val wen=WireInit(doing_reset || (s1_update.valid && "
+        "s1_update.bits.is_commit_update && s1_update_col_mask(c) && !ren))");
+    s.seek(
+        "val data=SyncReadMem(nSetsPerCol,Vec(bankWidth,UInt(2.W))) "
+        "data.suggestName(s\"bim_col_${c}\")"
+        "val r=if(params.singlePorted) data.read(ridx,ren && !wen) else "
+        "data.read(ridx,ren) rdata:=r "
+        "when(wen){val widx=Mux(doing_reset,reset_idx,s1_update_col_idx) val "
+        "wdata=Mux(doing_reset,VecInit(Seq.fill(bankWidth){");
+    unsigned init = number(s);
+    s.expect(".U}),s1_update_wdata)");
+    require(init < 4, "invalid BIM initialization");
+    for (unsigned c = 0; c < cols; ++c) {
+      auto rdata = g.wire("rdata", row);
+      for (auto &x : g.elems(rdata, bank))
+        m.assign(x, "DontCare");
+      string stage = slow ? "s1" : "s0";
+      auto ren = g.bit("ren", stage + "_col_mask", c);
+      auto ridx = stage + "_col_idx";
+      string t = "_wen_T";
+      auto write = g.op(t, "and", "s1_update.valid", commit(g, t));
+      write = g.op(t, "and", write, g.bit(t, "s1_update_col_mask", c));
+      write = g.op(t, "and", write, g.inv(t, ren));
+      auto wen = g.wire("wen", "U1", g.op(t, "or", "doing_reset", write));
+      m.assign(index(rd + "_all", c), slow ? rdata : g.next("REG", rdata, row));
+      auto mem =
+          g.op("bim_col_" + to_string(c), "SyncReadMem", to_string(rows), row);
+      auto read = single ? g.op("_r_T", "and", ren, g.inv("_r_T", wen)) : ren;
+      m.assign(rdata, g.read("r", mem, ridx, read, lg(rows),
+                             40 - lg(bank * 4) - lg(cols)));
+      g.when(wen);
+      auto wi =
+          g.op("widx", "mux", "doing_reset", "reset_idx", "s1_update_col_idx");
+      auto reset = g.fill("_wdata_WIRE", "U2", vector<string>(bank, u(init)));
+      auto wd = g.op("wdata", "mux", "doing_reset", reset, "s1_update_wdata");
+      auto all = g.op("_wmask_T", "not", u(0, bank));
+      auto packed = g.pack("_wmask_T", g.elems("s1_update_wmask", bank));
+      auto wm = g.op("wmask", "mux", "doing_reset", all, packed);
+      auto enables = g.bools("_T", wm, bank);
+      g.write(mem, g.resize("_T", wi, lg(rows)), wd, enables);
+      g.end();
+    }
   }
   s.seek("when(s1_update_wmask.reduce(_||_) && s1_update.valid && "
          "s1_update.bits.is_commit_update){when(wrbypass_hit)");
@@ -1324,6 +1463,14 @@ void bim(Program &p, Scala base, Scala s, unsigned bank) {
                  g.inc("_wrbypass_enq_idx_T", "wrbypass_enq_idx"), 0));
   g.end();
   g.end();
+  if (!banked) {
+    s.seek("for(w<-0 until bankWidth){io.resp.f2(w).taken:=s2_resp(w) "
+           "io.resp.f3(w).taken:=RegNext(io.resp.f2(w).taken)} "
+           "io.f3_meta:=RegNext(s2_meta.asUInt)");
+    for (unsigned i = 0; i < bank; ++i)
+      publish(i);
+    publishMeta();
+  }
 }
 const string btbBank = "BTBBranchPredictorBank";
 string signedLiteral(unsigned i) {
@@ -1340,6 +1487,76 @@ string shiftedPC(Emit &g, const string &t, const string &pc, unsigned w,
   return g.op(t, "asUInt", signedAdd(g, t, pos, offset));
 }
 
+// Both predictor banks query a Vec of tags per instruction and choose
+// a way by priority on hits, otherwise by XOR-folding the concatenated tags.
+std::pair<vector<string>, vector<string>> btbHits(Emit &g, unsigned bank,
+                                                  unsigned ways, unsigned tag,
+                                                  const string &metadata,
+                                                  const string &request) {
+  vector<string> ohs, hits, ids;
+  for (unsigned i = 0; i < bank; ++i) {
+    vector<string> vecHits;
+    string t = "_s1_hit_ohs_T";
+    for (unsigned w = 0; w < ways; ++w)
+      vecHits.push_back(g.op(t, "eq", index(index(metadata, w), i) + ".tag",
+                             g.slice(t, request, tag - 1, 0)));
+    ohs.push_back(g.fill("_s1_hit_ohs_WIRE", "U1", vecHits));
+  }
+  g.fill("s1_hit_ohs", vec(ways), ohs);
+  for (unsigned i = 0; i < bank; ++i)
+    hits.push_back(g.reduce("_s1_hits_T", index("s1_hit_ohs", i), ways,
+                            "s1_hits_" + to_string(i)));
+  for (unsigned i = 0; i < bank; ++i) {
+    string id = u(ways - 1);
+    for (unsigned j = ways - 1; j-- > 0;)
+      id = g.op(j ? "_s1_hit_ways_T" : "s1_hit_ways_" + to_string(i), "mux",
+                index(index("s1_hit_ohs", i), j), u(j), id);
+    ids.push_back(id);
+  }
+  return {hits, ids};
+}
+void btbAllocate(Emit &g, unsigned bank, unsigned ways, unsigned tag,
+                 const string &metadata, const string &request,
+                 const vector<string> &hits) {
+  vector<string> rowsOfTags;
+  for (unsigned j = 0; j < ways; ++j)
+    rowsOfTags.push_back(g.fill("_alloc_way_r_metas_WIRE", bits(tag),
+                                g.elems(index(metadata, j), bank, ".tag")));
+  auto wires =
+      g.fill("_alloc_way_r_metas_WIRE", vecOf(bank, bits(tag)), rowsOfTags);
+  vector<string> tags;
+  string t = "_alloc_way_r_metas_T";
+  for (unsigned j = 0; j < ways; ++j)
+    tags.push_back(g.pack(t, g.elems(index(wires, j), bank)));
+  auto all = g.pack(t, tags);
+  auto packed =
+      g.op("alloc_way_r_metas", "cat", all, g.slice(t, request, tag - 1, 0));
+  vector<string> chunks;
+  unsigned stride = lg(ways), width = tag * (ways * bank + 1);
+  for (unsigned i = 0; i < width; i += stride)
+    chunks.push_back(g.slice("alloc_way_chunks_" + to_string(i / stride),
+                             packed, std::min(i + stride, width) - 1, i));
+  string folded = chunks.front();
+  for (unsigned i = 1; i < chunks.size(); ++i)
+    folded = g.op(i + 1 == chunks.size() ? "alloc_way" : "_alloc_way_T", "xor",
+                  folded, chunks[i]);
+  t = "_s1_meta_write_way_T";
+  auto hit = hits.front();
+  for (unsigned i = 1; i < bank; ++i)
+    hit = g.op(t, "or", hit, hits[i]);
+  vector<string> masked;
+  for (unsigned w = 0; w < bank; ++w)
+    masked.push_back(g.pack(t, g.elems(index("s1_hit_ohs", w), ways)));
+  auto mask = masked.front();
+  for (unsigned i = 1; i < bank; ++i)
+    mask = g.op(t, "or", mask, masked[i]);
+  auto bools = g.bools(t, mask, ways);
+  string way = u(ways - 1);
+  for (unsigned i = ways - 1; i-- > 0;)
+    way = g.op(t, "mux", bools[i], u(i), way);
+  g.m.assign("s1_meta.write_way", g.op(t, "mux", hit, way, folded));
+}
+
 void btb(Program &p, Scala base, Scala s, unsigned bank) {
   s.seek("case class BoomBTBParams(nSets:Int=");
   auto rows = number(s);
@@ -1349,8 +1566,9 @@ void btb(Program &p, Scala base, Scala s, unsigned bank) {
   auto off = number(s);
   s.expect(",extendedNSets:Int=");
   auto ext = number(s);
-  s.expect(",");
-  bool flops = param(s, "useFlops");
+  bool local = s.take(",");
+  bool flops = local && param(s, "useFlops");
+  s.expect(")");
   require(!flops && ways == 2 && off == 13 && rows == 128 && ext >= 1 &&
               ext <= rows && std::has_single_bit(ext),
           "unsupported BTB layout");
@@ -1368,13 +1586,72 @@ void btb(Program &p, Scala base, Scala s, unsigned bank) {
          "BTBPredictMeta");
   m.assign("io.f3_meta", "f3_meta.write_way");
   g.reset(rows);
-  s.seek("val s1_req_rmeta=Wire(Vec(nWays,Vec(bankWidth,new BTBMeta)))"
-         "val s1_req_rbtb=Wire(Vec(nWays,Vec(bankWidth,new BTBEntry)))"
-         "val s1_req_rebtb=Wire(UInt(vaddrBitsExtended.W))"
-         "val s1_req_tag=s1_idx >> log2Ceil(nSets)");
-  g.wire("s1_req_rmeta", vecOf(ways, vecOf(bank, "BTBMeta")));
-  g.wire("s1_req_rbtb", vecOf(ways, vecOf(bank, "BTBEntry")));
-  g.wire("s1_req_rebtb", bits(addr));
+  auto readBank = [&](const string &name, const string &mem, bool metadata) {
+    string t = tmp(name), wire = name.empty() ? "_WIRE" : "_" + name + "_WIRE";
+    auto read = g.read(name, mem, "s0_idx", "io.f0_valid", ib,
+                       addr - lg(bank * 4), true);
+    string ty = metadata ? "BTBMeta" : "BTBEntry";
+    vector<string> vals;
+    for (unsigned i = 0; i < bank; ++i) {
+      auto v = g.wire(wire, ty);
+      auto src = g.wire(wire, bits((metadata ? tag : off) + 1), index(read, i));
+      if (metadata) {
+        m.assign(v + ".tag", g.slice(t, src, tag - 1, 0));
+        m.assign(v + ".is_br", g.bit(t, src, tag));
+      } else {
+        m.assign(v + ".extended", g.bit(t, src, 0));
+        m.assign(v + ".offset", g.op(t, "asSInt", g.slice(t, src, off, 1)));
+      }
+      vals.push_back(v);
+    }
+    auto vec = g.wire(wire, vecOf(bank, ty));
+    for (unsigned i = 0; i < bank; ++i)
+      m.connect(ty, index(vec, i), vals[i]);
+    return vec;
+  };
+  vector<string> metas, btbs;
+  string e;
+  if (local) {
+    s.seek("val s1_req_rmeta=Wire(Vec(nWays,Vec(bankWidth,new BTBMeta)))"
+           "val s1_req_rbtb=Wire(Vec(nWays,Vec(bankWidth,new BTBEntry)))"
+           "val s1_req_rebtb=Wire(UInt(vaddrBitsExtended.W))"
+           "val s1_req_tag=s1_idx >> log2Ceil(nSets)");
+    g.wire("s1_req_rmeta", vecOf(ways, vecOf(bank, "BTBMeta")));
+    g.wire("s1_req_rbtb", vecOf(ways, vecOf(bank, "BTBEntry")));
+    g.wire("s1_req_rebtb", bits(addr));
+  } else {
+    s.seek("val "
+           "meta=Seq.fill(nWays){SyncReadMem(nSets,Vec(bankWidth,UInt("
+           "btbMetaSz.W)))}"
+           "val "
+           "btb=Seq.fill(nWays){SyncReadMem(nSets,Vec(bankWidth,UInt("
+           "btbEntrySz.W)))}"
+           "val ebtb=SyncReadMem(extendedNSets,UInt(vaddrBitsExtended.W))");
+    for (bool metadata : {true, false}) {
+      auto &mems = metadata ? metas : btbs;
+      for (unsigned w = 0; w < ways; ++w)
+        mems.push_back(g.op(string(metadata ? "meta_" : "btb_") + to_string(w),
+                            "SyncReadMem", to_string(rows),
+                            vecOf(bank, bits((metadata ? tag : off) + 1))));
+    }
+    e = g.op("ebtb", "SyncReadMem", to_string(ext), bits(addr));
+    s.seek(
+        "val s1_req_rbtb=VecInit(btb.map "
+        "{b=>VecInit(b.read(s0_idx,s0_valid).map(_.asTypeOf(new BTBEntry)))})"
+        "val s1_req_rmeta=VecInit(meta.map "
+        "{m=>VecInit(m.read(s0_idx,s0_valid).map(_.asTypeOf(new BTBMeta)))})"
+        "val s1_req_rebtb=ebtb.read(s0_idx,s0_valid)"
+        "val s1_req_tag=s1_idx >> log2Ceil(nSets)");
+    for (bool metadata : {false, true}) {
+      string dest = metadata ? "s1_req_rmeta" : "s1_req_rbtb";
+      vector<string> ports;
+      for (auto &mem : metadata ? metas : btbs)
+        ports.push_back(readBank(dest, mem, metadata));
+      g.fill(dest, vecOf(bank, metadata ? "BTBMeta" : "BTBEntry"), ports);
+    }
+    g.read("s1_req_rebtb", e, "s0_idx", "io.f0_valid", lg(ext),
+           addr - lg(bank * 4));
+  }
   g.op("s1_req_tag", "shr", "s1_idx", to_string(ib));
   g.wire("s1_resp", vecOf(bank, "Valid_U40"));
   g.wire("s1_is_br", vec(bank));
@@ -1384,44 +1661,45 @@ void btb(Program &p, Scala base, Scala s, unsigned bank) {
          "s1_req_rmeta(w)(i).tag === s1_req_tag(tagSz-1,0)})})"
          "val s1_hits=s1_hit_ohs.map {oh=>oh.reduce(_||_)}"
          "val s1_hit_ways=s1_hit_ohs.map {oh=>PriorityEncoder(oh)}");
-  vector<string> ohs, hits, ids;
-  for (unsigned i = 0; i < bank; ++i) {
-    vector<string> vecHits;
-    string t = "_s1_hit_ohs_T";
-    for (unsigned w = 0; w < ways; ++w)
-      vecHits.push_back(g.op(t, "eq",
-                             index(index("s1_req_rmeta", w), i) + ".tag",
-                             g.slice(t, "s1_req_tag", tag - 1, 0)));
-    ohs.push_back(g.fill("_s1_hit_ohs_WIRE", "U1", vecHits));
+  auto [hits, ids] = btbHits(g, bank, ways, tag, "s1_req_rmeta", "s1_req_tag");
+  if (local) {
+    g.wire("s1_targs", vecOf(ways, vecOf(bank, bits(addr))));
+    s.seek(
+        "val entry_btb=WireInit(s1_req_rbtb(b)(w))"
+        "s1_targs(b)(w):=Mux(entry_btb.extended,s1_req_rebtb,(s1_pc.asSInt + "
+        "(w<<1).S + entry_btb.offset).asUInt)");
+  } else {
+    s.seek("val entry_meta=s1_req_rmeta(s1_hit_ways(w))(w) val "
+           "entry_btb=s1_req_rbtb(s1_hit_ways(w))(w)"
+           "s1_resp(w).valid:= !doing_reset && s1_valid && s1_hits(w)"
+           "s1_resp(w).bits:=Mux(entry_btb.extended,s1_req_rebtb,(s1_pc.asSInt+"
+           "(w<<1).S+entry_btb.offset).asUInt)");
   }
-  g.fill("s1_hit_ohs", vec(ways), ohs);
-  for (unsigned w = 0; w < bank; ++w)
-    hits.push_back(g.op("s1_hits_" + to_string(w), "or",
-                        index("s1_hit_ohs", w) + "[0]",
-                        index("s1_hit_ohs", w) + "[1]"));
-  for (unsigned w = 0; w < bank; ++w)
-    ids.push_back(g.op("s1_hit_ways_" + to_string(w), "mux",
-                       index("s1_hit_ohs", w) + "[0]", zero, one));
-  g.wire("s1_targs", vecOf(ways, vecOf(bank, bits(addr))));
-  s.seek("val entry_btb=WireInit(s1_req_rbtb(b)(w))"
-         "s1_targs(b)(w):=Mux(entry_btb.extended,s1_req_rebtb,(s1_pc.asSInt + "
-         "(w<<1).S + entry_btb.offset).asUInt)");
   s.seek("when(RegNext(s1_hits(w))){");
   for (unsigned w = 0; w < bank; ++w) {
     auto id = to_string(w);
-    for (unsigned j = 0; j < ways; ++j) {
-      auto entry =
-          g.wire("entry_btb", "BTBEntry", index(index("s1_req_rbtb", j), w));
-      auto t = "_s1_targs_" + to_string(j) + "_" + id + "_T";
-      auto target = shiftedPC(g, t, "s1_pc", w, entry + ".offset");
-      m.assign(index(index("s1_targs", j), w),
-               g.op(t, "mux", entry + ".extended", "s1_req_rebtb", target));
-    }
+    if (local)
+      for (unsigned j = 0; j < ways; ++j) {
+        auto entry =
+            g.wire("entry_btb", "BTBEntry", index(index("s1_req_rbtb", j), w));
+        auto t = "_s1_targs_" + to_string(j) + "_" + id + "_T";
+        auto target = shiftedPC(g, t, "s1_pc", w, entry + ".offset");
+        m.assign(index(index("s1_targs", j), w),
+                 g.op(t, "mux", entry + ".extended", "s1_req_rebtb", target));
+      }
     auto entry = index("s1_req_rmeta[" + ids[w] + "]", w);
     auto resp = index("s1_resp", w), t = "_s1_resp_" + id + "_valid_T";
     auto valid = g.op(t, "and", g.inv(t, "doing_reset"), "s1_valid");
     m.assign(resp + ".valid", g.op(t, "and", valid, hits[w]));
-    m.assign(resp + ".bits", index("s1_targs[" + ids[w] + "]", w));
+    if (local)
+      m.assign(resp + ".bits", index("s1_targs[" + ids[w] + "]", w));
+    else {
+      auto selected = index("s1_req_rbtb[" + ids[w] + "]", w);
+      t = tmp("s1_resp_" + id + "_bits");
+      auto target = shiftedPC(g, t, "s1_pc", w, selected + ".offset");
+      m.assign(resp + ".bits",
+               g.op(t, "mux", selected + ".extended", "s1_req_rebtb", target));
+    }
     for (string kind : {"br", "jal"}) {
       auto test = "s1_is_" + kind;
       t = tmp(test + "_" + id);
@@ -1431,8 +1709,9 @@ void btb(Program &p, Scala base, Scala s, unsigned bank) {
                                     kind == "br" ? branch : g.inv(t, branch)));
     }
     for (string stage : {"f1", "f2", "f3"})
-      m.assign(index("io.resp." + stage, w),
-               index("io.resp_in[0]." + stage, w));
+      if (local || stage != "f1")
+        m.assign(index("io.resp." + stage, w),
+                 index("io.resp_in[0]." + stage, w));
     for (unsigned j = 2; j <= 3; ++j) {
       auto enable = g.next("REG", hits[w], "U1");
       if (j == 3)
@@ -1470,40 +1749,8 @@ void btb(Program &p, Scala base, Scala s, unsigned bank) {
       "val l=log2Ceil(nWays) val nChunks=(r_metas.getWidth + l - 1)/l "
       "val chunks=(0 until nChunks) map "
       "{i=>r_metas(min((i+1)*l,r_metas.getWidth)-1,i*l)} chunks.reduce(_^_) }");
-  vector<string> rowsOfTags;
-  for (unsigned j = 0; j < ways; ++j)
-    rowsOfTags.push_back(
-        g.fill("_alloc_way_r_metas_WIRE", bits(tag),
-               g.elems(index("s1_req_rmeta", j), bank, ".tag")));
-  auto wires =
-      g.fill("_alloc_way_r_metas_WIRE", vecOf(bank, bits(tag)), rowsOfTags);
-  vector<string> tags;
-  string t = "_alloc_way_r_metas_T";
-  for (unsigned j = 0; j < ways; ++j)
-    tags.push_back(g.pack(t, g.elems(index(wires, j), bank)));
-  auto all = g.pack(t, tags);
-  auto packed = g.op("alloc_way_r_metas", "cat", all,
-                     g.slice(t, "s1_req_tag", tag - 1, 0));
-  vector<string> chunks;
-  for (unsigned i = 0; i < tag * (ways * bank + 1); ++i)
-    chunks.push_back(g.bit("alloc_way_chunks_" + to_string(i), packed, i));
-  string folded = chunks.front();
-  for (unsigned i = 1; i < chunks.size(); ++i)
-    folded = g.op(i + 1 == chunks.size() ? "alloc_way" : "_alloc_way_T", "xor",
-                  folded, chunks[i]);
-  t = "_s1_meta_write_way_T";
-  auto hit = hits.front();
-  for (unsigned i = 1; i < bank; ++i)
-    hit = g.op(t, "or", hit, hits[i]);
-  vector<string> masked;
-  for (unsigned w = 0; w < bank; ++w)
-    masked.push_back(g.pack(t, g.elems(index("s1_hit_ohs", w), ways)));
-  auto mask = masked.front();
-  for (unsigned i = 1; i < bank; ++i)
-    mask = g.op(t, "or", mask, masked[i]);
-  auto bools = g.bools(t, mask, ways);
-  auto way = g.op(t, "mux", bools[0], zero, one);
-  m.assign("s1_meta.write_way", g.op(t, "mux", hit, way, folded));
+  btbAllocate(g, bank, ways, tag, "s1_req_rmeta", "s1_req_tag", hits);
+  string t;
   g.wire("s1_update_meta", "BTBPredictMeta");
   auto input = g.wire("_s1_update_meta_WIRE", bits(lg(ways)), update + "meta");
   m.assign("s1_update_meta.write_way",
@@ -1554,43 +1801,34 @@ void btb(Program &p, Scala base, Scala s, unsigned bank) {
     m.assign(dest + ".is_br",
              g.bit(tmp(name + "_is_br"), update + "br_mask", w));
   }
-  s.seek("if(params.useFlops)");
-  s.skipBlock();
-  s.expect("else {for(w<-0 until nWays){val meta=SyncReadMem(nSets, "
-           "Vec(bankWidth, UInt(btbMetaSz.W)))"
-           "val btb=SyncReadMem(nSets,Vec(bankWidth,UInt(btbEntrySz.W)))"
-           "meta.suggestName(s\"btb_meta_way_${w}\") "
-           "btb.suggestName(s\"btb_data_way_${w}\")");
+  if (local) {
+    s.seek("if(params.useFlops)");
+    s.skipBlock();
+    s.expect("else {for(w<-0 until nWays){val meta=SyncReadMem(nSets, "
+             "Vec(bankWidth, UInt(btbMetaSz.W)))"
+             "val btb=SyncReadMem(nSets,Vec(bankWidth,UInt(btbEntrySz.W)))"
+             "meta.suggestName(s\"btb_meta_way_${w}\") "
+             "btb.suggestName(s\"btb_data_way_${w}\")");
+  } else {
+    s.seek("for(w<-0 until nWays){when(doing_reset || s1_update_meta.write_way "
+           "=== w.U || (w==0 && nWays==1).B){btb(w).write(");
+    s.seek("meta(w).write(");
+  }
   for (unsigned w = 0; w < ways; ++w) {
-    string idx = to_string(w);
-    auto md = g.op("btb_meta_way_" + idx, "SyncReadMem", to_string(rows),
-                   vecOf(bank, bits(tag + 1)));
-    auto data = g.op("btb_data_way_" + idx, "SyncReadMem", to_string(rows),
-                     vecOf(bank, bits(off + 1)));
-    for (bool metadata : {true, false}) {
-      string dest = metadata ? "s1_req_rmeta" : "s1_req_rbtb";
-      string t = "_T", wire = "_WIRE";
-      auto read = g.read("", metadata ? md : data, "s0_idx", "io.f0_valid", ib,
-                         addr - lg(bank * 4));
-      string ty = metadata ? "BTBMeta" : "BTBEntry";
-      vector<string> vals;
-      for (unsigned i = 0; i < bank; ++i) {
-        auto v = g.wire(wire, ty);
-        auto src =
-            g.wire(wire, bits((metadata ? tag : off) + 1), index(read, i));
-        if (metadata) {
-          m.assign(v + ".tag", g.slice(t, src, tag - 1, 0));
-          m.assign(v + ".is_br", g.bit(t, src, tag));
-        } else {
-          m.assign(v + ".extended", g.bit(t, src, 0));
-          m.assign(v + ".offset", g.op(t, "asSInt", g.slice(t, src, off, 1)));
-        }
-        vals.push_back(v);
+    string md, data;
+    if (local) {
+      string idx = to_string(w);
+      md = g.op("btb_meta_way_" + idx, "SyncReadMem", to_string(rows),
+                vecOf(bank, bits(tag + 1)));
+      data = g.op("btb_data_way_" + idx, "SyncReadMem", to_string(rows),
+                  vecOf(bank, bits(off + 1)));
+      for (bool metadata : {true, false}) {
+        string dest = metadata ? "s1_req_rmeta" : "s1_req_rbtb";
+        m.assign(index(dest, w), readBank("", metadata ? md : data, metadata));
       }
-      auto vec = g.wire(wire, vecOf(bank, ty));
-      for (unsigned i = 0; i < bank; ++i)
-        m.connect(ty, index(vec, i), vals[i]);
-      m.assign(index(dest, w), vec);
+    } else {
+      md = metas[w];
+      data = btbs[w];
     }
     t = "_T";
     auto guard = g.op(t, "or", "doing_reset",
@@ -1621,15 +1859,22 @@ void btb(Program &p, Scala base, Scala s, unsigned bank) {
     }
     g.end();
   }
-  s.seek(
-      "val ebtb=SyncReadMem(extendedNSets,UInt(vaddrBitsExtended.W)) "
-      "ebtb.suggestName(s\"btb_ebtb\")"
-      "s1_req_rebtb:=ebtb.read(s0_idx,s0_valid) when(s1_update_wbtb_mask=/=0.U "
-      "&& "
-      "offset_is_extended){ebtb.write(s1_update_idx,s1_update.bits.target)}");
-  auto e = g.op("btb_ebtb", "SyncReadMem", to_string(ext), bits(addr));
-  m.assign("s1_req_rebtb", g.read("s1_req_rebtb", e, "s0_idx", "io.f0_valid",
-                                  lg(ext), addr - lg(bank * 4), true));
+  if (local) {
+    s.seek(
+        "val ebtb=SyncReadMem(extendedNSets,UInt(vaddrBitsExtended.W)) "
+        "ebtb.suggestName(s\"btb_ebtb\")"
+        "s1_req_rebtb:=ebtb.read(s0_idx,s0_valid) "
+        "when(s1_update_wbtb_mask=/=0.U "
+        "&& "
+        "offset_is_extended){ebtb.write(s1_update_idx,s1_update.bits.target)}");
+    e = g.op("btb_ebtb", "SyncReadMem", to_string(ext), bits(addr));
+    m.assign("s1_req_rebtb", g.read("s1_req_rebtb", e, "s0_idx", "io.f0_valid",
+                                    lg(ext), addr - lg(bank * 4), true));
+  } else {
+    s.seek(
+        "when(s1_update_wbtb_mask=/=0.U && "
+        "offset_is_extended){ebtb.write(s1_update_idx,s1_update.bits.target)}");
+  }
   g.when(g.op("_T", "and", g.op("_T", "neq", "s1_update_wbtb_mask", zero),
               "offset_is_extended"));
   auto port =
@@ -1639,7 +1884,189 @@ void btb(Program &p, Scala base, Scala s, unsigned bank) {
   g.end();
 }
 const string faBank = "FA2MicroBTBBranchPredictorBank";
-void faubtb2(Program &p, Scala base, Scala s, unsigned bank) {
+void microBTB(Program &p, Scala base, const Tree &tree, unsigned bank) {
+  using elab::Code;
+  using elab::sig;
+  using elab::Val;
+  const string cls = "FAMicroBTBBranchPredictorBank";
+  auto file = tree.boom / "ifu/bpd/faubtb.scala";
+  Scala s(readSource(file));
+  s.seek("case class BoomFAMicroBTBParams(nWays:Int=");
+  auto ways = number(s);
+  s.expect(",offsetSz:Int=");
+  auto off = number(s);
+  require(std::has_single_bit(ways) && ways > 1 && ways <= 64 && off == 13,
+          "invalid micro BTB dimensions");
+  unsigned tag = 40 - lg(bank * 4), idx = lg(ways);
+  Module m(p, cls, cls, "io", "PredictorIO");
+  bankBase(m, base, bank * 4, bank * 2);
+  Emit g(m);
+  s.seek("val s1_meta=Wire(new MicroBTBPredictMeta) override val "
+         "metaSz=s1_meta.asUInt.getWidth");
+  g.wire("s1_meta", "MicroBTBPredictMeta");
+  auto pack = [&](string t) {
+    return g.op(t, "cat", g.pack(t, g.elems("s1_meta.hits", bank)),
+                "s1_meta.write_way");
+  };
+  pack("_T");
+  s.expect("val meta=RegInit((0.U).asTypeOf(Vec(nWays,Vec(bankWidth,new "
+           "MicroBTBMeta))))"
+           "val btb=Reg(Vec(nWays,Vec(bankWidth,new MicroBTBEntry)))");
+  auto table = vecOf(ways, vecOf(bank, "MicroBTBMeta"));
+  auto init = g.wire("_meta_WIRE", table);
+  for (unsigned i = 0; i < ways; ++i)
+    for (auto &entry : g.elems(index(init, i), bank)) {
+      m.assign(entry + ".ctr", u(0, 2));
+      m.assign(entry + ".tag", u(0, tag));
+      m.assign(entry + ".is_br", zero);
+    }
+  m.def("meta", "RegInit(" + table + ",clock,reset," + init + ")");
+  g.reg("btb", vecOf(ways, vecOf(bank, "MicroBTBEntry")));
+  s.seek("val s1_req_tag=s1_idx val "
+         "s1_resp=Wire(Vec(bankWidth,Valid(UInt(vaddrBitsExtended.W))))");
+  g.wire("s1_resp", vecOf(bank, "Valid_U40"));
+  for (string name : {"s1_taken", "s1_is_br", "s1_is_jal"}) {
+    s.expect("val " + name + "=Wire(Vec(bankWidth,Bool()))");
+    g.wire(name, vec(bank));
+  }
+  s.seek("val s1_hit_ohs=VecInit((0 until bankWidth) map { i=> VecInit((0 "
+         "until nWays) map {w=> meta(w)(i).tag === s1_req_tag(tagSz-1,0)})})"
+         "val s1_hits=s1_hit_ohs.map {oh=>oh.reduce(_||_)}"
+         "val s1_hit_ways=s1_hit_ohs.map {oh=>PriorityEncoder(oh)}");
+  auto [hits, ids] = btbHits(g, bank, ways, tag, "meta", "s1_idx");
+  elab::Factory factory(p, file);
+  auto body = elab::classBody(factory.source.root, cls);
+  vector<Code> loops;
+  while (!body.empty()) {
+    auto st = elab::statement(body);
+    if (st.front().text == "for")
+      loops.push_back(st);
+  }
+  require(loops.size() == 3, "unexpected micro BTB loops");
+  elab::Eval vm(factory, {{"bankWidth", int(bank)}});
+  vm.module = &m;
+  vm.ports = {"offset", "is_br", "is_jal",  "valid",     "predicted_pc",
+              "taken",  "f1",    "f2",      "f3",        "resp",
+              "hits",   "ctr",   "cfi_idx", "cfi_taken", "cfi_is_jal",
+              "pc",     "target"};
+  for (auto key : {"io", "meta", "btb", "s1_meta", "s1_resp", "s1_valid",
+                   "s1_taken", "s1_is_br", "s1_is_jal", "s1_pc", "s1_update"})
+    vm.env[key] = sig(key);
+  vm.env["s1_hits"] = vm.env["s1_hit_ways"] = Val(Val::List);
+  for (unsigned w = 0; w < bank; ++w) {
+    vm.env["s1_hits"].seq.push_back(sig(hits[w]));
+    vm.env["s1_hit_ways"].seq.push_back(sig(ids[w]));
+    vm.packed.insert(index("meta[" + ids[w] + "]", w) + ".ctr");
+    for (string f : {"f1", "f2"})
+      vm.vectors[index("io.resp." + f, w)] = "BranchPrediction";
+  }
+  vm.connect = [&](const string &dest, const string &src) {
+    if (!vm.vectors.contains(src))
+      return false;
+    m.connect(vm.vectors.at(src), dest, src);
+    return true;
+  };
+  vm.names.swap(g.ids);
+  vm.block(loops[0]);
+  vm.names.swap(g.ids);
+  s.seek(
+      "val alloc_way={val "
+      "r_metas=Cat(VecInit(meta.map(e=>VecInit(e.map(_.tag)))).asUInt,s1_idx("
+      "tagSz-1,0))"
+      "val l=log2Ceil(nWays) val nChunks=(r_metas.getWidth+l-1)/l val "
+      "chunks=(0 until nChunks) map "
+      "{i=>r_metas(min((i+1)*l,r_metas.getWidth)-1,i*l)} chunks.reduce(_^_)}");
+  btbAllocate(g, bank, ways, tag, "meta", "s1_idx", hits);
+  vm.names.swap(g.ids);
+  vm.block(loops[1]);
+  vm.names.swap(g.ids);
+  s.seek(
+      "io.f3_meta:=RegNext(RegNext(s1_meta.asUInt)) val "
+      "s1_update_cfi_idx=s1_update.bits.cfi_idx.bits "
+      "val s1_update_meta=s1_update.bits.meta.asTypeOf(new "
+      "MicroBTBPredictMeta) val s1_update_write_way=s1_update_meta.write_way");
+  m.assign("io.f3_meta",
+           g.next("io_f3_meta_REG",
+                  g.next("io_f3_meta_REG", pack("_io_f3_meta_T"))));
+  g.wire("s1_update_meta", "MicroBTBPredictMeta");
+  auto input =
+      g.wire("_s1_update_meta_WIRE", bits(idx + bank), update + "meta");
+  m.assign("s1_update_meta.write_way",
+           g.slice("_s1_update_meta_T", input, idx - 1, 0));
+  for (unsigned w = 0; w < bank; ++w)
+    m.assign(index("s1_update_meta.hits", w),
+             g.bit("_s1_update_meta_T", input, w + idx));
+  s.seek("val max_offset_value=(~(0.U)((offsetSz-1).W)).asSInt val "
+         "min_offset_value=Cat(1.B,(0.U)((offsetSz-1).W)).asSInt");
+  g.op("max_offset_value", "asSInt",
+       g.op("_max_offset_value_T", "not", u(0, off - 1)));
+  g.op("min_offset_value", "asSInt",
+       g.op("_min_offset_value_T", "cat", one, u(0, off - 1)));
+  vm.names.swap(g.ids);
+  auto src = elab::classBody(factory.source.root, cls);
+  auto offset = vm.expr(elab::definition(src, "new_offset_value"),
+                        "new_offset_value", "new_offset_value")
+                    .signal();
+  vm.names.swap(g.ids);
+  g.wire("s1_update_wbtb_data", "MicroBTBEntry");
+  m.assign("s1_update_wbtb_data.offset", offset);
+  string cfi = update + "cfi_idx.bits", valid = update + "cfi_idx.valid",
+         taken = update + "cfi_taken";
+  string t = "_s1_update_wbtb_mask_T";
+  auto sel = g.op(t, "dshl", one, cfi);
+  auto enabled = g.op(t, "and", valid, "s1_update.valid");
+  enabled = g.op(t, "and", enabled, taken);
+  enabled = g.op(t, "and", enabled, commit(g, t));
+  g.op("s1_update_wbtb_mask", "and", sel, replicate(g, t, bank, enabled));
+  t = "_s1_update_wmeta_mask_T";
+  auto any = g.op(t, "or", "s1_update_wbtb_mask", update + "br_mask");
+  g.op("s1_update_wmeta_mask", "and", any,
+       replicate(g, t, bank, g.op(t, "and", "s1_update.valid", commit(g, t))));
+  s.seek(
+      "when(s1_update.valid && s1_update.bits.cfi_taken && "
+      "s1_update.bits.cfi_idx.valid && s1_update.bits.is_commit_update){"
+      "btb(s1_update_write_way)(s1_update_cfi_idx).offset:=new_offset_value}");
+  t = "_T";
+  enabled = g.op(t, "and", "s1_update.valid", taken);
+  enabled = g.op(t, "and", enabled, valid);
+  g.when(g.op(t, "and", enabled, commit(g, t)));
+  m.assign("btb[s1_update_meta.write_way][" + cfi + "].offset", offset);
+  g.end();
+  s.seek("for(w<-0 until bankWidth){when(s1_update.valid && "
+         "s1_update.bits.is_commit_update && "
+         "(s1_update.bits.br_mask(w)||(s1_update_cfi_idx===w.U && "
+         "s1_update.bits.cfi_taken && s1_update.bits.cfi_idx.valid))){");
+  auto write = elab::Code(loops[2].back().args);
+  auto takenExpr = elab::definition(write.back().args, "was_taken");
+  vm.env["s1_update_cfi_idx"] = sig(cfi);
+  for (unsigned w = 0; w < bank; ++w) {
+    auto enable = g.op(t, "and", "s1_update.valid", commit(g, t));
+    auto mask = g.bit(t, update + "br_mask", w);
+    auto hit = g.op(t, "and", g.op(t, "eq", cfi, u(w)), taken);
+    hit = g.op(t, "and", hit, valid);
+    g.when(g.op(t, "and", enable, g.op(t, "or", mask, hit)));
+    vm.env["w"] = int(w);
+    vm.names.swap(g.ids);
+    auto was = vm.expr(takenExpr, "was_taken", "was_taken").signal();
+    vm.names.swap(g.ids);
+    auto dst = index("meta[s1_update_meta.write_way]", w);
+    auto name = "meta_" + to_string(w);
+    m.assign(dst + ".is_br",
+             g.bit(tmp(name + "_is_br"), update + "br_mask", w));
+    m.assign(dst + ".tag", "s1_update_idx");
+    name += "_ctr";
+    auto key = tmp(name);
+    auto miss = g.inv(key, index("s1_update_meta.hits", w));
+    auto cold = g.op(key, "mux", was, u(3), zero);
+    auto changed = bimValue(factory, cls, g, name, dst + ".ctr", was);
+    m.assign(dst + ".ctr", g.op(key, "mux", miss, cold, changed));
+    g.end();
+  }
+}
+
+void faubtb2(Program &p, Scala base, const fs::path &file, unsigned bank) {
+  Scala s(readSource(file));
+  elab::Factory factory(p, file);
   s.seek("case class BoomFA2MicroBTBParams(nWays:Int=");
   unsigned ways = number(s);
   s.expect(",tagSz:Int=");
@@ -1649,9 +2076,7 @@ void faubtb2(Program &p, Scala base, Scala s, unsigned bank) {
   require(tag == 12 && ways > 2 && ways <= 32,
           "unsupported micro BTB dimensions");
   s.seek("class FA2MicroBTBBranchPredictorBank");
-  s.seek("val old_bim_sat_taken=v === 3.U val old_bim_sat_ntaken=v === 0.U "
-         "Mux(old_bim_sat_taken && taken,3.U,Mux(old_bim_sat_ntaken && "
-         "!taken,0.U,Mux(taken,v+1.U,v-1.U)))");
+
   s.seek("val s1_meta=Wire(new MicroBTBPredictMeta) override val "
          "metaSz=s1_meta.asUInt.getWidth "
          "val valids=RegInit(VecInit(0.U(nWays.W).asBools))"
@@ -1834,12 +2259,12 @@ void faubtb2(Program &p, Scala base, Scala s, unsigned bank) {
   m.assign("wmeta.br_mask", g.op("_wmeta_br_mask_T", "or", old + ".br_mask",
                                  update + "br_mask"));
   auto matchCFI = g.op(t, "eq", indexBits, old + ".cfi_idx");
-  auto incr = bimValue(g, "wmeta_ctr", old + ".ctr", taken);
+  auto incr = bimValue(factory, faBank, g, "wmeta_ctr", old + ".ctr", taken);
   auto updateCtr =
       g.op(t, "mux", matchCFI, incr, g.op(t, "mux", taken, u(3), zero));
   auto mask =
       g.bit(t, g.op(t, "dshr", update + "br_mask", old + ".cfi_idx"), 0);
-  auto dec = bimValue(g, "wmeta_ctr", old + ".ctr", zero);
+  auto dec = bimValue(factory, faBank, g, "wmeta_ctr", old + ".ctr", zero);
   m.assign("wmeta.ctr", g.op(t, "mux", valid, updateCtr,
                              g.op(t, "mux", mask, dec, old + ".ctr")));
   m.assign("wmeta.jal_mask",
@@ -2202,11 +2627,12 @@ void buildPrediction(Program &p, const Tree &tree, const Boundary &,
           {"globalHistoryLength", core.at("globalHistoryLength").asInt()},
           {"localHistoryLength", core.at("localHistoryLength").asInt()}});
   bool v3 = tree.boom.filename() == "v3";
-  if (!v3) {
-    bim(p, base, Scala(readSource(tree.boom / "ifu/bpd/bim.scala")), width / 2);
-    btb(p, base, Scala(readSource(tree.boom / "ifu/bpd/btb.scala")), width / 2);
-    faubtb2(p, base, Scala(readSource(tree.boom / "ifu/bpd/faubtb2.scala")),
-            width / 2);
+  bim(p, base, tree.boom / "ifu/bpd/bim.scala", width / 2);
+  btb(p, base, Scala(readSource(tree.boom / "ifu/bpd/btb.scala")), width / 2);
+  if (v3)
+    microBTB(p, base, tree, width / 2);
+  else {
+    faubtb2(p, base, tree.boom / "ifu/bpd/faubtb2.scala", width / 2);
   }
   predictor(p, tree, core, width / 2,
             tile.at("icache").at("blockBytes").asInt());
@@ -2214,8 +2640,8 @@ void buildPrediction(Program &p, const Tree &tree, const Boundary &,
        v3);
   Scala tage(readSource(tree.boom / "ifu/bpd/tage.scala"));
   TageParams params(tage);
-  if (!v3)
-    tageComponent(p, base, tage, width / 2, params.tables.size());
+  tageComponent(p, base, tage, width / 2, params.tables.size(),
+                tree.boom / "ifu/bpd/tage.scala");
   for (unsigned i = 0; i < params.tables.size(); ++i)
     table(p, tage, params, i, width / 2, width * 2);
 }

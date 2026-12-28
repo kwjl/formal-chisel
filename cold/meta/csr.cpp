@@ -36,6 +36,7 @@ using Fields = vector<std::pair<string, unsigned>>;
 string csrPort(Program &p, const Tree &tree, const Value &core,
                const Boundary &b) {
   bool rocket = core.type == "RocketCoreParams";
+  bool shuttle = core.type == "ShuttleCoreParams";
   if (rocket)
     record(p, "RocketPerfCounterIO", {"eventSel: U64", "flip inc: U1"});
   Scala src(readSource(tree.rocket / "rocket/CSR.scala"));
@@ -152,12 +153,14 @@ string csrPort(Program &p, const Tree &tree, const Value &core,
                ".size,new CustomCSRIO)");
     fields.push_back(name + ": Vec(" +
                      to_string(name == "customCSRs"
-                                   ? (tree.boom.filename() == "v3" ? 2 : 4)
+                                   ? (shuttle                        ? 1
+                                      : tree.boom.filename() == "v3" ? 2
+                                                                     : 4)
                                    : 0) +
                      ", CustomCSRIO)");
   }
   record(p, "CSRFileIO", fields);
-  if (!rocket)
+  if (!rocket && !shuttle)
     require(
         p.bundles.at("CSRFileIO").encoded ==
             p.bundles
@@ -174,7 +177,7 @@ struct Csr {
   const Value &core;
   string source;
   Scala s;
-  bool rocket;
+  bool rocket, shuttle;
   int perf;
   uint64_t isaMask = 0;
   Index ids, ints;
@@ -184,14 +187,20 @@ struct Csr {
       : m(mod), tree(t), core(params),
         source(readSource(t.rocket / "rocket/CSR.scala")), s(source),
         rocket(params.type == "RocketCoreParams"),
+        shuttle(params.type == "ShuttleCoreParams"),
         perf(params.at("nPerfCounters").asInt()) {
-    require(core.at("xLen").asInt() == 64 &&
-                core.at("retireWidth").asInt() == (rocket ? 1 : 3) &&
-                core.at("nPMPs").asInt() == 8 &&
-                perf == ((rocket || t.boom.filename() == "v3") ? 0 : 2),
-            "incompatible CSR port");
+    require(
+        core.at("xLen").asInt() == 64 &&
+            (shuttle ? (core.at("retireWidth").asInt() == 2 ||
+                        core.at("retireWidth").asInt() == 3)
+                     : core.at("retireWidth").asInt() == (rocket ? 1 : 3)) &&
+            core.at("nPMPs").asInt() == (shuttle ? 0 : 8) &&
+            perf == ((shuttle || rocket || t.boom.filename() == "v3") ? 0 : 2),
+        "incompatible CSR port");
     require(core.at("nBreakpoints").asInt() == int(rocket) &&
-                core.at("decodeWidth").asInt() == (rocket ? 1 : 3) &&
+                core.at("decodeWidth").asInt() == (shuttle  ? 4
+                                                   : rocket ? 1
+                                                            : 3) &&
                 core.at("pgLevels").asInt() == 3 &&
                 core.at("nLocalInterrupts").asInt() == 0 &&
                 core.at("mcontextWidth").asInt() == 0 &&
@@ -200,7 +209,7 @@ struct Csr {
                 (core.at("useUser").asBool() || core.at("useVM").asBool()) &&
                 core.at("useDebug").asBool() && !core.at("useNMI").asBool() &&
                 core.at("haveBasicCounters").asBool() &&
-                !core.at("clockGate").asBool(),
+                (shuttle || !core.at("clockGate").asBool()),
             "unsupported linked CSR features");
     Scala inst(readSource(t.rocket / "rocket/Instructions.scala"));
     for (string obj : {"Causes", "CSRs"}) {
@@ -908,7 +917,7 @@ struct Csr {
     pmp.seek("val base=Cat(addr,cfg.a(0)) | ((pmpGranularity-1).U >> lgAlign) "
              "Cat(base & ~(base+1.U),((1 << lgAlign)-1).U)");
     vector<string> out;
-    for (unsigned i = 0; i < 8; ++i) {
+    for (unsigned i = 0; i < unsigned(core.at("nPMPs").asInt()); ++i) {
       auto w = wire("pmp", "PMP");
       out.push_back(w);
       for (string field : {".cfg", ".addr"})
@@ -928,7 +937,8 @@ struct Csr {
     isa += "M";
     if (core.at("useAtomics").asBool())
       isa += "A";
-    if ((rocket ? core.at("fpu").type != "None" : core.at("usingFPU").asBool()))
+    if (((rocket || shuttle) ? core.at("fpu").type != "None"
+                             : core.at("usingFPU").asBool()))
       isa += "FD";
     if (core.at("useCompressed").asBool())
       isa += "C";
@@ -1055,25 +1065,42 @@ struct Csr {
     while (s.peek() == "read_mapping")
       append();
     s.expect("}");
-    s.seek("val read_pmp=reg_pmp.padTo(CSR.maxPMPs,0.U.asTypeOf(new PMP))");
-    auto pad = wire("read_pmp_15", "PMP");
-    m.assign(pad + ".mask", u(0, 32));
-    m.assign(pad + ".addr", u(0, 30));
-    for (auto &[field, n] : fields("PMPConfig"))
-      m.assign(pad + ".cfg" + field, u(0, n));
-    auto pmp = [&](unsigned i) { return i < 8 ? index("reg_pmp", i) : pad; };
-    for (unsigned i = 0; i < 16; i += 8) {
-      vector<string> v;
-      for (unsigned j = i; j < i + 8; ++j)
-        v.push_back(asUInt("", pmp(j) + ".cfg", "", "PMPConfig"));
-      add(csr("pmpcfg0") + i / 4, pack("", v));
+    s.seek("if(reg_pmp.nonEmpty)");
+    if (!core.at("nPMPs").asInt())
+      s.skipBlock();
+    else {
+      s.seek("val read_pmp=reg_pmp.padTo(CSR.maxPMPs,0.U.asTypeOf(new PMP))");
+      auto pad = wire("read_pmp_15", "PMP");
+      m.assign(pad + ".mask", u(0, 32));
+      m.assign(pad + ".addr", u(0, 30));
+      for (auto &[field, n] : fields("PMPConfig"))
+        m.assign(pad + ".cfg" + field, u(0, n));
+      auto pmp = [&](unsigned i) {
+        return i < unsigned(core.at("nPMPs").asInt()) ? index("reg_pmp", i)
+                                                      : pad;
+      };
+      for (unsigned i = 0; i < 16; i += 8) {
+        vector<string> v;
+        for (unsigned j = i; j < i + 8; ++j)
+          v.push_back(asUInt("", pmp(j) + ".cfg", "", "PMPConfig"));
+        add(csr("pmpcfg0") + i / 4, pack("", v));
+      }
+      for (unsigned i = 0; i < 16; ++i)
+        add(csr("pmpaddr0") + i, pmp(i) + ".addr");
     }
-    for (unsigned i = 0; i < 16; ++i)
-      add(csr("pmpaddr0") + i, pmp(i) + ".addr");
     vector<unsigned> initial;
     Scala customBase(readSource(tree.rocket / "tile/CustomCSRs.scala"));
     customBase.seek("def chickenCSRId=");
-    if (rocket) {
+    if (shuttle) {
+      Scala source(readSource(tree.shuttle() / "exu/Core.scala"));
+      source.seek("class ShuttleCustomCSRs");
+      source.seek("def marchid = CustomCSR.constant(CSRs.marchid,BigInt(");
+      custom.push_back(csr("marchid"));
+      customMask.push_back(0);
+      initial.push_back(program_detail::integer(source.next()));
+      source.expect(
+          ")) override def decls: Seq[CustomCSR] = super.decls :+ marchid");
+    } else if (rocket) {
       Scala params(readSource(tree.rocket / "rocket/RocketCore.scala"));
       params.seek("class RocketCustomCSRs");
       params.seek("val mask=BigInt(tileParams.dcache.get.clockGate.toInt<<0 | "
@@ -1191,7 +1218,7 @@ struct Csr {
     csrInstructions(m, ids, tree, "insn", true, proofs);
     s.seek("for(io_dec<-io.decode){");
     auto body = s;
-    for (int lane = 0; lane < core.at("retireWidth").asInt(); ++lane) {
+    for (int lane = 0; lane < core.at("decodeWidth").asInt(); ++lane) {
       if (lane)
         s = body;
       auto port = index("io.decode", lane);
@@ -1923,6 +1950,8 @@ struct Csr {
            "cfgLocked=cfg.l def addrLocked(next:PMPReg)=cfgLocked || "
            "next.cfgLocked && next.tor");
     unsigned n = core.at("nPMPs").asInt();
+    if (!n)
+      s.skipBlock();
     auto body = s;
     for (unsigned i = 0; i < n; ++i) {
       s = body;
@@ -2119,7 +2148,12 @@ void csrClasses(std::set<string> &keys, const Boundary &) {
 }
 void buildCsr(Program &p, const Tree &tree, const Boundary &b,
               const Value &tile, vector<CsrProof> *proofs) {
-  if (tile.at("core").type == "RocketCoreParams") {
+  if (tile.at("core").type == "ShuttleCoreParams") {
+    b.requireManagers();
+    Scala boot(readSource(tree.shuttle() / "exu/Core.scala"));
+    boot.seek("val csr=Module(new CSRFile(events,(new "
+              "ShuttleCustomCSRs).decls,tile.roccCSRs.flatten))");
+  } else if (tile.at("core").type == "RocketCoreParams") {
     b.requireManagers();
     require(!tile.at("icache").at("prefetch").asBool() &&
                 !tile.at("dcache").at("clockGate").asBool() &&

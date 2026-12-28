@@ -16,7 +16,7 @@ class ShuttleCore as ShuttleCore {
   val csr = Module(CSRFile)
   csr.clock := clock
   csr.reset := reset
-  invalidate(Bundle_23, csr.io)
+  invalidate(CSRFileIO, csr.io)
   csr.io.customCSRs[0].set := 0.U(1.W)
   csr.io.customCSRs[0].sdata := DontCare
   csr.io.ungated_clock := clock

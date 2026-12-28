@@ -11,6 +11,10 @@ void buildDivider(Program &, const Tree &, const Value &core,
                   const fs::path &cpu);
 void buildFloatUnits(Program &, const Tree &, const Value &core);
 void executionClasses(std::set<string> &, const Boundary &);
+string emitCoreFloat(Module &, const Tree &, const Value &,
+                     std::map<string, unsigned> &, const string &scope,
+                     const string &op, const string &data, const string &tag,
+                     const string &format);
 string emitCoreIeee(Module &, const Tree &, const Value &core,
                     const string &scope, const string &x);
 void buildExecution(Program &, const Tree &, const Boundary &,
