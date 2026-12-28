@@ -709,11 +709,17 @@ int main(int argc, char **argv) {
           arg.remove_prefix(colon + 1);
         }
         auto name = "tile" + to_string(id);
+        bool ul = arg.ends_with(":ul");
+        if (ul)
+          arg.remove_suffix(3);
         int count = native::program_detail::integer(arg);
         if (count < 1 || count > 16)
           error("invalid tile source limit");
+        if (ul && count != 1)
+          error("uncached CPU adapter requires one source ID");
         coherent |= count > 1;
-        graph.client(name, {{unsigned(count), count > 1 ? 64u : 0u}});
+        graph.client(name, {{unsigned(count), count > 1 ? 64u : 0u, 0,
+                             ul ? 4u : 0u}});
         if (i != 4)
           scala += ", ";
         scala += name;

@@ -2,7 +2,8 @@
 // The byte address selects side effects. Read data and strobes use bus lanes.
 module NativeDevices #(
   parameter integer N = 1,
-  parameter integer SUPERVISOR = 0
+  parameter integer SUPERVISOR = 0,
+  parameter [N-1:0] SUPERVISOR_MASK = {N{SUPERVISOR != 0}}
 )(
   input wire clock, reset, external_irq,
   output wire [N-1:0] msip, mtip, meip, seip,
@@ -13,7 +14,17 @@ module NativeDevices #(
   output reg [127:0] rdata,
   output wire error
 );
-  localparam integer C = N * (1 + SUPERVISOR);
+  // Match the PLIC interrupts-extended list in the device tree. Each
+  // hart contributes a machine context and optionally a supervisor context.
+  function automatic integer contexts_before(input integer count);
+    integer k;
+    begin
+      contexts_before = count;
+      for (k=0; k<count; k=k+1)
+        if (SUPERVISOR_MASK[k]) contexts_before = contexts_before + 1;
+    end
+  endfunction
+  localparam integer C = contexts_before(N);
   wire [31:0] base = {address[31:4], 4'b0};
   wire write = valid && |wmask;
   wire read = valid && !write;
@@ -36,11 +47,12 @@ module NativeDevices #(
     for (h=0; h<N; h=h+1) begin : hart
       localparam integer lane = 8*(h%2);
       localparam integer word = 4*(h%4);
+      localparam integer machine = contexts_before(h);
       assign msip[h] = software_irq[h];
       assign mtip[h] = mtime >= compare_time[h];
-      assign meip[h] = interrupt_out[h*(1+SUPERVISOR)];
-      if (SUPERVISOR != 0)
-        assign seip[h] = interrupt_out[2*h+1];
+      assign meip[h] = interrupt_out[machine];
+      if (SUPERVISOR_MASK[h])
+        assign seip[h] = interrupt_out[machine+1];
       else
         assign seip[h] = 1'b0;
       always @(posedge clock) begin

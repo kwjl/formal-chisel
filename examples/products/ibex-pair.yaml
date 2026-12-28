@@ -1,0 +1,7 @@
+system:
+  name: ibex_pair
+  config: new WithNAdapterCores("Ibex", 2)
+  memory:
+    size: 32MiB
+  cache:
+    shared: 4KiB

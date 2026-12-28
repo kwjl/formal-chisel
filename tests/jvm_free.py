@@ -28,8 +28,9 @@ def main():
         for name in ("src", "formal", "cold/native", "cold/direct", "cold/boom", "cold/meta"):
             shutil.copytree(ROOT / name, work / name)
         (work / "cold/chipyard").mkdir()
-        for name in ("build.py", "sources.py", "generator.py", "native_tree.py", "native_system.py", "Fabric.scala",
-                     "system.lock", "vexii_sources.py", "NativeAXI.scala", "NativePlatform.scala", "NativeCoherence.sv", "NativeDevices.sv"):
+        for name in ("build.py", "sources.py", "generator.py", "cpu_adapters.py", "native_tree.py", "native_system.py", "Fabric.scala",
+                     "ibex.py", "WordIbex.sv", "NativeWordTL.sv", "system.lock", "vexii_sources.py",
+                     "NativeAXI.scala", "NativePlatform.scala", "NativeCoherence.sv", "NativeDevices.sv"):
             shutil.copy2(ROOT / "cold/chipyard" / name, work / "cold/chipyard" / name)
         # Only the pinned binary dependencies are provisioned. In particular
         # there is no Scala reference, prepared generator, build/ or cache.
@@ -46,6 +47,7 @@ def main():
         # Neither the JVM launcher nor any migration tools are installed.
         sys.path.insert(0, str(ROOT / "cold/chipyard"))
         from sources import CACHE, source
+        from ibex import IBEX, WRAPPER as IBEX_WRAPPER
         from shuttle import PIN
         from vexii_sources import WRAPPER, VEXII, SPINAL
         for name in ("boom3", "shuttle", "vexii_native"):
@@ -53,7 +55,7 @@ def main():
             shutil.copytree(ROOT / src, work / src, ignore=shutil.ignore_patterns("__pycache__"))
         archives = work / ".tools/chipyard/archives"
         archives.mkdir(parents=True)
-        for pin in (PIN, WRAPPER, VEXII, SPINAL):
+        for pin in (PIN, WRAPPER, VEXII, SPINAL, IBEX, IBEX_WRAPPER):
             source(*pin)
             archive = f"{pin[0]}-{pin[2]}.tgz"
             shutil.copyfile(CACHE / "archives" / archive, archives / archive)
@@ -114,7 +116,7 @@ def main():
         driver = work / "target/release/fc"
         package = work / "chipyard.fcgen"
         subprocess.run([driver, "compile-generator", "--top", "ChipyardSystem",
-                        "--sources", ".tools/upstream", "--output", package],
+                        "--sources", ".tools/upstream", "--cpu-adapter", "ibex", "--output", package],
                        cwd=work, env=env, check=True)
         # Check that Rocket can stand alone without even BOOM source files
         shutil.rmtree(work / ".tools/upstream/boom")
@@ -154,13 +156,15 @@ def main():
         # Leave the compiler, proofs and runtime in place, but remove the
         # original sources and platform primitives from this isolated copy.
         shutil.rmtree(work / ".tools/upstream")
+        shutil.rmtree(work / ".tools/chipyard")
+        (work / "cold/chipyard/ibex.py").unlink()
         shutil.rmtree(work / "cold/src")
         shutil.rmtree(work / "cold/meta")
         shutil.rmtree(work / "examples")
         for ext in ("*.scala", "*.sv"):
             for source in (work / "cold/chipyard").glob(ext):
                 source.unlink()
-        for name in ("mixed.yaml", "boom64.yaml"):
+        for name in ("mixed.yaml", "boom64.yaml", "ibex-rocket.yaml", "ibex-pair.yaml"):
             out_dir = work / "detached" / Path(name).stem
             subprocess.run([driver, "elaborate", package, "--spec", ROOT / "examples/products" / name,
                             "--out", out_dir], cwd=work, env=env, check=True)
@@ -168,7 +172,7 @@ def main():
         for item in json.loads((system / "manifest.json").read_text())["sha256"]:
             if (system / item).read_bytes() != (detached / item).read_bytes():
                 raise SystemExit(f"Detached generator changed BOOM-64 {item}")
-        print("PASS: detached JVM-free generator produced mixed and matched 64-hart products")
+        print("PASS: detached generator produced Ibex, Ibex/Rocket, mixed and matched 64-hart products")
         if log.exists():
             raise SystemExit("Unexpected tool invocation " + log.read_text())
         out = work / "build/cold64"

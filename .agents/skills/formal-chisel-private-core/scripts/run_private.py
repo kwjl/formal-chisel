@@ -98,7 +98,8 @@ def run(repo, root, work, tmp, log):
     modes = job.keys() & {"sources", "upstream", "generator", "rtl"}
     require(len(modes) == 1, "select exactly one job type")
     mode = modes.pop()
-    allowed = {"sources": {"top", "specs"}, "upstream": {"peripheral", "fabric", "specs"},
+    allowed = {"sources": {"top", "specs"},
+               "upstream": {"peripheral", "fabric", "cpuAdapters", "specs"},
                "generator": {"specs"}, "rtl": {"top"}}
     require(job.keys() <= allowed[mode] | {mode}, "unexpected job field")
     if mode in ("sources", "rtl"):
@@ -131,6 +132,17 @@ def run(repo, root, work, tmp, log):
                                     "link outside upstream source tree")
                         require(path.is_dir() or path.is_file(), "special file in upstream tree")
             sources = [upstream]
+            if "cpuAdapters" in job:
+                # Always supply an absolute local descriptor. No downloader
+                # presets are reachable from a private job. Resolve the
+                # referenced files here as well as in the archive compiler.
+                for desc in input_files(root, job["cpuAdapters"], {".json"}):
+                    cpu = json.loads(desc.read_text(), object_pairs_hook=unique)
+                    if "rtl" in cpu:
+                        input_files(desc.parent, cpu["rtl"], {".v", ".sv"})
+                    if "generator" in cpu:
+                        input_path(desc.parent, cpu["generator"])
+                    extra.extend(["--cpu-adapter", desc])
             for flag in ("peripheral", "fabric"):
                 if flag in job:
                     extra.extend(["--" + flag, input_path(root, job[flag])])

@@ -97,6 +97,43 @@ void graphs() {
   rejected([&] { bad.resolve(); }, "ambiguous star");
 }
 
+void adapterClients() {
+  const Transfer words{1, 64}, line{64, 64};
+  const Region ram{0x80000000, 0x3fff, "TRACKED", true, line, line,
+                   words, words, words, -1};
+  const Region rom{0x10000, 0x3fff, "UNCACHED", true, {}, {}, words,
+                   {}, {}, 0};
+  auto resolve = [&](const Region &memory, unsigned beat) {
+    Graph g;
+    g.client("tile0", {{1, 0, 0, 4}});
+    g.client("tile1", {{3, 64}});
+    g.client("tile2", {{1, 0, 0, 4}});
+    g.manager("manager", {{{memory, rom}, beat, 16, 1}});
+    elaborate(g, R"(
+      val x = LazyModule(new TLXbar)
+      Seq(tile2, tile1, tile0).foreach { port => x.node := port }
+      manager := x.node
+    )");
+    return g.resolve();
+  };
+  auto edges = resolve(ram, 16);
+  check(edges.size() == 4 && edges[0].wordBytes == 4 &&
+            edges[0].source == "tile2" && edges[0].sourceOffset == 5 &&
+            edges[2].source == "tile0" && edges[2].sourceOffset == 4 &&
+            !edges[0].hasBCE && !edges[2].hasBCE && edges[1].hasBCE &&
+            edges[1].sourceOffset == 0 && edges[1].wordBytes == 0 &&
+            edges[2].sinkPort == 2 && edges[3].hasBCE &&
+            edges[3].endSourceId == 6 && edges[3].dataBits == 128,
+        "heterogeneous coherent and uncached adapter clients");
+  auto changed = ram;
+  changed.putPartial = {};
+  rejected([&] { resolve(changed, 16); }, "PutPartial");
+  changed = ram;
+  changed.get = {8, 64};
+  rejected([&] { resolve(changed, 16); }, "Get");
+  rejected([&] { resolve(ram, 2); }, "word exceeds");
+}
+
 void expressions() {
   const Transfer ram{1, 64};
   const Region low{0, 0xfff, "UNCACHED", false, {}, {}, ram, ram, ram, 0};
@@ -422,6 +459,7 @@ int main(int argc, char **argv) {
   try {
     check(argc == 2, "usage: test-diplomacy .tools/cold/sources/<revision>");
     graphs();
+    adapterClients();
     expressions();
     test(argv[1]);
     std::cout << "PASS: native Diplomacy and upstream BOOM and Rocket TileLink "

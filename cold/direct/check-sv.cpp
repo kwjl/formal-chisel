@@ -1,5 +1,8 @@
 // Import and verify a linked SystemVerilog design without printing MLIR.
 #include "circt/Conversion/ImportVerilog.h"
+#include "circt/Dialect/Moore/MooreOps.h"
+#include "llvm/ADT/StringSet.h"
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SourceMgr.h"
 #include "mlir/IR/BuiltinOps.h"
@@ -8,8 +11,19 @@
 #include <cstdlib>
 
 int main(int argc, char **argv) {
+  llvm::StringSet<> interfaces;
+  if (argc > 1 && llvm::StringRef(argv[1]) == "--ports-of") {
+    if (argc < 5)
+      return 2;
+    llvm::SmallVector<llvm::StringRef> names;
+    llvm::StringRef(argv[2]).split(names, ',');
+    for (auto name : names)
+      interfaces.insert(name);
+    argv += 2;
+    argc -= 2;
+  }
   if (argc < 3 || !argv[1][0]) {
-    llvm::errs() << "usage: check-sv top file.sv [file.sv ...]\n";
+    llvm::errs() << "usage: check-sv [--ports-of name,...] top file.sv [file.sv ...]\n";
     return 2;
   }
   llvm::SourceMgr sources;
@@ -41,5 +55,33 @@ int main(int argc, char **argv) {
   // converts to Moore, then returns mlir::verify(module). Keep the complete
   // import and verifier. No IR serialization or context teardown is needed.
   auto result = circt::importVerilog(sources, &ctx, scope, module, &opts);
+  if (mlir::succeeded(result) && !interfaces.empty()) {
+    // Sample the actual elaborated types, before implicit port connections
+    // can hide a narrowed signal from a check of just the wrapper text.
+    llvm::json::Object report;
+    for (auto unit : module.getOps<circt::moore::SVModuleOp>()) {
+      auto name = unit.getSymName();
+      if (!interfaces.erase(name))
+        continue;
+      llvm::json::Object pins;
+      for (auto port : unit.getModuleType().getPorts()) {
+        auto bits = llvm::dyn_cast<circt::moore::IntType>(port.type);
+        if (!bits || !port.name) {
+          llvm::errs() << "expected flat integer ports on " << name << "\n";
+          return 1;
+        }
+        pins[port.name.getValue()] = llvm::json::Object{
+            {"width", bits.getWidth()},
+            {"direction", port.dir == circt::hw::ModulePort::Input ? "input" : "output"}};
+      }
+      report[name] = std::move(pins);
+    }
+    if (!interfaces.empty()) {
+      llvm::errs() << "missing CPU interface in linked design\n";
+      return 1;
+    }
+    llvm::outs() << llvm::json::Value(std::move(report)) << "\n";
+    llvm::outs().flush();
+  }
   std::exit(mlir::failed(result) ? 1 : 0);
 }

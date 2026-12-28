@@ -24,7 +24,7 @@ if [[ -f "$sdk/include/circt/Conversion/ImportVerilog.h" &&
       ( -f "$sdk/lib/libCIRCTImportVerilog.dylib" ||
         -f "$sdk/lib/libCIRCTImportVerilog.so" ) ]]; then
     "${CXX:-c++}" "${args[@]}" cold/direct/check-sv.cpp -o "$out/check-sv.tmp" \
-        -lCIRCTImportVerilog -lMLIR{IR,Pass,Support} -lLLVMSupport
+        -lCIRCT{ImportVerilog,Moore,HW} -lMLIR{IR,Pass,Support} -lLLVMSupport
     mv "$out/check-sv.tmp" "$out/check-sv"
 else
     rm -f "$out/check-sv"

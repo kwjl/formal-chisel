@@ -51,6 +51,30 @@ Substitute the local run directory or another approved archive. This mode requir
 
 Both `peripheral` and `fabric` are optional. The former accepts a compiled Chisel device with the documented 4 KiB MMIO interface. The latter accepts a relative Scala fabric file compatible with the native crossbar. Use a `system` spec such as `examples/products/peripheral.yaml` or `mixed.yaml`. The platform supports 1–64 pinned harts. Do not label a private CPU as Rocket to bypass configuration checks.
 
+### Local CPU families
+
+An upstream job can register private CPU masters with the native CDE
+and Diplomacy evaluators. Give local descriptor paths in `cpuAdapters`.
+Do not pass a downloader preset. An example job is
+
+```json
+{"upstream":"@pinned","cpuAdapters":["cpu.json"],"specs":["pair.yaml","mixed.yaml"]}
+```
+
+For a compiled Chisel CPU, a matching `cpu.json` could contain
+
+```json
+{"name":"LocalHart","top":"WordTile","isa":"rv32i","generator":"run-abcdefgh/generator.fcgen"}
+```
+
+For local Verilog replace `generator` with `"rtl":["Core.sv","WordTile.sv"]`.
+Keep descriptor inputs relative to its own directory. Use the required word
+master interface and optional pin mapping in the checkout's
+`cold/chipyard/CPU_ADAPTERS.md`. Select `LocalHart` alongside `BigRocket`
+or `LargeBoom` in `system.cores`. The system job checks the CPU's linked
+interface with CIRCT and Lean. A later generator job can consume the
+system archive without the original files.
+
 ### RTL import
 
 ```json

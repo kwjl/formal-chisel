@@ -24,6 +24,9 @@ struct Region {
 };
 struct Client {
   unsigned endSourceId, probeBytes = 0, minLatency = 0;
+  // Nonzero for a single-beat master requiring Get and masked writes of
+  // this size. The word can occupy a subset of the negotiated data lanes.
+  unsigned wordBytes = 0;
 };
 struct Manager {
   std::vector<Region> regions;
@@ -39,6 +42,7 @@ struct Bundle {
 struct Edge : Bundle {
   std::string source, sink;
   unsigned sourcePort = 0, sinkPort = 0, clientLatency = 0, probeBytes = 0;
+  unsigned wordBytes = 0;
   unsigned sourceOffset = 0, sinkOffset = 0; // remapping at an adjacent xbar
 };
 

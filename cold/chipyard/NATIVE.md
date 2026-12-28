@@ -2,7 +2,9 @@
 
 For a reusable Rocket/BOOM v4 generator with per-product specifications,
 see the [JVM-free generator guide](GENERATORS.md). The commands below
-target the wider matrix of fixed CPU configurations.
+target the wider matrix of fixed CPU configurations. The fixed Ibex
+target uses a single hart. The [CPU adapter path](CPU_ADAPTERS.md) also
+supports multiple Ibex harts and combinations with Rocket and BOOM v4.
 
 Run from the repository root after `make bootstrap`. The native targets use
 the existing native Chisel compiler, C++20, Python, CIRCT and Lean 4. They

@@ -105,7 +105,15 @@ Bundle join(const Client &client, const Manager &manager) {
   b.sinkBits = log2Up(b.endSinkId);
   b.minLatency = manager.minLatency;
   b.maxTransfer = client.probeBytes;
+  require(client.wordBytes <= b.beatBytes, "CPU word exceeds TileLink beat");
   for (const Region &r : manager.regions) {
+    if (client.wordBytes) {
+      Transfer word{client.wordBytes, client.wordBytes};
+      require(r.get.contains(word), "manager cannot service a CPU Get");
+      if (r.putFull.max)
+        require(r.putPartial.contains(word),
+                "writable manager cannot service a CPU PutPartial");
+    }
     maxAddress = std::max(maxAddress, r.base | r.mask);
     b.maxTransfer = std::max(b.maxTransfer, largest(r));
     b.hasBCE |= client.probeBytes && r.acquireB.max;
@@ -135,7 +143,8 @@ void Graph::add(string name, Node node) {
 void Graph::client(string name, vector<Client> ports) {
   for (auto &p : ports)
     require(p.endSourceId &&
-                (!p.probeBytes || std::has_single_bit(p.probeBytes)),
+                (!p.probeBytes || std::has_single_bit(p.probeBytes)) &&
+                (!p.wordBytes || std::has_single_bit(p.wordBytes)),
             "invalid client " + name);
   Node n(Kind::Client);
   n.clients = std::move(ports);
@@ -288,6 +297,9 @@ vector<Edge> Graph::resolve() const {
         sizes.push_back(down[j].endSourceId);
       auto base = offsets(sizes);
       Client merged = down[in.front()];
+      // A nexus can combine clients with different transfer requirements.
+      // Validate each input separately against the upstream manager view.
+      merged.wordBytes = 0;
       for (size_t i = 0; i < in.size(); ++i) {
         auto j = in[i];
         result[j].sourceOffset = base[i];
@@ -342,6 +354,7 @@ vector<Edge> Graph::resolve() const {
     static_cast<Bundle &>(result[i]) = join(down[i], up[i]);
     result[i].clientLatency = down[i].minLatency;
     result[i].probeBytes = down[i].probeBytes;
+    result[i].wordBytes = down[i].wordBytes;
   }
   return result;
 }
@@ -1979,6 +1992,8 @@ string Boundary::json() const {
         << ",\"probeBytes\":" << e.probeBytes
         << ",\"sourceOffset\":" << e.sourceOffset
         << ",\"sinkOffset\":" << e.sinkOffset << ",";
+    if (e.wordBytes)
+      out << "\"wordBytes\":" << e.wordBytes << ",";
     fields(e);
     out << "}";
   }

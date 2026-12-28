@@ -18,6 +18,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import cpu_adapters as cpu
 import native_system as system
 from build import lean, publish
 from sources import ROOT
@@ -126,7 +127,7 @@ def compile_system(work, sources, fabric):
         shutil.copyfile(system.HERE / file, work / file)
 
 
-def compile_generator(sources, top, output, fabric=None, peripheral=None):
+def compile_generator(sources, top, output, fabric=None, peripheral=None, cpu_adapters=()):
     name(top)
     if output.suffix != ".fcgen" or output.is_symlink():
         raise ValueError("output must be a .fcgen file")
@@ -137,6 +138,8 @@ def compile_generator(sources, top, output, fabric=None, peripheral=None):
         if top == SYSTEM:
             compile_system(work, sources, fabric)
             members = SYSTEM_FILES
+            if cpu_adapters:
+                members = members | cpu.bundle(work, cpu_adapters, output, read_generator, signature)
             if peripheral:
                 if peripheral.resolve() == output.resolve():
                     raise ValueError("peripheral input and output must be different")
@@ -147,8 +150,8 @@ def compile_generator(sources, top, output, fabric=None, peripheral=None):
                 (child / "module.ir").rename(work / "peripheral.ir")
                 members = members | {"peripheral.ir"}
         else:
-            if fabric or peripheral:
-                raise ValueError("--fabric and --peripheral require ChipyardSystem")
+            if fabric or peripheral or cpu_adapters:
+                raise ValueError("--fabric, --peripheral and --cpu-adapter require ChipyardSystem")
             files = []
             for src in sources:
                 if src.is_dir():
@@ -184,6 +187,10 @@ def read_generator(path, assets=None):
         meta = json.loads(archive.read("generator.json"))
         top = name(meta["top"])
         expected = SYSTEM_FILES if top == SYSTEM else MODULE_FILES
+        if top == SYSTEM and "adapters.json" in keys:
+            if archive.getinfo("adapters.json").file_size > 1 << 20:
+                raise ValueError("oversized adapter metadata")
+            expected = expected | cpu.members(archive.read("adapters.json"))
         if top == SYSTEM and "peripheral.ir" in keys:
             expected = expected | {"peripheral.ir"}
         if (meta["format"] != FORMAT or set(keys) != expected | {"generator.json"} or
@@ -210,6 +217,11 @@ def inspect_generator(path):
             }
             if (assets / "peripheral.ir").exists():
                 info["interface"]["peripheral"] = signature(assets / "peripheral.ir")
+            for family, desc in cpu.available(assets).items():
+                info["interface"]["generators"][family] = "WithNAdapterCores"
+                if desc["kind"] == "module":
+                    desc["interface"] = signature(assets / desc["file"])
+                info["interface"].setdefault("adapters", {})[family] = desc
         else:
             interface = signature(assets / "module.ir")
             if interface["top"] != info["top"]:
@@ -222,7 +234,7 @@ def signature(image):
     return json.loads(subprocess.check_output([CHISEL, "--inspect-module", image]))
 
 
-def system_expression(spec):
+def system_expression(spec, adapters):
     """Interpret the two equivalent spellings of a product's CDE mixin chain."""
     if ("cores" in spec) == ("config" in spec):
         raise ValueError("specify exactly one of system.cores and system.config")
@@ -232,6 +244,14 @@ def system_expression(spec):
             raise ValueError("system.config must be a Scala mixin expression")
         for term in spec["config"].split("++"):
             m = re.fullmatch(r"\s*new\s+(WithNLargeBooms|WithNBigCores)\s*\(\s*([0-9]{1,2})\s*\)\s*", term)
+            adapter = re.fullmatch(
+                r'\s*new\s+WithNAdapterCores\s*\(\s*"([A-Za-z][A-Za-z0-9_]*)"\s*,\s*([0-9]{1,2})\s*\)\s*',
+                term)
+            if adapter and adapter[1] in adapters:
+                n = integer(int(adapter[2]), 1, 64, "count")
+                count += n
+                chain.append(f'new WithNAdapterCores("{adapter[1]}", {n})')
+                continue
             if not m:
                 raise ValueError(f"unsupported CDE mixin {term!r}")
             n = integer(int(m[2]), 1, 64, "count")
@@ -243,19 +263,24 @@ def system_expression(spec):
         for group in reversed(spec["cores"]):
             fields(group, ("generator", "count"), "core")
             family = group.get("generator")
-            if family not in FAMILIES:
-                raise ValueError("supported core generators are LargeBoom and BigRocket")
             n = integer(group.get("count", 1), 1, 64, "count")
             count += n
-            chain.append(f"new {FAMILIES[family][0]}({n})")
+            if family in adapters:
+                chain.append(f'new WithNAdapterCores("{family}", {n})')
+            elif family in FAMILIES:
+                chain.append(f"new {FAMILIES[family][0]}({n})")
+            else:
+                raise ValueError(f"unsupported core generator {family!r} in this archive")
     integer(count, 1, 64, "total harts")
     return PREFIX + " ++ ".join(chain) + SUFFIX, count
 
 
 class Product:
     def __init__(self, spec, assets, out):
-        fields(spec, ("name", "config", "cores", "cache", "memory", "interconnect", "peripheral"), "system")
-        self.expression, count = system_expression(spec)
+        fields(spec, ("name", "config", "cores", "cache", "memory", "interconnect",
+                      "peripheral", "adapterParameters"), "system")
+        adapters = cpu.available(assets)
+        self.expression, count = system_expression(spec, adapters)
         memory = fields(spec.get("memory", {}), ("size",), "memory")
         self.memory = capacity(memory.get("size", "256MiB"), 1 << 20, 1 << 30, "RAM")
         cache = fields(spec.get("cache", {}), ("shared",), "cache")
@@ -303,7 +328,21 @@ class Product:
                 or cfg["monitorsEnabled"]):
             raise ValueError("incompatible CDE configuration or non-contiguous hart IDs")
         kinds = {attach: k for _, attach, k in FAMILIES.values()}
-        self.tiles = [kinds[t["type"]] for t in attachments]
+        self.tiles, self.adapters, self.limits = [], {}, {}
+        for t in attachments:
+            if t["type"] == "AdapterTileAttachParams":
+                params = t["tileParams"]
+                family = params["name"]
+                if (params["beatBytes"], params["wordBytes"], params["endSourceId"]) != (16, 4, 1):
+                    raise ValueError("incompatible CPU adapter CDE parameters")
+                self.adapters[family] = adapters[family]
+                self.limits[family] = params["endSourceId"]
+                self.tiles.append(family)
+            else:
+                self.tiles.append(kinds[t["type"]])
+        configurable = {k for k, d in self.adapters.items() if d["kind"] == "module"}
+        self.parameters = fields(spec.get("adapterParameters", {}), configurable, "adapterParameters")
+        self.cpu_files = cpu.materialize(self, out, lower_module, system.contents)
         dump(out / "cde.json", dict(expression=self.expression, resolved=cfg))
 
     def tile(self, kind, work, out):
@@ -413,6 +452,7 @@ def main():
     compile_cli.add_argument("--output", type=Path, required=True)
     compile_cli.add_argument("--fabric", type=Path)
     compile_cli.add_argument("--peripheral", type=Path)
+    compile_cli.add_argument("--cpu-adapter", type=Path, action="append", default=[])
     compile_cli.add_argument("sources", type=Path, nargs="+")
     actions.add_parser("inspect").add_argument("archive", type=Path)
     emit = actions.add_parser("elaborate")
@@ -421,7 +461,8 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == "compile":
-            compile_generator(args.sources, args.top, args.output, args.fabric, args.peripheral)
+            compile_generator(args.sources, args.top, args.output, args.fabric, args.peripheral,
+                              args.cpu_adapter)
             print(f"Compiled {args.top} into {args.output}")
         elif args.action == "inspect":
             print(json.dumps(inspect_generator(args.archive), indent=2))

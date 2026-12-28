@@ -9,6 +9,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import cpu_adapters as cpu
 from native_tree import write_tree
 from sources import ROOT, circt_verilog
 
@@ -119,7 +120,8 @@ def negotiate(out, tiles, limits, *, product=None):
         size = product.memory
         mode = ["--fabric-mmio", str(product.peripheral["address"])] if product.peripheral else ["--fabric"]
         command = [*product.command, *mode, product.root / "Fabric.scala"]
-        clients = [f"{i}:{limits[i]}" for i in product.order]
+        clients = [f"{i}:{limits[i]}" + (":ul" if tiles[i] in product.adapters else "")
+                   for i in product.order]
     result = json.loads(subprocess.check_output([*command, str(size), *clients]))
     ports = result["edges"][:-1]
     if product:
@@ -131,6 +133,8 @@ def negotiate(out, tiles, limits, *, product=None):
             sorted(p["sinkPort"] for p in ports) != list(range(len(tiles)))):
         raise ValueError("Incompatible system fabric")
     result["tiles"] = tiles
+    if product and product.adapters:
+        result["adapters"] = product.adapters
     if product and product.peripheral:
         result["peripheral"] = product.peripheral
     for i, p in enumerate(ports):
@@ -186,15 +190,51 @@ def instance(module, name, ports):
     return f"  {module} {name} (\n    {bindings}\n  );\n"
 
 
+def word_master(desc, i, edge, ports):
+    """Wire a blocking CPU into one negotiated A/D slot of NativeCoherence."""
+    if (edge["hasBCE"] or edge["endSourceId"] != 1 or edge["beatBytes"] != 16
+            or edge.get("wordBytes") != 4):
+        raise ValueError("incompatible uncached CPU edge")
+    slot = edge["sinkPort"]
+    rtl = ""
+    signals = {}
+    for key, width in cpu.MEMORY.items():
+        net = f"word_{i}_{key}"
+        signals[key] = net
+        rtl += f"  wire [{width - 1}:0] {net};\n"
+    clock = dict(clock="clock", reset="reset")
+    pins = {**clock, "io_hartid": f"10'd{i}", "io_reset_vector": "32'h10000",
+            **{f"io_{irq}": f"{irq}[{i}]" for irq in ("msip", "mtip", "meip", "seip")},
+            **signals}
+    rtl += instance(desc["top"], f"tile_{i}", {desc["pins"].get(p, p): net for p, net in pins.items()})
+    bridge = {**clock, **signals}
+    for direction, _, pin in ports:
+        net = f"{pin}[{slot}]"
+        if pin.startswith(("auto_buffer_out_a_", "auto_buffer_out_d_")):
+            bridge[pin] = net
+        elif direction == "input":
+            # An uncached client never acquires, probes or releases a line.
+            rtl += f"  assign {net} = '0;\n"
+    return rtl + instance("NativeWordTL", f"bridge_{i}", bridge)
+
+
+def manager_ports(out):
+    hdr = (out / "NativeCoherence.sv").read_text().split(");", 1)[0]
+    ports = re.findall(r"(input|output) wire \[N-1:0\](\[\d+:0\])? (auto_buffer_out_\w+)", hdr)
+    if len(ports) < 40:
+        raise ValueError("Incomplete TileLink manager")
+    return ports
+
+
 def coherent(out, bus, boundaries, assets=HERE):
     name = "NativeCoherence.sv"
     shutil.copyfile(assets / name, out / name)
     count = len(bus["tiles"])
-    hdr = (out / name).read_text().split(");", 1)[0]
-    ports = re.findall(r"(input|output) wire \[N-1:0\](\[\d+:0\])? (auto_buffer_out_\w+)", hdr)
-    if len(ports) < 40:
-        raise ValueError("Incomplete TileLink manager")
+    ports = manager_ports(out)
     rtl = "".join(f"  wire [{count - 1}:0]{width} {p};\n" for _, width, p in ports)
+    adapters = bus.get("adapters", {})
+    if adapters:
+        shutil.copyfile(assets / "NativeWordTL.sv", out / "NativeWordTL.sv")
     unused = {}
     for kind in boundaries:
         tile = TILE_NAMES[kind]
@@ -203,6 +243,9 @@ def coherent(out, bus, boundaries, assets=HERE):
     for i, kind in enumerate(bus["tiles"]):
         edge = bus["edges"][i]
         slot = edge["sinkPort"]
+        if kind in adapters:
+            rtl += word_master(adapters[kind], i, edge, ports)
+            continue
         tile = TILE_NAMES[kind]
         width = boundaries[kind]["sourceBits"]
         if width != edge["sourceBits"] or not edge["hasBCE"]:
@@ -260,13 +303,17 @@ def wrapper(out, bus, boundaries, axi, assets=HERE):
   wire [15:0] wmask;
   wire [127:0] wdata, rdata, mem_rdata, device_rdata;
 """
-    if boundaries:
+    if boundaries or bus.get("adapters"):
         rtl += coherent(out, bus, boundaries, assets)
     else:
         adapter = "NativeIbex" if first == "ibex" else "NativeCVA6"
         shutil.copyfile(HERE / f"{adapter}.sv", out / f"{adapter}.sv")
         rtl += f"  {adapter} tile_0 (.*);\n  assign fault = 1'b0;\n"
     sup = int(first != "ibex")
+    contexts = f".SUPERVISOR({sup})"
+    if bus.get("adapters"):
+        mask = "".join("0" if t in bus["adapters"] else "1" for t in reversed(bus["tiles"]))
+        contexts = f".SUPERVISOR_MASK({count}'b{mask})"
     valid, data, error = "device_valid", "device_rdata", "device_error"
     if "peripheral" in bus:
         module = bus["peripheral"]["top"]
@@ -283,7 +330,7 @@ def wrapper(out, bus, boundaries, axi, assets=HERE):
     .io_rdata(auxiliary_data), .io_error(auxiliary_error)
   );
 """
-    rtl += f"""  NativeDevices #(.N({count}), .SUPERVISOR({sup})) devices (
+    rtl += f"""  NativeDevices #(.N({count}), {contexts}) devices (
     .clock(clock), .reset(reset), .external_irq(external_irq),
     .msip(msip), .mtip(mtip), .meip(meip), .seip(seip),
     .valid({valid}), .address(address), .wdata(wdata), .wmask(wmask),
@@ -351,7 +398,7 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, produ
         tiles = [core] * count
     assets = product.assets if product else HERE
     write_tree(out, tiles, product.memory if product else 0x10000000,
-               product.peripheral if product else None)
+               product.peripheral if product else None, adapters=product.adapters if product else None)
     if core in sodor:
         import sodor_system
         return sodor_system.build(out, *sodor[core], bus=negotiate(out, tiles, [1]))
@@ -361,12 +408,15 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, produ
         bus = None
         lowerings = []
         if product:
-            futures = {k: pool.submit(product.tile, k, work / k, out) for k in dict.fromkeys(tiles)}
+            files.extend(product.cpu_files)
+            futures = {k: pool.submit(product.tile, k, work / k, out)
+                       for k in dict.fromkeys(tiles) if k not in product.adapters}
             for kind, future in futures.items():
                 boundaries[kind] = future.result()
                 lowerings.append(pool.submit(lower_tile, kind, work / kind, out, "fast"))
                 files.append(TILE_NAMES[kind] + ".sv")
-            limits = [boundaries[k]["endSourceId"] for k in tiles]
+            limits = [product.limits[k] if k in product.adapters else boundaries[k]["endSourceId"]
+                      for k in tiles]
         elif core in TILES:
             # The fabric needs negotiated IDs, not the tile's SystemVerilog.
             # Both frontends use the same schedule and join before linking.
@@ -405,19 +455,37 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, produ
     return "NativeSystem"
 
 
-def certificate(out, tiles, memory=0x10000000, cache_lines=1024, order=None):
+def certificate(out, tiles, memory=0x10000000, cache_lines=1024, order=None, adapters=None):
     """Bind the proof to the emitted hart wiring, FDT and resolved bus."""
     sv = (out / "NativeSystem.sv").read_text()
     bus = json.loads((out / "fabric.json").read_text())
     count = len(tiles)
-    if bus["tiles"] != tiles or len(bus["edges"]) != count + 1:
+    adapters = adapters or {}
+    if bus["tiles"] != tiles or len(bus["edges"]) != count + 1 or bus.get("adapters", {}) != adapters:
         raise ValueError("Fabric topology changed")
-    if tiles[0] in TILE_NAMES:
-        matches = re.findall(r"^  (\w+)Tile tile_(\d+) \((.*?)\n  \);", sv, re.M | re.S)
+    if adapters or tiles[0] in TILE_NAMES:
+        matches = re.findall(r"^  (\w+) tile_(\d+) \((.*?)\n  \);", sv, re.M | re.S)
+        if len(matches) != count:
+            raise ValueError("Unexpected processor count")
         ids = []
+        if adapters:
+            wiring = manager_ports(out)
+            bridges = dict(re.findall(r"^  NativeWordTL bridge_(\d+) \((.*?)\n  \);", sv, re.M | re.S))
+            routes = []
         for i, (kind, index, ports) in enumerate(matches):
-            if int(index) != i or kind + "Tile" != TILE_NAMES[tiles[i]]:
+            edge = bus["edges"][i]
+            if int(index) != i or edge["source"] != f"tile{i}":
                 raise ValueError("Unexpected processor instance")
+            if tiles[i] in adapters:
+                desc = adapters[tiles[i]]
+                hart, slot = cpu.route(desc, ports, bridges.get(index, ""), wiring, sv)
+                if kind != desc["top"] or slot != edge["sinkPort"] or hart != i:
+                    raise ValueError(f"Incorrect CPU adapter wiring on hart {i}")
+                ids.append(hart)
+                routes.append((hart, slot))
+                continue
+            if kind != TILE_NAMES[tiles[i]] or ".auto_reset_vector_in(32'h10000)" not in ports:
+                raise ValueError("Unexpected tile or reset vector")
             hart, = re.findall(r"\.auto_hartid_in\(10'd(\d+)\)", ports)
             slot = bus["edges"][i]["sinkPort"]
             for channel in "abcde":
@@ -444,12 +512,12 @@ def certificate(out, tiles, memory=0x10000000, cache_lines=1024, order=None):
                 f"  {peripheral['top']} peripheral (" not in sv or
                 (bus["regions"][-1]["base"], bus["regions"][-1]["mask"]) != (base, 4095)):
             raise ValueError("Peripheral routing mismatch")
-    dts, dtb = serialize(tree(tiles, memory, peripheral))
+    dts, dtb = serialize(tree(tiles, memory, peripheral, adapters=adapters))
     if (ids != list(range(count)) or (out / "system.dts").read_text() != dts or
             (out / "system.dtb").read_bytes() != dtb or not (out / "bootrom.bin").read_bytes().endswith(dtb)):
         raise ValueError("Native hart ID or device tree mismatch")
     geometry = ""
-    if tiles[0] in TILES:
+    if adapters or tiles[0] in TILES:
         ram = bus["regions"][0]
         if (ram["base"], ram["mask"] + 1) != (0x80000000, memory):
             raise ValueError("Memory map disagrees with the device tree")
@@ -473,7 +541,11 @@ theorem cache_geometry : {depth} = 2^{index} ∧ {index} + ({entry} - 128) + 4 =
     width = bus["sourceBits"]
     regions = sorted((r["base"], r["mask"] + 1) for r in bus["regions"])
     proof = ""
-    if tiles[0] == "vexii":
+    if adapters:
+        from native_tree import adapter_proof
+        proof = adapter_proof(tiles, adapters, (out / "bootrom.bin").read_bytes(), sv)
+        proof += cpu.proof(out, adapters, routes, [bus["edges"][i] for i, _ in routes])
+    elif tiles[0] == "vexii":
         from vexii_native import probe_proof
         proof = probe_proof(bus)
     return (ROOT / "formal/HartId.lean").read_text() + (ROOT / "formal/Platform.lean").read_text().removeprefix("import Std") + f"""
@@ -500,13 +572,16 @@ def verify(out, core, count, lean, *, product=None):
     tiles = product.tiles if product else [core] * count
     if not product and core == "mixed":
         tiles = ["rocket"] * (count - count // 2) + ["boom"] * (count // 2)
-    proof = (certificate(out, tiles, product.memory, product.lines, product.order)
+    proof = (certificate(out, tiles, product.memory, product.lines, product.order, product.adapters)
              if product else certificate(out, tiles))
     if product and product.peripheral:
         proof += product.proof.removeprefix("import Std")
     with ThreadPoolExecutor(max_workers=1) as pool:
         job = pool.submit(lean, out, "Platform.lean", proof)
-        check_rtl(out, "NativeSystem")
+        # Adapter certificates already import the complete linked design
+        # to read the actual Moore module types before checking Lean.
+        if not product or not product.adapters:
+            check_rtl(out, "NativeSystem")
         job.result()
     if core.startswith("sodor"):
         import sodor

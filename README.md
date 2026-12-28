@@ -53,12 +53,20 @@ source checkout or a JVM.
 
 The [generator guide](cold/chipyard/GENERATORS.md) covers standalone
 Chisel modules, compiled peripherals, the spec schema, verification and
-benchmarks. `make generator-products` builds all eight examples, including
+benchmarks. `make generator-products` builds eight base examples, including
 two depths of the upstream BOOM return-address stack. The reusable
 system generator supports Big Rocket and Large BOOM v4, mixed compositions
 up to 64 harts, configurable shared cache and RAM, TileLink binding order
 and an optional Chisel MMIO device. The tile microarchitectures are pinned.
 The system uses the repo's native fabric and requires external AXI RAM.
+
+Add [reusable CPU adapters](cold/chipyard/CPU_ADAPTERS.md) with
+`--cpu-adapter ibex` or repeat `--cpu-adapter cpu.json` for local RTL and
+compiled Chisel modules. The native CDE evaluator assigns hart IDs and
+Diplomacy negotiates uncached 32-bit word clients alongside coherent tiles.
+`make adapter-products` builds a single archive and emits dual Ibex,
+Ibex/Rocket and Ibex/Rocket/BOOM products. Run `make verify-cpu-adapters`
+for contract tests or `make boot-cpu-adapters` for Verilator 5 simulations.
 
 On the 64-hart Large BOOM v4 product, [three matched cold pairs](benchmarks/generators-system.json)
 measured **3.869 s native and 34.428 s Scala Chisel (8.90×)**. Reusing the

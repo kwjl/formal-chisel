@@ -13,7 +13,8 @@ Work from the Formal Chisel checkout with `cold/chipyard/generator.py` and `Make
 | --- | --- |
 | Parameterized Chisel class or upstream submodule | Compile the explicit Scala file set with its child classes. Supply inherited numeric fields and constructor parameters in a `module` spec. |
 | Configurable Rocket / Large BOOM v4 SoC | Compile `ChipyardSystem` once. Elaborate `system` specs into `NativeSystem` with external AXI RAM. |
-| Existing BOOM v3, Shuttle, VexiiRiscv, Ibex, CVA6 or Sodor variant | Choose a fixed native build from [core ports](references/ports.md). These have separate frontends and integration limits. |
+| Ibex, public RTL or Chisel CPU with an uncached word port | Use `--cpu-adapter ibex` or `--cpu-adapter cpu.json` on the system compile. See `cold/chipyard/CPU_ADAPTERS.md` for the port contract. |
+| Existing BOOM v3, Shuttle, VexiiRiscv, CVA6 or Sodor variant | Choose a fixed native build from [core ports](references/ports.md). These have separate frontends and integration limits. |
 | New processor, RTL delivery or unsupported Scala | Follow [core ports](references/ports.md) to check the real boundary, implement the missing adapter or extend the evaluator and test it. |
 | Previously compiled, trusted generator | Inspect it and start at elaboration. A spec change needs no generator recompilation. |
 
@@ -55,6 +56,11 @@ For a system, use the same `fc` and `work` setup.
 Use either ordered `cores` groups or `config` with `WithNBigCores` and `WithNLargeBooms`. The rightmost CDE mixin gets the lowest IDs. Check `cde.json`, `fabric.json` and `system.dts` together. Verify hart IDs, TileLink port permutation, source ranges, RAM and cache geometry. Supported compositions have 1–64 harts with fixed tile microarchitectures. The fabric supports one manager and an optional compiled MMIO peripheral. Stock Chipyard harnesses and arbitrary LazyModules need separate integration.
 
 ## Verify the requested claim
+
+For registered CPUs select a family in `cores` or use
+`new WithNAdapterCores("Ibex", 2)`. Verify `cpu-ports.json` and run
+`make verify-cpu-adapters`. Use `make boot-cpu-adapters` for the Ibex/Rocket
+boot and the same public model delivered through a local descriptor.
 
 - Use `manifest.json` for the top, RTL order, proof names and digests. Run consumers from the product directory with `filelist.f`. Confirm the output has the requested top and parameters.
 - `fc elaborate` performs linked CIRCT import and Lean 4 checks. Explain the proven properties, such as interface widths or ID and address separation. Require simulation or differential evidence for behavioral claims. A stub only validates the wrapper.

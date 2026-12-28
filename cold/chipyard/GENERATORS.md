@@ -17,8 +17,9 @@ with top module **`NativeSystem`**. It uses Chipyard-compatible CPU generators
 and its own manager, devices and AXI bridge. Stock ChipyardSystem, its
 inclusive LLC, debug, clocking, pads and harness have a different integration.
 The existing 16 [native system builds](NATIVE.md#native-generator-coverage)
-remain available separately. The reusable system archive covers Rocket and
-BOOM v4. Selecting `ChipyardSystem` does not enable every Scala configuration.
+remain available separately. The base archive covers Rocket and BOOM v4.
+Use [CPU adapters](CPU_ADAPTERS.md) to include Ibex, proprietary or
+public RTL and compiled Chisel modules with the word master interface.
 
 ## First build
 
@@ -162,7 +163,8 @@ resolve the same CDE configuration.
 | Field | Contract |
 | --- | --- |
 | `system.cores` | Groups in ascending hart-ID order. Each `count` defaults to one. Total 1–64. |
-| `system.config` | Alternative to `cores`. A chain of `new WithNLargeBooms(n)` and `new WithNBigCores(n)` joined by `++`. The rightmost mixin gets the lowest IDs. |
+| `system.config` | Alternative to `cores`. Join `new WithNLargeBooms(n)`, `new WithNBigCores(n)` or `new WithNAdapterCores("Name", n)` with `++`. The rightmost mixin gets the lowest IDs. |
+| `system.adapterParameters` | Numeric bindings by selected [compiled CPU family](CPU_ADAPTERS.md#bind-a-specification). All harts in that family share the specialization. |
 | `memory.size` | Power of two from 1 MiB to 1 GiB. Default 256 MiB, base `0x80000000`. |
 | `cache.shared` | Power of two from 256 B to 64 KiB. Default 16 KiB. Native direct-mapped write-through cache with 16-byte sectors. |
 | `interconnect.protocol` | TileLink. The coherent data bus is 128 bits. |
@@ -278,14 +280,16 @@ archive. Checksums detect damage and do not establish provenance.
   grouped expressions and ordered initializer plans. It preserves host-level
   choices until binding. It can specialize the same child at several widths.
 * [FCUPIR01](../native/LIBRARY.md) stores the upstream Scala token trees and
-  CDE units by virtual path. Some frontend helpers still need source slices,
-  which are included. The compiler adapts the two pinned harnesses to accept
+  CDE units by virtual path. The full text of the selected files is
+  included. The compiler adapts the two pinned harnesses to accept
   a hart count and omits their launchers. The system includes compiled
   NativePlatform and NativeAXI modules and the hand-authored
   NativeDevices and NativeCoherence RTL primitives. An optional
   `peripheral.ir` embeds a standalone module generator.
-* The artifact contains no product FCB1 stream, elaborated FIRRTL, MLIR,
-  cached CPU RTL, Scala classes or JVM image. Changes in widths and structure
+* Optional `--cpu-adapter` inputs add an adapter registry, TileLink bridge
+  and one implementation per family. Supplied RTL is stored as source.
+  A compiled module retains its parameterized IR. No product FCB1 stream,
+  elaborated FIRRTL, MLIR, Scala classes or JVM image are needed. Changes in widths and structure
   are evaluated at product time. Some source-dependent parsing and
   generator-specific C++ logic remain in the system evaluator.
 
@@ -338,6 +342,7 @@ Lean runs with warnings treated as errors. Both checks must succeed.
 | `Interface.lean`, `ports.json` | Positive extracted port widths and the optional user-specified width constraints at their actual port indices |
 | `Platform.lean` | Emitted contiguous hart IDs, distinct ten-bit encodings, unique in-range crossbar slots, non-overlapping address and source ranges, and cache tag/index/offset arithmetic against emitted SRAM geometry |
 | Attached module | ABI names and directions checked by the driver, port-width proof appended to the system certificate |
+| CPU adapters | Linked Moore interface widths and directions, bridge slots, client geometry, byte lanes, reset handoffs and per-hart PLIC routing |
 | Import, simulation and differential tests | Link and type consistency, behavior exercised by the tests, and exact output agreement at the selected reference boundary |
 
 The host-language parser, source bindings, RTL extraction, linking and

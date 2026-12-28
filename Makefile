@@ -86,6 +86,25 @@ verify-generators: hybrid-tools
 verify-core-skills: verify-generators
 	python3 tests/core_skills.py
 
+.PHONY: adapter-products verify-cpu-adapters boot-cpu-adapters
+adapter-products: hybrid-tools
+	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --cpu-adapter ibex --output build/generators/adapters.fcgen
+	$(FC) elaborate build/generators/adapters.fcgen --spec examples/products/ibex-pair.yaml
+	$(FC) elaborate build/generators/adapters.fcgen --spec examples/products/ibex-rocket.yaml
+	$(FC) elaborate build/generators/adapters.fcgen --spec examples/products/ibex-rocket-boom.yaml
+
+verify-cpu-adapters: hybrid-tools build/meta/test-config build/meta/test-diplomacy
+	build/meta/test-config .tools/upstream
+	build/meta/test-diplomacy .tools/upstream
+	python3 tests/word_tl.py
+	python3 tests/adapter_devices.py
+	python3 tests/generator_adapters.py
+
+boot-cpu-adapters: adapter-products
+	python3 tests/word_tl.py --boot
+	python3 tests/adapter_boot.py build/products/ibex_rocket
+	python3 tests/generator_adapters.py --boot-local
+
 boot-generators: hybrid-tools
 	python3 tests/generators.py --boot
 

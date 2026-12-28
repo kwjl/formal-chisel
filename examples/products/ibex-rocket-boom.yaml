@@ -1,0 +1,9 @@
+system:
+  name: ibex_rocket_boom
+  config: new WithNLargeBooms(1) ++ new WithNBigCores(1) ++ new WithNAdapterCores("Ibex", 2)
+  memory:
+    size: 256MiB
+  cache:
+    shared: 32KiB
+  interconnect:
+    portOrder: [3, 0, 2, 1]

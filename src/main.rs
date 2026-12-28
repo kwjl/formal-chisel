@@ -38,6 +38,9 @@ enum Action {
         /// Bundle a reusable Chisel module for the optional memory-mapped peripheral slot.
         #[arg(long, value_name = "MODULE.fcgen")]
         peripheral: Option<PathBuf>,
+        /// Bundle a CPU adapter descriptor or the public 'ibex' preset (repeatable).
+        #[arg(long, value_name = "FILE.json|ibex")]
+        cpu_adapter: Vec<PathBuf>,
         #[arg(long, value_name = "FILE.fcgen")]
         output: PathBuf,
     },
@@ -349,6 +352,7 @@ fn main() -> Result<()> {
             sources,
             fabric,
             peripheral,
+            cpu_adapter,
             output,
         } => {
             let mut cmd = generator_driver();
@@ -362,6 +366,9 @@ fn main() -> Result<()> {
             }
             if let Some(module) = peripheral {
                 cmd.arg("--peripheral").arg(module);
+            }
+            for adapter in cpu_adapter {
+                cmd.arg("--cpu-adapter").arg(adapter);
             }
             return checked(cmd.arg("--").args(sources));
         }

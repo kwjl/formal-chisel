@@ -626,6 +626,43 @@ void Evaluator::install(const string &name, Slice args, const Env &scope) {
     extend(args, scope);
     return;
   }
+  if (name == "WithNAdapterCores") {
+    // Native platform mixin. Use the same CDE evaluator as the upstream
+    // constructors so site overrides and up(NumTiles) work across families.
+    auto env = bind({{"name", "String", {}}, {"n", "Int", {}}}, args, scope);
+    const auto &id = env.at("name").asString();
+    auto letter = [](char c) {
+      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    };
+    if (id.empty() || !letter(id.front()) ||
+        !std::all_of(id.begin(), id.end(), [&](char c) {
+          return letter(c) || (c >= '0' && c <= '9') || c == '_';
+        }))
+      bad(args, "invalid adapter identifier");
+    if (env.at("n").asInt() < 1 || env.at("n").asInt() > 64)
+      bad(args, "adapter count must be in [1,64]");
+    products.try_emplace("AdapterTileParams",
+                         Signature{{"name", "String", {}},
+                                   {"tileId", "Int", {}},
+                                   {"beatBytes", "Int", {}},
+                                   {"wordBytes", "Int", {}},
+                                   {"endSourceId", "Int", {}}});
+    products.try_emplace("AdapterTileAttachParams",
+                         Signature{{"tileParams", "AdapterTileParams", {}}});
+    static const auto rules = Lexer{R"(
+      (site, here, up) => {
+        case TilesLocated(InSubsystem) => {
+          val prev = up(TilesLocated(InSubsystem), site)
+          val offset = up(NumTiles)
+          List.tabulate(n)(i => AdapterTileAttachParams(AdapterTileParams(
+            name, offset + i, site(SystemBusKey).beatBytes, 4, 1))) ++ prev
+        }
+        case NumTiles => up(NumTiles) + n
+      }
+    )"}.group();
+    extend(rules, env);
+    return;
+  }
   if (!classes.contains(name) && name.find("Shuttle") != string::npos)
     importShuttle();
   if (!classes.contains(name))
@@ -1344,6 +1381,14 @@ Config evaluate(const path &sources, string_view expression, int beat,
   if (tiles.type != "Seq" || n < 0 || tiles.items.size() != size_t(n))
     fail("NumTiles disagrees with TilesLocated");
   for (auto &tile : tiles.items) {
+    if (tile.type == "AdapterTileAttachParams") {
+      const auto &p = tile.at("tileParams");
+      const auto beat = p.at("beatBytes").asInt();
+      if (p.at("wordBytes").asInt() != 4 || p.at("endSourceId").asInt() != 1 ||
+          beat < 4 || !std::has_single_bit(unsigned(beat)))
+        fail("invalid adapter transfer geometry");
+      continue;
+    }
     if (tile.type != "BoomTileAttachParams" &&
         tile.type != "ShuttleTileAttachParams" &&
         tile.type != "RocketTileAttachParams")

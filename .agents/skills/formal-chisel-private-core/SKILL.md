@@ -27,7 +27,7 @@ If the skill is installed separately, use the script relative to this SKILL.md. 
 | --- | --- |
 | Authorized Scala source | List only the required files. Compile once, then bind one or more specs. Check independent width contracts and the effect of changed parameters. The frontend implements a Scala subset. |
 | Trusted `.fcgen` | Reuse directly with new specs. A checksum identifies corruption. Establish provenance separately. |
-| Mixed system | Use pinned Big Rocket and Large BOOM v4 with a private spec, supported fabric or compiled MMIO peripheral. An arbitrary CPU requires a real private adapter and linker support. |
+| Mixed system | Register local RTL or a compiled Chisel CPU through `cpuAdapters` on an upstream job. Check the uncached master contract in `cold/chipyard/CPU_ADAPTERS.md`. Add coherent Rocket/BOOM harts, a supported fabric or an MMIO peripheral as needed. |
 | Plain self-contained SV or Verilog | Import the complete ordered RTL with its real wrapper top. The runner checks elaboration and linking only. Test behavior separately. |
 | Encrypted IP, licensed netlist or interface-only delivery | Use the vendor-approved local tool and model when authorized. Preserve the opaque boundary. Use only permitted interface information for a stub. Keep implementation checks pending until the delivered IP is linked and exercised. |
 

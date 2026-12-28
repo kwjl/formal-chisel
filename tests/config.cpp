@@ -122,6 +122,41 @@ void compose(const fs::path &root) {
         "closure capture");
 }
 
+void adapters(const fs::path &root) {
+  auto cfg = evaluate(root, R"(
+    new Config((s,h,u) => {
+      case SystemBusKey => u(SystemBusKey, s).copy(beatBytes = 16)
+    }) ++ new WithNAdapterCores("Local_CPU", 2) ++ new WithNBigCores(1)
+       ++ new WithNAdapterCores(name = "Local_CPU", n = 1)
+       ++ new WithNLargeBooms(1) ++ new WithNAdapterCores("Other32", 1)
+       ++ new BaseSubsystemConfig
+  )");
+  check(cfg.numTiles == 6 && cfg.hartBits == 3 && cfg.beatBytes == 16,
+        "adapter site parameter propagation");
+  int expected[] = {4, 5, 3, 2, 1, 0};
+  for (size_t i = 0; i < cfg.tiles.size(); ++i) {
+    const auto &p = tile(cfg, i);
+    check(p.at("tileId").asInt() == expected[i], "mixed adapter IDs");
+    if (i == 2 || i == 4) {
+      check(cfg.tiles[i].type == (i == 2 ? "RocketTileAttachParams"
+                                         : "BoomTileAttachParams"),
+            "upstream tile projection");
+      continue;
+    }
+    check(cfg.tiles[i].type == "AdapterTileAttachParams" &&
+              p.at("name").asString() == (i == 5 ? "Other32" : "Local_CPU") &&
+              p.at("beatBytes").asInt() == 16 &&
+              p.at("wordBytes").asInt() == 4 &&
+              p.at("endSourceId").asInt() == 1,
+          "adapter attachment parameters");
+  }
+  rejection(root, R"(new WithNAdapterCores("0CPU", 2))", "invalid adapter");
+  rejection(root, R"(new WithNAdapterCores("X.Y", 2))", "invalid adapter");
+  rejection(root, R"(new WithNAdapterCores("CPU", 0))", "adapter count");
+  rejection(root, R"(new WithNAdapterCores("CPU", 65))", "adapter count");
+  rejection(root, "new WithNAdapterCores(2, 2)", "expected String");
+}
+
 // A temporary copy of the source under test leaves the reference inputs intact.
 struct Scratch {
   fs::path root;
@@ -185,6 +220,7 @@ int main(int argc, char **argv) {
     auto sources = fs::canonical(argv[1]);
     benchmark(sources);
     compose(sources);
+    adapters(sources);
     mutation(sources);
     rejection(sources, "new WithNLargeBooms(badArg = 2)",
               "unknown named argument");

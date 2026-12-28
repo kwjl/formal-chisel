@@ -1,0 +1,11 @@
+system:
+  name: ibex_rocket
+  cores:
+    - generator: Ibex
+    - generator: BigRocket
+  memory:
+    size: 64MiB
+  cache:
+    shared: 8KiB
+  interconnect:
+    portOrder: [1, 0]
