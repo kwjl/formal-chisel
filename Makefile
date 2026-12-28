@@ -251,9 +251,31 @@ chipyard-boom64: scala-tools
 
 chipyard-all: hybrid-tools scala-tools
 	$(CHIPYARD)
+	$(CHIPYARD) --native-system --include-boom64
 	$(CHIPYARD) --system-reference --include-boom64
 
 check-chipyard-systems: scala-tools
 	$(CHIPYARD) --system-reference --include-boom64
 	python3 tests/chipyard_systems.py
 	python3 tests/chipyard_vexii.py
+
+# Native CPU+fabric integrations. No dependency on Scala reference artifacts.
+.PHONY: chipyard-native-systems chipyard-native-boom64 check-chipyard-native-systems boot-chipyard-native bench-chipyard-native
+chipyard-native-systems: hybrid-tools
+	$(CHIPYARD) --native-system $(CY_SELECT) $(if $(CY_HARTS),--harts $(CY_HARTS)) $(if $(strip $(CY_CORES)$(CY_HARTS)),,--include-boom64)
+
+chipyard-native-boom64: hybrid-tools
+	$(CHIPYARD) --native-system --cores boom --harts 64
+
+check-chipyard-native-systems: hybrid-tools
+	python3 tests/chipyard_native.py
+	python3 tests/chipyard_sodor_system.py
+	python3 tests/chipyard_native_adapters.py
+	python3 tests/chipyard_coherence.py --boot
+
+boot-chipyard-native: hybrid-tools
+	python3 tests/chipyard_native.py --boot
+
+# This explicitly enables the JVM for the Scala half of the comparison.
+bench-chipyard-native: hybrid-tools
+	python3 cold/chipyard/bench_system.py --runs 3

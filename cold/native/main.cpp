@@ -1,6 +1,7 @@
 // Native Chisel compiler. Parse a class once, then instantiate its children
 // in declaration order. Only the resulting per-build events cross into CIRCT.
 #include "../meta/api.h"
+#include "../meta/diplomacy.h"
 #include "../meta/interpreter.h"
 #include "program.h"
 #include "scala.h"
@@ -633,11 +634,55 @@ int main(int argc, char **argv) {
                    : native::upstream::inspect(argv[2], argv[3]))
            << "\n";
       return 0;
-    } else if (mode == "--hybrid") {
-      if (argc != 7)
+    } else if (mode == "--fabric") {
+      if (argc < 5 || argc > 68)
+        error("usage: chisel --fabric fabric.scala memoryBytes sources...");
+      auto number = [](const char *s) {
+        return native::program_detail::integer(s);
+      };
+      using namespace native::diplomacy;
+      auto bytes = number(argv[3]);
+      if (bytes < 64 || bytes > (1 << 30) || (bytes & (bytes - 1)))
+        error("memory size must be a power of two in [64, 1GiB]");
+      Graph graph;
+      string scala = "val clients = Seq(";
+      bool coherent = false;
+      for (int i = 4; i < argc; ++i) {
+        auto name = "tile" + to_string(i - 4);
+        int count = number(argv[i]);
+        if (count < 1 || count > 16)
+          error("invalid tile source limit");
+        coherent |= count > 1;
+        graph.client(name, {{unsigned(count), count > 1 ? 64u : 0u}});
+        if (i != 4)
+          scala += ", ";
+        scala += name;
+      }
+      Transfer block = coherent ? Transfer{64, 64} : Transfer{};
+      Transfer access{1, 64}, mmio{1, 16};
+      Boundary bus;
+      bus.regions = {
+          {0x80000000, unsigned(bytes - 1), coherent ? "TRACKED" : "UNCACHED",
+           true, block, block, access, access, access, -1},
+          {0x10000, 0xffff, "UNCACHED", true, {}, {}, access, {}, {}, 0},
+          {0x2000000, 0xffff, "UNCACHED", false, {}, {}, mmio, mmio, mmio, 0},
+          {0xc000000, 0x3ffffff, "UNCACHED", false, {}, {}, mmio, mmio, mmio, 0}};
+      graph.manager("manager", {{bus.regions, 16, coherent ? 16u : 0u, 1}});
+      elaborate(graph, scala + ")\n" + native::program_detail::read(argv[2]));
+      bus.edges = graph.resolve();
+      if (bus.edges.size() != size_t(argc - 3) ||
+          bus.edges.back().sink != "manager")
+        error("unsupported platform graph shape");
+      static_cast<Bundle &>(bus) = bus.edges.back();
+      cout << bus.json() << "\n";
+      return 0;
+    } else if (mode == "--hybrid" || mode == "--system-tile") {
+      bool system = mode == "--system-tile";
+      if (argc != (system ? 8 : 7))
         error("usage: chisel --hybrid sources design.scala spec report "
-              "output.fcb");
-      program = native::upstream::hybrid(argv[2], argv[3], argv[4], argv[5]);
+              "output.fcb | --system-tile ... output.fcb count");
+      int tiles = system ? native::program_detail::integer(argv[7]) : 64;
+      program = native::upstream::hybrid(argv[2], argv[3], argv[4], argv[5], tiles);
       output = argv[6];
     } else if (mode == "--module" || mode == "--generate") {
       if (argc < 5)

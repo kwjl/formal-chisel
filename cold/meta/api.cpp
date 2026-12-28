@@ -179,13 +179,14 @@ struct Design {
            ",\"boundary\":" + boundary.json() + "}";
   }
 
-  void checkConfig(const fs::path &spec) const {
+  void checkConfig(const fs::path &spec, int tileCount) const {
     // The native generators implement one parameter specialization. Check
     // *all* resolved constructor fields, not just the tile's external widths.
     // The predictor closure is executed below, so its wiring may be edited.
-    require(!cfg.monitorsEnabled && cfg.numTiles == 64 && cfg.hartBits == 10 &&
+    require(!cfg.monitorsEnabled && cfg.numTiles == tileCount && cfg.hartBits == 10 &&
                 cfg.beatBytes == 16 && cfg.cacheBlockBytes == 64,
-            "expected 64 Large BOOM tiles, 10-bit IDs, 16-byte beats, 64-byte "
+            "expected " + std::to_string(tileCount) +
+                " Large BOOM tiles, 10-bit IDs, 16-byte beats, 64-byte "
             "blocks and no TL monitors");
     boundary.requireLargeBoom();
     const auto expected = program_detail::compact(readSource(spec));
@@ -240,7 +241,9 @@ string inspect(const fs::path &sources, const fs::path &design) {
 }
 
 Program hybrid(const fs::path &sources, const fs::path &design,
-               const fs::path &spec, const fs::path &report) {
+               const fs::path &spec, const fs::path &report,
+               int tileCount) {
+  require(tileCount >= 1 && tileCount <= 64, "expected 1 to 64 tiles");
   Design d(sources, design);
   Program p;
   auto &tree = d.tree;
@@ -278,7 +281,7 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   };
 
   if (tile.type == "RocketTileParams") {
-    require(!d.cfg.monitorsEnabled && d.cfg.numTiles == 64 &&
+    require(!d.cfg.monitorsEnabled && d.cfg.numTiles == tileCount &&
                 d.cfg.hartBits == 10 && d.cfg.beatBytes == 16 &&
                 d.cfg.cacheBlockBytes == 64,
             "unsupported Rocket cluster parameters");
@@ -347,7 +350,7 @@ Program hybrid(const fs::path &sources, const fs::path &design,
     buildRocketCore(p, tree, b, tile);
     return finish();
   }
-  d.checkConfig(spec);
+  d.checkConfig(spec, tileCount);
   generated = fixedClasses;
   bufferClasses(generated, d.boundary);
   networkClasses(generated, d.boundary);

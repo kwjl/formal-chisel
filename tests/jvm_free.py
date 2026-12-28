@@ -26,6 +26,10 @@ def main():
             shutil.copy2(ROOT / name, work / name)
         for name in ("src", "formal", "cold/native", "cold/direct", "cold/boom", "cold/meta"):
             shutil.copytree(ROOT / name, work / name)
+        (work / "cold/chipyard").mkdir()
+        for name in ("build.py", "sources.py", "native_tree.py", "native_system.py", "Fabric.scala",
+                     "NativeAXI.scala", "NativePlatform.scala", "NativeCoherence.sv", "NativeDevices.sv"):
+            shutil.copy2(ROOT / "cold/chipyard" / name, work / "cold/chipyard" / name)
         # Only the pinned binary dependencies are provisioned. In particular
         # there is no Scala reference, prepared generator, build/ or cache.
         (work / ".tools").mkdir()
@@ -79,6 +83,15 @@ def main():
         )
         if not reuse.returncode or b"hybrid verification files" not in reuse.stderr:
             raise SystemExit("Allowed a stale proof alongside unrelated RTL")
+        # The isolated tree has no reference files or pre-existing SoC outputs.
+        circt = ROOT / ".tools/circt/bin/circt-verilog"
+        if circt.is_file():
+            env["CIRCT_VERILOG"] = str(circt)
+        subprocess.run(["python3", "cold/chipyard/build.py", "--native-system",
+                        "--cores", "boom", "--harts", "64"], cwd=work, env=env, check=True)
+        system = work / "build/chipyard/native-systems/boom-64"
+        if not (system / "Platform.lean").is_file() or not (system / "NativeSystem.sv").is_file():
+            raise SystemExit("Missing native platform or Lean proof")
         # Check that Rocket can stand alone without even BOOM source files
         shutil.rmtree(work / ".tools/upstream/boom")
         rocket = work / "build/rocket64"
@@ -131,7 +144,7 @@ def main():
             cwd=ROOT,
             check=True,
         )
-    print("PASS: rebuilt fc and both C++ tools and compiled both 64-hart designs without a JVM")
+    print("PASS: rebuilt fc and both C++ tools and compiled both clusters and a 64-hart integrated system without a JVM")
 
 
 if __name__ == "__main__":

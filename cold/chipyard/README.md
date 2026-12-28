@@ -12,6 +12,12 @@ make chipyard-cores CY_CORES="sodor3-single ibex cva6"
 make check-chipyard                   # requires Icarus Verilog and vvp
 ```
 
+For **JVM-free integrated hardware**, run `make chipyard-native-systems`
+or `make chipyard-native-boom64`. See the [native system guide](NATIVE.md)
+for the 12 supported configurations, hardware differences, boot tests and
+matched benchmark. These variants target `NativeSystem` and use their own
+output directory under `build/chipyard/native-systems`.
+
 The integrated system reference additionally needs a full JDK, flex and
 bison. It builds its own device tree compiler. VexiiRiscv uses a separate
 pinned Scala 2.12 and SpinalHDL compilation in a temporary directory.
@@ -22,7 +28,7 @@ make chipyard-soc-reference
 make chipyard-soc-reference CY_CORES="shuttle3 vexii"
 make chipyard-soc-reference CY_CORES=mixed CY_HARTS=4
 make chipyard-boom64
-make chipyard-all                      # 10 standalone builds + 16 systems
+make chipyard-all                      # 10 standalone, 12 native systems, 16 reference systems
 make check-chipyard-systems            # also lower every system to CIRCT HW
 ```
 
@@ -42,7 +48,7 @@ make check-chipyard-systems            # also lower every system to CIRCT HW
 | `shuttle`, `shuttle3` | — | Two-wide and three-wide Shuttle |
 | `vexii` | — | VexiiRiscv TileLink |
 
-The native command rejects reference-only choices. The reference defaults
+Both native modes reject reference-only choices. The reference defaults
 to one hart, or two for `mixed`. The driver accepts counts from 1 to 64,
 subject to each upstream generator's limits. Sodor supports exactly one
 hart. Mixed systems have at least two harts and allocate the extra hart

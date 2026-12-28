@@ -15,20 +15,23 @@ from sources import ROOT, circt_verilog
 SODOR = {"sodor1": (1, 2), "sodor2": (2, 2), "sodor3": (3, 2),
          "sodor3-single": (3, 1), "sodor5": (5, 2), "sodor-ucode": (0, 1)}
 NATIVE = ("rocket", "boom", "ibex", "cva6", *SODOR)
+NATIVE_SYSTEM = (*NATIVE, "mixed")
 SYSTEM = (*NATIVE, "boom3", "mixed", "shuttle", "shuttle3", "vexii")
 
 
 def configurations(args):
-    allowed = SYSTEM if args.system_reference else NATIVE
-    if not args.system_reference and (args.harts is not None or args.include_boom64):
-        raise ValueError("--harts and --include-boom64 require --system-reference")
+    allowed = SYSTEM if args.system_reference else NATIVE_SYSTEM if args.native_system else NATIVE
+    if not (args.system_reference or args.native_system) and (args.harts is not None or args.include_boom64):
+        raise ValueError("--harts and --include-boom64 require --native-system or --system-reference")
     jobs = []
     for core in args.cores or allowed:
         if core not in allowed:
-            raise ValueError(f"{core} requires --system-reference. JVM-free choices are {', '.join(NATIVE)}")
-        if args.system_reference:
+            option = "--native-system" if core in NATIVE_SYSTEM else "--system-reference"
+            raise ValueError(f"{core} requires {option}. Available choices here are {', '.join(allowed)}")
+        if args.system_reference or args.native_system:
             n = args.harts if args.harts is not None else (2 if core == "mixed" else 1)
-            if not 1 <= n <= 64 or (core in SODOR and n != 1) or (core == "mixed" and n < 2):
+            single = core in SODOR or (args.native_system and core in ("ibex", "cva6"))
+            if not 1 <= n <= 64 or (single and n != 1) or (core == "mixed" and n < 2):
                 raise ValueError(f"Invalid hart count {n} for {core}")
         else:
             n = 64 if core in ("boom", "rocket") else 1
@@ -104,7 +107,9 @@ def publish(out, dest, core, n, top, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cores", nargs="+", choices=SYSTEM, help="default: all CPUs for the selected mode")
-    parser.add_argument("--system-reference", action="store_true", help="explicitly enable Scala, JDK and SoC fabric")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--native-system", action="store_true", help="JVM-free systems with the native fabric")
+    modes.add_argument("--system-reference", action="store_true", help="explicitly enable Scala, JDK and SoC fabric")
     parser.add_argument("--harts", type=int, help="system hart count (default 1, mixed 2)")
     parser.add_argument("--include-boom64", action="store_true", help="also build the 64-hart BOOM system")
     parser.add_argument("--out", type=Path, default=ROOT / "build/chipyard")
@@ -113,7 +118,7 @@ def main():
         jobs = configurations(args)
     except ValueError as e:
         parser.error(str(e))
-    mode = "systems" if args.system_reference else "native"
+    mode = "systems" if args.system_reference else "native-systems" if args.native_system else "native"
     base = args.out.absolute() / mode
     base.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=base, prefix=".tools-") as tmp:
@@ -121,7 +126,7 @@ def main():
             from reference import SystemBuilder
             builder = SystemBuilder(Path(tmp))
         for core, n in jobs:
-            dest = base / (f"{core}-{n}" if args.system_reference else core)
+            dest = base / (f"{core}-{n}" if mode != "native" else core)
             print(f"Building {mode} {core} (harts={n})", flush=True)
             with tempfile.TemporaryDirectory(dir=base, prefix=".build-") as work:
                 out = Path(work) / "new"
@@ -130,6 +135,10 @@ def main():
                     top = builder.build(core, n, out)
                     from verify_system import check
                     lean(out, "HartId.lean", check(out, core, n))
+                elif args.native_system:
+                    import native_system
+                    top = native_system.build(out, core, n, SODOR)
+                    native_system.verify(out, core, n, lean)
                 else:
                     top = native(core, n, out)
                 publish(out, dest, core, n, top, mode)
