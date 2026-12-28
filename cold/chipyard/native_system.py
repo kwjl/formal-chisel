@@ -82,7 +82,13 @@ def elaborate_tile(kind, count, work, out, upstream, scala_tile):
 
 
 def lower_tile(kind, work, out, profile):
-    subprocess.run([TOOLS / "direct", work / "events.fcb", profile], cwd=work, check=True)
+    args = [TOOLS / "direct", work / "events.fcb", profile]
+    # Large BOOM's LSU and collapsing issue queues otherwise put thousands
+    # of temporaries into one procedure. Bound the dataflow state per process
+    # in the linked Slang import, with the same export for both frontends.
+    if kind == "boom" and profile == "fast":
+        args.append("--separate-always")
+    subprocess.run(args, cwd=work, check=True)
     with (out / f"{TILE_NAMES[kind]}.sv").open("wb") as rtl:
         for i, name in enumerate((work / "filelist.f").read_text().splitlines()):
             if i:

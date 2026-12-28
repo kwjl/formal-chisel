@@ -123,6 +123,33 @@ def check_sharing(root):
             raise SystemExit(f"{profile} failed to diagnose an unresolved vector width: {run!r}")
 
 
+def check_separate_always(root):
+    """Integrated BOOM uses one procedure per register during linked import."""
+    source = root / "Shift.scala"
+    source.write_text("""import chisel3._
+class Shift extends Module {
+  val x = IO(Input(UInt(32.W)))
+  val y = IO(Output(UInt(32.W)))
+  val first = RegNext(x)
+  val second = RegNext(first)
+  y := second
+}
+""")
+    events = root / "shift.fcb"
+    subprocess.run([BUILDER.parent / "chisel", "--generate", events, "Shift", source], check=True)
+    for separate in (False, True):
+        outputs = []
+        args = ["--separate-always"] if separate else []
+        for profile in ("fast", "release"):
+            work = root / f"shift-{profile}-{separate}"
+            work.mkdir()
+            subprocess.run([BUILDER, events, profile, *args, "--timing"], cwd=work,
+                           check=True, capture_output=True, timeout=10)
+            outputs.append((work / "Shift.sv").read_bytes())
+        if outputs[0] != outputs[1] or outputs[0].count(b"always @(posedge clock)") != 1 + separate:
+            raise SystemExit("Unexpected clocked register grouping or mismatched release RTL")
+
+
 def check_propagation(root):
     """Require the fast solver to preserve the stock RTL across module boundaries."""
     # A common value is reached via a wire, a child output and an expression.
@@ -482,6 +509,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="fc-verify-") as tmp:
         root = Path(tmp)
         check_sharing(root)
+        check_separate_always(root)
         check_propagation(root)
         check_feedback(root)
         check_sv(root)

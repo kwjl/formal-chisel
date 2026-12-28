@@ -22,11 +22,19 @@ using namespace circt;
 using namespace circt::firtool;
 
 int main(int argc, char **argv) {
-  if (argc < 3) direct::fail("usage: direct events profile [--timing]");
+  if (argc < 3) direct::fail("usage: direct events profile [--timing] [--separate-always]");
   StringRef profile(argv[2]);
   bool sim = profile == "icarus";
-  bool timing = argc == 4 && StringRef(argv[3]) == "--timing";
-  if (argc > 3 && !timing) direct::fail("unexpected argument");
+  bool timing = false, separateAlways = false;
+  for (int i = 3; i < argc; ++i) {
+    StringRef arg(argv[i]);
+    if (arg == "--timing" && !timing)
+      timing = true;
+    else if (arg == "--separate-always" && !separateAlways)
+      separateAlways = true;
+    else
+      direct::fail("unexpected argument");
+  }
   if (!sim && profile != "fast" && profile != "stock" && profile != "release")
     direct::fail("unknown pipeline");
   auto strategy = llvm::hardware_concurrency(8);
@@ -50,6 +58,8 @@ int main(int argc, char **argv) {
   FirtoolOptions opts;
   opts.setOutputFilename(".").setBuildMode(FirtoolOptions::BuildModeRelease)
       .setStripDebugInfo(true).setStripFirDebugInfo(false);
+  if (separateAlways)
+    opts.setEmitSeparateAlwaysBlocks(true);
   LoweringOptions lowering;
   lowering.disallowPortDeclSharing = true;
   if (sim) {
