@@ -64,6 +64,10 @@ class Graph {
     return isa<IntType, ClockType, ResetType, AsyncResetType>(value.getType());
   }
 
+  // The module map stays fixed during graph construction. Record child
+  // summaries by address here and read their paths only after checking them.
+  SmallVector<std::pair<InstanceOp, const Summary *>> sites;
+
   bool collect(FModuleOp mod, const Modules &modules, unsigned level) {
     auto n = mod.getBodyBlock()->getOperations().size();
     ids.reserve(n);
@@ -84,8 +88,7 @@ class Graph {
             child->second.ports != inst.getNumResults() ||
             !llvm::all_of(inst.getResults(), scalar))
           return false;
-        for (auto [output, source] : child->second.paths)
-          link(inst.getResult(output), inst.getResult(source));
+        sites.emplace_back(inst, &child->second);
       } else if (auto connect = dyn_cast<FConnectLike>(op)) {
         auto dest = connect.getDest(), src = connect.getSrc();
         if (!isa<ConnectOp, MatchingConnectOp>(op) || !scalar(dest) ||
@@ -193,8 +196,15 @@ class Graph {
   }
 
 public:
-  bool check(FModuleOp mod, const Modules &modules, Summary &summary) {
-    if (!collect(mod, modules, summary.level) || !acyclic())
+  bool prepare(FModuleOp mod, const Modules &modules) {
+    return collect(mod, modules, modules.find(mod.getName())->second.level);
+  }
+
+  bool check(FModuleOp mod, Summary &summary) {
+    for (auto [inst, child] : sites)
+      for (auto [output, source] : child->paths)
+        link(inst.getResult(output), inst.getResult(source));
+    if (!acyclic())
       return false;
     summarize(mod, summary);
     return true;
@@ -253,17 +263,35 @@ class CheckScalarLoops final
 
     if (mlir::failed(walk) || levels.empty())
       return false;
-    // The map is fixed. Each worker writes its own path list and only reads
-    // paths from completed levels. A parent cannot run before its children.
-    for (auto &level : levels) {
-      std::atomic<bool> ok{true};
-      mlir::parallelForEach(&getContext(), level, [&](FModuleOp mod) {
-        if (!loops::Graph().check(mod, modules,
-                                  modules.find(mod.getName())->second))
+    // Local edges do not depend on child paths. Let modules at every depth
+    // build them together, keeping the largest modules off the serial path.
+    struct Work {
+      FModuleOp mod;
+      loops::Graph graph;
+    };
+    SmallVector<Work, 0> work;
+    for (const auto &level : levels)
+      for (auto mod : level)
+        work.push_back({mod, {}});
+    std::atomic<bool> ok{true};
+    mlir::parallelForEach(&getContext(), work, [&](Work &w) {
+      if (!w.graph.prepare(w.mod, modules))
+        ok.store(false, std::memory_order_relaxed);
+    });
+    if (!ok.load(std::memory_order_relaxed))
+      return false;
+    // Work is in level order. Complete instance edges, cycle checks and
+    // output summaries only after the preceding levels have finished.
+    MutableArrayRef<Work> pending(work);
+    for (const auto &level : levels) {
+      auto batch = pending.take_front(level.size());
+      mlir::parallelForEach(&getContext(), batch, [&](Work &w) {
+        if (!w.graph.check(w.mod, modules.find(w.mod.getName())->second))
           ok.store(false, std::memory_order_relaxed);
       });
       if (!ok.load(std::memory_order_relaxed))
         return false;
+      pending = pending.drop_front(level.size());
     }
     return true;
   }

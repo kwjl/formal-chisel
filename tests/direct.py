@@ -106,6 +106,22 @@ def check_sharing(root):
         if json.loads(result.stdout)["shared_modules"] != expected:
             raise SystemExit(f"Unexpected sharing for {label}: {result.stdout!r}")
 
+    # A failed width inference must join the worker interning aggregate names
+    # and propagate CIRCT's diagnostic without emitting a partial design.
+    directory = root / "inference-failure"
+    directory.mkdir()
+    events = directory / "width.fcb"
+    vector = b"\x07" + word(1024) + b"\x01" + word(-1)
+    lanes = b"\x01" + blob(b"lanes")
+    body = lanes + vector + b"\x06" + lanes + lanes
+    events.write_bytes(
+        b"FCB1" + blob(b"Root") + blob(b"[]") + word(1) + module(b"Root", uint, body)
+    )
+    for profile in ("fast", "release"):
+        run = subprocess.run([BUILDER, events, profile], cwd=directory, capture_output=True, timeout=10)
+        if run.returncode != 1 or b"uninferred width" not in run.stderr or list(directory.glob("*.sv")):
+            raise SystemExit(f"{profile} failed to diagnose an unresolved vector width: {run!r}")
+
 
 def check_propagation(root):
     """Require the fast solver to preserve the stock RTL across module boundaries."""
@@ -334,8 +350,13 @@ class Feedback extends Module {
     alias = hierarchy.replace(
         "left.i := right.y", "val link = Wire(UInt(3.W))\n  link := right.y\n  left.i := link"
     )
+    # The local graph is built before any child paths are available. A
+    # single parent can depend on summaries from several different depths.
+    uneven = hierarchy.replace("right = Module(new Bridge)", "right = Module(new Relay)")
     for label, body, cycle in (
         ("instances", hierarchy, True),
+        ("uneven", uneven, True),
+        ("uneven_state", uneven.replace("left.i := right.y", "left.i := RegNext(right.y)"), False),
         ("alias", alias, True),
         ("unused", hierarchy.replace("y := left.y", "y := a"), True),
         ("registered", hierarchy.replace("left.i := right.y", "left.i := RegNext(right.y)"), False),

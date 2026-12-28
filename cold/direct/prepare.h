@@ -6,7 +6,10 @@
 #include "circt/Dialect/FIRRTL/FIRRTLOps.h"
 #include "circt/Dialect/FIRRTL/Passes.h"
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/Support/ThreadPool.h"
+#include "mlir/IR/Threading.h"
 #include "mlir/Pass/PassManager.h"
+#include <future>
 
 namespace direct {
 namespace preparation {
@@ -46,7 +49,9 @@ class AggregateNames {
 public:
   explicit AggregateNames(MLIRContext *ctx) : ctx(ctx) {}
 
-  void collect(Operation &op) {
+  using Declaration = std::pair<StringAttr, Type>;
+
+  static void collect(Operation &op, SmallVectorImpl<Declaration> &snapshot) {
     if (op.getNumResults() != 1)
       return;
     auto type = op.getResult(0).getType();
@@ -54,13 +59,25 @@ public:
         !isa<WireOp, RegOp, RegResetOp, NodeOp>(op))
       return;
     auto root = op.getAttrOfType<StringAttr>("name");
-    if (!root || root.getValue().empty() || !seen.insert({root, type}).second)
+    if (root && !root.getValue().empty())
+      snapshot.emplace_back(root, type);
+  }
+
+  void intern(Declaration decl) {
+    if (!seen.insert(decl).second)
       return;
-    name = root.getValue();
-    visit(type);
+    name = decl.first.getValue();
+    visit(decl.second);
   }
 };
 } // namespace preparation
+
+inline void prepareTypes(mlir::OpPassManager &pipeline) {
+  using namespace circt::firrtl;
+  pipeline.addPass(createInferWidths());
+  pipeline.addPass(createInferResets());
+  pipeline.addPass(createDropConst());
+}
 
 class PrepareDedup final
     : public mlir::PassWrapper<PrepareDedup,
@@ -73,20 +90,54 @@ public:
     using namespace circt::firrtl;
     auto circuit = getOperation();
     auto *ctx = circuit.getContext();
-    preparation::AggregateNames names(ctx);
+    // Width and reset inference replace types on SSA values but leave
+    // aggregate field names intact. Give the worker only immutable,
+    // context-owned attributes and types. It must never touch mutable IR.
+    struct Work {
+      FModuleOp mod;
+      SmallVector<preparation::AggregateNames::Declaration> snapshot;
+    };
+    SmallVector<Work, 0> work;
+    std::shared_future<void> pending;
+    if (ctx->isMultithreadingEnabled()) {
+      for (auto mod : circuit.getOps<FModuleOp>())
+        work.push_back({mod, {}});
+      mlir::parallelForEach(ctx, work, [](Work &w) {
+        for (auto &op : *w.mod.getBodyBlock())
+          preparation::AggregateNames::collect(op, w.snapshot);
+      });
+      pending = ctx->getThreadPool().async([&] {
+        preparation::AggregateNames names(ctx);
+        for (const auto &w : work)
+          for (auto decl : w.snapshot)
+            names.intern(decl);
+      });
+    }
+    mlir::OpPassManager infer(CircuitOp::getOperationName());
+    prepareTypes(infer);
+    auto result = runPipeline(infer, circuit);
+    if (pending.valid())
+      pending.get();
+    if (failed(result))
+      return signalPassFailure();
+
     // Equal module bodies necessarily have the same argument count and
     // number of top-level operations. Only rule out singletons. Every
     // possible match still goes through CIRCT's full structural dedup.
+    struct Size {
+      FModuleOp mod;
+      size_t count;
+    };
+    SmallVector<Size> sizes;
+    for (auto mod : circuit.getOps<FModuleOp>())
+      sizes.push_back({mod, 0});
+    mlir::parallelForEach(ctx, sizes, [](Size &s) {
+      s.count = s.mod.getBodyBlock()->getOperations().size();
+    });
     llvm::DenseMap<std::pair<unsigned, size_t>, FModuleOp> groups;
-    for (auto mod : circuit.getOps<FModuleOp>()) {
-      auto *body = mod.getBodyBlock();
-      size_t count = 0;
-      for (auto &op : *body) {
-        names.collect(op);
-        ++count;
-      }
-      auto [it, unique] =
-          groups.try_emplace(std::make_pair(body->getNumArguments(), count), mod);
+    for (auto [mod, count] : sizes) {
+      auto [it, unique] = groups.try_emplace(
+          std::make_pair(mod.getBodyBlock()->getNumArguments(), count), mod);
       if (!unique)
         it->second = {};
     }

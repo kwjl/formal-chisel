@@ -132,14 +132,12 @@ inline void populateBoomPipeline(mlir::PassManager &pm,
   early.addPass(createDropName({opt.getPreserveMode()}));
   early.addPass(createLowerCHIRRTLPass());
 
-  circuit.addPass(createInferWidths());
-  circuit.addPass(createInferResets());
-  circuit.addPass(createDropConst());
   const bool sim =
       opt.isRandomEnabled(firtool::FirtoolOptions::RandomKind::Reg);
-  if (sim)
+  if (sim) {
+    direct::prepareTypes(circuit);
     circuit.addPass(createDedup());
-  else
+  } else
     circuit.addPass(std::make_unique<direct::PrepareDedup>());
   circuit.nest<FModuleOp>().addPass(createFlattenMemory());
   circuit.addPass(createLowerFIRRTLTypes(
