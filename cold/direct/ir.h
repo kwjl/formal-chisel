@@ -80,6 +80,187 @@ struct Prototype {
 };
 using Symbols = llvm::DenseMap<StringRef, Prototype>;
 
+// Generated class names include instance numbers. Intern parents too when
+// the only differences in their bodies are references to already shared
+// children. Compare every other byte, including local names, parameters,
+// control flow and memory metadata. Forward references stay unshared.
+struct BodyShape {
+  using Piece = std::pair<StringRef, mlir::Operation *>;
+  SmallVector<Piece, 4> pieces;
+  StringRef tail;
+  bool operator==(const BodyShape &other) const {
+    return tail == other.tail && pieces == other.pieces;
+  }
+};
+
+struct ShapeReader : Reader {
+  void skipType() {
+    switch (tag()) {
+    case 1:
+    case 2:
+    case 8:
+      take(4);
+      return;
+    case 3:
+    case 4:
+    case 5:
+      return;
+    case 6:
+      for (auto n = count(); n; --n) {
+        str();
+        tag();
+        skipType();
+      }
+      return;
+    case 7:
+      take(4);
+      skipType();
+      return;
+    case 9:
+      skipType();
+      return;
+    default:
+      fail("unsupported Chisel type");
+    }
+  }
+  void skipExpr() {
+    switch (tag()) {
+    case 1:
+      str();
+      return;
+    case 2:
+      skipExpr();
+      str();
+      return;
+    case 3:
+      skipExpr();
+      take(4);
+      return;
+    case 4:
+      skipExpr();
+      skipExpr();
+      return;
+    case 5:
+    case 6:
+      take(4);
+      str();
+      return;
+    case 7:
+      skipExpr();
+      skipExpr();
+      skipExpr();
+      return;
+    case 8:
+      str();
+      for (auto n = count(); n; --n)
+        skipExpr();
+      take(size_t(count()) * 4);
+      return;
+    default:
+      fail("bad expression tag");
+    }
+  }
+  // A when has two separately counted statement lists. Keep the branch
+  // lengths and tags in the literal spans, including empty else branches.
+  void statements(const Symbols &syms, BodyShape &result, StringRef &start,
+                  unsigned depth = 0) {
+    if (depth > 512)
+      fail("excessive statement nesting");
+    switch (tag()) {
+    case 1:
+      str();
+      skipType();
+      break;
+    case 2:
+      str();
+      skipType();
+      skipExpr();
+      break;
+    case 3:
+      str();
+      skipType();
+      skipExpr();
+      skipExpr();
+      skipExpr();
+      break;
+    case 4: {
+      str();
+      auto literal = start.drop_back(bytes.size());
+      auto ref = str();
+      auto it = syms.find(ref);
+      if (it != syms.end() && it->second.op) {
+        auto op = it->second.op;
+        result.pieces.emplace_back(literal, op.getOperation());
+        start = bytes;
+      }
+      break;
+    }
+    case 5:
+      str();
+      skipExpr();
+      break;
+    case 6:
+      skipExpr();
+      skipExpr();
+      break;
+    case 7:
+      skipExpr();
+      break;
+    case 8:
+      skipExpr();
+      for (int arm = 0; arm < 2; arm++)
+        for (auto n = count(); n; --n)
+          statements(syms, result, start, depth + 1);
+      break;
+    case 9:
+      str();
+      skipType();
+      take(6);
+      break;
+    case 10:
+      str();
+      str();
+      tag();
+      skipExpr();
+      skipExpr();
+      break;
+    case 11:
+      str();
+      skipExpr();
+      skipExpr();
+      str();
+      for (auto n = count(); n; --n)
+        skipExpr();
+      break;
+    case 12:
+      str();
+      skipExpr();
+      skipExpr();
+      take(4);
+      break;
+    case 13:
+      str();
+      str();
+      skipExpr();
+      skipExpr();
+      skipExpr();
+      str();
+      break;
+    case 14:
+      break;
+    default:
+      fail("unsupported statement");
+    }
+  }
+  BodyShape shape(const Symbols &syms) {
+    BodyShape result;
+    auto start = bytes;
+    while(!bytes.empty())statements(syms,result,start);
+    result.tail=start;
+    return result;
+  }
+};
+
 inline APInt decimal(StringRef digits) {
   bool negative = digits.consume_front("-");
   APInt data;
@@ -475,13 +656,16 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input,
     } else share = false;
   }
   llvm::DenseMap<StringRef, FModuleLike> definitions;
+  using Variant = std::pair<BodyShape, FModuleLike>;
+  llvm::DenseMap<StringRef, SmallVector<Variant, 1>> variants;
   Symbols symbols;
   SmallVector<std::pair<FModuleOp, StringRef>> bodies;
   for (auto n = r.count(); n; --n) {
     auto kind = r.tag();
     auto id = b.getStringAttr(r.str());
     auto name = id.getValue();
-    if (symbols.contains(name)) fail("duplicate module " + name);
+    if (symbols.contains(name))
+      fail("duplicate module " + name);
     auto &proto = symbols[name];
     auto start = r.bytes;
     bool resolved = true;
@@ -497,15 +681,18 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input,
       ports.emplace_back(port, type, dir, StringAttr{}, loc);
     }
     bool top = name == circuit.getName();
-    auto conv = ConventionAttr::get(&ctx, top || kind == 2
-                                     ? Convention::Scalarized : Convention::Internal);
+    auto conv = ConventionAttr::get(
+        &ctx, top || kind == 2 ? Convention::Scalarized : Convention::Internal);
     if (kind == 1) {
+      auto signature = start.drop_back(r.bytes.size());
       auto body = r.str();
       // The key spans port count, directions, types, body size and body.
       // StringRef equality checks bytes on hash collisions.
       auto key = start.drop_back(r.bytes.size());
       bool candidate = share && resolved && !top &&
-          llvm::none_of(targets, [&](StringRef target) { return target.contains(name); });
+                       llvm::none_of(targets, [&](StringRef target) {
+                         return target.contains(name);
+                       });
       if (candidate) {
         if (auto it = definitions.find(key); it != definitions.end()) {
           proto.op = it->second;
@@ -513,8 +700,27 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input,
           continue;
         }
       }
+      BodyShape shape;
+      if (candidate) {
+        shape = ShapeReader{{body}}.shape(symbols);
+        if (!shape.pieces.empty()) {
+          for (auto &[pattern, op] : variants[signature])
+            if (shape == pattern) {
+              proto.op = op;
+              break;
+            }
+          if (proto.op) {
+            definitions.try_emplace(key, proto.op);
+            ++shared;
+            continue;
+          }
+        }
+      }
       auto mod = FModuleOp::create(cb, loc, id, conv, ports, empty, empty);
-      if (candidate) definitions.try_emplace(key, mod);
+      if (!shape.pieces.empty())
+        variants[signature].emplace_back(std::move(shape), mod);
+      if (candidate)
+        definitions.try_emplace(key, mod);
       proto.op = mod;
       bodies.emplace_back(mod, body);
     } else if (kind == 2) {
@@ -536,7 +742,8 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input,
       }
       proto.op = FExtModuleOp::create(cb, loc, id, conv, ports, empty,
                                       def, empty, b.getArrayAttr(params), empty, empty);
-    } else fail("unsupported module kind");
+    } else
+      fail("unsupported module kind");
     if (!top) mlir::SymbolTable::setSymbolVisibility(proto.op,
                                           mlir::SymbolTable::Visibility::Private);
   }

@@ -38,7 +38,7 @@ def native_digest(hybrid):
             sorted(
                 path
                 for path in (COLD / folder).rglob("*")
-                if path.suffix in (".nch", ".scala", ".json", ".cpp", ".h", ".sh")
+                if path.suffix in (".nch", ".scala", ".json", ".cpp", ".h", ".inc", ".sh")
             )
         )
     files.extend(
@@ -54,9 +54,9 @@ def native_digest(hybrid):
 def check_tools():
     for tool, folder in (("chisel", "native"), ("direct", "direct")):
         binary = TOOLS / "cold" / tool
-        sources = [p for p in (COLD / folder).glob("*") if p.suffix in (".cpp", ".h", ".sh")]
+        sources = [p for p in (COLD / folder).glob("*") if p.suffix in (".cpp", ".h", ".inc", ".sh")]
         if folder == "native":
-            sources.extend(p for p in (COLD / "meta").glob("*") if p.suffix in (".h", ".cpp"))
+            sources.extend(p for p in (COLD / "meta").glob("*") if p.suffix in (".h", ".cpp", ".inc"))
         if folder == "direct":
             sources.append(COLD / "sdk.sh")
         if not binary.is_file() or any(
@@ -65,14 +65,17 @@ def check_tools():
             raise SystemExit(f"{tool} is missing or stale. Run make cold-tools.")
 
 
-def versions():
+def versions(*, reference=True):
     def version(cmd):
         return subprocess.check_output(
             [cmd, "--version"], cwd=ROOT, text=True, stderr=subprocess.STDOUT
         ).strip()
 
-    java = Path((TOOLS / "cold/java").read_text().strip())
-    result = {"java": version(java), "fc": version(FC)}
+    result = {}
+    if reference:
+        java = Path((TOOLS / "cold/java").read_text().strip())
+        result["java"] = version(java)
+    result["fc"] = version(FC)
     result["direct_sdk_sha256"] = (TOOLS / "direct/.sdk-sha256").read_text().strip()
     if platform.system() == "Darwin":
         linked = subprocess.check_output(["otool", "-L", TOOLS / "cold/direct"], text=True)
@@ -84,6 +87,8 @@ def versions():
         local = TOOLS / package / "bin" / tool
         var = tool.upper().replace("-", "_")
         result[tool] = version(os.environ.get(var, local if local.is_file() else tool))
+    if not reference:
+        return result
     for line in (ROOT / "cold/maven.lock").read_text().splitlines():
         jar = Path(line.split()[1])
         if jar.name.startswith(("scala-compiler-", "chisel_")):
@@ -323,7 +328,7 @@ def main():
         + (
             "Hybrid runs use the pinned upstream sources, a configuration-specific native frontend, "
             "shared bundle definitions and annotations. No specialized class files are read. "
-            "They also verify TileLink ID separation in Lean."
+            "They also verify TileLink ID separation and address decoding in Lean."
             if args.hybrid
             else "Native builds use the specialized source port in cold/boom. One-time migration is excluded."
         ),

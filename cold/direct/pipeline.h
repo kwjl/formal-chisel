@@ -88,13 +88,22 @@ inline void populateBoomPipeline(mlir::PassManager &pm,
     canonical.addPass(std::make_unique<direct::EarlyCanonicalize>());
   }
   canonical.addPass(createInferReadWrite());
+  // Clean up local wires and redundant registers in the same parallel walk
+  // before whole-circuit propagation. Random initialization needs the original
+  // ordering so the simulator observes the same uninitialized registers.
+  if (!sim) {
+    canonical.addPass(createRegisterOptimizer());
+    canonical.addPass(createEliminateWires());
+  }
   circuit.addPass(createIMConstProp());
 
   auto &cleanup = circuit.nest<FModuleOp>();
-  cleanup.addPass(createEliminateWires());
+  if (sim)
+    cleanup.addPass(createEliminateWires());
   cleanup.addPass(createSimpleCanonicalizerPass());
-  cleanup.addPass(createRegisterOptimizer());
-  // Register optimization exposes new constants between module boundaries.
+  if (sim)
+    cleanup.addPass(createRegisterOptimizer());
+  // Canonicalization can expose more constants at module boundaries.
   circuit.addPass(createIMConstProp());
   // In release builds the final canonicalizer can consume the remaining
   // material from propagation after DCE. All aggregate connections have

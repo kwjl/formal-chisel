@@ -71,6 +71,41 @@ def check_sharing(root):
         if result.returncode or json.loads(result.stdout)["shared_modules"] != expected:
             raise SystemExit(f"Unexpected sharing for {label}: {result.stdout!r} {result.stderr!r}")
 
+    # A parent may differ in the symbol of an already interned child. A
+    # similarly spelled string in another expression must remain literal.
+    for label, change_leaf, change_parent, annotated, expected in (
+        ("parent", False, False, False, 2),
+        ("different_child", True, False, False, 0),
+        ("different_parent", False, True, False, 1),
+        ("annotated_parent", False, False, True, 1),
+    ):
+        directory = root / label
+        directory.mkdir()
+        events = directory / "hierarchy.fcb"
+        annotations = (
+            [{"class": "firrtl.passes.InlineAnnotation", "target": "~Root|Parent"}] if annotated else []
+        )
+        # Exercise nested statement counts before the instance.
+        conditional = b"\x08\x01" + blob(b"i") + word(1) + b"\x0e" + word(0)
+        events.write_bytes(
+            b"FCB1"
+            + blob(b"Root")
+            + blob(json.dumps(annotations).encode())
+            + word(5)
+            + module(b"Leaf", uint, b"")
+            + module(b"Leaf_10", uint, b"\x0e" if change_leaf else b"")
+            + module(b"Parent", uint, conditional + instance(b"x", b"Leaf"))
+            + module(
+                b"Other", uint, conditional + instance(b"x", b"Leaf_10") + (b"\x0e" if change_parent else b"")
+            )
+            + module(b"Root", uint, instance(b"left", b"Parent") + instance(b"right", b"Other"))
+        )
+        result = subprocess.run(
+            [BUILDER, events, "fast"], cwd=directory, capture_output=True, timeout=10, check=True
+        )
+        if json.loads(result.stdout)["shared_modules"] != expected:
+            raise SystemExit(f"Unexpected sharing for {label}: {result.stdout!r}")
+
 
 def main():
     with tempfile.TemporaryDirectory(prefix="fc-verify-") as tmp:
