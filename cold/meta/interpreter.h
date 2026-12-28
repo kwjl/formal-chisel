@@ -89,6 +89,11 @@ void buildInterpreted(Program &,
                       const std::string &top,
                       const std::map<std::string, int> &params = {},
                       const std::map<std::string, std::string> &modules = {});
+// Evaluate the leading val io = IO(...) of a source class whose body is
+// handled by another evaluator. Return the resulting Bundle type name.
+string interpretIO(Program &, const fs::path &, const string &top,
+                   const std::map<string, int> &params,
+                   const std::set<string> &imports);
 void rocketFrontendClasses(std::set<string> &, const Boundary &);
 void buildRocketFrontend(Program &, const Tree &, const Boundary &,
                          const Value &tile);

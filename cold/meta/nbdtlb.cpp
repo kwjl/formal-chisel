@@ -1,9 +1,10 @@
 #include "execution.h"
+#include "interpreter.h"
 #include "plru.h"
 #include "rocket_tile.h"
 #include <bit>
 
-// Rocket's instruction and data TLBs and BOOM's non-blocking data TLB share
+// Rocket's and Shuttle's TLBs and BOOM's non-blocking data TLB share
 // Entry construction. Each Entry carries Scala-only flags for
 // sector, superpage and special-page handling. Entry methods are elaborated
 // once per receiver, with the same scopes as the calling Chisel expression.
@@ -42,10 +43,10 @@ struct Entry {
   bool superpage, superOnly;
 };
 struct TLB : Module {
-  bool blocking, instruction;
+  bool blocking, instruction, shuttleData;
   string dataType;
   std::map<string, vector<string>> sequences;
-  string badVABody;
+  string badVABody, levelIndex;
   uint64_t debugBase = 0, debugMask = 0;
   const Tree &tree;
   const Boundary &boundary;
@@ -61,13 +62,29 @@ struct TLB : Module {
   string target, assertion;
   unsigned line = 0;
   string laneParameter;
-  static string io(Program &p, const Tree &tree, const Value &tile,
-                   const string &key) {
+  static string io(Program &p, const Tree &tree, const Boundary &boundary,
+                   const Value &tile, const string &key) {
     if (tile.type == "RocketTileParams")
       return "RocketTLBIO";
     if (tree.boom.filename() != "v3" && tile.type != "ShuttleTileParams")
       return key == "ITLB" ? "Bundle_26" : "Bundle_108";
     string name = key + "IO";
+    if (key == "ShuttleDTLB") {
+      auto &core = tile.at("core");
+      Scala mem(readSource(tree.rocket / "rocket/Consts.scala"));
+      Scala priv(readSource(tree.rocket / "rocket/CSR.scala"));
+      mem.seek("val M_SZ =");
+      priv.seek("object PRV { val SZ =");
+      return interpretIO(
+          p, tree.shuttle() / "dmem/TLB.scala", key,
+          {{"ports", 1},
+           {"lgMaxSize", int(lg(8))},
+           {"paddrBits", int(boundary.addressBits)},
+           {"vaddrBitsExtended", 13 + core.at("pgLevels").asInt() * 9},
+           {"M_SZ", int(num(mem.next()))},
+           {"PRV.SZ", int(num(priv.next()))}},
+          {"TLBExceptions", "SFenceReq", "TLBPTWIO"});
+    }
     vector<string> fields;
     if (key == "ITLB")
       fields = {"flip req: DecoupledIO_TLBReq", "resp: TLBResp"};
@@ -84,8 +101,9 @@ struct TLB : Module {
   TLB(Program &p, const Tree &t, const Boundary &b, const Value &tile,
       const string &key)
       : Module(p, key, key.starts_with("DTLB") ? "DTLB" : key, "io",
-               io(p, t, tile, key)),
+               io(p, t, b, tile, key)),
         blocking(key != "NBDTLB"), instruction(key == "ITLB"),
+        shuttleData(key == "ShuttleDTLB"),
         dataType(blocking ? "TLBEntryData" : "EntryData"), tree(t), boundary(b),
         core(tile.at("core")) {
     bool rocket = tile.type == "RocketTileParams";
@@ -111,6 +129,15 @@ struct TLB : Module {
             dc.expect("with InlineInstance");
           dc.expect(")");
         }
+      } else if (shuttleData) {
+        // Both scalar widths instantiate one port. The vector unit would
+        // introduce a second requester and distinct replacement state.
+        require(shuttle && core.at("vector").type == "None",
+                "unsupported Shuttle translation ports");
+        Scala cpu(readSource(t.shuttle() / "exu/Core.scala"));
+        cpu.seek("val dtlb = Module(new ShuttleDTLB(if (usingVector) 2 else 1,"
+                 "log2Ceil(8), TLBConfig(tileParams.dcache.get.nTLBSets,"
+                 "tileParams.dcache.get.nTLBWays))(edge,p))");
       } else {
         Scala front(readSource(shuttle ? t.shuttle() / "ifu/Frontend.scala"
                                        : t.boom / "ifu/frontend.scala"));
@@ -152,7 +179,6 @@ struct TLB : Module {
             "invalid TLB geometry");
     nsmall = sets * ways / nsector;
     nordinary = nsmall + nsuper;
-    nall = nordinary + 1;
     levels = core.at("pgLevels").asInt();
     laneParameter = t.boom.filename() == "v3" ? "memWidth" : "lsuWidth";
     width = (rocket || shuttle) ? 1 : core.at(laneParameter).asInt();
@@ -179,7 +205,9 @@ struct TLB : Module {
            nsector, false, false});
     for (unsigned i = 0; i < nsuper; ++i)
       entries.push_back({index("superpage_entries", i), 1, true, true});
-    entries.push_back({"special_entry", 1, true, false});
+    if (!shuttleData)
+      entries.push_back({"special_entry", 1, true, false});
+    nall = entries.size();
     if (rocket) {
       Scala params(readSource(t.rocket / "rocket/RocketCore.scala"));
       params.seek("val pmpGranularity:Int=if(useHypervisor)4096 else 4");
@@ -713,8 +741,6 @@ struct TLB : Module {
     if (receiver && (s.take("nSectors.log2") || s.take("log2Ceil(nSectors)")))
       return lg(receiver->sectors);
     auto t = s.next();
-    if (t == "nPhysicalEntries")
-      return 2;
     if (t == "entries" || t == "all_entries") {
       s.expect(".size");
       return nall;
@@ -872,10 +898,15 @@ struct TLB : Module {
         s.expect("()");
         return method(field, value);
       }
-      if (!blocking && value == "io" && (field == "req" || field == "resp")) {
-        s.expect("(");
-        value = index(value + "." + field, integer(s));
-        s.expect(")");
+      if ((!blocking || shuttleData) && value == "io" &&
+          (field == "req" || field == "resp")) {
+        if (s.take(".last"))
+          value = index(value + "." + field, width - 1);
+        else {
+          s.expect("(");
+          value = index(value + "." + field, integer(s));
+          s.expect(")");
+        }
       } else
         value += "." + field;
     }
@@ -1078,6 +1109,9 @@ struct TLB : Module {
     reg("sectored_entries", vectorType(1, vectorType(nsmall, "TLBEntry")));
     reg("superpage_entries", vectorType(nsuper, "TLBEntry_2"));
     reg("special_entry", "TLBEntry_2");
+    blockingState(s, 12);
+  }
+  void blockingState(Scala &s, unsigned regs) {
     for (unsigned i = 0; i < 4; ++i) {
       env[s.id()] = lit(i, 2);
       s.expect("::");
@@ -1086,7 +1120,7 @@ struct TLB : Module {
     auto init = expr(s);
     s.expect(")");
     reg("state", "U2", init);
-    for (unsigned i = 0; i < 12; ++i) {
+    for (unsigned i = 0; i < regs; ++i) {
       s.expect("val");
       auto id = s.id();
       s.expect("=Reg(");
@@ -1110,18 +1144,49 @@ struct TLB : Module {
       reg(id, (valid ? "Valid_" : "") + bits(w));
     }
   }
+  // Shuttle's own TLB has the same Rocket TLBEntry methods, but no
+  // special entry and no guest physical address or PMP state.
+  void shuttleBegin(Scala &s) {
+    Scala entriesSource(readSource(tree.rocket / "rocket/TLB.scala"));
+    blockingEntries(entriesSource);
+    s.seek("class ShuttleDTLB(ports:Int,lgMaxSize:Int,cfg:TLBConfig)"
+           "(implicit edge:TLEdgeOut,p:Parameters)extends CoreModule()(p){"
+           "val io=IO(new Bundle");
+    s.skipBlock(); // Already elaborated by interpretIO.
+    s.expect(")");
+    connection(s);
+    s.expect(
+        "require(nPMPs==0) require(!usingHypervisor) require(usingVM)"
+        "val sectored_entries=Reg(Vec(cfg.nSets,Vec(cfg.nWays/cfg.nSectors,new "
+        "TLBEntry(cfg.nSectors,false,false))))"
+        "val superpage_entries=Reg(Vec(cfg.nSuperpageEntries,new "
+        "TLBEntry(1,true,true))) val");
+    reg("sectored_entries", vectorType(1, vectorType(nsmall, "TLBEntry")));
+    reg("superpage_entries", vectorType(nsuper, "TLBEntry_2"));
+    blockingState(s, 5);
+  }
   // Native evaluation of the signed SV39 virtual-address check. The linked
   // core has one translation mode and no guest physical-address extension.
   void badVADefinition(Scala &s) {
-    s.expect("def badVA(guestPA:Boolean):Bool={"
-             "val additionalPgLevels=(if(guestPA)io.ptw.hgatp else "
-             "satp).additionalPgLevels "
-             "val extraBits=if(guestPA)hypervisorExtraAddrBits else 0 "
-             "val signed= !guestPA val nPgLevelChoices=pgLevels-minPgLevels+1 "
+    if (shuttleData)
+      s.expect(
+          "def badVA:Bool={val additionalPgLevels=(satp).additionalPgLevels"
+          " val extraBits=0 val signed=true");
+    else
+      s.expect("def badVA(guestPA:Boolean):Bool={"
+               "val additionalPgLevels=(if(guestPA)io.ptw.hgatp else "
+               "satp).additionalPgLevels "
+               "val extraBits=if(guestPA)hypervisorExtraAddrBits else 0 "
+               "val signed= !guestPA");
+    s.expect("val nPgLevelChoices=pgLevels-minPgLevels+1 "
              "val minVAddrBits=pgIdxBits+minPgLevels*pgLevelBits+extraBits "
-             "(for(i<-0 until nPgLevelChoices)yield{"
+             "(for(");
+    levelIndex = s.id();
+    s.expect("<-0 until nPgLevelChoices)yield{"
              "val "
-             "mask=((BigInt(1)<<vaddrBitsExtended)-(BigInt(1)<<(minVAddrBits+i*"
+             "mask=((BigInt(1)<<vaddrBitsExtended)-(BigInt(1)<<(minVAddrBits+" +
+             levelIndex +
+             "*"
              "pgLevelBits-signed.toInt))).U "
              "val maskedVAddr=");
     badVABody = s.before("}).orR}");
@@ -1131,7 +1196,7 @@ struct TLB : Module {
     Scala source(badVABody);
     auto save = env;
     env["mask"] = lit((1ull << (vaddr + 1)) - (1ull << (vaddr - 1)));
-    env["i"] = "0";
+    env[levelIndex] = "0";
     env["signed"] = one;
     env["additionalPgLevels"] = zero;
     auto outer = target;
@@ -1170,6 +1235,12 @@ struct TLB : Module {
     } else if (id == "r_memIdx") {
       s.expect("r_refill_tag.extract(cfg.nSectors.log2+cfg.nSets.log2-1,cfg."
                "nSectors.log2)");
+    } else if (shuttleData && id == "memIdx") {
+      // nSets == 1, so a lookup always reads the first set.
+      s.expect(
+          "vpn.extract(cfg.nSectors.log2+cfg.nSets.log2-1,cfg.nSectors.log2)"
+          "def ordinary_entries=sectored_entries(memIdx) ++ superpage_entries "
+          "def all_entries=ordinary_entries");
     } else if (s.take("RegInit(")) {
       auto value = expr(s);
       s.expect(")");
@@ -1215,7 +1286,7 @@ struct TLB : Module {
       if (s.take("if(!usingHypervisor) false.B else vm_enabled && !stage1_en "
                  "&& badVA(true)"))
         return zero;
-      if (s.take("badVA(false)"))
+      if (s.take(shuttleData ? "badVA" : "badVA(false)"))
         return badVA();
       if (s.take(
               "special_entry.map(e=>e.ppn(vpn,e.getData(vpn))).getOrElse(0.U)"))
@@ -1418,9 +1489,14 @@ struct TLB : Module {
       env[id] = reg("state_reg", bits(w), lit(0, w));
     } else if (s.take("Wire(new " + dataType + ")"))
       wire(id, dataType);
-    else if (s.take("1 + special_entry.size"))
-      env[id] = "2";
-    else {
+    else if (id == "nPhysicalEntries") {
+      auto physical = num(s.next());
+      if (!shuttleData) {
+        s.expect("+ special_entry.size");
+        ++physical;
+      }
+      env[id] = to_string(physical);
+    } else {
       auto x = expr(s);
       env[id] = named(id, x);
     }
@@ -1459,7 +1535,9 @@ struct TLB : Module {
   void loop(Scala &s) {
     string mode;
     bool single = false;
-    if (s.take("(w <- 0 until " + laneParameter + "){"))
+    if (shuttleData && s.take("(i <- (0 until ports).reverse){"))
+      mode = "ports";
+    else if (s.take("(w <- 0 until " + laneParameter + "){"))
       mode = "lane";
     else if (s.take(blocking ? "(e <- all_real_entries){"
                              : "(e <- all_entries){"))
@@ -1489,21 +1567,29 @@ struct TLB : Module {
       if (!depth)
         break;
     } while (true);
-    if (mode == "lane") {
+    if (mode == "lane" || mode == "ports") {
       for (unsigned i = 0; i < width; ++i) {
-        env["w"] = to_string(i);
+        if (mode == "ports")
+          env["i"] = to_string(width - i - 1);
+        else
+          env["w"] = to_string(i);
         Scala part(body);
         statements(part);
       }
     } else {
+      // A nested zipWithIndex can shadow the outer port index.
+      auto savedIndex = env.extract("i");
       unsigned i = 0;
       for (const auto &e : entries) {
         if (single && !e.path.starts_with(mode + "["))
           continue;
-        env["i"] = to_string(i++);
+        if (single)
+          env["i"] = to_string(i++);
         Scala part(body);
         statements(part, false, &e);
       }
+      env.erase("i");
+      env.insert(std::move(savedIndex));
     }
   }
   void connection(Scala &s) {
@@ -1545,7 +1631,15 @@ struct TLB : Module {
         return;
       if (s.take("val"))
         declaration(s);
-      else if (blocking && s.peek() == "def")
+      else if (shuttleData && s.take("def all_real_entries="))
+        s.expect("sectored_entries.flatten ++ superpage_entries");
+      else if (shuttleData && s.take("if(i==0)")) {
+        if (env.at("i") == "0") {
+          s.expect("{");
+          statements(s, true);
+        } else
+          s.skipBlock();
+      } else if (blocking && s.peek() == "def")
         badVADefinition(s);
       else if (s.take("ccover(")) {
         target.clear();
@@ -1672,21 +1766,25 @@ struct TLB : Module {
   }
   void run() {
     checkPLRU(tree);
-    auto source = readSource(blocking ? tree.rocket / "rocket/TLB.scala"
-                                      : tree.boom / "lsu/tlb.scala");
+    auto source = readSource(shuttleData ? tree.shuttle() / "dmem/TLB.scala"
+                             : blocking  ? tree.rocket / "rocket/TLB.scala"
+                                         : tree.boom / "lsu/tlb.scala");
     auto pos = source.find("assert(!io.sfence");
     require(pos != string::npos, "missing TLB fence assertion");
     assertion = string(
         program_detail::trim(source.substr(pos, source.find('\n', pos) - pos)));
     line = 1 + std::count(source.begin(), source.begin() + pos, '\n');
     Scala s(source);
-    if (blocking)
+    if (shuttleData)
+      shuttleBegin(s);
+    else if (blocking)
       blockingBegin(s);
     else
       begin(s);
-    Scala body(s.before(blocking ? "def ccover" : "def replacementEntry"));
+    Scala body(s.before(blocking && !shuttleData ? "def ccover"
+                                                 : "def replacementEntry"));
     statements(body);
-    if (blocking)
+    if (blocking && !shuttleData)
       s.before("def replacementEntry");
     s.expect("def replacementEntry(set:Seq[" +
              string(blocking ? "TLBEntry" : "Entry") +
@@ -1703,6 +1801,10 @@ void buildNBDTLB(Program &p, const Tree &tree, const Boundary &b,
 void buildITLB(Program &p, const Tree &tree, const Boundary &b,
                const Value &tile) {
   TLB(p, tree, b, tile, "ITLB").run();
+}
+void buildShuttleDTLB(Program &p, const Tree &tree, const Boundary &b,
+                      const Value &tile) {
+  TLB(p, tree, b, tile, "ShuttleDTLB").run();
 }
 void rocketTranslationClasses(std::set<string> &keys, const Boundary &) {
   keys.insert({"DTLB", "DTLB_Variant2", "ITLB"});

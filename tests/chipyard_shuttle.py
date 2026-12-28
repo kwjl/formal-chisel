@@ -105,6 +105,11 @@ def check(root, kind, width, java):
     frontend = work / "shuttle/src/main/scala/ifu/Frontend.scala"
     frontend.write_text(frontend.read_text().replace("fetchAlign(addr) + fetchBytes.U",
                                                      "fetchAlign(addr) + (2 * fetchBytes).U"))
+    # Shuttle's scalar data TLB uses one indexed requester at either width.
+    dtlb = work / "shuttle/src/main/scala/dmem/TLB.scala"
+    dtlb.write_text(dtlb.read_text().replace("Bits(M_SZ.W)", "Bits((M_SZ + 1).W)")
+                                    .replace("io.resp(i).miss := do_refill ||",
+                                             "io.resp(i).miss := !do_refill ||"))
     changed = work / "changed"
     changed.mkdir()
     cmd = [shuttle.TOOLS / "chisel", "--shuttle", work, work / "design", str(width),
@@ -138,6 +143,12 @@ def check(root, kind, width, java):
 
     assert " + 40'h8" in (work / "ShuttleFrontend.sv").read_text()
     assert " + 40'h10" in (changed / "ShuttleFrontend.sv").read_text()
+
+    miss = "io_ptw_resp_valid | tlb_miss | multipleHits"
+    assert "[4:0]  io_req_0_bits_cmd" in (work / "ShuttleDTLB.sv").read_text()
+    assert "[5:0]  io_req_0_bits_cmd" in (changed / "ShuttleDTLB.sv").read_text()
+    assert f"assign io_resp_0_miss = {miss}" in (work / "ShuttleDTLB.sv").read_text()
+    assert f"assign io_resp_0_miss = ~{miss}" in (changed / "ShuttleDTLB.sv").read_text()
 
     # A changed client range must be renegotiated and rejected before the
     # remaining fixed interfaces are used. Never edit the shared source tree.

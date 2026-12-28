@@ -170,8 +170,9 @@ Program build(const fs::path &sources, const fs::path &dir, unsigned width,
     repeaters.push_back({"Repeater_" + payload, {payload}});
     generated.insert(repeaters.back().key);
   }
-  generated.insert({"ITLB", "PTW", "MulDiv", "L1MetadataArrayBank",
-                    "L1MetadataArrayBanked", "PMAChecker", "PMPChecker_s3"});
+  generated.insert({"ITLB", "ShuttleDTLB", "PTW", "MulDiv",
+                    "L1MetadataArrayBank", "L1MetadataArrayBanked",
+                    "PMAChecker", "PMPChecker_s3"});
   auto &master = b.from("tlMasterXbar.node");
   generated.insert("TLXbar_MasterXbar_ShuttleTile_i2_o1_" + master.shortName());
   generated.insert({"ShuttleDCacheMSHRFile", "MultiWritebackUnit", "IOHandler",
@@ -414,6 +415,7 @@ Program build(const fs::path &sources, const fs::path &dir, unsigned width,
   buildLinked(p, shuttle / "ifu/BTB.scala", "ShuttleBTB", predictorInputs,
               predictor);
   buildITLB(p, tree, b, tile);
+  buildShuttleDTLB(p, tree, b, tile);
   buildPTW(p, tree, b, tile);
   LinkContext pmp;
   pmp.sourceNames = true;

@@ -4098,6 +4098,25 @@ void buildTemplates(Program &p, const fs::path &file, const string &name,
   }
 }
 
+string interpretIO(Program &p, const fs::path &file, const string &top,
+                   const map<string, int> &params, const set<string> &imports) {
+  Interpreter i(p);
+  i.recordPrefix = ident(top) + "_";
+  i.read(file);
+  for (const auto &name : imports)
+    i.typeLinks[name] = name;
+  i.inputs(params);
+  auto body = i.classes.at(top).body;
+  Reader port{statementOf(body)};
+  for (auto word : {"val", "io", "=", "IO"})
+    port.need(word);
+  auto type = i.evaluate(&i.global, port.need("("));
+  port.done();
+  require(type.kind == V::Data && p.bundles.contains(type.ty),
+          "expected a Chisel Bundle in " + top + ".io");
+  return type.ty;
+}
+
 void buildLinked(Program &p, const fs::path &file, const string &top,
                  const map<string, int> &params, const LinkContext &links) {
   buildLinked(p, file, top, params, links, {});

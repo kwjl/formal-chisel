@@ -1386,34 +1386,6 @@ bundle Valid_MultiplierResp {
   bits: MultiplierResp
 }
 
-bundle ShuttleDTLBReq {
-  vaddr: U40
-  size: U2
-  cmd: U5
-  prv: U2
-}
-
-bundle DecoupledIO_ShuttleDTLBReq {
-  flip ready: U1
-  valid: U1
-  bits: ShuttleDTLBReq
-}
-
-bundle ShuttleDTLBResp {
-  miss: U1
-  paddr: U32
-  pf: TLBExceptions
-  ae: TLBExceptions
-  ma: TLBExceptions
-}
-
-bundle Bundle_57 {
-  flip req: Vec(1, DecoupledIO_ShuttleDTLBReq)
-  resp: Vec(1, ShuttleDTLBResp)
-  flip sfence: Valid_SFenceReq
-  ptw: TLBPTWIO
-}
-
 bundle DecoupledIO_MultiplierReq {
   flip ready: U1
   valid: U1

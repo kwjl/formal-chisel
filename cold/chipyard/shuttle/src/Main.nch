@@ -1,5 +1,4 @@
 // Native Chisel source port. See ../README.md for attribution and licenses.
 top ShuttleTile
 include ShuttleDCache
-include ShuttleDTLB
 include ShuttleCore

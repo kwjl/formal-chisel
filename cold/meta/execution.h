@@ -3,6 +3,8 @@
 
 namespace native::upstream {
 void buildITLB(Program &, const Tree &, const Boundary &, const Value &tile);
+void buildShuttleDTLB(Program &, const Tree &, const Boundary &,
+                      const Value &tile);
 void buildNBDTLB(Program &, const Tree &, const Boundary &, const Value &tile);
 void buildPTW(Program &, const Tree &, const Boundary &, const Value &tile);
 void buildICache(Program &, const Tree &, const Boundary &, const Value &tile);

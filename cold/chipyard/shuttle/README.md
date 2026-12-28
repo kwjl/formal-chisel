@@ -35,12 +35,15 @@ python3 tests/chipyard_shuttle.py
   miss-status entries, I/O handler, probes and writeback, integer ALUs,
   multiply and divide, compressed instructions, CSR file, FPU decoder,
   half/single/double arithmetic and conversions, page-table walker,
-  instruction TLB, protection checks, TileLink crossbars and buffers.
+  instruction and data TLBs, protection checks, TileLink crossbars and
+  buffers. The [translation evaluator](../../meta/nbdtlb.cpp) runs
+  Shuttle's single-port data TLB from `dmem/TLB.scala` with Rocket Chip's
+  entry methods. The Chisel interpreter constructs the TLB's port bundles.
   Some use generator-specific evaluators with restrictions on source
   structure and supported configurations. For instance, the Rocket Chip
   CSR evaluator reads Shuttle's custom `marchid` from `exu/Core.scala`.
-* [Main.nch](src/Main.nch) links three remaining native source ports to
-  128 Scala-derived classes and specializations per width. The compiler
+* [Main.nch](src/Main.nch) links two remaining native source ports to
+  129 Scala-derived classes and specializations per width. The compiler
   builds a fresh hierarchy of 193 or 196 instances. It sends the resulting
   commands to direct MLIR construction and CIRCT and writes the complete
   hierarchy to `ShuttleTile.sv`.
@@ -48,8 +51,8 @@ python3 tests/chipyard_shuttle.py
 ## Scope and validation
 
 Support covers two pinned scalar configurations. The remaining source ports
-are `ShuttleCore` (one body per width), `ShuttleDCache` and `ShuttleDTLB`.
-They use 178 shared [bundle schemas](src/Bundles.nch). These files originated
+are `ShuttleCore` (one body per width) and `ShuttleDCache`.
+They use 174 shared [bundle schemas](src/Bundles.nch). These files originated
 in a one-time migration using the Chisel command adapter in
 [Extract.scala](../../port/Extract.scala) and the constructor, connection
 and loop recovery in [lift.py](../../port/lift.py). Source locations appear
@@ -62,7 +65,8 @@ the generated hardware at both widths. It changes fetch-buffer depth,
 a nested tag bank's stall counter, the hazard counter in all four miss
 handlers, instruction field selection in the floating-point pipe, branch
 predictor invalidation, instruction cache response logic, tile wiring,
-`marchid` and the frontend fetch stride. It also changes the I-cache ID
+`marchid`, the frontend fetch stride, and both the command width and miss
+logic of the data TLB. It also changes the I-cache ID
 range and checks that negotiation rejects the unsupported port. Run the
 following commands for an independent differential test.
 
