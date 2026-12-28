@@ -139,14 +139,17 @@ void buildArrays(Program &p, const Tree &tree, const Boundary &b,
                   int(b.from("dcache.node").probeBytes),
           "unsupported ECC or block size");
   const auto path = tree.boom / "lsu/dcache.scala";
+  const string lanesName =
+      tree.boom.filename() == "v3" ? "memWidth" : "lsuWidth";
   int sets = dc.at("nSets").asInt(), ways = dc.at("nWays").asInt(),
       row = dc.at("rowBits").asInt(), word = core.at("xLen").asInt(),
-      lanes = core.at("lsuWidth").asInt(), block = dc.at("blockBytes").asInt();
+      lanes = core.at(lanesName).asInt(), block = dc.at("blockBytes").asInt();
   require(sets == 64 && ways == 8 && row == 128 && block == 64 && word == 64 &&
               lanes > 0 && lanes <= 4,
           "unsupported array shape");
   Scala src(readSource(path));
-  src.seek("val meta = Seq.fill(lsuWidth) { Module(new L1MetadataArray(onReset "
+  src.seek("val meta = Seq.fill(" + lanesName +
+           ") { Module(new L1MetadataArray(onReset "
            "_)) }");
   src.seek("val data = Module(if (boomParams.numDCacheBanks == 1) new "
            "BoomDuplicatedDataArray else new BoomBankedDataArray)");
@@ -156,17 +159,19 @@ void buildArrays(Program &p, const Tree &tree, const Boundary &b,
   links.traits.insert("HasL1HellaCacheParameters");
   for (auto type : {"L1DataReadReq", "L1DataWriteReq"})
     links.types[type] = {type, {}};
-  buildLinked(p, path, data,
-              {{"lsuWidth", lanes},
-               {"nSets", sets},
-               {"nWays", ways},
-               {"refillCycles", block * 8 / row},
-               {"rowWords", row / word},
-               {"encDataBits", word},
-               {"encRowBits", row},
-               {"rowOffBits", int(std::bit_width(unsigned(row / 8 - 1)))},
-               {"dcacheSinglePorted", core.at("dcacheSinglePorted").asBool()}},
-              links);
+  buildLinked(
+      p, path, data,
+      {{lanesName, lanes},
+       {"nSets", sets},
+       {"nWays", ways},
+       {"refillCycles", block * 8 / row},
+       {"rowWords", row / word},
+       {"encDataBits", word},
+       {"encRowBits", row},
+       {"rowOffBits", int(std::bit_width(unsigned(row / 8 - 1)))},
+       {"dcacheSinglePorted",
+        lanesName == "lsuWidth" && core.at("dcacheSinglePorted").asBool()}},
+      links);
 
   // BOOM passes its method as a closure. Bind it in the source scope
   // where the companion objects for metadata and coherence are declared.

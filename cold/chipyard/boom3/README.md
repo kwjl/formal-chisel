@@ -27,14 +27,19 @@ targets for this hierarchy.
 Every build recompiles 173 constructor specializations and instantiates
 356 modules per tile definition. The `boom3.json` report records both sets.
 
-* 80 classes come from native metaprogramming and shared generator
-  implementations. These include tile and crossbar construction, branch
-  predictor composition, queues, arbiters, both TLBs, the page-table walker,
-  the return-address stack, forwarding age logic, and shared Rocket and
-  HardFloat arithmetic. These implementations interpret selected Scala
-  source constructs and use C++ intrinsics.
-* 93 classes use editable native Chisel sources listed in
-  [Main.nch](Main.nch), including the core, cache controllers, LSU and ROB.
+* 128 classes use native metaprogramming and shared generators. The
+  interpreter evaluates the pinned Scala for register renaming, including
+  virtual method dispatch, sequence operations and all six integer and
+  floating-point busy, map and free tables. It interprets the original integer,
+  floating-point and predicate register file call sites and constructors with
+  the issue widths and execution-unit bypass mask. Other examples include the fetch
+  buffer, branch decoder, dispatch, double-precision divide and square root,
+  page-table walker and both TLBs. Shared C++ generators implement selected
+  source patterns in the predictor, cache, CSR file and interconnect. The
+  branch queues use the caller's flush predicate, forwarding mode and depth.
+* 45 classes use editable native Chisel sources listed in
+  [Main.nch](Main.nch). They include the core, ROB, LSU, miss handling,
+  instruction cache, execution units and several predictor banks.
   [Bundles.nch](Bundles.nch) declares the specialized interfaces. Changes
   to upstream Scala bodies for these classes require updating their native
   ports. This is a specialized frontend with partial Scala compatibility.
@@ -42,15 +47,16 @@ Every build recompiles 173 constructor specializations and instantiates
 The one-time migration used the [Chisel source extractor](../../port/Extract.scala)
 and [loop and bulk-connection recovery](../../port/lift.py) on the v3 package
 at the same boundary as [Elaborate.scala](../../src/main/scala/Elaborate.scala).
-The port folds shared constructors, reconstructs 1,217 loops, and replaces
-common constructors with the shared native compiler implementations. The
-build consumes no Scala class files, saved events, FIRRTL or generated RTL.
+The remaining native constructors contain 749 recovered loops. The build
+consumes no Scala class files, saved events, FIRRTL or generated RTL.
 
 ## Validation
 
-The test edits the upstream RAS read index and checks for changed final RTL.
-It also changes DCache source ranges and verifies that Diplomacy rejects the
-incompatible port. To check the complete tile against a separately compiled
+The test changes the RAS read index, a queue's flush closure, the register
+file bypass comparison and the TAGE usefulness counter period in copies of the upstream sources. It verifies that
+the corresponding RTL changes, including two distinct table variants. It also
+changes DCache source ranges and checks that Diplomacy rejects the incompatible
+port. To check the complete tile against a separately compiled
 Scala Chisel reference, use the optional JDK-based test.
 
 ```sh

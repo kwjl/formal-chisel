@@ -546,6 +546,101 @@ void buildRegfile(Program &p, const Tree &tree, const Boundary &,
   Factory f(p);
   Eval e(f, {});
   auto &core = tileParams.at("core");
+  Source fp(tree.boom / "exu/fp-pipeline.scala"),
+      cpu(tree.boom / "exu/core.scala");
+  auto fpBody = classBody(fp.root, "FpPipeline");
+  vector<Application> sites;
+  auto collect = [&](Code body, const vector<string> &keys) {
+    for (const auto &key : keys) {
+      auto expr = definition(body, key);
+      Reader r{expr};
+      if (!r.take("Module")) {
+        e.env[key] = e.expr(expr, "", key);
+        continue;
+      }
+      Reader ctor{r.need("(")};
+      r.done();
+      ctor.need("new");
+      auto family = ctor.next().text;
+      sites.push_back({family, ctor.need("(")});
+      ctor.done();
+    }
+  };
+  if (tree.boom.filename() == "v3") {
+    // The v3 execution-unit collection provides the dimensions and bypass
+    // predicate vector to the three original register-file applications.
+    // Memory units read the integer RF, but their writes use the shared
+    // long-latency ports added at the enclosing call sites.
+    auto issueWidth = [&](string tag) {
+      Scala tags(readSource(tree.boom / "common/consts.scala"));
+      tags.seek("val IQT_" + tag + "=");
+      int number = program_detail::integer(tags.next());
+      for (auto &q : core.at("issueParams").items)
+        if (q.at("iqType").asInt() == number)
+          return q.at("issueWidth").asInt();
+      reject("missing execution units " + tag);
+    };
+    int alu = issueWidth("INT"), fp = issueWidth("FP"),
+        mem = core.at("memWidth").asInt();
+    auto dir = tree.boom / "exu/execution-units";
+    Scala units(readSource(dir / "execution-units.scala"));
+    units.seek("val int_width = issueParams.find(_.iqType == "
+               "IQT_INT.litValue).get.issueWidth");
+    units.seek("for (w <- 0 until memWidth) { val memExeUnit = Module(new "
+               "ALUExeUnit(hasAlu=false,hasMem=true))");
+    units.seek("for (w <- 0 until int_width)");
+    units.seek("val alu_exe_unit = Module(new ALUExeUnit(");
+    units.seek("val fp_width = issueParams.find(_.iqType == "
+               "IQT_FP.litValue).get.issueWidth");
+    units.seek("for (w <- 0 until fp_width) { val fpu_exe_unit = Module(new "
+               "FPUExeUnit(hasFpu=true,");
+    Scala unit(readSource(dir / "execution-unit.scala"));
+    unit.seek("class ALUExeUnit");
+    unit.seek("hasAlu : Boolean = true");
+    unit.seek("extends ExecutionUnit(readsIrf=true,writesIrf=hasAlu || hasMul "
+              "|| hasDiv,");
+    unit.seek("bypassable=");
+    bool bypassable = unit.take("hasAlu") || unit.take("true");
+    if (!bypassable)
+      unit.expect("false");
+    unit.expect(",");
+    unit.seek("class FPUExeUnit");
+    unit.seek("extends ExecutionUnit(readsFrf=true,writesFrf=true,");
+    Val exe(Val::Product, "ExecutionUnits");
+    auto &fields = exe.fields;
+    units.seek("val numIrfReaders = exe_units.count(_.readsIrf)");
+    fields["numIrfReaders"] = mem + alu;
+    units.seek("val numIrfReadPorts = exe_units.count(_.readsIrf) *");
+    fields["numIrfReadPorts"] =
+        (mem + alu) * program_detail::integer(units.next());
+    units.seek("val numIrfWritePorts = exe_units.count(_.writesIrf)");
+    fields["numIrfWritePorts"] = alu;
+    units.seek("val numFrfReadPorts = exe_units.count(_.readsFrf) *");
+    fields["numFrfReadPorts"] = fp * program_detail::integer(units.next());
+    units.seek("val numFrfWritePorts = exe_units.count(_.writesFrf)");
+    fields["numFrfWritePorts"] = fp;
+    units.seek("val "
+               "bypassable_write_port_mask=exe_units.withFilter(x=>x.writesIrf)"
+               ".map(u=>u.bypassable)");
+    Val mask(Val::List);
+    mask.seq.resize(Val(alu).count(), Val(int(bypassable)));
+    fields["bypassable_write_port_mask"] = mask;
+    e.env["exe_units"] = exe;
+    e.env["memWidth"] = mem;
+    e.env["xLen"] = core.at("xLen").asInt();
+    e.env["numIntPhysRegs"] = core.at("numIntPhysRegisters").asInt();
+    e.env["numFpPhysRegs"] = core.at("numFpPhysRegisters").asInt();
+    e.env["maxPregSz"] =
+        std::max(width(e.get("numIntPhysRegs")), width(e.get("numFpPhysRegs")));
+    e.env["ftqSz"] = core.at("ftq").at("nEntries").asInt();
+    e.env["fLen"] = core.at("fpu").at("fLen").asInt();
+    collect(fpBody, {"fregfile"});
+    collect(classBody(cpu.root, "BoomCore"),
+            {"numIrfReadPorts", "numIrfWritePorts", "iregfile", "pregfile"});
+    elaborateApplications(p, tree.boom / "exu/register-read/regfile.scala",
+                          e.env, sites, {});
+    return;
+  }
   for (auto key : {"xLen", "lsuWidth", "numFrfBanks", "numIrfBanks",
                    "numFrfReadPorts", "numIrfReadPorts", "maxBrCount"})
     e.env[key] = core.at(key).asInt();
@@ -582,31 +677,11 @@ void buildRegfile(Program &p, const Tree &tree, const Boundary &,
   Source consts(tree.boom / "common/consts.scala");
   e.env["LONGEST_IMM_SZ"] = e.expr(
       definition(classBody(consts.root, "RISCVConstants"), "LONGEST_IMM_SZ"));
-  Source fp(tree.boom / "exu/fp-pipeline.scala"),
-      cpu(tree.boom / "exu/core.scala");
-  auto fpBody = classBody(fp.root, "FpPipeline");
   for (size_t i = 0; i + 1 < fpBody.size(); ++i) {
     if (fpBody[i].text == "require" && fpBody[i + 1].text == "(" &&
         find(fpBody[i + 1].args, "numFrfReadPorts") < fpBody[i + 1].args.size())
       e.stmt(fpBody.subspan(i, 2));
   }
-  vector<Application> sites;
-  auto collect = [&](Code body, const vector<string> &keys) {
-    for (const auto &key : keys) {
-      auto expr = definition(body, key);
-      Reader r{expr};
-      if (!r.take("Module")) {
-        e.env[key] = e.expr(expr, "", key);
-        continue;
-      }
-      Reader ctor{r.need("(")};
-      r.done();
-      ctor.need("new");
-      auto family = ctor.next().text;
-      sites.push_back({family, ctor.need("(")});
-      ctor.done();
-    }
-  };
   collect(fpBody, {"numFrfLogicalReadPorts", "numFrfWritePorts",
                    "fregfileBankedWriteArray", "fregfile"});
   collect(classBody(cpu.root, "BoomCore"),

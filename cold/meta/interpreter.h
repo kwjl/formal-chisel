@@ -36,6 +36,7 @@ struct LinkContext {
   struct Method {
     fs::path file;
     string owner, name;
+    bool etaExpand = true; // adapt parameterless def to a () => T argument
   };
   vector<Method> methods;
   // Include source locations in emitted Chisel assertion diagnostics.
@@ -43,6 +44,11 @@ struct LinkContext {
 };
 void buildLinked(Program &, const fs::path &file, const string &top,
                  const std::map<string, int> &params, const LinkContext &links);
+// Supply several valid specializations for the same Scala constructor.
+// Resolve the overload using actual argument values and Chisel layouts.
+void buildLinked(Program &, const fs::path &file, const string &top,
+                 const std::map<string, int> &params, const LinkContext &links,
+                 const std::map<string, vector<LinkedClass>> &families);
 // A negotiated node exposes ordered (Data, edge parameters) tuples to its
 // LazyModuleImp. The parent owns the auto ports and edge wires.
 struct BoundEdge {

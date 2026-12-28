@@ -14,9 +14,12 @@ struct Format {
 };
 vector<Format> formats(const Value &core) {
   const auto &f = core.at("fpu");
-  require(f.at("divSqrt").asBool() && f.at("minFLen").asInt() == 32 &&
+  auto min = f.at("minFLen").asInt();
+  require(f.at("divSqrt").asBool() && (min == 32 || min == 16) &&
               f.at("fLen").asInt() == 64,
           "unsupported linked FPU formats");
+  if (min == 16)
+    return {{5, 11}, {8, 24}, {11, 53}};
   return {{8, 24}, {11, 53}};
 }
 int atom(Scala &s, const Args &args);
@@ -359,10 +362,11 @@ struct Expr {
       if (s.take("typeTag(")) {
         auto t = s.id();
         require(t == "t" || t == "outType", "unexpected type tag");
+        auto index = args.at("formatIndex");
         if (s.take(").U"))
-          return uintLiteral(0);
+          return uintLiteral(index);
         s.expect(")==0");
-        return uintLiteral(1);
+        return uintLiteral(index == 0);
       }
       if (s.take("(1<<")) {
         int n = atom(s, args);
@@ -425,8 +429,11 @@ struct Expr {
       auto lo = expression();
       if (s.take(",")) {
         auto last = expression();
-        m.def(prefix + "_hi", "cat(" + hi + ", " + lo + ")");
-        hi = prefix + "_hi";
+        auto name =
+            numbered(prefix + "_hi",
+                     args.contains("formatIndex") ? args.at("formatIndex") : 0);
+        m.def(name, "cat(" + hi + ", " + lo + ")");
+        hi = name;
         lo = last;
       } else if (prefix == "alignedSigC") {
         m.def(prefix + "_hi", "asUInt(" + hi + ")");
@@ -805,21 +812,27 @@ void rounding(Expr &e, const Sources &src) {
   masks.seek("val shift = (BigInt(-1)<<numInVals.toInt).S>>in "
              "Reverse(shift((numInVals-1-bottomBound).toInt,(numInVals-"
              "topBound).toInt))");
-  bool inBlock = false;
+  bool inBlock = false, exact = false;
   while (true) {
     if (s.take("}")) {
       if (!inBlock)
         break;
       inBlock = false;
+      if (exact) {
+        s.expect("else");
+        s.skipBlock();
+      }
       continue;
     }
     if (s.take("if(neverOverflows && neverUnderflows && "
                "(effectiveInSigWidth<=outSigWidth))")) {
-      require(!args.at("neverOverflows") || !args.at("neverUnderflows") ||
-                  is + !(opt & 1) > os,
-              "unsupported exact widening");
-      s.skipBlock();
-      s.expect("else {");
+      exact = args.at("neverOverflows") && args.at("neverUnderflows") &&
+              is + !(opt & 1) <= os;
+      if (!exact) {
+        s.skipBlock();
+        s.expect("else");
+      }
+      s.expect("{");
       inBlock = true;
       continue;
     }
@@ -946,25 +959,29 @@ void divSqrt(Expr &e, const Sources &src) {
 // Modules.
 void sourceModule(Program &p, const Sources &src, const string &type,
                   const vector<int> &args,
-                  const std::map<string, vector<int>> &children = {}) {
+                  const std::map<string, vector<int>> &children = {},
+                  const string &alias = "") {
   Signature sig(src, type, args);
   LinkContext links;
-  links.symbol = sig.name;
+  links.symbol = alias.empty() ? sig.name : alias;
   links.sourceNames = true;
   links.dependencies = {src.tree.hardfloat / "common.scala",
                         src.tree.hardfloat / "rawFloatFromRecFN.scala"};
   for (auto &[name, params] : children) {
     auto &child = links.modules[name];
     child.key = Signature(src, name, params).name;
+    if (type == "RoundRawFNToRecFN" && args.at(2) != 0)
+      child.key += "_Variant2";
     for (int n : params)
       child.arguments.emplace_back(n);
   }
   buildLinked(p, src.file(type), type, sig.args, links);
+  p.classes.at(links.symbol).base = sig.name;
 }
 
 string mulName(Format f, int latency);
 void compile(Program &p, const Sources &src, const string &type,
-             const vector<int> &params) {
+             const vector<int> &params, const string &suffix = "") {
   std::map<string, string> rawInputs;
   Signature sig(src, type, params);
   auto &s = sig.s;
@@ -995,9 +1012,9 @@ void compile(Program &p, const Sources &src, const string &type,
     fields.push_back(flip + key + ": " + t);
   }
   s.expect("})");
-  auto io = sig.name + "_Ports";
+  auto io = sig.name + suffix + "_Ports";
   record(p, io, fields);
-  Module m(p, sig.name, sig.name, "io", io, sig.clocked, false, true);
+  Module m(p, sig.name + suffix, sig.name, "io", io, sig.clocked, false, true);
   Expr e{m, s, args, {}, ""};
   if (type == "RecFNToIN" || type == "RoundAnyRawFNToRecFN" ||
       type.starts_with("MulAdd")) {
@@ -1191,7 +1208,7 @@ int fmaLatency(const Value &core, Format f) {
   return n;
 }
 
-// Recoding IEEE values invokes the same HardFloat helpers twice, once
+// Recoding IEEE values invokes the same HardFloat helpers, once
 // for each format. Chisel shares one namespace for the inlined definitions.
 struct InlineScope {
   std::map<string, unsigned> next;
@@ -1260,27 +1277,30 @@ struct InlineScope {
 };
 
 string joinBits(Module &m, const vector<string> &values, unsigned begin,
-                unsigned end, const string &name) {
+                unsigned end, const string &name, unsigned index = 0) {
   require(end > begin, "empty Cat");
   if (end - begin == 1)
     return values[begin];
   auto mid = begin + (end - begin + 1) / 2;
-  auto lo = joinBits(m, values, mid, end, name + "_lo");
-  auto hi = joinBits(m, values, begin, mid, name + "_hi");
-  m.def(name, "cat(" + hi + ", " + lo + ")");
-  return name;
+  auto lo = joinBits(m, values, mid, end, name + "_lo", index);
+  auto hi = joinBits(m, values, begin, mid, name + "_hi", index);
+  auto target = numbered(name, index);
+  m.def(target, "cat(" + hi + ", " + lo + ")");
+  return target;
 }
 
 string sanitize(Expr &e, const string &input, Format f, const string &prefix,
-                string target = {}) {
+                string target = {}, unsigned instance = 0) {
   int width = f.sig + f.exp;
   uint64_t mask = (uint64_t{1} << (f.sig - 1)) | (uint64_t{1} << (width - 4));
   auto masked = prefix + "_maskedNaN";
-  e.m.def("_" + masked + "_T",
+  auto temp = numbered("_" + masked + "_T", instance);
+  masked = numbered(masked, instance);
+  e.m.def(temp,
           "not(" + to_string(mask) + ".U(" + to_string(width + 1) + ".W))");
-  e.m.def(masked, "and(" + input + ", _" + masked + "_T)");
+  e.m.def(masked, "and(" + input + ", " + temp + ")");
   e.prefix = prefix;
-  e.count = 0;
+  e.count = 2 * instance;
   auto isNaN = e.temp("andr(" + e.slice(input, width - 1, width - 3) + ")");
   auto mux = "mux(" + isNaN + ", " + masked + ", " + input + ")";
   if (target.empty())
@@ -1292,6 +1312,11 @@ string sanitize(Expr &e, const string &input, Format f, const string &prefix,
 void intToFP(Program &p, const Sources &src, Scala s, const vector<Format> &fs,
              int latency) {
   s.seek("def recode(x: UInt) = hardfloat.recFNFromFN(exp, sig, x)");
+  s.seek("val minXLen =");
+  int minXLen = integer(s, {});
+  s.expect("val nIntTypes=log2Ceil(xLen/minXLen)+1");
+  require(minXLen == 32, "unsupported integer conversion widths");
+  s.seek("def typeTag(t:FType)=floatTypes.indexOf(t)");
   s.seek("private def box(x:UInt,xt:FType,y:UInt,yt:FType):UInt = { "
          "require(xt.ieeeWidth == 2 * yt.ieeeWidth) "
          "val swizzledNaN = Cat(");
@@ -1320,40 +1345,71 @@ void intToFP(Program &p, const Sources &src, Scala s, const vector<Format> &fs,
   s.expect("mux.data := recode(");
   auto srcBits = s.ref();
   s.expect(",tag)");
-  auto narrow = fs.front(), wide = fs.back();
-  int w = wide.exp + wide.sig, n = narrow.exp + narrow.sig;
-  auto idx = [&](string prefix, unsigned which, unsigned start, string yes,
-                 string no) {
-    auto trunc = prefix + "_truncIdx",
-         raw = numbered("_" + trunc + "_T", which);
-    auto bit = numbered(trunc, which);
-    m.def(raw, "or(" + tag + ", 0.U(1.W))");
-    m.def(bit, "bits(" + raw + ", 0, 0)");
+  // Scala Seq.apply with a dynamic UInt pads the selection tree to
+  // a power of two by repeating the last element. Truncate the index
+  // only when its width exceeds the required number of bits.
+  auto idx = [&](string prefix, unsigned which, unsigned start,
+                 const vector<string> &choices) {
+    string selector = tag;
+    if (choices.size() == 2) {
+      auto trunc = prefix + "_truncIdx",
+           raw = numbered("_" + trunc + "_T", which);
+      selector = numbered(trunc, which);
+      m.def(raw, "or(" + tag + ", 0.U(1.W))");
+      m.def(selector, "bits(" + raw + ", 0, 0)");
+    }
     e.prefix = prefix;
     e.count = start;
-    auto test = e.temp("eq(" + bit + ", 1.U(1.W))");
-    return e.temp("mux(" + test + ", " + yes + ", " + no + ")");
+    auto selected = choices.front();
+    for (size_t i = 1; i < std::bit_ceil(choices.size()); ++i) {
+      auto test = e.temp("eq(" + selector + ", " + e.uintLiteral(i) + ")");
+      selected = e.temp("mux(" + test + ", " +
+                        choices[std::min(i, choices.size() - 1)] + ", " +
+                        selected + ")");
+    }
+    return selected;
   };
-  auto fill =
-      idx("mux_data", 0, 0, e.uintLiteral(0), e.uintLiteral(UINT64_MAX << n));
+  vector<string> masks;
+  for (auto f : fs) {
+    auto width = f.exp + f.sig;
+    masks.push_back(e.uintLiteral(width == 64 ? 0 : UINT64_MAX << width));
+  }
+  auto fill = idx("mux_data", 0, 0, masks);
   auto bits = e.temp("or(" + fill + ", " + srcBits + ")");
+  // Evaluate recode.helper recursively, in Scala evaluation order:
+  // first recode each format from largest to smallest, then box the
+  // result of the inner call into the next larger format.
   InlineScope scope;
-  auto x = scope.recode(e, src, wide, bits);
-  auto y = scope.recode(e, src, narrow, bits);
-  Expr concat{
-      m,
-      box,
-      {{"xt.sig", wide.sig}, {"xt.exp", wide.exp}, {"yt.recodedWidth", n + 1}},
-      {{"x", x}, {"y", y}},
-      "mux_data_swizzledNaN"};
-  vector<string> pieces;
-  do {
-    pieces.push_back(concat.expression());
-  } while (box.take(","));
-  box.expect(") Mux(xt.isNaN(x),swizzledNaN,x) }");
-  auto swizzled = joinBits(m, pieces, 0, pieces.size(), concat.prefix);
-  auto nan = e.temp("andr(" + e.slice(x, w - 1, w - 3) + ")");
-  m.assign("mux.data", e.temp("mux(" + nan + ", " + swizzled + ", " + x + ")"));
+  vector<string> recoded(fs.size());
+  for (size_t i = fs.size(); i-- > 0;)
+    recoded[i] = scope.recode(e, src, fs[i], bits);
+  auto y = recoded.front();
+  unsigned boxSerial = 0;
+  for (size_t i = 1; i < fs.size(); ++i) {
+    auto wide = fs[i], narrow = fs[i - 1];
+    int w = wide.exp + wide.sig, n = narrow.exp + narrow.sig;
+    require(w == 2 * n, "incompatible NaN boxing widths");
+    auto x = recoded[i];
+    auto body = box;
+    Expr concat{m,
+                body,
+                {{"xt.sig", wide.sig},
+                 {"xt.exp", wide.exp},
+                 {"yt.recodedWidth", n + 1}},
+                {{"x", x}, {"y", y}},
+                "mux_data_swizzledNaN",
+                boxSerial};
+    vector<string> pieces;
+    do {
+      pieces.push_back(concat.expression());
+    } while (body.take(","));
+    body.expect(") Mux(xt.isNaN(x),swizzledNaN,x) }");
+    boxSerial = concat.count;
+    auto swizzled = joinBits(m, pieces, 0, pieces.size(), concat.prefix, i - 1);
+    auto nan = e.temp("andr(" + e.slice(x, w - 1, w - 3) + ")");
+    y = e.temp("mux(" + nan + ", " + swizzled + ", " + x + ")");
+  }
+  m.assign("mux.data", y);
   auto used = e.count;
   s.expect("val intValue = { val res = WireDefault(");
   e.prefix = "intValue_res";
@@ -1364,7 +1420,8 @@ void intToFP(Program &p, const Sources &src, Scala s, const vector<Format> &fs,
   s.expect(") for(i <- 0 until nIntTypes-1){ val "
            "smallInt=in.bits.in1((minXLen<<i)-1,0) "
            "when(in.bits.typ.extract(log2Ceil(nIntTypes),1) === i.U){res:=");
-  m.def("intValue_smallInt", "bits(in.bits.in1, " + to_string(n - 1) + ", 0)");
+  m.def("intValue_smallInt",
+        "bits(in.bits.in1, " + to_string(minXLen - 1) + ", 0)");
   m.def("_intValue_T", "bits(in.bits.typ, 1, 1)");
   m.def("_intValue_T_1", "eq(_intValue_T, 0.U(1.W))");
   m.emit("when (_intValue_T_1) {");
@@ -1396,8 +1453,10 @@ void intToFP(Program &p, const Sources &src, Scala s, const vector<Format> &fs,
              "(sanitizeNaN(i2f.io.out,t),i2f.io.exceptionFlags) }");
     m.assign(id + ".io.detectTininess", "1.U(1.W)");
     auto value = id + ".io.out";
-    if (f.sig != narrow.sig)
-      value = sanitize(e, value, f, "i2fResults", "i2fResults_1_1");
+    if (!data.empty())
+      value = sanitize(e, value, f, "i2fResults",
+                       "i2fResults_" + to_string(data.size()) + "_1",
+                       data.size() - 1);
     data.push_back(value);
     exc.push_back(id + ".io.exceptionFlags");
   }
@@ -1406,10 +1465,15 @@ void intToFP(Program &p, const Sources &src, Scala s, const vector<Format> &fs,
       "dataPadded=data.init.map(d=>Cat(data.last>>d.getWidth,d)) :+ data.last "
       "mux.data:=dataPadded(tag) mux.exc:=exc(tag) } io.out <> "
       "Pipe(in.valid,mux,latency-1) }");
-  m.def("_dataPadded_T", "shr(" + data.back() + ", " + to_string(n + 1) + ")");
-  m.def("dataPadded_0", "cat(_dataPadded_T, " + data.front() + ")");
-  m.assign("mux.data", idx("mux_data", 1, used, data.back(), "dataPadded_0"));
-  m.assign("mux.exc", idx("mux_exc", 0, 0, exc.back(), exc.front()));
+  for (size_t i = 0; i + 1 < data.size(); ++i) {
+    auto t = numbered("_dataPadded_T", i), item = "dataPadded_" + to_string(i);
+    m.def(t, "shr(" + data.back() + ", " +
+                 to_string(fs[i].exp + fs[i].sig + 1) + ")");
+    m.def(item, "cat(" + t + ", " + data[i] + ")");
+    data[i] = item;
+  }
+  m.assign("mux.data", idx("mux_data", 1, used, data));
+  m.assign("mux.exc", idx("mux_exc", 0, 0, exc));
   m.emit("}");
   m.assign("io.out",
            pipeStage(m, "io.out", "in.valid", "mux", "FPResult", latency - 1));
@@ -1489,8 +1553,9 @@ void fmaPipe(Program &p, const Sources &src, Scala s, Format f, int latency,
            pipeStage(m, "io.out", valid, payload, "FPResult", latency - 3));
 }
 // The BOOM wrapper pads all FP units to dfmaLatency. Rocket's FPToFP
-// implements sign injection, min/max and both directions of S/D conversion.
-void fpToFP(Program &p, Scala s, Format from, Format to, int latency) {
+// implements sign injection, min/max and conversion among enabled formats.
+void fpToFP(Program &p, Scala s, const vector<Format> &fs, int latency) {
+  auto from = fs.back();
   s.seek("def qNaN = ((BigInt(7) << (exp + sig - 3)) + (BigInt(1) << (sig - "
          "2))).U(recodedWidth.W)"
          "def isNaN(x: UInt) = x(sig + exp - 1, sig + exp - 3).andR "
@@ -1507,15 +1572,7 @@ void fpToFP(Program &p, Scala s, Format from, Format to, int latency) {
   Module m(p, "FPToFP", "FPToFP", "io", "FPToFP_Ports");
   pipeStage(m, "in", "io.in.valid", "io.in.bits", "FPInput", 1, true);
   const int width = from.exp + from.sig;
-  Expr e{m,
-         s,
-         {{"fLen", width},
-          {"sig", from.sig},
-          {"exp", from.exp},
-          {"to.sig", to.sig},
-          {"to.exp", to.exp}},
-         {},
-         ""};
+  Expr e{m, s, {{"fLen", width}, {"sig", from.sig}, {"exp", from.exp}}, {}, ""};
   auto bindings = [](Expr &ex, string prefix) {
     while (ex.s.take("val")) {
       auto name = ex.s.id();
@@ -1526,6 +1583,8 @@ void fpToFP(Program &p, Scala s, Format from, Format to, int latency) {
   auto assign = [&](unsigned start = 0) {
     auto dest = s.ref();
     s.expect(":=");
+    if (dest.starts_with("narrower."))
+      dest = e.ref("narrower") + dest.substr(8);
     e.count = start;
     e.prefix = compactName(dest);
     m.assign(dest, e.expression());
@@ -1568,32 +1627,48 @@ void fpToFP(Program &p, Scala s, Format from, Format to, int latency) {
   s.expect("val mux = WireDefault(fsgnjMux) for(t <- floatTypes.init){");
   m.def("mux", "Wire(FPResult)");
   m.assign("mux", "fsgnjMux");
-  // There is exactly one smaller format for the supported S/D pair.
-  when();
-  s.expect("mux.data := Cat(fsgnjMux.data >> t.recodedWidth, "
-           "maxType.unsafeConvert(");
-  e.prefix = "mux_data";
-  e.count = 0;
-  auto shift = to_string(to.sig + to.exp + 1);
-  auto hi = e.temp("shr(fsgnjMux.data, " + shift + ")");
-  Expr c{m, convert, e.args, {{"x", s.ref()}}, ""};
-  s.expect(", t))");
-  for (int i = 0; i < 4; ++i) {
-    convert.expect("val");
-    auto name = convert.id();
-    convert.expect("=");
-    c.bind(name, "mux_data_" + name);
+  // Elaborate floatTypes.init with shared inlined names in declaration order.
+  auto first = s, unsafe = convert;
+  unsigned muxIndex = 0;
+  InlineScope scope;
+  for (size_t j = 0; j + 1 < fs.size(); ++j) {
+    s = first;
+    convert = unsafe;
+    auto to = fs[j];
+    e.args["formatIndex"] = j;
+    e.args["to.sig"] = to.sig;
+    e.args["to.exp"] = to.exp;
+    when();
+    s.expect("mux.data := Cat(fsgnjMux.data >> t.recodedWidth, "
+             "maxType.unsafeConvert(");
+    e.prefix = "mux_data";
+    e.count = muxIndex;
+    auto shift = to_string(to.sig + to.exp + 1);
+    auto hi = e.temp("shr(fsgnjMux.data, " + shift + ")");
+    Expr c{m, convert, e.args, {{"x", s.ref()}}, ""};
+    s.expect(", t))");
+    for (int i = 0; i < 4; ++i) {
+      convert.expect("val");
+      auto name = convert.id();
+      convert.expect("=");
+      scope.bind(c, name, "mux_data_" + name);
+    }
+    convert.expect("val expOut = {");
+    while (convert.take("val")) {
+      auto name = convert.id();
+      convert.expect("=");
+      scope.bind(c, name, "mux_data_expOut_" + name);
+    }
+    scope.bind(c, "expOut", "mux_data_expOut");
+    convert.expect("}");
+    c.prefix = e.prefix;
+    c.count = e.count;
+    auto lo = c.expression();
+    convert.expect("}");
+    m.assign("mux.data", c.temp("cat(" + hi + ", " + lo + ")"));
+    muxIndex = c.count;
+    end();
   }
-  convert.expect("val expOut = {");
-  bindings(c, "mux_data_expOut_");
-  c.bind("expOut", "mux_data_expOut");
-  convert.expect("}");
-  c.prefix = e.prefix;
-  c.count = e.count;
-  auto lo = c.expression();
-  convert.expect("}");
-  m.assign("mux.data", c.temp("cat(" + hi + ", " + lo + ")"));
-  end();
   s.expect("}");
   when();
   s.expect("if(floatTypes.size > 1){");
@@ -1601,22 +1676,35 @@ void fpToFP(Program &p, Scala s, Format from, Format to, int latency) {
   assign();
   assign(flags);
   s.expect("for(outType <- floatTypes.init)");
-  when();
-  s.expect("val narrower = Module(new "
-           "hardfloat.RecFNToRecFN(maxType.exp,maxType.sig,outType.exp,outType."
-           "sig))");
-  m.instantiate("narrower", "RecFNToRecFN", false);
-  assign();
-  assign();
-  s.expect(
-      "narrower.io.detectTininess := hardfloat.consts.tininess_afterRounding "
-      "val narrowed = sanitizeNaN(narrower.io.out,outType)");
-  m.assign("narrower.io.detectTininess", "1.U(1.W)");
-  e.names["narrowed"] = "narrower.io.out";
-  e.args["narrowed.getWidth"] = to.sig + to.exp + 1;
-  assign(c.count);
-  assign();
-  end();
+  auto narrow = s;
+  for (size_t i = 0; i + 1 < fs.size(); ++i) {
+    s = narrow;
+    auto to = fs[i];
+    e.args["formatIndex"] = i;
+    when();
+    s.expect(
+        "val narrower = Module(new "
+        "hardfloat.RecFNToRecFN(maxType.exp,maxType.sig,outType.exp,outType."
+        "sig))");
+    auto id = numbered("narrower", i);
+    e.names["narrower"] = id;
+    m.instantiate(
+        id, i ? "RecFNToRecFN_Variant" + to_string(i + 1) : "RecFNToRecFN",
+        false);
+    assign();
+    assign();
+    s.expect(
+        "narrower.io.detectTininess := hardfloat.consts.tininess_afterRounding "
+        "val narrowed = sanitizeNaN(narrower.io.out,outType)");
+    m.assign(id + ".io.detectTininess", "1.U(1.W)");
+    auto out = id + ".io.out";
+    e.names["narrowed"] =
+        i ? sanitize(e, out, to, "narrowed", "narrowed") : out;
+    e.args["narrowed.getWidth"] = to.sig + to.exp + 1;
+    muxIndex = assign(muxIndex);
+    assign();
+    end();
+  }
   s.expect("}");
   end();
   s.expect("io.out <> Pipe(in.valid,mux,latency-1) }");
@@ -1632,7 +1720,10 @@ void fpClasses(std::set<string> &keys, const Value &core, bool smallDiv) {
                 to_string(f.sig));
   };
   auto fs = formats(core);
-  roundingClass(fs.back().exp, fs.back().sig, fs.front());
+  for (size_t i = 0; i + 1 < fs.size(); ++i) {
+    roundingClass(fs.back().exp, fs.back().sig, fs[i]);
+    keys.insert(i ? "RecFNToRecFN_Variant" + to_string(i + 1) : "RecFNToRecFN");
+  }
   for (auto f : fs) {
     roundingClass(7, 64, f);
     roundingClass(f.exp, f.sig + 2, f);
@@ -1651,12 +1742,22 @@ void fpClasses(std::set<string> &keys, const Value &core, bool smallDiv) {
   }
   for (int width : {32, 64})
     keys.insert("RecFNToIN_e11_s53_i" + to_string(width));
-  keys.insert("RecFNToRecFN");
+  if (!smallDiv)
+    keys.insert({"RecFNToRecFN_Variant2",
+                 "RoundAnyRawFNToRecFN_ie8_is24_oe11_os53",
+                 "RoundRawFNToRecFN_e11_s53_Variant2",
+                 "RoundAnyRawFNToRecFN_ie11_is55_oe11_os53_Variant2", "Mul54",
+                 "DivSqrtRecF64", "DivSqrtRecF64_mulAddZ31",
+                 "DivSqrtRecF64ToRaw_mulAddZ31"});
   keys.insert("CompareRecFN");
   keys.insert("FPToFP");
   keys.insert("IntToFP");
 }
 void buildFP(Program &p, const Tree &tree, const Value &core, bool smallDiv) {
+  buildFP(p, tree, core, smallDiv, {});
+}
+void buildFP(Program &p, const Tree &tree, const Value &core, bool smallDiv,
+             const fs::path &shuttle) {
   Sources src(tree);
   Scala common(src.common);
   common.seek("def flRoundOpt_sigMSBitAlwaysZero = 1");
@@ -1678,7 +1779,15 @@ void buildFP(Program &p, const Tree &tree, const Value &core, bool smallDiv) {
            "outType.sig)");
   const bool rocket = core.type == "RocketCoreParams";
   auto fdiv = fpu;
-  if (rocket) {
+  if (!shuttle.empty()) {
+    Scala wrapper(readSource(shuttle / "exu/FPU.scala"));
+    wrapper.seek("val latency = tileParams.core.fpu.get.dfmaLatency");
+    for (auto format : {"D", "S", "H"})
+      wrapper.seek(string("new FPUFMAPipe(latency, FType.") + format + ")");
+    wrapper.seek("new IntToFP(latency)");
+    wrapper.seek("new FPToFP(latency)");
+    fdiv = Scala(readSource(shuttle / "exu/Core.scala"));
+  } else if (rocket) {
     auto units = fpu;
     units.seek("val ifpu = Module(new IntToFP(cfg.ifpuLatency))");
     units.seek("val fpmu = Module(new FPToFP(cfg.fpmuLatency))");
@@ -1696,6 +1805,46 @@ void buildFP(Program &p, const Tree &tree, const Value &core, bool smallDiv) {
   fpu.seek("new FPUFMAPipe(cfg.sfmaLatency, FType.S)");
   fpu.seek("new FPUFMAPipe(cfg.dfmaLatency, FType.D)");
   auto fs = formats(core);
+  require(fs.size() == 2 || !shuttle.empty(),
+          "unsupported half-precision conversion path");
+  if (!smallDiv) {
+    Scala convert(readSource(tree.boom / "exu/execution-units/fdiv.scala"));
+    convert.seek("new "
+                 "hardfloat.RecFNToRecFN(inExpWidth=8,inSigWidth=24,"
+                 "outExpWidth=11,outSigWidth=53)");
+    vector<int> wider{8, 24, 11, 53, 1};
+    compile(p, src, "RoundAnyRawFNToRecFN", wider);
+    sourceModule(p, src, "RecFNToRecFN", {8, 24, 11, 53},
+                 {{"RoundAnyRawFNToRecFN", wider}}, "RecFNToRecFN_Variant2");
+    auto raw = tree.hardfloat / "DivSqrtRecF64_mulAddZ31.scala";
+    auto div = tree.hardfloat / "DivSqrtRecF64.scala";
+    Scala roundSource(readSource(raw));
+    roundSource.seek(
+        "new RoundRawFNToRecFN(11,53,flRoundOpt_sigMSBitAlwaysZero)");
+    vector<int> unshifted{11, 55, 11, 53, 1};
+    compile(p, src, "RoundAnyRawFNToRecFN", unshifted, "_Variant2");
+    sourceModule(p, src, "RoundRawFNToRecFN", {11, 53, 1},
+                 {{"RoundAnyRawFNToRecFN", unshifted}},
+                 "RoundRawFNToRecFN_e11_s53_Variant2");
+    LinkContext links;
+    links.sourceNames = true;
+    links.symbol = "Mul54";
+    buildLinked(p, div, links.symbol, {}, links);
+    links.dependencies = {tree.hardfloat / "common.scala",
+                          tree.hardfloat / "rawFloatFromRecFN.scala"};
+    links.symbol = "DivSqrtRecF64ToRaw_mulAddZ31";
+    buildLinked(p, raw, links.symbol, {}, links);
+    links.modules["DivSqrtRecF64ToRaw_mulAddZ31"] = {
+        "DivSqrtRecF64ToRaw_mulAddZ31", {}};
+    links.modules["RoundRawFNToRecFN"] = {"RoundRawFNToRecFN_e11_s53_Variant2",
+                                          {11, 53, 1}};
+    links.symbol = "DivSqrtRecF64_mulAddZ31";
+    buildLinked(p, raw, links.symbol, {{"options", 0}}, links);
+    links.modules["Mul54"] = {"Mul54", {}};
+    links.modules["DivSqrtRecF64_mulAddZ31"] = {"DivSqrtRecF64_mulAddZ31", {0}};
+    links.symbol = "DivSqrtRecF64";
+    buildLinked(p, div, links.symbol, {}, links);
+  }
   for (auto f : fs) {
     int latency = fmaLatency(core, f);
     pipelineTypes(p, src, f, std::min(latency - 1, 2));
@@ -1723,17 +1872,20 @@ void buildFP(Program &p, const Tree &tree, const Value &core, bool smallDiv) {
     compile(p, src, "INToRecFN", {64, f.exp, f.sig});
   for (int width : {32, 64})
     compile(p, src, "RecFNToIN", {fs.back().exp, fs.back().sig, width});
-  vector<int> widths{fs.back().exp, fs.back().sig, fs.front().exp,
-                     fs.front().sig};
-  auto round = widths;
-  round.push_back(1);
-  compile(p, src, "RoundAnyRawFNToRecFN", round);
-  sourceModule(p, src, "RecFNToRecFN", widths,
-               {{"RoundAnyRawFNToRecFN", round}});
+  for (size_t i = 0; i + 1 < fs.size(); ++i) {
+    vector<int> widths{fs.back().exp, fs.back().sig, fs[i].exp, fs[i].sig};
+    auto round = widths;
+    round.push_back(1);
+    compile(p, src, "RoundAnyRawFNToRecFN", round);
+    sourceModule(p, src, "RecFNToRecFN", widths,
+                 {{"RoundAnyRawFNToRecFN", round}},
+                 i ? "RecFNToRecFN_Variant" + to_string(i + 1) : "");
+  }
   intToFP(p, src, fpConvert, fs,
-          rocket ? core.at("fpu").at("ifpuLatency").asInt()
-                 : core.at("intToFpLatency").asInt());
-  fpToFP(p, fpConvert, fs.back(), fs.front(),
+          !shuttle.empty() ? fmaLatency(core, fs.back())
+          : rocket         ? core.at("fpu").at("ifpuLatency").asInt()
+                           : core.at("intToFpLatency").asInt());
+  fpToFP(p, fpConvert, fs,
          rocket ? core.at("fpu").at("fpmuLatency").asInt()
                 : fmaLatency(core, fs.back()));
   sourceModule(p, src, "CompareRecFN", {fs.back().exp, fs.back().sig});

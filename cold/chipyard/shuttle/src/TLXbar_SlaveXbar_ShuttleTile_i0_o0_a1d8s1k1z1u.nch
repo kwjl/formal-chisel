@@ -1,9 +1,0 @@
-// Native Chisel source port. See ../README.md for attribution and licenses.
-// rocket-chip/src/main/scala/tilelink/Xbar.scala 74:9
-class TLXbar_SlaveXbar_ShuttleTile_i0_o0_a1d8s1k1z1u as TLXbar_SlaveXbar_ShuttleTile_i0_o0_a1d8s1k1z1u {
-  input clock: Clock
-  input reset: Reset
-  output auto: BundleMap
-  val in = Wire(Vec(0, TLBundle_4))
-  val out = Wire(Vec(0, TLBundle_4))
-}

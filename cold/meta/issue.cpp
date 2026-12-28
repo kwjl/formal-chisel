@@ -11,11 +11,13 @@ Val issueParams(const Value &core) {
   Val list(Val::List);
   for (auto &v : core.at("issueParams").items) {
     Val item(Val::Product, v.type);
-    for (string id : {"dispatchWidth", "issueWidth", "iqType", "numEntries",
-                      "numSlowEntries"})
+    for (string id : {"dispatchWidth", "issueWidth", "iqType", "numEntries"})
       item.fields[id] = v.at(id).asInt();
-    for (string id : {"useMatrixIssue", "useFullIssueSel"})
-      item.fields[id] = int(v.at(id).asBool());
+    if (v.fields.contains("numSlowEntries")) {
+      item.fields["numSlowEntries"] = v.at("numSlowEntries").asInt();
+      for (string id : {"useMatrixIssue", "useFullIssueSel"})
+        item.fields[id] = int(v.at(id).asBool());
+    }
     list.seq.push_back(item);
   }
   return list;
@@ -202,6 +204,7 @@ void buildIssue(Program &p, const Tree &tree, const Boundary &,
   params.erase("io");
   elab::elaborateApplications(p, tree.boom / "exu/dispatch.scala", params,
                               {{"BasicDispatcher", {}}}, {"MicroOp"});
-  banked(p, tree, vars, core);
+  if (tree.boom.filename() != "v3")
+    banked(p, tree, vars, core);
 }
 } // namespace native::upstream

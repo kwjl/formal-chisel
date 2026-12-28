@@ -30,6 +30,13 @@ inline BoundNode adapterNode(const Boundary &b, const diplomacy::Edge &in,
 
 // Build after buildBuffers, which materializes channel and payload types
 // for all negotiated widths.
+// Generate the shared interrupt, bundle bridge and equal-width adapter
+// classes and the master crossbar. Wider external adapters link separately.
+void buildSignalBridges(Program &, const Tree &, const Boundary &);
+void buildLocalNetwork(Program &, const Tree &, const Boundary &, const Value &,
+                       const std::string &tile, const std::string &extraXbar);
+void buildLinkedBuffers(Program &, const Tree &, const Boundary &,
+                        const std::map<string, string> &buses);
 void networkClasses(std::set<string> &, const Boundary &);
 void buildNetwork(Program &, const Tree &, const Boundary &,
                   const Value &tileParams);

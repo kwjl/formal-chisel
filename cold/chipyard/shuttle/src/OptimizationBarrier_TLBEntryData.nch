@@ -1,8 +1,0 @@
-// Native Chisel source port. See ../README.md for attribution and licenses.
-// rocket-chip/src/main/scala/util/package.scala 267:30
-class OptimizationBarrier_TLBEntryData as OptimizationBarrier_TLBEntryData {
-  input clock: Clock
-  input reset: Reset
-  output io: Bundle_2
-  io.y := io.x
-}

@@ -29,13 +29,22 @@ string stem(string name) {
 // each helper comes from util.scala, including the MicroOp overload.
 struct Masks {
   string kill, resolve;
-  explicit Masks(Scala &s) {
+  // v4 passes the flush signal to the mask helper. In v3, the queue
+  // evaluates the flush predicate itself and optionally forwards on empty.
+  bool hasFlush;
+  explicit Masks(Scala &s, bool hasFlush = true) : hasFlush(hasFlush) {
     s.seek("object IsKilledByBranch");
-    s.seek("return apply(brupdate, flush, uop.br_mask)");
+    if (hasFlush)
+      s.seek("return apply(brupdate, flush, uop.br_mask)");
     s.seek("return maskMatch(brupdate.b1.");
     kill = s.id();
-    s.expect(",uop_mask) || flush }");
-    s.seek("return apply(brupdate,flush,bundle.uop) }");
+    if (hasFlush) {
+      s.expect(",uop_mask) || flush }");
+      s.seek("return apply(brupdate,flush,bundle.uop) }");
+    } else {
+      s.expect(",uop.br_mask) }");
+      s.seek("return maskMatch(brupdate.b1." + kill + ",uop_mask) }");
+    }
     s.seek("object GetNewBrMask");
     s.seek("return uop.br_mask & ~brupdate.b1.");
     resolve = s.id();
@@ -131,8 +140,11 @@ struct Body : Module {
     }
     if (first == "IsKilledByBranch") {
       s.expect("IsKilledByBranch(io.brupdate,");
-      auto f = atom(s);
-      s.expect(",");
+      string f;
+      if (masks.hasFlush) {
+        f = atom(s);
+        s.expect(",");
+      }
       auto mask = ref(s);
       s.expect(")");
       if (mask.ends_with(".bits") && mask != "req.bits")
@@ -140,7 +152,8 @@ struct Body : Module {
       if (!mask.ends_with(".br_mask"))
         mask += ".br_mask";
       auto hit = op("and", "io.brupdate.b1." + masks.kill, mask);
-      return op("or", op("neq", hit, zero), f);
+      auto killed = op("neq", hit, zero);
+      return f.empty() ? killed : op("or", killed, f);
     }
     if (first == "flush_fn") {
       s.expect("flush_fn(");
@@ -339,15 +352,18 @@ struct Body : Module {
       previous = field;
     }
   }
-  void queue(Scala s, bool isFast) {
-    s.expect("if(fastDeq && entries > 1)");
-    if (isFast) {
-      s.expect("{");
-      fast(s);
-      return;
+  void queue(Scala s, bool isFast, bool flow) {
+    if (masks.hasFlush) {
+      s.expect("if(fastDeq && entries > 1)");
+      if (isFast) {
+        s.expect("{");
+        fast(s);
+        return;
+      }
+      s.skipBlock();
+      s.expect("else {");
     }
-    s.skipBlock();
-    s.expect("else { val ram = Mem(entries,gen) val valids = "
+    s.expect("val ram = Mem(entries,gen) val valids = "
              "RegInit(VecInit(Seq.fill(entries){false.B})) val uops = "
              "Reg(Vec(entries,new MicroOp))");
     def("ram", "Mem(" + to_string(count) + ", " + payload + ")");
@@ -398,6 +414,16 @@ struct Body : Module {
     set(s);
     set(s);
     set(s);
+    if (!masks.hasFlush) {
+      set(s);
+      s.expect("if (flow)");
+      if (flow) {
+        s.expect("{");
+        statements(s);
+      } else
+        s.skipBlock();
+      s.expect("private");
+    }
     s.expect("val ptr_diff = enq_ptr.value - deq_ptr.value");
     target = "ptr_diff";
     def("ptr_diff",
@@ -429,25 +455,46 @@ string closure(Scala &s) {
   return "." + field;
 }
 
+// Source trees may have arbitrary names in worktrees and mutation tests.
+bool branchPackageIsV4(Scala s) {
+  s.seek("package boom.");
+  if (s.take("v4.util"))
+    return true;
+  s.expect("v3.util");
+  return false;
+}
+
 struct Generators {
   Program &p;
   Scala util;
   Masks masks;
   Scala queues;
   string defaultFlush;
+  bool flow = false;
   explicit Generators(Program &p, const Tree &tree)
-      : p(p), util(readSource(tree.boom / "util/util.scala")), masks(util),
-        queues(util) {
+      : p(p), util(readSource(tree.boom / "util/util.scala")),
+        masks(util, branchPackageIsV4(util)), queues(util) {
     queues.seek("class BranchKillableQueue");
-    queues.seek("flush_fn: boom.v4.common.MicroOp => Bool =");
+    queues.seek(masks.hasFlush ? "flush_fn: boom.v4.common.MicroOp => Bool ="
+                               : "flush_fn: boom.v3.common.MicroOp => Bool =");
     defaultFlush = closure(queues);
-    queues.expect(",fastDeq:Boolean = false)");
+    if (masks.hasFlush)
+      queues.expect(",fastDeq:Boolean = false)");
+    else {
+      queues.expect(",flow:Boolean = ");
+      flow = queues.take("true");
+      if (!flow)
+        queues.expect("false");
+      queues.expect(")");
+    }
     queues.seek(
         "val io = IO(new Bundle {"
         "val enq = Flipped(Decoupled(gen)) val deq = Decoupled(gen)"
         "val brupdate = Input(new BrUpdateInfo()) val flush = Input(Bool())"
         "val empty = Output(Bool()) val count = "
         "Output(UInt(log2Ceil(entries).W)) })");
+    if (!masks.hasFlush)
+      return;
     util.seek("class BranchKillablePipeline");
     util.seek("val io = IO(new Bundle { val req = Input(Valid(gen)) val flush "
               "= Input(Bool())"
@@ -455,19 +502,20 @@ struct Generators {
               "Output(Vec(stages,Valid(gen))) })");
   }
   void queue(unsigned id, const string &payload, unsigned n,
-             const string &flush, bool fast) {
+             const string &flush, bool fast, bool flowThrough = false) {
     require(n >= 2 && n <= 4096, "unsupported BranchKillableQueue entries");
     if (fast) {
       require(id == 2, "unlinked recursive BranchKillableQueue");
       queue(id - 1, payload, n - 1, flush, false);
-    } else
+    } else if (masks.hasFlush)
       require(id != 2, "missing recursive BranchKillableQueue");
     auto chan = "DecoupledIO_" + payload;
     record(p, variant(queueName, id) + "_IO",
            {"flip enq: " + chan, "deq: " + chan, "flip brupdate: BrUpdateInfo",
             "flip flush: U1", "empty: U1",
             "count: " + bits(std::bit_width(n - 1))});
-    Body(p, masks, queueName, id, payload, n, flush).queue(queues, fast);
+    Body(p, masks, queueName, id, payload, n, flush)
+        .queue(queues, fast, flowThrough);
   }
   void pipeline(Scala &s, unsigned id, unsigned width, unsigned n,
                 const string &arg) {
@@ -526,9 +574,37 @@ void buildBranch(Program &p, const Tree &tree, const Boundary &,
     mshrs.expect(",");
     auto flush = closure(mshrs);
     bool fast = mshrs.take(", fastDeq=true");
+    bool flow = gen.flow;
+    if (!gen.masks.hasFlush && mshrs.take(",")) {
+      mshrs.take("flow =");
+      flow = mshrs.take("true");
+      if (!flow)
+        mshrs.expect("false");
+    }
     mshrs.expect("))");
-    gen.queue(id, payload, n, flush, fast);
+    gen.queue(id, payload, n, flush, fast, flow);
   };
+  if (!gen.masks.hasFlush) {
+    request("rpq", 1);
+    request("respq", 2);
+    Scala exe(
+        readSource(tree.boom / "exu/execution-units/execution-unit.scala"));
+    auto response = [&](unsigned id, const string &name, const string &latency,
+                        unsigned stages) {
+      exe.seek("val " + name +
+               " = Module(new BranchKillableQueue(new "
+               "ExeUnitResp(dataWidth),entries =");
+      if (!latency.empty())
+        exe.expect(latency + " +");
+      auto n = stages + integer(exe);
+      exe.expect("))");
+      gen.queue(id, "ExeUnitResp", n, gen.defaultFlush, false, gen.flow);
+    };
+    response(3, "queue", "intToFpLatency", ifpu);
+    response(4, "queue", "dfmaLatency", fma);
+    response(5, "fp_sdq", "", 0);
+    return;
+  }
   request("rpq", 2);
   request("respq", 3);
   Scala lsu(readSource(tree.boom / "lsu/lsu.scala"));

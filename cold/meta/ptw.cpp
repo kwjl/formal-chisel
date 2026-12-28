@@ -43,8 +43,25 @@ struct PTW : Module {
   unsigned levels, xlen, paddr, ppn, vpn, ways, sets, entries, indexBits,
       portCount, pmpCount;
   unsigned page = 12, levelBits = 9;
+  bool hasChickenCSR = true;
   unsigned clockGateBit = 0, chickenIndex = 2, pteEntries = 0;
+  static unsigned shuttlePorts(const Tree &t) {
+    Scala ports(readSource(t.shuttle() / "common/Tile.scala"));
+    ports.seek("val nPTWPorts=");
+    auto n = num(ports.next());
+    ports.expect("+ roccs.map(_.nPTWPorts).sum");
+    ports.seek("new PTW(outer.nPTWPorts)");
+    require(n == 2, "unsupported Shuttle PTW clients");
+    return n;
+  }
   static string interface(Program &p, const Tree &t, const Value &tile) {
+    if (tile.type == "ShuttleTileParams") {
+      record(
+          p, "ShuttlePTWIO",
+          {"flip requestor: Vec(" + to_string(shuttlePorts(t)) + ", TLBPTWIO)",
+           "mem: HellaCacheIO", "dpath: DatapathPTWIO"});
+      return "ShuttlePTWIO";
+    }
     if (tile.type != "RocketTileParams" && t.boom.filename() == "v3") {
       record(p, "BoomPTWIO", {"flip requestor: Vec(3, TLBPTWIO)",
                              "mem: HellaCacheIO", "dpath: DatapathPTWIO"});
@@ -70,6 +87,7 @@ struct PTW : Module {
         boundary(b) {
     auto &core = tile.at("core");
     auto rocket = tile.type == "RocketTileParams";
+    auto shuttle = tile.type == "ShuttleTileParams";
     levels = core.at("pgLevels").asInt();
     xlen = core.at("xLen").asInt();
     paddr = b.addressBits;
@@ -79,8 +97,8 @@ struct PTW : Module {
     entries = core.at("nL2TLBEntries").asInt();
     pmpCount = core.at("nPMPs").asInt();
     require(levels == 3 && xlen == 64 && paddr == 32 && ways == 1 &&
-                entries == (rocket ? 0u : 512u) && pmpCount == 8 &&
-                core.at("useVM").asBool() &&
+                entries == (rocket ? 0u : 512u) &&
+                pmpCount == (shuttle ? 0u : 8u) && core.at("useVM").asBool() &&
                 !tile.at("dcache").at("clockGate").asBool(),
             "unsupported linked PTW geometry");
     sets = entries / ways;
@@ -100,6 +118,14 @@ struct PTW : Module {
       params.seek(
           "override def decls=super.decls :+ marchid :+ mvendorid :+ mimpid");
       chickenIndex = 0;
+    } else if (shuttle) {
+      portCount = shuttlePorts(t);
+      Scala params(readSource(t.shuttle() / "common/Parameters.scala"));
+      params.seek("val pmpGranularity:Int=4");
+      require(!core.at("useHypervisor").asBool() &&
+                  core.at("nPTECacheEntries").asInt() == 0,
+              "unsupported Shuttle PTE cache");
+      hasChickenCSR = false;
     } else {
       Scala ports(readSource(t.boom / "common/tile.scala"));
       ports.seek("val ptwPorts=ListBuffer(");
@@ -428,7 +454,10 @@ struct PTW : Module {
         x = index(x + ".requestor", num(expr(s)));
         s.expect(")");
       } else if (id == "disableDCacheClockGate")
-        return slice(index(x + ".csrs", chickenIndex) + ".value", clockGateBit);
+        return !hasChickenCSR
+                   ? zero
+                   : slice(index(x + ".csrs", chickenIndex) + ".value",
+                           clockGateBit);
       else if (id == "additionalPgLevels")
         return zero;
       else if (id == "orR" && key == "s2_hit_vec")
@@ -1361,7 +1390,7 @@ struct PTW : Module {
       fold = op("and", fold, homogeneous);
       prev = entry;
     }
-    named(target, fold);
+    env[prefix] = named(target, fold);
   }
   void run() {
     std::istringstream input(readSource(tree.rocket / "rocket/PTW.scala"));

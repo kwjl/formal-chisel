@@ -120,6 +120,10 @@ inline void require(bool cond, const string &why) {
 }
 struct Tree {
   fs::path boom, rocket, hardfloat, chisel;
+  fs::path shuttle() const {
+    return rocket.parent_path().parent_path().parent_path().parent_path() /
+           "shuttle/src/main/scala";
+  }
   explicit Tree(const fs::path &sources)
       : boom(sources / "boom/src/main/scala/v4"),
         rocket(sources / "rocket-chip/src/main/scala"),
@@ -134,6 +138,8 @@ void bankBase(Module &, Scala &, unsigned fetchBytes, unsigned bankBytes);
 void buildPredictor(Program &, const Tree &, const Value &core,
                     int addressWidth);
 void buildCompressed(Program &, const Tree &, const Value &core);
+void buildCompressed(Program &, const Tree &, const Value &core,
+                     const fs::path &caller);
 void buildUnits(Program &, const Tree &, const Value &core);
 void buildTile(Program &, const Tree &, const Boundary &, const Value &params);
 } // namespace native::upstream

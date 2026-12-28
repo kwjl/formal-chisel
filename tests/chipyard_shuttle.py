@@ -75,8 +75,15 @@ def check(root, kind, width, java):
 
     # Recompile after changing an ordinary upstream constructor's loop
     # bound. A regenerated fetch buffer must have a different RAM depth.
-    stage = work / "FetchBuffer.scala"
+    original = (work / "shuttle").resolve()
+    (work / "shuttle").unlink()
+    shutil.copytree(original, work / "shuttle")
+    stage = work / "shuttle/src/main/scala/ifu/FetchBuffer.scala"
     stage.write_text(stage.read_text().replace("(retireWidth * 3) + 1", "(retireWidth * 3) + 2"))
+    # The nested tag banks are elaborated by the same Scala interpreter.
+    # Widen their saturating stall counter and its all-ones comparison.
+    tags = work / "shuttle/src/main/scala/dmem/TagArray.scala"
+    tags.write_text(tags.read_text().replace("0.U(2.W)", "0.U(3.W)"))
     changed = work / "changed"
     changed.mkdir()
     cmd = [shuttle.TOOLS / "chisel", "--shuttle", work, work / "design", str(width),
@@ -86,11 +93,11 @@ def check(root, kind, width, java):
     assert f"ram_{width * 3 + 1}_valid" not in (work / "ShuttleFetchBuffer.sv").read_text()
     assert f"ram_{width * 3 + 1}_valid" in (changed / "ShuttleFetchBuffer.sv").read_text()
 
+    assert "stall_ctr != 2'h3" in (work / "L1MetadataArrayBank.sv").read_text()
+    assert "stall_ctr != 3'h7" in (changed / "L1MetadataArrayBank.sv").read_text()
+
     # A changed client range must be renegotiated and rejected before the
-    # fixed crossbar hardware is used. Never edit the shared source tree.
-    original = (work / "shuttle").resolve()
-    (work / "shuttle").unlink()
-    shutil.copytree(original, work / "shuttle")
+    # remaining fixed interfaces are used. Never edit the shared source tree.
     icache = work / "shuttle/src/main/scala/ifu/ICache.scala"
     icache.write_text(icache.read_text().replace("IdRange(0, 1 +", "IdRange(0, 2 +"))
     bad = subprocess.run(cmd, stderr=subprocess.PIPE, text=True)

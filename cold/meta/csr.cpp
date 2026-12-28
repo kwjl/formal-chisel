@@ -150,14 +150,20 @@ string csrPort(Program &p, const Tree &tree, const Value &core,
   for (string name : {"customCSRs", "roccCSRs"}) {
     src.expect("val " + name + "=Vec(CSRFile.this." + name +
                ".size,new CustomCSRIO)");
-    fields.push_back(name + ": Vec(" + to_string(name == "customCSRs" ? 4 : 0) +
+    fields.push_back(name + ": Vec(" +
+                     to_string(name == "customCSRs"
+                                   ? (tree.boom.filename() == "v3" ? 2 : 4)
+                                   : 0) +
                      ", CustomCSRIO)");
   }
   record(p, "CSRFileIO", fields);
   if (!rocket)
-    require(p.bundles.at("CSRFileIO").encoded ==
-                p.bundles.at("Bundle_103").encoded,
-            "incompatible linked CSRFileIO");
+    require(
+        p.bundles.at("CSRFileIO").encoded ==
+            p.bundles
+                .at(tree.boom.filename() == "v3" ? "Bundle_102" : "Bundle_103")
+                .encoded,
+        "incompatible linked CSRFileIO");
   return "CSRFileIO";
 }
 
@@ -181,7 +187,8 @@ struct Csr {
         perf(params.at("nPerfCounters").asInt()) {
     require(core.at("xLen").asInt() == 64 &&
                 core.at("retireWidth").asInt() == (rocket ? 1 : 3) &&
-                core.at("nPMPs").asInt() == 8 && perf == (rocket ? 0 : 2),
+                core.at("nPMPs").asInt() == 8 &&
+                perf == ((rocket || t.boom.filename() == "v3") ? 0 : 2),
             "incompatible CSR port");
     require(core.at("nBreakpoints").asInt() == int(rocket) &&
                 core.at("decodeWidth").asInt() == (rocket ? 1 : 3) &&
@@ -1089,6 +1096,31 @@ struct Csr {
         initial.push_back(name == "marchid" ? 1 : core.at(name).asInt());
         customMask.push_back(0);
       }
+    } else if (tree.boom.filename() == "v3") {
+      Scala params(readSource(tree.boom / "common/parameters.scala"));
+      params.seek("class BoomCustomCSRs");
+      params.seek("override def chickenCSR = {");
+      // The accepted configurations have both clock gates disabled.
+      auto field = [&](const string &id) {
+        params.seek("val " + id + " = BigInt(");
+        params.expect(
+            "tileParams.dcache.get.clockGate.toInt << 0 | "
+            "params.clockGate.toInt << 1 | params.clockGate.toInt << 2 |");
+        auto value = program_detail::integer(params.next());
+        params.expect("<< 3)");
+        require(value == 0 || value == 1, "invalid out-of-order CSR bit");
+        return unsigned(value << 3);
+      };
+      unsigned mask = field("mask"), init = field("init");
+      params.expect("Some(CustomCSR(chickenCSRId, mask, Some(init))) }");
+      params.seek("def marchid = CustomCSR.constant(CSRs.marchid, BigInt(");
+      unsigned arch = program_detail::integer(params.next());
+      params.expect(
+          ")) override def decls: Seq[CustomCSR] = super.decls :+ marchid");
+      custom.push_back(std::stoul(customBase.next(), nullptr, 0));
+      custom.push_back(csr("marchid"));
+      customMask = {mask, 0};
+      initial = {init, arch};
     } else {
       Scala coreParams(readSource(tree.boom / "common/parameters.scala"));
       coreParams.seek("class BoomCustomCSRs");
@@ -2099,11 +2131,15 @@ void buildCsr(Program &p, const Tree &tree, const Boundary &b,
               "CSRFile(perfEvents,coreParams.customCSRs.decls,tile.roccCSRs."
               "flatten,tile.rocketParams.beuAddr.isDefined))");
   } else {
-    b.requireLargeBoom();
+    bool v3 = tree.boom.filename() == "v3";
+    b.requireLargeBoom(!v3);
     Scala boot(readSource(tree.boom / "exu/core.scala"));
     boot.seek("val csr=Module(new "
               "freechips.rocketchip.rocket.CSRFile(perfEvents,boomParams."
-              "customCSRs.decls,roccCSRs.flatten))");
+              "customCSRs.decls");
+    if (!v3)
+      boot.expect(",roccCSRs.flatten");
+    boot.expect("))");
   }
   Module m(p, csrName, csrName, "io", csrPort(p, tree, tile.at("core"), b));
   Csr x(m, tree, tile.at("core"));

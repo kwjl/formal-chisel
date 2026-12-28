@@ -48,7 +48,9 @@ vector<Product> minimize(const vector<string> &rows) {
       if (c == 'N')
         no |= 1u << i;
     }
-    require(yes && no, "constant multiplier control unsupported");
+    if (!yes)
+      continue;
+    require(no, "constant multiplier control unsupported");
     unsigned pending = yes;
     while (pending) {
       int score = 0;
@@ -96,11 +98,11 @@ struct Divider : Module {
     mu = cfg.at("mulUnroll").asInt();
     du = cfg.at("divUnroll").asInt();
     int granularity = cfg.at("divEarlyOutGranularity").asInt();
-    require(w == 64 && mu > 0 && mu <= w / 2 && du > 0 && du <= w &&
+    require(w == 64 && mu >= 0 && mu <= w / 2 && du > 0 && du <= w &&
                 granularity > 0 && granularity <= w,
             "unsupported MulDiv width or unroll");
-    mulw = (w + mu - 1) / mu * mu;
-    fast = w / 2 > mu && w % (2 * mu) == 0;
+    mulw = mu ? (w + mu - 1) / mu * mu : w;
+    fast = mu && w / 2 > mu && w % (2 * mu) == 0;
     early = cfg.at("divEarlyOut").asBool();
     env = {{"w", to_string(w)},
            {"mulw", to_string(mulw)},
@@ -179,6 +181,8 @@ struct Divider : Module {
           table[code] += v;
         } while (s.take(","));
         s.expect(")");
+        if (key == "mulDecode" && !mu)
+          table[code] = "NNNN";
       } while (s.take(","));
       s.expect(")");
     }
@@ -214,7 +218,10 @@ struct Divider : Module {
     vector<string> bits;
     target = "decoded_orMatrixOutputs";
     for (auto &group : groups) {
-      require(!group.empty(), "empty MulDiv output");
+      if (group.empty()) {
+        bits.push_back(zero);
+        continue;
+      }
       auto v = group.front();
       for (unsigned i = 1; i < group.size(); ++i)
         v = op("cat", v, group[i]);
@@ -543,9 +550,15 @@ struct Divider : Module {
         auto v = expr(s);
         env[target] = name(target, v);
       } else {
-        if (s.take("if(cfg.divUnroll != 0)") ||
-            s.take("if(cfg.mulUnroll != 0)"))
+        if (s.take("if(cfg.divUnroll != 0)"))
           continue;
+        if (s.take("if(cfg.mulUnroll != 0)")) {
+          if (!mu) {
+            s.expect("when (state === s_mul)");
+            s.skipBlock();
+          }
+          continue;
+        }
         auto dst = s.ref();
         s.expect(":=");
         target = baseName(dst);
@@ -553,8 +566,13 @@ struct Divider : Module {
       }
     }
   }
-  void run(const Tree &tree, bool rocket) {
-    if (rocket) {
+  void run(const Tree &tree, bool rocket, const fs::path &cpu = {}) {
+    if (!cpu.empty()) {
+      Scala source(readSource(cpu));
+      source.seek("val div = Module(new MulDiv(mulDivParams,width=");
+      require(num(source.next()) == w, "divider width mismatch");
+      source.expect("))");
+    } else if (rocket) {
       Scala core(readSource(tree.rocket / "rocket/RocketCore.scala"));
       core.seek(
           "val div=Module(new MulDiv(if(pipelinedMul) "
@@ -615,8 +633,8 @@ struct Divider : Module {
       env[id] = id;
     };
     reg("req", "MultiplierReq");
-    reg("count",
-        bits(std::bit_width(unsigned(std::max(w / du + 1, mulw / mu) - 1))));
+    reg("count", bits(std::bit_width(
+                     unsigned(std::max(w / du + 1, mu ? mulw / mu : 0) - 1))));
     for (int i = 0; i < 5; ++i) {
       s.expect("val");
       auto id = s.id();
@@ -640,5 +658,9 @@ struct Divider : Module {
 } // namespace
 void buildDivider(Program &p, const Tree &tree, const Value &core) {
   Divider(p, core).run(tree, core.type == "RocketCoreParams");
+}
+void buildDivider(Program &p, const Tree &tree, const Value &core,
+                  const fs::path &cpu) {
+  Divider(p, core).run(tree, false, cpu);
 }
 } // namespace native::upstream

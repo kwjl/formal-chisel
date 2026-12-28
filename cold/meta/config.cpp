@@ -770,6 +770,13 @@ void Evaluator::derive(V &v) {
       auto key = s[i + 1].name;
       if (key != "xLen" && key != "fetchWidth" && key != "decodeWidth" &&
           key != "retireWidth" && key != "instBits" &&
+          !(v.type == "ShuttleCoreParams" &&
+            (key == "pgLevels" || key == "useVM" || key == "useHypervisor" ||
+             key == "useAtomics" || key == "useAtomicsOnlyForIO" ||
+             key == "haveCFlush" || key == "nPTECacheEntries" || key == "fpu" ||
+             key == "nPMPs" || key == "nBreakpoints" || key == "mulDiv" ||
+             key == "useCompressed" || key == "useZbb" || key == "useZbs" ||
+             key == "useConditionalZero")) &&
           !(v.type == "ShuttleTileParams" && key == "dcache"))
         continue;
       auto rest = s.subspan(i + 2);

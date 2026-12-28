@@ -7,6 +7,8 @@ void buildNBDTLB(Program &, const Tree &, const Boundary &, const Value &tile);
 void buildPTW(Program &, const Tree &, const Boundary &, const Value &tile);
 void buildICache(Program &, const Tree &, const Boundary &, const Value &tile);
 void buildDivider(Program &, const Tree &, const Value &core);
+void buildDivider(Program &, const Tree &, const Value &core,
+                  const fs::path &cpu);
 void buildFloatUnits(Program &, const Tree &, const Value &core);
 void executionClasses(std::set<string> &, const Boundary &);
 string emitCoreIeee(Module &, const Tree &, const Value &core,

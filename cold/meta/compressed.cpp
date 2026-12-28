@@ -322,11 +322,16 @@ struct Decoder {
 };
 } // namespace
 void buildCompressed(Program &p, const Tree &tree, const Value &core) {
+  buildCompressed(p, tree, core,
+                  core.type == "RocketCoreParams"
+                      ? tree.rocket / "rocket/IBuf.scala"
+                      : tree.boom / "common/consts.scala");
+}
+void buildCompressed(Program &p, const Tree &tree, const Value &core,
+                     const fs::path &path) {
   require(core.at("useCompressed").asBool(),
           "compressed instructions disabled");
-  Scala caller(readSource(core.type == "RocketCoreParams"
-                              ? tree.rocket / "rocket/IBuf.scala"
-                              : tree.boom / "common/consts.scala"));
+  Scala caller(readSource(path));
   caller.seek("new RVCExpander)");
   auto file = tree.rocket / "rocket/RVC.scala";
   Source source(file);

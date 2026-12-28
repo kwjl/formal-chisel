@@ -2,6 +2,8 @@
 #include "interpreter.h"
 
 namespace native::upstream {
+void buildUnitLeaves(Program &, const Tree &, const Value &core);
+
 // Both tiles instantiate the same upstream generators. Link only the
 // external types, so methods on classes in the source file stay executable.
 inline void breakpointUnit(Program &p, const Tree &tree, const Value &core) {

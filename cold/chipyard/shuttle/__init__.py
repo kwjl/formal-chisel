@@ -1,7 +1,6 @@
 """Native elaboration for the two scalar WithNShuttleCores configurations."""
 
 import json
-import re
 import subprocess
 from pathlib import Path
 
@@ -11,46 +10,6 @@ HERE = Path(__file__).resolve().parent
 TOOLS = ROOT / ".tools/cold"
 PIN = next(line.split() for line in (HERE.parent / "system.lock").read_text().splitlines()
            if line.startswith("shuttle "))
-
-
-def _fetch_buffer(scala, rocket):
-    """Desugar library calls outside the native Scala subset before interpretation."""
-    src = (scala / "ifu/FetchBuffer.scala").read_text()
-    utils = (scala / "util/Utils.scala").read_text()
-    inst = (rocket / "rocket/Instructions.scala").read_text()
-    lower = utils.split("object MaskLower", 1)[1].split("\n}", 1)[0].split("{", 1)[1]
-    # Put the local helper in existing comment space to retain the
-    # original source line numbers in assertion diagnostics.
-    helper = lower.replace("def apply(", "def MaskLower(").strip()
-    helper = re.sub(r"(\n\s+)(?=\(0 until)", "; ", helper).replace("\n", " ")
-    src = src.replace("  // Input microops.", "  " + helper)
-
-    def decode(match):
-        names, operand = match.groups()
-        parts = []
-        for name in names.split(", "):
-            pattern = re.search(r'def ' + name + r'\s+= BitPat\("b([?10]+)"\)', inst)[1]
-            mask = int("".join("0" if x == "?" else "1" for x in pattern), 2)
-            value = int(pattern.replace("?", "0"), 2)
-            parts.append(f"(({operand} & {mask}.U) === {value}.U)")
-        return " || ".join(parts)
-
-    src = re.sub(r"Seq\(([A-Z, ]+)\).map\(_ === (io.enq.bits.exp_insts\(i\))\).orR", decode, src)
-
-    # RocketCore.scala ImmGen at constant IMM_SB, including the implicit
-    # zero low bit. The comparison in FetchBuffer is signed.
-    inst_i = "io.enq.bits.exp_insts(i)"
-    src = src.replace(f"ImmGen(IMM_SB, {inst_i})",
-                      f"Cat(Fill(20, {inst_i}(31)), {inst_i}(7), {inst_i}(30,25), {inst_i}(11,8), 0.U(1.W)).asSInt")
-    for name in ("fetch_page_fault", "fetch_access"):
-        value = int(re.search("val " + name + r" = (0x[0-9a-f]+)", inst)[1], 0)
-        src = src.replace(f"Causes.{name}.U", f"{value}.U")
-
-    # Resolve the overloaded helper by arity.
-    src = src.replace("def rotateLeft(in: UInt, n:", "def rotateLeftN(in: UInt, n:")
-    for ptr in ("enq_ptr", "deq_ptr"):
-        src = src.replace(f"rotateLeft({ptr},", f"rotateLeftN({ptr},")
-    return src
 
 
 def _annotations(width):
@@ -77,12 +36,10 @@ def _prepare(work, width):
         raise ValueError("Supported Shuttle retire widths are 2 and 3")
     design = work / "design"
     design.mkdir()
-    for name in ("rocket-chip", "chisel"):
+    for name in ("rocket-chip", "chisel", "hardfloat"):
         (work / name).symlink_to(ROOT / ".tools/upstream" / name, target_is_directory=True)
     tree = source(*PIN)
     (work / "shuttle").symlink_to(tree, target_is_directory=True)
-    (work / "FetchBuffer.scala").write_text(
-        _fetch_buffer(tree / "src/main/scala", work / "rocket-chip/src/main/scala"))
     src = HERE / "src"
     for path in src.glob("*.nch"):
         if path.stem in ("ShuttleCore2", "ShuttleCore3", "ShuttleDCacheMSHR"):

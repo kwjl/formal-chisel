@@ -181,7 +181,8 @@ void bufferClasses(std::set<string> &generated, const Boundary &b) {
 }
 
 namespace {
-void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
+void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket,
+                 const std::map<string, string> &buses = {}) {
   QueueSites queues;
   const auto bundles = readSource(tree.rocket / "tilelink/Bundles.scala");
   Scala parameters(readSource(tree.rocket / "diplomacy/Parameters.scala"));
@@ -203,11 +204,25 @@ void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
           layouts[bus] = types(p, bundles, e, bus, false);
       }
   }
+  // Width conversion may happen between the crossbar and the first
+  // external buffer. Materialize both sides from the negotiated graph.
+  if (!buses.empty()) {
+    auto &e = b.from("tlMasterXbar.node");
+    string bus = "Bus_" + e.shortName();
+    layouts[bus] = types(p, bundles, e, bus, false);
+    require(p.bundles.at(bus).encoded ==
+                p.bundles.at(buses.at(e.shortName())).encoded,
+            "negotiated crossbar disagrees with linked hardware");
+  }
   const auto ports = adapters(b);
   for (const auto &a : ports) {
     string bus = "Bus_" + a.out.shortName();
     if (!layouts.contains(bus)) {
-      layouts[bus] = types(p, bundles, a.out, bus, !rocket);
+      layouts[bus] = types(p, bundles, a.out, bus, !rocket && buses.empty());
+      if (!buses.empty())
+        require(p.bundles.at(bus).encoded ==
+                    p.bundles.at(buses.at(a.out.shortName())).encoded,
+                "negotiated TLBuffer disagrees with linked hardware");
     }
     if (!p.bundles.contains(bus + "_IO"))
       record(p, bus + "_IO", {"flip in: " + bus, "out: " + bus});
@@ -227,7 +242,7 @@ void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
   for (const auto &a : ports) {
     string bus = "Bus_" + a.out.shortName();
     Module m(p, rocket ? a.name() : a.key(), a.name(), "auto", bus + "_IO");
-    if (!rocket && a.bypass)
+    if (!rocket && a.bypass && buses.empty())
       p.directives[m.cls.name].inlineModule = true;
     m.wire(a.bypass ? "nodeOut" : "nodeIn", bus);
     m.wire(a.bypass ? "nodeIn" : "nodeOut", bus);
@@ -257,6 +272,10 @@ void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
 }
 } // namespace
 
+void buildLinkedBuffers(Program &p, const Tree &tree, const Boundary &b,
+                        const std::map<string, string> &buses) {
+  emitBuffers(p, tree, b, false, buses);
+}
 void buildBuffers(Program &p, const Tree &tree, const Boundary &b) {
   emitBuffers(p, tree, b, false);
 }

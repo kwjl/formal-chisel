@@ -803,6 +803,18 @@ string Run::kind(Code code, bool &flip) {
       require(args.size() == 1, "ValidIO type arity");
       return input.valid(kind(args[0], flip));
     }
+    if (cls == "DebugRenameStageIO") {
+      Run nested(input, input.stage);
+      nested.vars["numPhysRegs"] = value(args.at(0));
+      return nested.bundle(classBody(input.stage.source.root, cls),
+                           cls + "_size" +
+                               to_string(nested.integer("numPhysRegs")));
+    }
+    if (cls == "ExeUnitResp" && &factory == &input.stage) {
+      require(args.size() == 1 && value(args[0]).host() == integer("xLen"),
+              "rename ExeUnitResp width");
+      return "ExeUnitResp_2";
+    }
     if (cls == "ExeUnitResp") {
       require(args.size() == 1 && value(args[0]).host() == integer("dataWidth"),
               "ExeUnitResp width");
@@ -1328,7 +1340,7 @@ V Run::member(V base, const string &name, const string &sc,
   }
   if (base.kind == V::Inst && name == "io")
     return hw(base.name + ".io", base.ty);
-  if (base.ty == "MicroOp" &&
+  if (base.ty == "MicroOp" && !input.members.at(base.ty).contains(name) &&
       (name == "is_jal" || name == "starts_bsy" || name == "starts_unsafe" ||
        name == "allocate_brtag" || name == "is_sfb_br" ||
        name == "is_sfb_shadow" || name == "is_br" || name == "is_jalr")) {
@@ -1377,6 +1389,15 @@ V Run::sequence(V base, Reader &r, const string &name, const string &sc,
   if (name == "takeRight") {
     auto n = value(r.need("(")).count();
     for (int i = std::max(0, base.size() - n); i < base.size(); ++i)
+      out.seq.push_back(base.at(i));
+    return out;
+  }
+  if (name == "slice") {
+    auto args = split(r.need("("));
+    require(args.size() == 2, "slice expects start and end");
+    auto start = std::max(0, value(args[0]).host());
+    auto end = std::min(base.size(), value(args[1]).host());
+    for (int i = start; i < end; ++i)
       out.seq.push_back(base.at(i));
     return out;
   }
@@ -1449,6 +1470,8 @@ V Run::sequence(V base, Reader &r, const string &name, const string &sc,
     auto target = bind.empty() || !r.code.empty() || fold
                       ? ""
                       : bind + "_" + to_string(i + int(scan && !right));
+    if (fold && r.code.empty() && j + 1 == n)
+      target = bind;
     if (scan && !bind.empty() && r.code.size() == 3 &&
         r.code[1].text == "takeRight" && value(r.code[2].args).host() == n)
       target = bind + "_" + to_string(i);
@@ -2027,6 +2050,8 @@ V Run::value(Code c, const string &sc, const string &bind) {
     auto zipped = value(c.first(mapPos), sc);
     Reader after{c.subspan(mapPos + 1)};
     auto result = sequence(zipped, after, "map", sc, bind);
+    if (after.take("reduce"))
+      result = sequence(result, after, "reduce", sc, bind);
     after.done();
     return result;
   }
@@ -2511,7 +2536,8 @@ V Run::value(Code c, const string &sc, const string &bind) {
                (method == "size" && (v.kind == V::List || v.vectorType())) ||
                method == "length" || method == "zipWithIndex" ||
                method == "reverse" || method == "takeRight" ||
-               method == "drop" || method == "take" || method == "contains")
+               method == "slice" || method == "drop" || method == "take" ||
+               method == "contains")
       v = sequence(v, r, method, sc, bind);
     else
       v = member(v, method, sc, final);
@@ -2638,6 +2664,13 @@ void Run::connect(const V &dst, const V &src) {
     auto &fields = input.order.at(dst.ty);
     for (auto it = fields.rbegin(); it != fields.rend(); ++it)
       m().assign(dst.ref() + "." + *it, src.ref() + "." + *it);
+    return;
+  }
+  if (dst.vectorType() && !input.members.contains(dst.element()) &&
+      dst.name.find(".io.") != string::npos) {
+    require(dst.size() == src.size(), "child Vec length mismatch");
+    for (int i = 0; i < dst.size(); ++i)
+      connect(dst.at(i), src.at(i));
     return;
   }
   if (dst.vectorType() && input.members.contains(dst.element())) {
@@ -3018,8 +3051,13 @@ void Run::execute(Code s) {
           block(no);
       }
       r.done();
-    } else if (cond)
-      execute(r.code);
+    } else {
+      auto alt = find(r.code, "else");
+      if (cond)
+        execute(r.code.first(alt));
+      else if (alt < r.code.size())
+        execute(r.code.subspan(alt + 1));
+    }
     return;
   }
   if (r.take("assert")) {
@@ -3247,7 +3285,8 @@ void Run::branchDecode(const Tree &t) {
   };
   auto defaults = flags(args[1]);
   Reader seq{args[2]};
-  seq.need("Seq");
+  if (!seq.take("Array"))
+    seq.need("Seq");
   seq.need("[");
   auto rows = split(seq.need("("));
   seq.done();
@@ -3273,7 +3312,8 @@ void Run::branchDecode(const Tree &t) {
   vars[id] = list;
   block(body);
   native::expandPLA(local.cls.body);
-  decodeUnit(t, decode.root, instructions.root, defs);
+  if (t.boom.filename() != "v3")
+    decodeUnit(t, decode.root, instructions.root, defs);
 }
 Code objectBody(Code root, const string &name) {
   for (size_t i = 0; i + 2 < root.size(); ++i)
@@ -4229,33 +4269,44 @@ string Inputs::build(const string &family, const vector<V> &args) {
       obj.done();
       break;
     }
-    r.execute(line);
+    r.execute(line[0].text == "private" ? line.subspan(1) : line);
   }
   if (io.empty())
     reject("missing IO for " + family);
   Module module(p, key, family, "io", io);
   r.module = &module;
   r.vars["io"] = hw("io", io);
-  if (!parent.empty() && parent[0].text == "def") {
+  // Scala permits a concrete implementation of an abstract method with
+  // or without "override". Resolve it before the superclass calls it.
+  if (base == "AbstractRenameStage") {
+    while (!parent.empty() && parent.front().text != "def")
+      r.execute(nextStmt(parent));
     r.bypass = nextStmt(parent);
-    if (!body.empty()) {
-      auto i = find(body, "override");
-      if (i < body.size()) {
-        auto decl = body.subspan(i + 1);
-        if (decl.size() < 2 || decl[0].text != "def" ||
-            decl[1].text != "BypassAllocations")
-          reject("unexpected override");
-        r.bypass = nextStmt(decl);
+    require(r.bypass.size() > 1 && r.bypass[1].text == "BypassAllocations",
+            "unexpected abstract rename method");
+    auto sub = body;
+    while (!sub.empty()) {
+      auto line = nextStmt(sub);
+      if (line[0].text == "override")
+        line = line.subspan(1);
+      if (line.size() > 1 && line[0].text == "def" &&
+          line[1].text == "BypassAllocations") {
+        r.bypass = line;
+        break;
       }
     }
+  } else if (!parent.empty() && parent[0].text == "def") {
+    r.bypass = nextStmt(parent);
   }
   r.block(parent);
   while (!body.empty()) {
     auto line = nextStmt(body);
-    if (line[0].text == "override")
+    if (base == "AbstractRenameStage" && line.front().text == "override")
+      line = line.subspan(1);
+    if (!r.bypass.empty() && line.data() == r.bypass.data())
       continue;
     try {
-      r.execute(line);
+      r.execute(line[0].text == "private" ? line.subspan(1) : line);
     } catch (const std::exception &e) {
       throw std::runtime_error(filename(f) + ":" + to_string(line[0].line) +
                                " " + e.what());
@@ -4279,6 +4330,57 @@ void renameClasses(std::set<string> &out, const Boundary &) {
     for (int i = 1; i <= n; ++i)
       out.insert(elab::variant(family, i));
 }
+static Run fetchParameters(Inputs &in, Code params) {
+  auto &vars = in.shared;
+  Run init(in, in.fetch);
+  auto banks = definition(params, "nBanks");
+  Reader b{banks};
+  b.need("if");
+  Reader cond{b.need("(")};
+  cond.need("cacheParams");
+  cond.need(".");
+  cond.need("fetchBytes");
+  cond.need("<=");
+  bool small = vars.at("fetchBytes").count() <= init.value(cond.code).count();
+  auto one = number(b.next().text);
+  b.need("else");
+  auto two = number(b.next().text);
+  b.done();
+  vars["nBanks"] = small ? one : two;
+  Run fetch(in, in.fetch);
+  for (string key : {"bankWidth", "bankBytes"})
+    fetch.vars[key] = fetch.value(definition(params, key));
+  in.functions["bankAlign"] = definition(params, "bankAlign", "def");
+  return fetch;
+}
+
+static void fetchAndDecode(Inputs &in, const Tree &t, Run &fetch,
+                           vector<rename_decode::Case> *proofs) {
+  auto &p = in.p;
+  auto fetchBody = classBody(in.fetch.source.root, "FetchBuffer");
+  fetch.execute(nextStmt(fetchBody));
+  Reader io{nextStmt(fetchBody)};
+  io.need("val");
+  io.need("io");
+  io.need("=");
+  io.need("IO");
+  Reader obj{io.need("(")};
+  io.done();
+  obj.need("new");
+  obj.need("BoomBundle");
+  auto port = fetch.bundle(obj.need("{"), "FetchBuffer_RenamePorts");
+  obj.done();
+  Module module(p, "FetchBuffer", "FetchBuffer", "io", port);
+  fetch.module = &module;
+  fetch.vars["io"] = hw("io", port);
+  fetch.vars["reset"] = hw("reset", "Reset");
+  fetch.block(fetchBody);
+  in.serial["FetchBuffer"] = 1;
+  Run branch(in, in.stage);
+  branch.proofs = proofs;
+  branch.branchDecode(t);
+}
+
 void buildRename(Program &p, const Tree &t, const Boundary &boundary,
                  const Value &tile, vector<rename_decode::Case> *proofs,
                  const std::function<void()> &linkChildren) {
@@ -4286,6 +4388,56 @@ void buildRename(Program &p, const Tree &t, const Boundary &boundary,
   Inputs in(p, t);
   auto &core = tile.at("core");
   auto &vars = in.shared;
+  if (t.boom.filename() == "v3") {
+    LinkedTypes types(p);
+    for (auto &[name, _] : p.bundles)
+      for (auto &field : types.fields(name)) {
+        in.members[name][field.name] = field.type;
+        in.order[name].push_back(field.name);
+      }
+    vars["maxBrCount"] = core.at("maxBrCount").asInt();
+    vars["coreWidth"] = core.at("decodeWidth").asInt();
+    vars["usingFPU"] = int(!core.at("fpu").fields.empty());
+    Run constants(in, in.stage);
+    Source parameters(t.boom / "common/parameters.scala");
+    auto parametersBody = classBody(parameters.root, "HasBoomCoreParameters");
+    for (string id : {"logicalRegCount", "lregSz", "brTagSz"})
+      vars[id] = constants.vars[id] =
+          constants.value(definition(parametersBody, id));
+    vars["vaddrBitsExtended"] = 13 + 9 * core.at("pgLevels").asInt();
+    vars["fetchBytes"] = tile.at("icache").at("fetchBytes").asInt();
+    vars["icBlockBytes"] = tile.at("icache").at("blockBytes").asInt();
+    for (string id : {"fetchWidth", "numFetchBufferEntries", "xLen"})
+      vars[id] = core.at(id).asInt();
+    vars["enableSFBOpt"] = int(core.at("enableSFBOpt").asBool());
+    auto scalar = classBody(in.constants.root, "ScalarOpConstants");
+    vars["CFI_SZ"] = constants.value(definition(scalar, "CFI_SZ"));
+    auto frontendParams =
+        classBody(in.front.source.root, "HasBoomFrontendParameters");
+    Run fetch = fetchParameters(in, frontendParams);
+    fetchAndDecode(in, t, fetch, proofs);
+    for (string id : {"RT_FIX", "RT_FLT"})
+      vars[id] = constants.value(definition(scalar, id));
+    vars["ftqSz"] = core.at("ftq").at("nEntries").asInt();
+    for (string id : {"Int", "Fp"})
+      vars["num" + id + "PhysRegs"] =
+          core.at("num" + id + "PhysRegisters").asInt();
+    // Decode the actual wakeup Vec lengths at the issue and FPU boundaries.
+    auto wakeups = [&](string name, string field) {
+      for (auto &port : types.ports(name))
+        if (port.name == "io")
+          return hw(field, in.members.at(port.type).at(field)).size();
+      reject("missing wakeup channel for " + name);
+    };
+    vars["numIntRenameWakeupPorts"] =
+        wakeups("IssueUnitCollapsing_Variant2", "wakeup_ports");
+    vars["numFpWakeupPorts"] = wakeups("FpPipeline", "wakeups");
+    Run stage(in, in.stage);
+    auto cpu = classBody(in.cpu.source.root, "BoomCore");
+    for (string name : {"rename_stage", "fp_rename_stage", "pred_rename_stage"})
+      stage.vars[name] = stage.value(definition(cpu, name));
+    return;
+  }
   for (string id : {"enableSuperscalarSnapshots", "enableSFBOpt",
                     "enableBankedFPFreelist", "enableColumnALUIssue"})
     vars[id] = int(core.at(id).asBool());
@@ -4366,24 +4518,7 @@ void buildRename(Program &p, const Tree &t, const Boundary &boundary,
   auto &rocketFpu = in.load(t.rocket / "tile/FPU.scala");
 
   auto params = classBody(frontend.root, "HasBoomFrontendParameters");
-  auto banks = definition(params, "nBanks");
-  Reader b{banks};
-  b.need("if");
-  Reader cond{b.need("(")};
-  cond.need("cacheParams");
-  cond.need(".");
-  cond.need("fetchBytes");
-  cond.need("<=");
-  bool small = vars.at("fetchBytes").count() <= init.value(cond.code).count();
-  auto one = number(b.next().text);
-  b.need("else");
-  auto two = number(b.next().text);
-  b.done();
-  vars["nBanks"] = small ? one : two;
-  Run fetch(in, in.fetch);
-  for (string key : {"bankWidth", "bankBytes"})
-    fetch.vars[key] = fetch.value(definition(params, key));
-  in.functions["bankAlign"] = definition(params, "bankAlign", "def");
+  Run fetch = fetchParameters(in, params);
   fetch.bundle(classBody(rocketFpu.root, "HasFPUCtrlSigs"), "FPUCtrlSigs");
   for (string key :
        {"bpdMaxMetaLength", "globalHistoryLength", "localHistoryNSets"})
@@ -4408,28 +4543,7 @@ void buildRename(Program &p, const Tree &t, const Boundary &boundary,
   fetch.bundle(classBody(frontend.root, "FetchBundle"), "FetchBundle");
   fetch.bundle(classBody(in.fetch.source.root, "FetchBufferResp"),
                "FetchBufferResp");
-  auto fetchBody = classBody(in.fetch.source.root, "FetchBuffer");
-  fetch.execute(nextStmt(fetchBody));
-  Reader io{nextStmt(fetchBody)};
-  io.need("val");
-  io.need("io");
-  io.need("=");
-  io.need("IO");
-  Reader obj{io.need("(")};
-  io.done();
-  obj.need("new");
-  obj.need("BoomBundle");
-  auto port = fetch.bundle(obj.need("{"), "FetchBuffer_RenamePorts");
-  obj.done();
-  Module module(p, "FetchBuffer", "FetchBuffer", "io", port);
-  fetch.module = &module;
-  fetch.vars["io"] = hw("io", port);
-  fetch.vars["reset"] = hw("reset", "Reset");
-  fetch.block(fetchBody);
-  in.serial["FetchBuffer"] = 1;
-  Run branch(in, in.stage);
-  branch.proofs = proofs;
-  branch.branchDecode(t);
+  fetchAndDecode(in, t, fetch, proofs);
   in.serial["BranchDecode"] = 1;
   in.serial["DecodeUnit"] = 1;
   in.members["Wakeup"] = {

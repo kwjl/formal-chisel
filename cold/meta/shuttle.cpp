@@ -1,8 +1,15 @@
 #include "shuttle.h"
+#include "../native/generic.h"
+#include "arrays.h"
 #include "config.h"
 #include "diplomacy.h"
+#include "execution.h"
+#include "fp.h"
 #include "interpreter.h"
 #include "library.h"
+#include "multiply.h"
+#include "network.h"
+#include "rocket.h"
 #include <fstream>
 
 namespace native::shuttle {
@@ -101,7 +108,8 @@ Program build(const fs::path &sources, const fs::path &dir, unsigned width,
           !c.monitorsEnabled && core.at("retireWidth").asInt() == int(width) &&
           core.at("fetchWidth").asInt() == 4 && core.at("xLen").asInt() == 64,
       "unsupported Shuttle core configuration");
-  auto shuttle = sources / "shuttle/src/main/scala";
+  Tree tree(sources);
+  auto shuttle = tree.shuttle();
   auto b = negotiate(shuttle, c, tile);
   auto &dc = tile.at("dcache");
   auto &dcp = tile.at("dcacheParams");
@@ -117,7 +125,6 @@ Program build(const fs::path &sources, const fs::path &dir, unsigned width,
               tile.at("icache").at("nWays").asInt() == 8 &&
               !tile.at("boundaryBuffers").asBool(),
           "unsupported Shuttle memory geometry");
-  Tree tree(sources);
   vector<LinkedClass> arb, queues;
   auto arbiter = [&](int n, string ty) {
     auto key = "Arbiter" + to_string(n) + "_" + ty;
@@ -142,18 +149,64 @@ Program build(const fs::path &sources, const fs::path &dir, unsigned width,
   const auto &icache = b.from("frontend.masterNode"),
              &dcache = b.from("dcache.node");
   queue(1, "TLBundleE", "TLBundleE_" + dcache.shortName());
-  auto channels = [&](const diplomacy::Bundle &bus,
-                      const vector<string> &suffixes) {
-    int i = 0;
-    for (auto &suffix : suffixes) {
-      auto channel = string("TLBundle") + (bus.hasBCE ? "ABCDE" : "AD")[i++];
-      queue(2, channel + suffix, channel + "_" + bus.shortName());
-    }
-  };
-  channels(icache, {"", ""});
-  channels(dcache, {"_2", "", "", "_2", ""});
-  channels(b, {"_5", "_4", "_4", "_5", ""});
+  std::set<string> generated;
+  fpClasses(generated, core);
+  generated.insert({"AMOALU", "RocketALU", "OptimizationBarrier_PTE",
+                    "OptimizationBarrier_TLBEntryData",
+                    "OptimizationBarrier_UInt"});
+  bufferClasses(generated, b);
+  generated.insert(
+      {"IntXbar_i4_o1", "BundleBridgeNexus_UInt10", "BundleBridgeNexus_UInt32",
+       "BundleBridgeNexus_NoOutput", "BundleBridgeNexus_NoOutput_Variant2",
+       "BundleBridgeNexus_TraceAux",
+       "TLXbar_SlaveXbar_ShuttleTile_i0_o0_a1d8s1k1z1u",
+       "TLXbar_i0_o0_a1d8s1k1z1u", "TLWidthWidget8", "TLWidthWidget8_Variant2",
+       "RVCExpander", "PipelinedMultiplier", "FPUDecoder"});
+  vector<LinkedClass> repeaters;
+  for (auto ch : {"B", "D"}) {
+    auto payload = string("TLBundle") + ch + "_" + b.shortName();
+    repeaters.push_back({"Repeater_" + payload, {payload}});
+    generated.insert(repeaters.back().key);
+  }
+  generated.insert({"ITLB", "PTW", "MulDiv", "L1MetadataArrayBank",
+                    "L1MetadataArrayBanked", "PMAChecker", "PMPChecker_s3"});
+  auto &master = b.from("tlMasterXbar.node");
+  generated.insert("TLXbar_MasterXbar_ShuttleTile_i2_o1_" + master.shortName());
   Program p(dir);
+  for (auto &key : generated) {
+    require(!p.classes.contains(key), "duplicate Shuttle generator " + key);
+    auto &cls = p.classes[key];
+    cls.name = cls.base = key;
+  }
+  buildFP(p, tree, core, true, shuttle);
+  buildLinkedBuffers(p, tree, b,
+                     {{master.shortName(), "TLBundle_3"},
+                      {icache.shortName(), "TLBundle"},
+                      {dcache.shortName(), "TLBundle_2"},
+                      {b.shortName(), "TLBundle_5"}});
+  buildLocalNetwork(p, tree, b, tile, p.top, "TLXbar_i0_o0_a1d8s1k1z1u");
+  buildSignalBridges(p, tree, b);
+  buildTemplates(p, tree.rocket / "util/Repeater.scala", "Repeater", repeaters);
+  buildCompressed(p, tree, core, shuttle / "common/Consts.scala");
+  Scala cpu(readSource(shuttle / "exu/Core.scala"));
+  cpu.seek("new PipelinedMultiplier(");
+  auto w = program_detail::integer(cpu.next());
+  cpu.expect(",");
+  auto latency = program_detail::integer(cpu.next());
+  cpu.expect(")");
+  buildPipelinedMultiplier(p, tree, w, latency);
+  fpuDecode(p, tree, core);
+  auto &alu = p.classes.at("RocketALU");
+  auto consts = readSource(tree.rocket / "rocket/Consts.scala");
+  alu.scala = readSource(tree.rocket / "rocket/ALU.scala") + "\n" + consts;
+  alu.params = {
+      {"xLen", core.at("xLen").asInt()},
+      {"useZbs", core.at("useZbs").asBool()},
+      {"useZbb", core.at("useZbb").asBool()},
+      {"usingConditionalZero", core.at("useConditionalZero").asBool()}};
+  auto &amo = p.classes.at("AMOALU");
+  amo.scala = readSource(tree.rocket / "rocket/AMOALU.scala") + "\n" + consts;
+  amo.params = {{"operandBits", core.at("xLen").asInt()}};
   arbiters(p, tree, arb);
   auto util = tree.chisel / "util";
   buildTemplates(p, util / "Decoupled.scala", "Queue", queues,
@@ -163,6 +216,47 @@ Program build(const fs::path &sources, const fs::path &dir, unsigned width,
   auto bits = program_detail::integer(ic.next());
   ic.expect(", refill_fire)");
   fibonacci(p, tree, {{"MaxPeriodFibonacciLFSR", {bits}}});
+  buildDivider(p, tree, core, shuttle / "exu/Core.scala");
+  buildPMA(p, tree, b);
+  buildITLB(p, tree, b, tile);
+  buildPTW(p, tree, b, tile);
+  LinkContext pmp;
+  pmp.sourceNames = true;
+  pmp.symbol = "PMPChecker_s3";
+  pmp.traits.insert("HasCoreParameters");
+  pmp.types["PMP"] = {"PMP", {}};
+  buildLinked(p, tree.rocket / "rocket/PMP.scala", "PMPChecker",
+              {{"lgMaxSize", 3},
+               {"PRV.SZ", 2},
+               {"nPMPs", core.at("nPMPs").asInt()},
+               {"paddrBits", int(b.addressBits)}},
+              pmp);
+  LinkContext meta;
+  meta.sourceNames = true;
+  meta.traits.insert("HasL1HellaCacheParameters");
+  for (auto t :
+       {"ClientMetadata", "L1Metadata", "L1MetaReadReq", "L1MetaWriteReq"})
+    meta.types[t] = {t, {}};
+  meta.dependencies = {tree.rocket / "tilelink/Metadata.scala",
+                       tree.rocket / "rocket/HellaCache.scala"};
+  meta.methods.push_back(
+      {shuttle / "dmem/DCache.scala", "ShuttleDCacheModule", "onReset"});
+  int sets = dc.at("nSets").asInt(), ways = dc.at("nWays").asInt(),
+      tags = dcp.at("nTagBanks").asInt();
+  require(tags == 4, "unsupported tag bank count");
+  Scala cache(readSource(shuttle / "dmem/DCache.scala"));
+  cache.seek("new L1MetadataArrayBanked(onReset _, nTagBanks,");
+  auto reads = program_detail::integer(cache.next());
+  cache.expect(",");
+  auto writes = program_detail::integer(cache.next());
+  cache.expect(")");
+  buildLinked(p, shuttle / "dmem/TagArray.scala", "L1MetadataArrayBanked",
+              {{"nWays", ways},
+               {"nSets", sets},
+               {"nReadPorts", reads},
+               {"nWritePorts", writes},
+               {"nBanks", tags}},
+              meta, {{"Arbiter", arb}});
   LinkContext bank;
   bank.sourceNames = true;
   bank.types["L1DataReadReq"] = {"L1DataReadReq", {}};
@@ -200,10 +294,26 @@ Program build(const fs::path &sources, const fs::path &dir, unsigned width,
   links.symbol = "ShuttleFetchBuffer";
   links.types["ShuttleUOP"] = {"ShuttleUOP", {}};
   links.types["ShuttleFetchBundle"] = {"ShuttleFetchBundle", {}};
-  buildLinked(p, sources / "FetchBuffer.scala", "ShuttleFetchBuffer",
+  links.dependencies = {shuttle / "util/Utils.scala",
+                        tree.rocket / "rocket/Instructions.scala",
+                        tree.rocket / "rocket/RocketCore.scala"};
+  for (auto method : {"IMM_Z", "IMM_U", "IMM_UJ", "IMM_SB", "IMM_S", "IMM_I"})
+    links.methods.push_back({tree.rocket / "rocket/Consts.scala",
+                             "ScalarOpConstants", method, false});
+  buildLinked(p, shuttle / "ifu/FetchBuffer.scala", "ShuttleFetchBuffer",
               {{"retireWidth", core.at("retireWidth").asInt()},
                {"fetchWidth", core.at("fetchWidth").asInt()}},
               links);
+  // OptimizationBarrier is polymorphic. Resolve its argument types from
+  // the typed call sites after both translation modules have expanded.
+  for (auto &cls :
+       compileBarriers(p, readSource(tree.rocket / "util/package.scala")))
+    p.classes.at(cls.name) = std::move(cls);
+  for (const auto &key : generated) {
+    auto &cls = p.classes.at(key);
+    require(!cls.scala.empty() || !cls.ports.empty(),
+            "unresolved Shuttle generator " + key);
+  }
   std::ofstream file(report);
   file.exceptions(std::ios::failbit | std::ios::badbit);
   file << "{\"design\":{\"tile\":" << c.tiles.front().json()

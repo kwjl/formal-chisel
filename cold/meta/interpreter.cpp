@@ -128,6 +128,7 @@ struct ValueRef {
   bool flip = false, lazy = false, unforcedLiteral = false;
   // Port identity belongs to the value, not its module-local emitted name.
   bool memoryPort = false, uintLiteral = false;
+  int registerInputWidth = 0;
   vector<ValueRef> items;
   Scope *env = nullptr;
   Code expr, pattern;
@@ -261,6 +262,7 @@ struct Circuit {
                result.name.find('\0', 1) == result.name.size() - 1) {
       auto slot = std::stoul(result.name.substr(1));
       if (slot >= first && (pending.at(slot) == "_" + prefix + "_T" ||
+                            pending.at(slot) == prefix + "_REG" ||
                             pending.at(slot).starts_with(name + "_")))
         pending[slot] = name;
     }
@@ -298,6 +300,7 @@ struct Interpreter {
   bool splitMemoryWrites = false;
   bool linkedConnections = false;
   const DiplomacyContext *diplomacy = nullptr;
+  const map<string, vector<LinkedClass>> *families = nullptr;
   map<string, bool> edgeInputs;
   string rootName(const V &v) const {
     return v.name.substr(0, v.name.find_first_of(".["));
@@ -330,6 +333,7 @@ struct Interpreter {
     return a;
   }
   string sourceLabel;
+  size_t labelFile = 0;
   set<string> mixed;
   bool sourceApplications = false;
   map<string, Scope *> bundleScopes;
@@ -1261,9 +1265,14 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
         (id == "RegInit" || id == "WireDefault" || id == "WireInit"))
       t.resize(1);
     auto name = bind.empty() ? (wire ? "_wire" : "_reg") : bind;
+    if (sourceNames && bind.empty() && enable)
+      name = "r"; // RegEnable.apply declares val r = Reg(...).
     if (sourceNames && next && !reset &&
-        (t.starts_with("U") || t.starts_with("S"))) {
-      t.resize(1);
+        (t.starts_with("U") || t.starts_with("S")) &&
+        (t.size() == 1 || std::isdigit(static_cast<unsigned char>(t[1])))) {
+      // A Bool remains a one-bit Bool across an uninitialized RegNext.
+      if (t != "U1")
+        t.resize(1);
       if (bind.empty())
         name = (module().prefix.empty() ? "" : module().prefix + "_") + "REG";
     }
@@ -1290,12 +1299,19 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
       require(!clock.empty() && (!reset || !this->reset.empty()),
               "register requires an active clock and any initialization needs "
               "a reset");
+      // RegNext inside map can become an element of a named Scala Seq.
+      // Keep its default REG label until that collection has been bound.
+      bool deferred = sourceApplications && next && bind.empty() && !reset &&
+                      !module().prefix.empty() &&
+                      name == module().prefix + "_REG";
       out = define(
-          name,
+          deferred ? "" : name,
           reset ? "RegInit(" + t + ", " + clock + ", " + this->reset + ", " +
                       args[id == "RegInit" ? args.size() - 1 : 1].ref() + ")"
                 : "Reg(" + t + ", " + clock + ")",
           t);
+      if (deferred)
+        module().pending.back() = name;
       if (enable)
         emit("when (" + args.back().ref() + ") {");
       if (sourceNames && next && vectorType(out.ty) && args[0].ty == out.ty &&
@@ -1306,6 +1322,10 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
       if (enable)
         emit("}");
     }
+    // The RegNext element width is unknown in FIRRTL, but Scala
+    // operations such as UIntToOH can use the known source width.
+    if (next && !reset && out.ty == "U" && args[0].ty.size() > 1)
+      out.registerInputWidth = widthOf(args[0]);
     return out;
   }
   if (id == "Mux") {
@@ -1347,6 +1367,9 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
       return pack(xs);
     }
     require(n * int64_t(widthOf(x)) <= 65536, "Fill too wide");
+    // Chisel lowers replication of a single bit to a constant mask mux.
+    if (sourceNames && widthOf(x) == 1 && n > 1 && n < 63)
+      return mux(x, lit((int64_t{1} << n) - 1, n), lit(0, n));
     vector<V> powers;
     for (; n; n >>= 1) {
       if (n & 1)
@@ -1379,6 +1402,8 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
   if (id == "UIntToOH") {
     require(args.size() == 1 || args.size() == 2, "UIntToOH arity");
     auto x = args[0];
+    if (x.ty == "U" && x.registerInputWidth)
+      x.ty = bits(x.registerInputWidth);
     if (args.size() == 2 && args[1].count() == 1)
       return lit(1);
     if (args.size() == 2 && widthOf(x) > width(args[1].count()))
@@ -1475,6 +1500,9 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
       return result;
     }
     if (id == "Mux1H" && sourceNames) {
+      // The Chisel sequence overload returns the sole element directly.
+      if (sourceApplications && xs.size() == 1)
+        return xs.front();
       vector<V> masked;
       for (size_t j = 0; j < xs.size(); ++j)
         masked.push_back(mux(sel[j], xs[j], lit(0)));
@@ -1482,7 +1510,9 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
       for (size_t j = 1; j < masked.size(); ++j)
         result = binary("|", result, masked[j]);
       return primitive("WireInit", {result.asType(), result},
-                       "_" + module().prefix + "_WIRE");
+                       !sourceApplications || bind.empty()
+                           ? "_" + module().prefix + "_WIRE"
+                           : bind);
     }
     if (id == "Mux1H") {
       V result = lit(0);
@@ -1828,11 +1858,11 @@ V Interpreter::construct(string name, Args args, Scope *local) {
 }
 
 V Interpreter::instantiate(string name, Args args, bool root) {
-  if (!root && diplomacy && diplomacy->modules.contains(name)) {
+  if (!root && families && families->contains(name)) {
     // Resolve external child constructors by their Scala values and the
     // structural ABI of their Data arguments. Equivalent payload names can
     // occur in different scopes even on a single negotiated link.
-    for (const auto &site : diplomacy->modules.at(name)) {
+    for (const auto &site : families->at(name)) {
       if (site.arguments.size() != args.size())
         continue;
       bool match = true;
@@ -3085,6 +3115,19 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
           v = lit(int(method == "andR"));
           continue;
         }
+        // Rocket's Seq[Bool] extension reduces the sequence left to
+        // right, whereas Bits.orR is a reduction on a packed bit vector.
+        if (std::all_of(v.items.begin(), v.items.end(),
+                        [](const V &x) { return x.ty == "U1"; })) {
+          auto value = v.items.front();
+          for (size_t j = 1; j < v.items.size(); ++j)
+            value = binary(method == "orR"    ? "||"
+                           : method == "andR" ? "&&"
+                                              : "^",
+                           value, v.items[j]);
+          v = value;
+          continue;
+        }
         v = asUInt(v);
       }
       v = op(method == "orR"    ? "orr"
@@ -3180,6 +3223,10 @@ V Interpreter::statement(Scope *s, Code code) {
   if (r.take("import")) {
     auto name = r.next().text;
     r.need(".");
+    while (r.code.size() >= 3 && r.code[1].text == ".") {
+      name = r.next().text;
+      r.need(".");
+    }
     auto obj = lookup(s, name);
     require(obj.kind == V::Object, "expected object import");
     if (r.take("_"))
@@ -3337,7 +3384,7 @@ V Interpreter::statement(Scope *s, Code code) {
     emit("when (" + active.ref() + ") {");
     if (!sourceLabel.empty()) {
       auto where = code.front().line;
-      auto line = sources.front().lines.at(where - 1);
+      auto line = sources.at(labelFile).lines.at(where - 1);
       string text = "Assertion failed";
       if (args.size() > 1)
         text += ": " + msg.substr(1, msg.size() - 2);
@@ -3604,6 +3651,12 @@ void buildTemplates(Program &p, const fs::path &file, const string &name,
 
 void buildLinked(Program &p, const fs::path &file, const string &top,
                  const map<string, int> &params, const LinkContext &links) {
+  buildLinked(p, file, top, params, links, {});
+}
+
+void buildLinked(Program &p, const fs::path &file, const string &top,
+                 const map<string, int> &params, const LinkContext &links,
+                 const std::map<string, vector<LinkedClass>> &families) {
   Interpreter i(p);
   auto bind = [&](const auto &table, auto &dest) {
     for (auto &[name, spec] : table) {
@@ -3629,8 +3682,7 @@ void buildLinked(Program &p, const fs::path &file, const string &top,
   i.linkedConnections = true;
   i.sourceNames = links.sourceNames;
   if (links.sourceLocations) {
-    require(links.dependencies.empty() && links.methods.empty(),
-            "source labels require a single linked file");
+    i.labelFile = links.dependencies.size();
     i.sourceLabel = file.filename().string();
   }
   // Parallel linked roots import the same set of initial layouts. Avoid
@@ -3646,6 +3698,13 @@ void buildLinked(Program &p, const fs::path &file, const string &top,
   bind(links.types, i.typeLinks);
   map<string, string> modules;
   bind(links.modules, modules);
+  if (!families.empty()) {
+    i.families = &families;
+    i.sourceApplications = true;
+    for (const auto &[_, sites] : families)
+      for (const auto &site : sites)
+        modules.emplace(site.key, site.key);
+  }
   i.import(modules);
   for (auto &f : links.dependencies)
     i.read(f);
@@ -3676,10 +3735,14 @@ void buildLinked(Program &p, const fs::path &file, const string &top,
       start = end + 1;
     }
   }
+  map<fs::path, Code> methodFiles;
   for (auto &method : links.methods) {
-    auto &root = i.sources.emplace_back(method.file).root;
-    operators(root);
-    auto body = classBody(root, method.owner);
+    if (!methodFiles.contains(method.file)) {
+      auto &root = i.sources.emplace_back(method.file).root;
+      operators(root);
+      methodFiles.emplace(method.file, root);
+    }
+    auto body = classBody(methodFiles.at(method.file), method.owner);
     bool found = false;
     for (size_t j = 0; j + 1 < body.size(); ++j) {
       if (body[j].text != "def" || body[j + 1].text != method.name)
@@ -3688,7 +3751,7 @@ void buildLinked(Program &p, const fs::path &file, const string &top,
       auto code = body.subspan(j);
       i.block(&i.global, statementOf(code));
       auto &fn = i.global.vars.at(method.name);
-      if (fn.groups.empty())
+      if (method.etaExpand && fn.groups.empty())
         fn.groups.emplace_back();
       found = true;
     }
@@ -3698,10 +3761,17 @@ void buildLinked(Program &p, const fs::path &file, const string &top,
   // wildcard values. Other packages are handled by the primitive table.
   if (!links.dependencies.empty()) {
     auto &code = mainSource;
-    for (size_t n = 0; n + 3 < code.size(); ++n)
-      if (code[n].text == "import" && i.objects.contains(code[n + 1].text) &&
-          code[n + 2].text == "." && code[n + 3].text == "_")
-        i.statement(&i.global, Code(code).subspan(n, 4));
+    for (size_t n = 0; n + 3 < code.size(); ++n) {
+      if (code[n].text != "import")
+        continue;
+      size_t j = n + 1;
+      while (j + 2 < code.size() && code[j + 1].text == "." &&
+             code[j + 2].text != "_")
+        j += 2;
+      if (j + 2 < code.size() && i.objects.contains(code[j].text) &&
+          code[j + 1].text == "." && code[j + 2].text == "_")
+        i.statement(&i.global, Code(code).subspan(n, j + 3 - n));
+    }
   }
   i.instantiate(ident(top), {}, true);
 }
@@ -3718,6 +3788,7 @@ void interpretDiplomacyBody(Module &m, const fs::path &file,
                             const DiplomacyContext &context) {
   Interpreter i(m.program);
   i.diplomacy = &context;
+  i.families = &context.modules;
   i.linkedConnections = i.sourceNames = true;
   map<string, string> imports;
   for (const auto &[_, family] : context.modules)

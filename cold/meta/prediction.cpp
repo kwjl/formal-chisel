@@ -167,7 +167,7 @@ string tableKey(unsigned i) {
 struct TageParams {
   vector<Table> tables;
   unsigned period;
-  bool single;
+  bool single = false, separate = false;
   explicit TageParams(Scala s) {
     s.seek(
         "case class BoomTageParams(tableInfo: Seq[Tuple3[Int,Int,Int]]=Seq(");
@@ -186,16 +186,21 @@ struct TageParams {
     } while (s.take(","));
     s.expect("), uBitPeriod: Int =");
     period = number(s);
-    s.expect(",singlePorted:Boolean =");
-    single = s.take("true");
-    if (!single)
-      s.expect("false");
+    separate = !s.take(",singlePorted:Boolean =");
+    if (!separate) {
+      single = s.take("true");
+      if (!single)
+        s.expect("false");
+    }
     s.expect(")");
     require(tables.size() == 6 && std::has_single_bit(period) && period > 1,
             "expected six TAGE tables and power-of-two uBitPeriod");
     s.seek(
         "val tt = params.tableInfo map { case (n,l,s) => { val t = Module(new "
-        "TageTable(n,s,l,params.uBitPeriod,params.singlePorted))");
+        "TageTable(n,s,l,params.uBitPeriod");
+    if (!separate)
+      s.expect(",params.singlePorted");
+    s.expect("))");
   }
 };
 
@@ -227,7 +232,8 @@ void table(Program &p, Scala s, const TageParams &params, unsigned i,
          "UInt(tagSz.W) val ctr = UInt(3.W)}");
   string entry = tableKey(i) + "Entry";
   record(p, entry, {"valid: U1", "tag: " + bits(tag), "ctr: U3"});
-  Module m(p, tableKey(i), "TageTable", "io", "Bundle_16");
+  Module m(p, tableKey(i), "TageTable", "io",
+           params.separate ? "Bundle_18" : "Bundle_16");
   Emit g(m);
   g.reset(rows);
   auto hash = [&](const string &idx, const string &key, const string &pc,
@@ -256,17 +262,53 @@ void table(Program &p, Scala s, const TageParams &params, unsigned i,
   s.seek("val (s1_hashed_idx,s1_tag) = "
          "compute_tag_and_hash(fetchIdx(io.f1_req_pc),io.f1_req_ghist)");
   hash("s1_hashed_idx", "s1_tag", "io.f1_req_pc", "io.f1_req_ghist");
-  s.expect("val us = SyncReadMem(nRows,Vec(bankWidth*2,Bool()))"
-           "val table = SyncReadMem(nRows,Vec(bankWidth,UInt(tageEntrySz.W)))"
-           "us.suggestName(s\"tage_u_${histLength}\") "
-           "table.suggestName(s\"tage_table_${histLength}\")");
-  auto us = g.op("tage_u_" + to_string(hist), "SyncReadMem", to_string(rows),
-                 vec(bank * 2));
-  auto mem = g.op("tage_table_" + to_string(hist), "SyncReadMem",
-                  to_string(rows), vecOf(bank, bits(eb)));
-  g.next("s2_tag", "s1_tag");
-  g.wire("s2_req_rtage", vecOf(bank, entry));
-  g.wire("s2_req_rus", vec(bank * 2));
+  string us, mem;
+  if (params.separate) {
+    // BOOM v3 keeps the two usefulness bits in independent memories.
+    for (string id : {"hi_us", "lo_us"}) {
+      s.expect("val " + id + " = SyncReadMem(nRows,Vec(bankWidth,Bool()))");
+      g.op(id, "SyncReadMem", to_string(rows), vec(bank));
+    }
+    s.expect(
+        "val table = SyncReadMem(nRows,Vec(bankWidth,UInt(tageEntrySz.W)))");
+    mem = g.op("table", "SyncReadMem", to_string(rows), vecOf(bank, bits(eb)));
+    s.seek("val s2_tag = RegNext(s1_tag) val s2_req_rtage = "
+           "VecInit(table.read(s1_hashed_idx, "
+           "io.f1_req_valid).map(_.asTypeOf(new TageEntry)))");
+    g.next("s2_tag", "s1_tag");
+    auto port = g.read("s2_req_rtage", mem, "s1_hashed_idx", "io.f1_req_valid",
+                       ib, ib, true);
+    vector<string> loaded;
+    for (auto &lane : g.elems(port, bank)) {
+      auto v = g.wire("_s2_req_rtage_WIRE", entry);
+      auto raw = g.wire("_s2_req_rtage_WIRE", bits(eb), lane);
+      m.assign(v + ".ctr", g.slice("_s2_req_rtage_T", raw, 2, 0));
+      m.assign(v + ".tag", g.slice("_s2_req_rtage_T", raw, tag + 2, 3));
+      m.assign(v + ".valid", g.bit("_s2_req_rtage_T", raw, tag + 3));
+      loaded.push_back(v);
+    }
+    auto result = g.wire("s2_req_rtage", vecOf(bank, entry));
+    for (unsigned w = 0; w < bank; ++w)
+      m.connect(entry, index(result, w), loaded[w]);
+    for (string part : {"hi", "lo"}) {
+      auto id = "s2_req_r" + part + "us";
+      s.expect("val " + id + "=" + part +
+               "_us.read(s1_hashed_idx,io.f1_req_valid)");
+      g.read(id, part + "_us", "s1_hashed_idx", "io.f1_req_valid", ib, ib);
+    }
+  } else {
+    s.expect("val us = SyncReadMem(nRows,Vec(bankWidth*2,Bool()))"
+             "val table = SyncReadMem(nRows,Vec(bankWidth,UInt(tageEntrySz.W)))"
+             "us.suggestName(s\"tage_u_${histLength}\") "
+             "table.suggestName(s\"tage_table_${histLength}\")");
+    us = g.op("tage_u_" + to_string(hist), "SyncReadMem", to_string(rows),
+              vec(bank * 2));
+    mem = g.op("tage_table_" + to_string(hist), "SyncReadMem", to_string(rows),
+               vecOf(bank, bits(eb)));
+    g.next("s2_tag", "s1_tag");
+    g.wire("s2_req_rtage", vecOf(bank, entry));
+    g.wire("s2_req_rus", vec(bank * 2));
+  }
   s.seek("val s2_req_rhits = VecInit(s2_req_rtage.map(e => e.valid && e.tag "
          "=== s2_tag && !doing_reset))");
   vector<string> hits;
@@ -278,6 +320,18 @@ void table(Program &p, Scala s, const TageParams &params, unsigned i,
   }
   g.fill("s2_req_rhits", "U1", hits);
   for (unsigned w = 0; w < bank; ++w) {
+    if (params.separate) {
+      auto r = index("io.f3_resp", w);
+      string name = "io_f3_resp_" + to_string(w);
+      m.assign(r + ".valid",
+               g.next(name + "_valid_REG", index("s2_req_rhits", w), "U1"));
+      auto value = g.op("_" + name + "_bits_u_T", "cat",
+                        index("s2_req_rhius", w), index("s2_req_rlous", w));
+      m.assign(r + ".bits.u", g.next(name + "_bits_u_REG", value));
+      m.assign(r + ".bits.ctr", g.next(name + "_bits_ctr_REG",
+                                       index("s2_req_rtage", w) + ".ctr"));
+      continue;
+    }
     auto r = index("io.f2_resp", w);
     m.assign(r + ".valid", index("s2_req_rhits", w));
     m.assign(r + ".bits.u",
@@ -295,93 +349,157 @@ void table(Program &p, Scala s, const TageParams &params, unsigned i,
   m.assign(ctr, g.inc(tmp(ctr), ctr));
   g.end();
   g.inv("doing_clear_u", g.slice("_doing_clear_u_T", ctr, ub - 1, 0));
-  for (string v : {"clear_u_hi", "clear_u_lo"})
-    g.op(v, "eq", g.bit(tmp(v), ctr, ub + ib), u(v == "clear_u_hi"));
-  g.op("clear_u_idx", "shr", ctr, to_string(ub));
-  vector<string> alternating, duplicated;
-  for (unsigned j = 0; j < bank * 2; ++j) {
-    alternating.push_back(j % 2 ? "clear_u_hi" : "clear_u_lo");
-    duplicated.push_back(index("io.update_u_mask", j / 2));
+  vector<string> duplicated;
+  if (params.separate) {
+    for (string part : {"hi", "lo"}) {
+      auto name = "doing_clear_u_" + part;
+      s.seek("val " + name +
+             "=doing_clear_u && "
+             "clear_u_ctr(log2Ceil(uBitPeriod)+log2Ceil(nRows))===");
+      auto level = number(s);
+      s.expect(".U");
+      auto selected =
+          g.op(tmp(name), "eq", g.bit(tmp(name), ctr, ib + ub), u(level));
+      g.op(name, "and", "doing_clear_u", selected);
+    }
+    g.op("clear_u_idx", "shr", ctr, to_string(ub));
+  } else {
+    for (string v : {"clear_u_hi", "clear_u_lo"})
+      g.op(v, "eq", g.bit(tmp(v), ctr, ub + ib), u(v == "clear_u_hi"));
+    g.op("clear_u_idx", "shr", ctr, to_string(ub));
+    vector<string> alternating;
+    for (unsigned j = 0; j < bank * 2; ++j) {
+      alternating.push_back(j % 2 ? "clear_u_hi" : "clear_u_lo");
+      duplicated.push_back(index("io.update_u_mask", j / 2));
+    }
+    auto clear = g.fill("_clear_u_mask_WIRE", "U1", alternating);
+    g.pack("_clear_u_mask_T", g.elems(clear, bank * 2), "clear_u_mask");
   }
-  auto clear = g.fill("_clear_u_mask_WIRE", "U1", alternating);
-  g.pack("_clear_u_mask_T", g.elems(clear, bank * 2), "clear_u_mask");
   s.seek("val (update_idx,update_tag) = "
          "compute_tag_and_hash(fetchIdx(io.update_pc),io.update_hist)");
   hash("update_idx", "update_tag", "io.update_pc", "io.update_hist");
   g.wire("update_wdata", vecOf(bank, entry));
-  s.expect("val update_wdata = Wire(Vec(bankWidth,new TageEntry)) val wen = "
-           "WireInit(doing_reset || io.update_mask.reduce(_||_))");
-  auto we = g.op("_wen_T", "or", "doing_reset",
-                 g.reduce("_wen_T", "io.update_mask", bank));
-  g.wire("wen", "U1", we);
-  auto read = [&](string dst, string memory, string enable) {
-    string valid = "io.f1_req_valid";
-    if (params.single)
-      valid = g.op(tmp(dst), "and", g.inv(tmp(dst), enable), valid);
-    return g.read(dst, memory, "s1_hashed_idx", valid, ib, ib);
-  };
-  auto rdata = read("rdata", mem, "wen");
-  g.when(g.op("_T", "and", g.next("REG", "wen", "U1"), u(params.single)));
-  auto invalid = g.wire("_WIRE", vecOf(bank, entry));
-  for (auto &v : g.elems(invalid, bank)) {
-    m.assign(v + ".ctr", u(0, 3));
-    m.assign(v + ".tag", u(0, tag));
-    m.assign(v + ".valid", zero);
+  if (params.separate) {
+    s.expect(
+        "val update_wdata=Wire(Vec(bankWidth,new TageEntry)) "
+        "table.write(Mux(doing_reset,reset_idx,update_idx), "
+        "Mux(doing_reset,VecInit(Seq.fill(bankWidth){0.U(tageEntrySz.W)}),"
+        "VecInit(update_wdata.map(_.asUInt))),"
+        "Mux(doing_reset,~(0.U(bankWidth.W)),io.update_mask.asUInt).asBools)");
+    auto addr = g.op("_T", "mux", "doing_reset", "reset_idx", "update_idx");
+    auto reset = g.fill("_WIRE", bits(eb), vector<string>(bank, u(0, eb)));
+    vector<string> packed;
+    for (auto &v : g.elems("update_wdata", bank))
+      packed.push_back(g.pack("_T", {v + ".ctr", v + ".tag", v + ".valid"}));
+    auto values = g.fill("_WIRE", bits(eb), packed);
+    auto data = g.op("_T", "mux", "doing_reset", reset, values);
+    auto mask = [&](const string &test, const string &input) {
+      auto all = g.op("_T", "not", u(0, bank));
+      auto flags = g.pack("_T", g.elems(input, bank));
+      return g.bools("_T", g.op("_T", "mux", test, all, flags), bank);
+    };
+    g.write(mem, addr, data, mask("doing_reset", "io.update_mask"));
+    for (string part : {"hi", "lo"}) {
+      auto id = "update_" + part + "_wdata", clear = "doing_clear_u_" + part;
+      s.expect("val " + id + "=Wire(Vec(bankWidth,Bool())) " + part +
+               "_us.write("
+               "Mux(doing_reset,reset_idx,Mux(" +
+               clear +
+               ",clear_u_idx,update_idx)),"
+               "Mux(doing_reset || " +
+               clear + ",VecInit((0.U(bankWidth.W)).asBools)," + id +
+               "),"
+               "Mux(doing_reset || " +
+               clear +
+               ",~(0.U(bankWidth.W)),io.update_u_mask.asUInt).asBools)");
+      g.wire(id, vec(bank));
+      auto writeIdx =
+          g.op("_T", "mux", "doing_reset", "reset_idx",
+               g.op("_T", "mux", clear, "clear_u_idx", "update_idx"));
+      auto resetU = g.op("_T", "or", "doing_reset", clear);
+      auto init = g.fill("_WIRE", "U1", vector<string>(bank, zero));
+      auto payload = g.op("_T", "mux", resetU, init, id);
+      auto bits =
+          mask(g.op("_T", "or", "doing_reset", clear), "io.update_u_mask");
+      g.write(part + "_us", g.slice("_T", writeIdx, ib - 1, 0), payload, bits);
+    }
+  } else {
+    s.expect("val update_wdata = Wire(Vec(bankWidth,new TageEntry)) val wen = "
+             "WireInit(doing_reset || io.update_mask.reduce(_||_))");
+    auto we = g.op("_wen_T", "or", "doing_reset",
+                   g.reduce("_wen_T", "io.update_mask", bank));
+    g.wire("wen", "U1", we);
+    auto read = [&](string dst, string memory, string enable) {
+      string valid = "io.f1_req_valid";
+      if (params.single)
+        valid = g.op(tmp(dst), "and", g.inv(tmp(dst), enable), valid);
+      return g.read(dst, memory, "s1_hashed_idx", valid, ib, ib);
+    };
+    auto rdata = read("rdata", mem, "wen");
+    g.when(g.op("_T", "and", g.next("REG", "wen", "U1"), u(params.single)));
+    auto invalid = g.wire("_WIRE", vecOf(bank, entry));
+    for (auto &v : g.elems(invalid, bank)) {
+      m.assign(v + ".ctr", u(0, 3));
+      m.assign(v + ".tag", u(0, tag));
+      m.assign(v + ".valid", zero);
+    }
+    m.assign("s2_req_rtage", invalid);
+    g.otherwise();
+    vector<string> loaded;
+    for (auto &v : g.elems(rdata, bank)) {
+      auto x = g.wire("_WIRE", entry);
+      auto in = g.wire("_WIRE", bits(eb), v);
+      m.assign(x + ".ctr", g.slice("_T", in, 2, 0));
+      m.assign(x + ".tag", g.slice("_T", in, tag + 2, 3));
+      m.assign(x + ".valid", g.bit("_T", in, tag + 3));
+      loaded.push_back(x);
+    }
+    auto loadedWire = g.wire("_WIRE", vecOf(bank, entry));
+    for (unsigned j = 0; j < bank; ++j)
+      m.connect(entry, index(loadedWire, j), loaded[j]);
+    m.assign("s2_req_rtage", loadedWire);
+    g.end();
+    g.when("wen");
+    g.op("widx", "mux", "doing_reset", "reset_idx", "update_idx");
+    auto resets =
+        g.fill("_wdata_WIRE", bits(eb), vector<string>(bank, u(0, eb)));
+    vector<string> packed;
+    for (auto &v : g.elems("update_wdata", bank))
+      packed.push_back(
+          g.pack("_wdata_T", {v + ".ctr", v + ".tag", v + ".valid"}));
+    auto payload = g.fill("_wdata_WIRE", bits(eb), packed);
+    g.op("wdata", "mux", "doing_reset", resets, payload);
+    auto full = g.op("_wmask_T", "not", u(0, bank));
+    auto updates = g.pack("_wmask_T", g.elems("io.update_mask", bank));
+    g.op("wmask", "mux", "doing_reset", full, updates);
+    g.write(mem, "widx", "wdata", g.bools("_T", "wmask", bank));
+    g.end();
+    s.seek("val update_u_mask = VecInit((0 until bankWidth*2) map {i => "
+           "io.update_u_mask(i/2)})");
+    g.fill("update_u_mask", "U1", duplicated);
+    auto needs = g.op("_update_u_wen_T", "or", "doing_reset", "doing_clear_u");
+    auto mask = g.reduce("_update_u_wen_T", "update_u_mask", bank * 2);
+    g.wire("update_u_wen", "U1", g.op("_update_u_wen_T", "or", needs, mask));
+    m.assign("s2_req_rus", read("u_rdata", us, "update_u_wen"));
+    g.when("update_u_wen");
+    auto widx = g.op(
+        "widx", "mux", "doing_reset", "reset_idx",
+        g.op("_widx_T", "mux", "doing_clear_u", "clear_u_idx", "update_idx"));
+    auto reset = g.op("_wdata_T", "or", "doing_reset", "doing_clear_u");
+    auto low = g.fill("_wdata_WIRE", "U1", vector<string>(bank * 2, zero));
+    auto uv = g.pack("_wdata_T", g.elems("io.update_u", bank));
+    auto updated =
+        g.fill("_wdata_WIRE", "U1", g.bools("_wdata_T", uv, bank * 2));
+    auto wd = g.op("wdata", "mux", reset, low, updated);
+    auto all = g.op("_wmask_T", "not", u(0, bank * 2));
+    auto flags = g.pack("_wmask_T", g.elems("update_u_mask", bank * 2));
+    auto wm =
+        g.op("wmask", "mux", "doing_reset", all,
+             g.op("_wmask_T", "mux", "doing_clear_u", "clear_u_mask", flags));
+    auto enables = g.bools("_T", wm, bank * 2);
+    g.write(us, g.slice("_T", widx, ib - 1, 0), wd, enables);
+    g.end();
   }
-  m.assign("s2_req_rtage", invalid);
-  g.otherwise();
-  vector<string> loaded;
-  for (auto &v : g.elems(rdata, bank)) {
-    auto x = g.wire("_WIRE", entry);
-    auto in = g.wire("_WIRE", bits(eb), v);
-    m.assign(x + ".ctr", g.slice("_T", in, 2, 0));
-    m.assign(x + ".tag", g.slice("_T", in, tag + 2, 3));
-    m.assign(x + ".valid", g.bit("_T", in, tag + 3));
-    loaded.push_back(x);
-  }
-  auto loadedWire = g.wire("_WIRE", vecOf(bank, entry));
-  for (unsigned j = 0; j < bank; ++j)
-    m.connect(entry, index(loadedWire, j), loaded[j]);
-  m.assign("s2_req_rtage", loadedWire);
-  g.end();
-  g.when("wen");
-  g.op("widx", "mux", "doing_reset", "reset_idx", "update_idx");
-  auto resets = g.fill("_wdata_WIRE", bits(eb), vector<string>(bank, u(0, eb)));
-  vector<string> packed;
-  for (auto &v : g.elems("update_wdata", bank))
-    packed.push_back(
-        g.pack("_wdata_T", {v + ".ctr", v + ".tag", v + ".valid"}));
-  auto payload = g.fill("_wdata_WIRE", bits(eb), packed);
-  g.op("wdata", "mux", "doing_reset", resets, payload);
-  auto full = g.op("_wmask_T", "not", u(0, bank));
-  auto updates = g.pack("_wmask_T", g.elems("io.update_mask", bank));
-  g.op("wmask", "mux", "doing_reset", full, updates);
-  g.write(mem, "widx", "wdata", g.bools("_T", "wmask", bank));
-  g.end();
-  s.seek("val update_u_mask = VecInit((0 until bankWidth*2) map {i => "
-         "io.update_u_mask(i/2)})");
-  g.fill("update_u_mask", "U1", duplicated);
-  auto needs = g.op("_update_u_wen_T", "or", "doing_reset", "doing_clear_u");
-  auto mask = g.reduce("_update_u_wen_T", "update_u_mask", bank * 2);
-  g.wire("update_u_wen", "U1", g.op("_update_u_wen_T", "or", needs, mask));
-  m.assign("s2_req_rus", read("u_rdata", us, "update_u_wen"));
-  g.when("update_u_wen");
-  auto widx = g.op(
-      "widx", "mux", "doing_reset", "reset_idx",
-      g.op("_widx_T", "mux", "doing_clear_u", "clear_u_idx", "update_idx"));
-  auto reset = g.op("_wdata_T", "or", "doing_reset", "doing_clear_u");
-  auto low = g.fill("_wdata_WIRE", "U1", vector<string>(bank * 2, zero));
-  auto uv = g.pack("_wdata_T", g.elems("io.update_u", bank));
-  auto updated = g.fill("_wdata_WIRE", "U1", g.bools("_wdata_T", uv, bank * 2));
-  auto wd = g.op("wdata", "mux", reset, low, updated);
-  auto all = g.op("_wmask_T", "not", u(0, bank * 2));
-  auto flags = g.pack("_wmask_T", g.elems("update_u_mask", bank * 2));
-  auto wm =
-      g.op("wmask", "mux", "doing_reset", all,
-           g.op("_wmask_T", "mux", "doing_clear_u", "clear_u_mask", flags));
-  auto enables = g.bools("_T", wm, bank * 2);
-  g.write(us, g.slice("_T", widx, ib - 1, 0), wd, enables);
-  g.end();
   s.seek("val wrbypass_tags = Reg(Vec(nWrBypassEntries,UInt(tagSz.W)))");
   g.reg("wrbypass_tags", vecOf(bypass, bits(tag)));
   g.reg("wrbypass_idxs", vecOf(bypass, bits(ib)));
@@ -425,6 +543,12 @@ void table(Program &p, Scala s, const TageParams &params, unsigned i,
              g.op(t, "mux", index("io.update_alloc", w), alloc, next));
     m.assign(v + ".valid", one);
     m.assign(v + ".tag", "update_tag");
+    if (params.separate)
+      for (string part : {"hi", "lo"}) {
+        auto id = "update_" + part + "_wdata";
+        m.assign(index(id, w), g.bit(tmp(id + "_" + to_string(w)),
+                                     index("io.update_u", w), part == "hi"));
+      }
   }
   s.seek("when (io.update_mask.reduce(_||_)) { when "
          "(wrbypass_hits.reduce(_||_)) {");
@@ -552,7 +676,7 @@ struct Conditional {
   }
 };
 
-void loop(Program &p, Scala base, Scala s, unsigned bank) {
+void loop(Program &p, Scala base, Scala s, unsigned bank, bool v3) {
   s.seek("class LoopBranchPredictorBank");
   s.seek("val tagSz =");
   unsigned tag = number(s);
@@ -569,7 +693,7 @@ void loop(Program &p, Scala base, Scala s, unsigned bank) {
            "reset_idx := reset_idx + doing_reset when (reset_idx === "
            "(nSets-1).U) { doing_reset := false.B }");
   {
-    Module m(p, loopColumn, loopColumn, "io", "Bundle_14");
+    Module m(p, loopColumn, loopColumn, "io", v3 ? "Bundle_16" : "Bundle_14");
     Emit g(m);
     g.reset(rows);
     Conditional eval{s, g, ib, {}};
@@ -1759,7 +1883,9 @@ void predictor(Program &p, const Tree &tree, const Value &core, unsigned bank,
   s.seek(
       "val banked_predictors=(0 until nBanks) map (b=>{val m=Module(if(useBPD) "
       "new ComposedBranchPredictorBank else new NullBranchPredictorBank)");
-  Module m(p, predictorName, predictorName, "io", "Bundle_20");
+  bool v3 = tree.boom.filename() == "v3";
+  Module m(p, predictorName, predictorName, "io",
+           v3 ? "Bundle_22" : "Bundle_20");
   Emit g(m);
   string bp = "banked_predictors_", lh = "banked_lhist_providers_";
   auto port = [&](string root, unsigned i) {
@@ -2013,7 +2139,7 @@ void predictor(Program &p, const Tree &tree, const Value &core, unsigned bank,
         if (field == "valid")
           value = j ? second : uv;
         else if (field == "pc")
-          value = j ? align(t, pc, true) : pc;
+          value = (j || v3) ? align(t, pc, j) : pc;
         else if (field == "cfi_idx.valid")
           value = g.op(t, "and", cfi + "valid",
                        g.op(t, j ? "geq" : "lt", cfi + "bits", u(bank)));
@@ -2075,16 +2201,21 @@ void buildPrediction(Program &p, const Tree &tree, const Boundary &,
           {"bpdMaxMetaLength", core.at("bpdMaxMetaLength").asInt()},
           {"globalHistoryLength", core.at("globalHistoryLength").asInt()},
           {"localHistoryLength", core.at("localHistoryLength").asInt()}});
-  bim(p, base, Scala(readSource(tree.boom / "ifu/bpd/bim.scala")), width / 2);
-  btb(p, base, Scala(readSource(tree.boom / "ifu/bpd/btb.scala")), width / 2);
-  faubtb2(p, base, Scala(readSource(tree.boom / "ifu/bpd/faubtb2.scala")),
-          width / 2);
+  bool v3 = tree.boom.filename() == "v3";
+  if (!v3) {
+    bim(p, base, Scala(readSource(tree.boom / "ifu/bpd/bim.scala")), width / 2);
+    btb(p, base, Scala(readSource(tree.boom / "ifu/bpd/btb.scala")), width / 2);
+    faubtb2(p, base, Scala(readSource(tree.boom / "ifu/bpd/faubtb2.scala")),
+            width / 2);
+  }
   predictor(p, tree, core, width / 2,
             tile.at("icache").at("blockBytes").asInt());
-  loop(p, base, Scala(readSource(tree.boom / "ifu/bpd/loop.scala")), width / 2);
+  loop(p, base, Scala(readSource(tree.boom / "ifu/bpd/loop.scala")), width / 2,
+       v3);
   Scala tage(readSource(tree.boom / "ifu/bpd/tage.scala"));
   TageParams params(tage);
-  tageComponent(p, base, tage, width / 2, params.tables.size());
+  if (!v3)
+    tageComponent(p, base, tage, width / 2, params.tables.size());
   for (unsigned i = 0; i < params.tables.size(); ++i)
     table(p, tage, params, i, width / 2, width * 2);
 }

@@ -1,4 +1,5 @@
 #include "generator.h"
+#include "network.h"
 #include "rocket_tile.h"
 #include "units.h"
 #include <numeric>
@@ -228,12 +229,19 @@ string local(const string &dir, unsigned i) {
   return i == 0 ? "int_local" + dir : numbered("x1_int_local" + dir, i - 1);
 }
 
-Module tileBoundary(Program &p, const Tree &tree, const Boundary &b,
-                    const Value &params, bool rocket) {
+struct Signals {
+  string xbar, id, reset;
+};
+Signals signals(Program &p, const Tree &tree, const Boundary &b) {
   string xbar = "IntXbar_i" + to_string(b.interrupts.size()) + "_o1";
   interruptXbar(p, tree, b, xbar);
-  string id = broadcast(p, b.hartIdBits, 1);
-  string reset = broadcast(p, b.resetVectorBits, 2);
+  return {xbar, broadcast(p, b.hartIdBits, 1),
+          broadcast(p, b.resetVectorBits, 2)};
+}
+
+Module tileBoundary(Program &p, const Tree &tree, const Boundary &b,
+                    const Value &params, bool rocket) {
+  auto [xbar, id, reset] = signals(p, tree, b);
   auto clkWidth = to_string(b.beatBytes);
   auto outer = b.shortName(), d = b.from("dcache.node").shortName(),
        i = b.from("frontend.masterNode").shortName();
@@ -371,6 +379,9 @@ Module tileBoundary(Program &p, const Tree &tree, const Boundary &b,
 }
 } // namespace
 
+void buildSignalBridges(Program &p, const Tree &tree, const Boundary &b) {
+  signals(p, tree, b);
+}
 void buildTile(Program &p, const Tree &tree, const Boundary &b,
                const Value &params) {
   auto m = tileBoundary(p, tree, b, params, false);

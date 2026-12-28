@@ -113,8 +113,9 @@ static void timeoutModule(Program &p, const Tree &t, const string &source) {
 void fpuDecode(Program &p, const Tree &t, const Value &core,
                vector<CsrProof> *proofs) {
   auto &cfg = core.at("fpu");
-  require(cfg.at("minFLen").asInt() == 32 && cfg.at("fLen").asInt() == 64 &&
-              core.at("vector").type == "None",
+  bool half = cfg.at("minFLen").asInt() == 16;
+  require((half || cfg.at("minFLen").asInt() == 32) &&
+              cfg.at("fLen").asInt() == 64 && core.at("vector").type == "None",
           "unsupported floating point decode");
   Scala src(readSource(t.rocket / "tile/FPU.scala"));
   src.seek("class FPUDecoder");
@@ -125,6 +126,11 @@ void fpuDecode(Program &p, const Tree &t, const Value &core,
   std::map<string, string> tags{{"X", "?"}, {"X2", "??"}, {"N", "0"},
                                 {"Y", "1"}, {"S", "00"},  {"I", "01"},
                                 {"D", "01"}};
+  if (half) {
+    tags["H"] = "00";
+    tags["S"] = "01";
+    tags["I"] = tags["D"] = "10";
+  }
   vector<unsigned> widths;
   auto column = [&](bool first) {
     string bits;
@@ -144,7 +150,9 @@ void fpuDecode(Program &p, const Tree &t, const Value &core,
   src.seek("val default=");
   auto defaults = column(true);
   std::map<string, string> rows;
-  for (string group : {"f", "d"}) {
+  auto groups = half ? vector<string>{"h", "f", "d", "fcvt_hd"}
+                     : vector<string>{"f", "d"};
+  for (auto &group : groups) {
     src.seek("val " + group + ":Array[(BitPat,List[BitPat])]=Array(");
     do {
       auto id = src.id();
@@ -154,7 +162,8 @@ void fpuDecode(Program &p, const Tree &t, const Value &core,
     } while (src.take(","));
     src.expect(")");
   }
-  src.seek("case(32,64)=> f ++ d");
+  src.seek(half ? "case(16,64)=> h ++ f ++ d ++ fcvt_hd"
+                : "case(32,64)=> f ++ d");
   src.seek("val decoder=DecodeLogic(io.inst,default,insns) val s=io.sigs val "
            "sigs=Seq(");
   std::map<string, unsigned> names;

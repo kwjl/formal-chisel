@@ -65,7 +65,7 @@ struct TLB : Module {
                    const string &key) {
     if (tile.type == "RocketTileParams")
       return "RocketTLBIO";
-    if (tree.boom.filename() != "v3")
+    if (tree.boom.filename() != "v3" && tile.type != "ShuttleTileParams")
       return key == "ITLB" ? "Bundle_26" : "Bundle_108";
     string name = key + "IO";
     vector<string> fields;
@@ -89,6 +89,7 @@ struct TLB : Module {
         dataType(blocking ? "TLBEntryData" : "EntryData"), tree(t), boundary(b),
         core(tile.at("core")) {
     bool rocket = tile.type == "RocketTileParams";
+    bool shuttle = tile.type == "ShuttleTileParams";
     if (blocking) {
       if (rocket) {
         if (instruction) {
@@ -111,7 +112,8 @@ struct TLB : Module {
           dc.expect(")");
         }
       } else {
-        Scala front(readSource(t.boom / "ifu/frontend.scala"));
+        Scala front(readSource(shuttle ? t.shuttle() / "ifu/Frontend.scala"
+                                       : t.boom / "ifu/frontend.scala"));
         front.seek(
             "val tlb=Module(new "
             "TLB(true,log2Ceil(fetchBytes),TLBConfig(nTLBSets,nTLBWays)))");
@@ -153,7 +155,7 @@ struct TLB : Module {
     nall = nordinary + 1;
     levels = core.at("pgLevels").asInt();
     laneParameter = t.boom.filename() == "v3" ? "memWidth" : "lsuWidth";
-    width = rocket ? 1 : core.at(laneParameter).asInt();
+    width = (rocket || shuttle) ? 1 : core.at(laneParameter).asInt();
     nbytes = instruction ? cache.at("fetchBytes").asInt()
                          : core.at("xLen").asInt() / 8;
     nPMP = core.at("nPMPs").asInt();
@@ -162,10 +164,13 @@ struct TLB : Module {
     vpn = levelBits * levels;
     vaddr = vpn + page;
     require((blocking ? (nsmall == 8 && sets == 1 && ways == 32 &&
-                         nbytes == (rocket ? (instruction ? 4u : 8u) : 16u))
+                         nbytes == (shuttle  ? 8u
+                                    : rocket ? (instruction ? 4u : 8u)
+                                             : 16u))
                       : (nsmall == 4 && sets * ways == 16 && nbytes == 8)) &&
                 nsector == 4 && nsuper == 4 && levels == 3 && width == 1 &&
-                nPMP == 8 && paddr == 32 && core.at("useVM").asBool() &&
+                nPMP == (shuttle ? 0u : 8u) && paddr == 32 &&
+                core.at("useVM").asBool() &&
                 dcache.at("scratch").type == "None",
             "unsupported linked TLB geometry");
     for (unsigned i = 0; i < nsmall; ++i)
@@ -180,6 +185,11 @@ struct TLB : Module {
       params.seek("val pmpGranularity:Int=if(useHypervisor)4096 else 4");
       require(!core.at("useHypervisor").asBool(),
               "Rocket hypervisor not enabled");
+    } else if (shuttle) {
+      Scala params(readSource(t.shuttle() / "common/Parameters.scala"));
+      params.seek("val pmpGranularity:Int=4");
+      require(!core.at("useHypervisor").asBool(),
+              "unsupported Shuttle hypervisor");
     } else {
       Scala params(readSource(t.boom / "common/parameters.scala"));
       params.seek("val pmpGranularity:Int=4");
@@ -1506,9 +1516,12 @@ struct TLB : Module {
       return;
     }
     auto src = expr(s);
-    if (src == "DontCare" && dst == "io.ptw.customCSRs")
-      emit("invalidate(BoomCustomCSRs, " + dst + ")");
-    else if (src == "DontCare" && dst == "io.ptw.req.bits")
+    if (src == "DontCare" && dst == "io.ptw.customCSRs") {
+      string type =
+          core.type == "ShuttleCoreParams" ? "CustomCSRs" : "BoomCustomCSRs";
+      if (!program.bundles.at(type).leaves.empty())
+        emit("invalidate(" + type + ", " + dst + ")");
+    } else if (src == "DontCare" && dst == "io.ptw.req.bits")
       emit("invalidate(Valid_PTWReq, " + dst + ")");
     else
       assign(dst, src);

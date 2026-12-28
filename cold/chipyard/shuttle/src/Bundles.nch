@@ -947,35 +947,6 @@ bundle MulAddRecFN_interIo {
   bit0AlignedSigC: U1
 }
 
-bundle Valid_MulAddRecFN_interIo {
-  valid: U1
-  bits: MulAddRecFN_interIo
-}
-
-bundle Valid_U107 {
-  valid: U1
-  bits: U107
-}
-
-bundle Valid_U1 {
-  valid: U1
-  bits: U1
-}
-
-bundle RawFloat_4 {
-  isNaN: U1
-  isInf: U1
-  isZero: U1
-  sign: U1
-  sExp: S13
-  sig: U56
-}
-
-bundle Valid_RawFloat_4 {
-  valid: U1
-  bits: RawFloat_4
-}
-
 bundle FPResult {
   data: U65
   exc: U5
@@ -984,101 +955,6 @@ bundle FPResult {
 bundle Valid_FPResult {
   valid: U1
   bits: FPResult
-}
-
-bundle MulAddRecFN_interIo_2 {
-  isSigNaNAny: U1
-  isNaNAOrB: U1
-  isInfA: U1
-  isZeroA: U1
-  isInfB: U1
-  isZeroB: U1
-  signProd: U1
-  isNaNC: U1
-  isInfC: U1
-  isZeroC: U1
-  sExpSum: S10
-  doSubMags: U1
-  CIsDominant: U1
-  CDom_CAlignDist: U5
-  highAlignedSigC: U26
-  bit0AlignedSigC: U1
-}
-
-bundle Valid_MulAddRecFN_interIo_2 {
-  valid: U1
-  bits: MulAddRecFN_interIo_2
-}
-
-bundle Valid_U49 {
-  valid: U1
-  bits: U49
-}
-
-bundle RawFloat_5 {
-  isNaN: U1
-  isInf: U1
-  isZero: U1
-  sign: U1
-  sExp: S10
-  sig: U27
-}
-
-bundle Valid_RawFloat_5 {
-  valid: U1
-  bits: RawFloat_5
-}
-
-bundle MulAddRecFN_interIo_3 {
-  isSigNaNAny: U1
-  isNaNAOrB: U1
-  isInfA: U1
-  isZeroA: U1
-  isInfB: U1
-  isZeroB: U1
-  signProd: U1
-  isNaNC: U1
-  isInfC: U1
-  isZeroC: U1
-  sExpSum: S7
-  doSubMags: U1
-  CIsDominant: U1
-  CDom_CAlignDist: U4
-  highAlignedSigC: U13
-  bit0AlignedSigC: U1
-}
-
-bundle Valid_MulAddRecFN_interIo_3 {
-  valid: U1
-  bits: MulAddRecFN_interIo_3
-}
-
-bundle Valid_U23 {
-  valid: U1
-  bits: U23
-}
-
-bundle RawFloat_6 {
-  isNaN: U1
-  isInf: U1
-  isZero: U1
-  sign: U1
-  sExp: S7
-  sig: U14
-}
-
-bundle Valid_RawFloat_6 {
-  valid: U1
-  bits: RawFloat_6
-}
-
-bundle RawFloat_7 {
-  isNaN: U1
-  isInf: U1
-  isZero: U1
-  sign: U1
-  sExp: S9
-  sig: U65
 }
 
 bundle IntToFPInput {
@@ -1125,11 +1001,6 @@ bundle MultiplierReq {
 bundle Valid_MultiplierReq {
   valid: U1
   bits: MultiplierReq
-}
-
-bundle Valid_S130 {
-  valid: U1
-  bits: S130
 }
 
 bundle Bypass {
@@ -1311,48 +1182,9 @@ bundle TLBPTWIO {
   flip customCSRs: CustomCSRs
 }
 
-bundle AutoBundle {
-  flip anon_in_1: TLBundle_2
-  flip anon_in_0: TLBundle
-  anon_out: TLBundle_3
-}
-
-bundle AutoBundle_2 {
-  flip anon_in_3: Vec(1, U1)
-  flip anon_in_2: Vec(1, U1)
-  flip anon_in_1: Vec(2, U1)
-  flip anon_in_0: Vec(1, U1)
-  anon_out: Vec(5, U1)
-}
-
-bundle AutoBundle_3 {
-  flip in: U10
-  out: U10
-}
-
-bundle AutoBundle_4 {
-  flip in: U32
-  out_1: U32
-  out_0: U32
-}
-
-bundle AutoBundle_5 {
-  out: TraceAux
-}
-
-bundle AutoBundle_6 {
-  flip in: Vec(0, BPWatch)
-}
-
 bundle Valid {
   valid: U1
   bits: Vec(16, U1)
-}
-
-bundle PRNGIO {
-  flip seed: Valid
-  flip increment: U1
-  out: Vec(16, U1)
 }
 
 bundle AutoBundle_7 {
@@ -1372,37 +1204,6 @@ bundle Bundle {
   flip s1_paddr: U32
   flip invalidate: U1
   resp: Valid_U64
-}
-
-bundle Bundle_2 {
-  flip x: TLBEntryData
-  y: TLBEntryData
-}
-
-bundle Bundle_3 {
-  flip prv: U2
-  flip pmp: Vec(0, PMP)
-  flip addr: U32
-  flip size: U2
-  r: U1
-  w: U1
-  x: U1
-}
-
-bundle Bundle_4 {
-  cacheable: U1
-  r: U1
-  w: U1
-  pp: U1
-  al: U1
-  aa: U1
-  x: U1
-  eff: U1
-}
-
-bundle Bundle_5 {
-  flip paddr: U
-  resp: Bundle_4
 }
 
 bundle TLBReq {
@@ -1432,14 +1233,6 @@ bundle SFenceReq {
 bundle Valid_SFenceReq {
   valid: U1
   bits: SFenceReq
-}
-
-bundle Bundle_6 {
-  flip req: DecoupledIO_TLBReq
-  resp: TLBResp
-  flip sfence: Valid_SFenceReq
-  ptw: TLBPTWIO
-  flip kill: U1
 }
 
 bundle BTBReq {
@@ -1473,30 +1266,10 @@ bundle Bundle_7 {
   flip flush: U1
 }
 
-bundle Bundle_8 {
-  flip in: U32
-  out: ExpandedInstruction
-  rvc: U1
-  ill: U1
-}
-
-bundle DecoupledIO_ShuttleFetchBundle {
-  flip ready: U1
-  valid: U1
-  bits: ShuttleFetchBundle
-}
-
 bundle DecoupledIO_ShuttleUOP {
   flip ready: U1
   valid: U1
   bits: ShuttleUOP
-}
-
-bundle Bundle_9 {
-  flip enq: DecoupledIO_ShuttleFetchBundle
-  deq: Vec(@retireWidth@, DecoupledIO_ShuttleUOP)
-  peek: Vec(@retireWidth@, Valid_ShuttleUOP)
-  flip clear: U1
 }
 
 bundle AutoBundle_8 {
@@ -1531,28 +1304,6 @@ bundle ShuttleFrontendIO {
 bundle ShuttleFrontendBundle {
   flip cpu: ShuttleFrontendIO
   ptw: TLBPTWIO
-}
-
-bundle QueueIO {
-  flip enq: DecoupledIO_TLBundleA
-  deq: DecoupledIO_TLBundleA
-  count: U2
-}
-
-bundle QueueIO_2 {
-  flip enq: DecoupledIO_TLBundleD
-  deq: DecoupledIO_TLBundleD
-  count: U2
-}
-
-bundle AutoBundle_9 {
-  flip in: TLBundle
-  out: TLBundle
-}
-
-bundle AutoBundle_10 {
-  flip anon_in: TLBundle
-  anon_out: TLBundle
 }
 
 bundle DecoupledIO_WritebackReq {
@@ -1614,52 +1365,10 @@ bundle Bundle_12 {
   flip block_state: ClientMetadata
 }
 
-bundle ArbiterIO {
-  flip in: Vec(4, DecoupledIO_L1MetaWriteReq)
-  out: DecoupledIO_L1MetaWriteReq
-  chosen: U2
-}
-
-bundle ArbiterIO_2 {
-  flip in: Vec(4, DecoupledIO_WritebackReq)
-  out: DecoupledIO_WritebackReq
-  chosen: U2
-}
-
 bundle DecoupledIO_ShuttleMSHRReq {
   flip ready: U1
   valid: U1
   bits: ShuttleMSHRReq
-}
-
-bundle ArbiterIO_3 {
-  flip in: Vec(4, DecoupledIO_ShuttleMSHRReq)
-  out: DecoupledIO_ShuttleMSHRReq
-  chosen: U2
-}
-
-bundle DecoupledIO_U1 {
-  flip ready: U1
-  valid: U1
-  bits: U1
-}
-
-bundle ArbiterIO_4 {
-  flip in: Vec(4, DecoupledIO_U1)
-  out: DecoupledIO_U1
-  chosen: U2
-}
-
-bundle QueueIO_3 {
-  flip enq: DecoupledIO_ShuttleMSHRReq
-  deq: DecoupledIO_ShuttleMSHRReq
-  count: U5
-}
-
-bundle QueueIO_4 {
-  flip enq: DecoupledIO_TLBundleE
-  deq: DecoupledIO_TLBundleE
-  count: U1
 }
 
 bundle Valid_TLBundleD_2 {
@@ -1686,22 +1395,10 @@ bundle Bundle_13 {
   probe_rdy: U1
 }
 
-bundle ArbiterIO_5 {
-  flip in: Vec(1, DecoupledIO_U1)
-  out: DecoupledIO_U1
-  chosen: U0
-}
-
 bundle DecoupledIO_ShuttleDMemResp {
   flip ready: U1
   valid: U1
   bits: ShuttleDMemResp
-}
-
-bundle ArbiterIO_6 {
-  flip in: Vec(1, DecoupledIO_ShuttleDMemResp)
-  out: DecoupledIO_ShuttleDMemResp
-  chosen: U0
 }
 
 bundle Bundle_14 {
@@ -1734,42 +1431,6 @@ bundle Bundle_15 {
   store_pending: U1
 }
 
-bundle QueueIO_5 {
-  flip enq: DecoupledIO_ShuttleDMemResp
-  deq: DecoupledIO_ShuttleDMemResp
-  count: U3
-}
-
-bundle QueueIO_6 {
-  flip enq: DecoupledIO_ShuttleDMemResp
-  deq: DecoupledIO_ShuttleDMemResp
-  count: U4
-}
-
-bundle Bundle_16 {
-  flip read: DecoupledIO_L1MetaReadReq
-  flip write: DecoupledIO_L1MetaWriteReq
-  resp: Vec(4, L1Metadata)
-}
-
-bundle ArbiterIO_7 {
-  flip in: Vec(2, DecoupledIO_L1MetaReadReq)
-  out: DecoupledIO_L1MetaReadReq
-  chosen: U1
-}
-
-bundle ArbiterIO_8 {
-  flip in: Vec(2, DecoupledIO_L1MetaWriteReq)
-  out: DecoupledIO_L1MetaWriteReq
-  chosen: U1
-}
-
-bundle Bundle_17 {
-  flip read: Vec(2, DecoupledIO_L1MetaReadReq)
-  flip write: Vec(2, DecoupledIO_L1MetaWriteReq)
-  resp: Vec(2, Vec(4, L1Metadata))
-}
-
 bundle L1DataWriteReq {
   way_en: U4
   addr: U12
@@ -1777,136 +1438,8 @@ bundle L1DataWriteReq {
   data: U64
 }
 
-bundle DecoupledIO_L1DataWriteReq {
-  flip ready: U1
-  valid: U1
-  bits: L1DataWriteReq
-}
-
-bundle Bundle_18 {
-  flip read: DecoupledIO_L1DataReadReq
-  flip write: DecoupledIO_L1DataWriteReq
-  resp: Vec(4, U64)
-}
-
-bundle ArbiterIO_9 {
-  flip in: Vec(3, DecoupledIO_L1DataReadReq)
-  out: DecoupledIO_L1DataReadReq
-  chosen: U2
-}
-
-bundle ArbiterIO_10 {
-  flip in: Vec(2, DecoupledIO_L1DataWriteReq)
-  out: DecoupledIO_L1DataWriteReq
-  chosen: U1
-}
-
-bundle Bundle_19 {
-  flip mask: U8
-  flip cmd: U5
-  flip lhs: U64
-  flip rhs: U64
-  out: U64
-  out_unmasked: U64
-}
-
-bundle ArbiterIO_11 {
-  flip in: Vec(2, DecoupledIO_WritebackReq)
-  out: DecoupledIO_WritebackReq
-  chosen: U1
-}
-
-bundle ArbiterIO_12 {
-  flip in: Vec(2, DecoupledIO_ShuttleDMemResp)
-  out: DecoupledIO_ShuttleDMemResp
-  chosen: U1
-}
-
 bundle AutoBundle_11 {
   out: TLBundle_2
-}
-
-bundle QueueIO_7 {
-  flip enq: DecoupledIO_TLBundleA_2
-  deq: DecoupledIO_TLBundleA_2
-  count: U2
-}
-
-bundle QueueIO_8 {
-  flip enq: DecoupledIO_TLBundleD_2
-  deq: DecoupledIO_TLBundleD_2
-  count: U2
-}
-
-bundle QueueIO_9 {
-  flip enq: DecoupledIO_TLBundleB
-  deq: DecoupledIO_TLBundleB
-  count: U2
-}
-
-bundle QueueIO_10 {
-  flip enq: DecoupledIO_TLBundleC
-  deq: DecoupledIO_TLBundleC
-  count: U2
-}
-
-bundle QueueIO_11 {
-  flip enq: DecoupledIO_TLBundleE
-  deq: DecoupledIO_TLBundleE
-  count: U2
-}
-
-bundle AutoBundle_12 {
-  flip in: TLBundle_2
-  out: TLBundle_2
-}
-
-bundle AutoBundle_13 {
-  flip anon_in: TLBundle_2
-  anon_out: TLBundle_2
-}
-
-bundle QueueIO_12 {
-  flip enq: DecoupledIO_TLBundleA_5
-  deq: DecoupledIO_TLBundleA_5
-  count: U2
-}
-
-bundle QueueIO_13 {
-  flip enq: DecoupledIO_TLBundleD_5
-  deq: DecoupledIO_TLBundleD_5
-  count: U2
-}
-
-bundle QueueIO_14 {
-  flip enq: DecoupledIO_TLBundleB_4
-  deq: DecoupledIO_TLBundleB_4
-  count: U2
-}
-
-bundle QueueIO_15 {
-  flip enq: DecoupledIO_TLBundleC_4
-  deq: DecoupledIO_TLBundleC_4
-  count: U2
-}
-
-bundle AutoBundle_14 {
-  flip in: TLBundle_5
-  out: TLBundle_5
-}
-
-bundle Bundle_20 {
-  flip repeat: U1
-  full: U1
-  flip enq: DecoupledIO_TLBundleD_5
-  deq: DecoupledIO_TLBundleD_5
-}
-
-bundle Bundle_21 {
-  flip repeat: U1
-  full: U1
-  flip enq: DecoupledIO_TLBundleB_4
-  deq: DecoupledIO_TLBundleB_4
 }
 
 bundle AutoBundle_15 {
@@ -1997,37 +1530,6 @@ bundle Bundle_23 {
   roccCSRs: Vec(0, CustomCSRIO)
 }
 
-bundle Bundle_24 {
-  flip inst: U32
-  sigs: FPUCtrlSigs
-}
-
-bundle Bundle_25 {
-  flip a: U65
-  flip b: U65
-  flip signaling: U1
-  lt: U1
-  eq: U1
-  gt: U1
-  exceptionFlags: U5
-}
-
-bundle Bundle_26 {
-  flip in: U65
-  flip roundingMode: U3
-  flip signedOut: U1
-  out: U64
-  intExceptionFlags: U3
-}
-
-bundle Bundle_27 {
-  flip in: U65
-  flip roundingMode: U3
-  flip signedOut: U1
-  out: U32
-  intExceptionFlags: U3
-}
-
 bundle Output {
   in: FPInput
   lt: U1
@@ -2044,241 +1546,6 @@ bundle Valid_Output {
 bundle Bundle_28 {
   flip in: Valid_FPInput
   out: Valid_Output
-}
-
-bundle Bundle_29 {
-  flip op: U2
-  flip a: U65
-  flip b: U65
-  flip c: U65
-  mulAddA: U53
-  mulAddB: U53
-  mulAddC: U106
-  toPostMul: MulAddRecFN_interIo
-}
-
-bundle Bundle_30 {
-  flip fromPreMul: MulAddRecFN_interIo
-  flip mulAddResult: U107
-  flip roundingMode: U3
-  invalidExc: U1
-  rawOut: RawFloat_4
-}
-
-bundle Bundle_31 {
-  flip invalidExc: U1
-  flip infiniteExc: U1
-  flip in: RawFloat_4
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U65
-  exceptionFlags: U5
-}
-
-bundle Bundle_32 {
-  flip validin: U1
-  flip op: U2
-  flip a: U65
-  flip b: U65
-  flip c: U65
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U65
-  exceptionFlags: U5
-  validout: U1
-}
-
-bundle Bundle_33 {
-  flip in: Valid_FPInput
-  out: Valid_FPResult
-}
-
-bundle Bundle_34 {
-  flip op: U2
-  flip a: U33
-  flip b: U33
-  flip c: U33
-  mulAddA: U24
-  mulAddB: U24
-  mulAddC: U48
-  toPostMul: MulAddRecFN_interIo_2
-}
-
-bundle Bundle_35 {
-  flip fromPreMul: MulAddRecFN_interIo_2
-  flip mulAddResult: U49
-  flip roundingMode: U3
-  invalidExc: U1
-  rawOut: RawFloat_5
-}
-
-bundle Bundle_36 {
-  flip invalidExc: U1
-  flip infiniteExc: U1
-  flip in: RawFloat_5
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U33
-  exceptionFlags: U5
-}
-
-bundle Bundle_37 {
-  flip validin: U1
-  flip op: U2
-  flip a: U33
-  flip b: U33
-  flip c: U33
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U33
-  exceptionFlags: U5
-  validout: U1
-}
-
-bundle Bundle_38 {
-  flip op: U2
-  flip a: U17
-  flip b: U17
-  flip c: U17
-  mulAddA: U11
-  mulAddB: U11
-  mulAddC: U22
-  toPostMul: MulAddRecFN_interIo_3
-}
-
-bundle Bundle_39 {
-  flip fromPreMul: MulAddRecFN_interIo_3
-  flip mulAddResult: U23
-  flip roundingMode: U3
-  invalidExc: U1
-  rawOut: RawFloat_6
-}
-
-bundle Bundle_40 {
-  flip invalidExc: U1
-  flip infiniteExc: U1
-  flip in: RawFloat_6
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U17
-  exceptionFlags: U5
-}
-
-bundle Bundle_41 {
-  flip validin: U1
-  flip op: U2
-  flip a: U17
-  flip b: U17
-  flip c: U17
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U17
-  exceptionFlags: U5
-  validout: U1
-}
-
-bundle Bundle_42 {
-  flip invalidExc: U1
-  flip infiniteExc: U1
-  flip in: RawFloat_7
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U17
-  exceptionFlags: U5
-}
-
-bundle Bundle_43 {
-  flip signedIn: U1
-  flip in: U64
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U17
-  exceptionFlags: U5
-}
-
-bundle Bundle_44 {
-  flip invalidExc: U1
-  flip infiniteExc: U1
-  flip in: RawFloat_7
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U33
-  exceptionFlags: U5
-}
-
-bundle Bundle_45 {
-  flip signedIn: U1
-  flip in: U64
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U33
-  exceptionFlags: U5
-}
-
-bundle Bundle_46 {
-  flip invalidExc: U1
-  flip infiniteExc: U1
-  flip in: RawFloat_7
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U65
-  exceptionFlags: U5
-}
-
-bundle Bundle_47 {
-  flip signedIn: U1
-  flip in: U64
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U65
-  exceptionFlags: U5
-}
-
-bundle Bundle_48 {
-  flip in: Valid_IntToFPInput
-  out: Valid_FPResult
-}
-
-bundle Bundle_49 {
-  flip invalidExc: U1
-  flip infiniteExc: U1
-  flip in: RawFloat
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U17
-  exceptionFlags: U5
-}
-
-bundle Bundle_50 {
-  flip in: U65
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U17
-  exceptionFlags: U5
-}
-
-bundle Bundle_51 {
-  flip invalidExc: U1
-  flip infiniteExc: U1
-  flip in: RawFloat
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U33
-  exceptionFlags: U5
-}
-
-bundle Bundle_52 {
-  flip in: U65
-  flip roundingMode: U3
-  flip detectTininess: U1
-  out: U33
-  exceptionFlags: U5
-}
-
-bundle Bundle_53 {
-  flip in: Valid_FPInput
-  out: Valid_FPResult
-  flip lt: U1
 }
 
 bundle Bundle_54 {
@@ -2309,21 +1576,6 @@ bundle Valid_MultiplierResp {
   bits: MultiplierResp
 }
 
-bundle Bundle_55 {
-  flip req: Valid_MultiplierReq
-  resp: Valid_MultiplierResp
-}
-
-bundle Bundle_56 {
-  flip dw: U1
-  flip fn: U5
-  flip in2: U64
-  flip in1: U64
-  out: U64
-  adder_out: U64
-  cmp_out: U1
-}
-
 bundle ShuttleDTLBReq {
   vaddr: U40
   size: U2
@@ -2352,138 +1604,6 @@ bundle Bundle_57 {
   ptw: TLBPTWIO
 }
 
-bundle Bundle_58 {
-  inReady: U1
-  flip inValid: U1
-  flip sqrtOp: U1
-  flip a: RawFloat_3
-  flip b: RawFloat_3
-  flip roundingMode: U3
-  rawOutValid_div: U1
-  rawOutValid_sqrt: U1
-  roundingModeOut: U3
-  invalidExc: U1
-  infiniteExc: U1
-  rawOut: RawFloat_6
-}
-
-bundle Bundle_59 {
-  inReady: U1
-  flip inValid: U1
-  flip sqrtOp: U1
-  flip a: U17
-  flip b: U17
-  flip roundingMode: U3
-  rawOutValid_div: U1
-  rawOutValid_sqrt: U1
-  roundingModeOut: U3
-  invalidExc: U1
-  infiniteExc: U1
-  rawOut: RawFloat_6
-}
-
-bundle Bundle_60 {
-  inReady: U1
-  flip inValid: U1
-  flip sqrtOp: U1
-  flip a: U17
-  flip b: U17
-  flip roundingMode: U3
-  flip detectTininess: U1
-  outValid_div: U1
-  outValid_sqrt: U1
-  out: U17
-  exceptionFlags: U5
-}
-
-bundle Bundle_61 {
-  inReady: U1
-  flip inValid: U1
-  flip sqrtOp: U1
-  flip a: RawFloat_2
-  flip b: RawFloat_2
-  flip roundingMode: U3
-  rawOutValid_div: U1
-  rawOutValid_sqrt: U1
-  roundingModeOut: U3
-  invalidExc: U1
-  infiniteExc: U1
-  rawOut: RawFloat_5
-}
-
-bundle Bundle_62 {
-  inReady: U1
-  flip inValid: U1
-  flip sqrtOp: U1
-  flip a: U33
-  flip b: U33
-  flip roundingMode: U3
-  rawOutValid_div: U1
-  rawOutValid_sqrt: U1
-  roundingModeOut: U3
-  invalidExc: U1
-  infiniteExc: U1
-  rawOut: RawFloat_5
-}
-
-bundle Bundle_63 {
-  inReady: U1
-  flip inValid: U1
-  flip sqrtOp: U1
-  flip a: U33
-  flip b: U33
-  flip roundingMode: U3
-  flip detectTininess: U1
-  outValid_div: U1
-  outValid_sqrt: U1
-  out: U33
-  exceptionFlags: U5
-}
-
-bundle Bundle_64 {
-  inReady: U1
-  flip inValid: U1
-  flip sqrtOp: U1
-  flip a: RawFloat
-  flip b: RawFloat
-  flip roundingMode: U3
-  rawOutValid_div: U1
-  rawOutValid_sqrt: U1
-  roundingModeOut: U3
-  invalidExc: U1
-  infiniteExc: U1
-  rawOut: RawFloat_4
-}
-
-bundle Bundle_65 {
-  inReady: U1
-  flip inValid: U1
-  flip sqrtOp: U1
-  flip a: U65
-  flip b: U65
-  flip roundingMode: U3
-  rawOutValid_div: U1
-  rawOutValid_sqrt: U1
-  roundingModeOut: U3
-  invalidExc: U1
-  infiniteExc: U1
-  rawOut: RawFloat_4
-}
-
-bundle Bundle_66 {
-  inReady: U1
-  flip inValid: U1
-  flip sqrtOp: U1
-  flip a: U65
-  flip b: U65
-  flip roundingMode: U3
-  flip detectTininess: U1
-  outValid_div: U1
-  outValid_sqrt: U1
-  out: U65
-  exceptionFlags: U5
-}
-
 bundle DecoupledIO_MultiplierReq {
   flip ready: U1
   valid: U1
@@ -2505,18 +1625,6 @@ bundle MultiplierIO {
 bundle LLWB {
   waddr: U5
   wdata: U64
-}
-
-bundle DecoupledIO_LLWB {
-  flip ready: U1
-  valid: U1
-  bits: LLWB
-}
-
-bundle ArbiterIO_13 {
-  flip in: Vec(3, DecoupledIO_LLWB)
-  out: DecoupledIO_LLWB
-  chosen: U2
 }
 
 bundle PTWPerfEvents {
@@ -2673,33 +1781,6 @@ bundle Bundle_67 {
   trace: TraceBundle
   fcsr_rm: U3
   flip traceStall: U1
-}
-
-bundle ArbiterIO_14 {
-  flip in: Vec(2, DecoupledIO_Valid_PTWReq)
-  out: DecoupledIO_Valid_PTWReq
-  chosen: U1
-}
-
-bundle Bundle_68 {
-  flip x: U
-  y: U
-}
-
-bundle Bundle_69 {
-  flip x: PTE
-  y: PTE
-}
-
-bundle Bundle_70 {
-  flip requestor: Vec(2, TLBPTWIO)
-  mem: HellaCacheIO
-  dpath: DatapathPTWIO
-}
-
-bundle Bundle_71 {
-  flip requestor: Vec(2, ShuttleDCacheIO)
-  mem: ShuttleDCacheIO
 }
 
 bundle AutoBundle_16 {

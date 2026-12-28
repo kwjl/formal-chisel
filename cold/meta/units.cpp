@@ -3,8 +3,6 @@
 namespace native::upstream {
 void buildUnits(Program &p, const Tree &tree, const Value &core) {
   auto xlen = core.at("xLen").asInt();
-  auto va = 12 + (xlen == 32 ? 10 : 9) * core.at("pgLevels").asInt();
-  auto extended = va + (va < xlen);
   auto imul = core.at("imulLatency").asInt();
   auto dfma = core.at("fpu").at("dfmaLatency").asInt();
   auto fwidth = core.at("fpu").at("fLen").asInt() + 1;
@@ -37,7 +35,14 @@ void buildUnits(Program &p, const Tree &tree, const Value &core) {
                {"tile.FPConstants.RM_SZ", rm}},
               links);
 
-  links = {};
+  buildUnitLeaves(p, tree, core);
+}
+
+void buildUnitLeaves(Program &p, const Tree &tree, const Value &core) {
+  auto xlen = core.at("xLen").asInt();
+  auto va = 12 + (xlen == 32 ? 10 : 9) * core.at("pgLevels").asInt();
+  auto extended = va + (va < xlen);
+  LinkContext links;
   links.traits = {"HasBoomFrontendParameters"};
   buildLinked(p, tree.boom / "ifu/bpd/local.scala",
               "NullLocalBranchPredictorBank",

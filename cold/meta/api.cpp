@@ -20,6 +20,7 @@
 #include "rocket.h"
 #include "rocket_cache.h"
 #include "rocket_tile.h"
+#include "units.h"
 #include <bit>
 #include <deque>
 #include <fstream>
@@ -413,14 +414,53 @@ Program hybrid(const fs::path &sources, const fs::path &design,
     return extended;
   };
   if (d.boomV3) {
-    generated = {"BoomTile", "HellaCacheArbiter", "IntXbar_i4_o1",
-                 "BundleBridgeNexus_UInt10", "BundleBridgeNexus_UInt32",
-                 "BoomRAS", "ForwardingAgeLogic", "AMOALU", "RocketALU",
-                 "OptimizationBarrier_EntryData", "OptimizationBarrier_PTE",
-                 "OptimizationBarrier_TLBEntryData", "OptimizationBarrier_UInt",
-                 "PMAChecker", "MulDiv", "RVCExpander", "FPToInt",
-                 "ITLB", "NBDTLB", "PTW",
-                 "ComposedBranchPredictorBank", "TLBuffer_" + b.shortName()};
+    generated = {"BoomTile",
+                 "HellaCacheArbiter",
+                 "IntXbar_i4_o1",
+                 "BundleBridgeNexus_UInt10",
+                 "BundleBridgeNexus_UInt32",
+                 "BoomRAS",
+                 "ForwardingAgeLogic",
+                 "AMOALU",
+                 "RocketALU",
+                 "OptimizationBarrier_EntryData",
+                 "OptimizationBarrier_PTE",
+                 "OptimizationBarrier_TLBEntryData",
+                 "OptimizationBarrier_UInt",
+                 "PMAChecker",
+                 "MulDiv",
+                 "RVCExpander",
+                 "FPToInt",
+                 "ITLB",
+                 "NBDTLB",
+                 "PTW",
+                 "CSRFile",
+                 "NullLocalBranchPredictorBank",
+                 "NullPrefetcher",
+                 "BreakpointUnit",
+                 "PipelinedMultiplier",
+                 "BranchMaskGenerationLogic",
+                 "BasicDispatcher",
+                 "ComposedBranchPredictorBank",
+                 "TLBuffer_" + b.shortName()};
+    generated.insert({"LoopBranchPredictorBank", "LoopBranchPredictorColumn",
+                      "BranchPredictor", "TageTable"});
+    for (unsigned i = 2; i <= 6; ++i)
+      generated.insert("TageTable_Variant" + to_string(i));
+    for (string family :
+         {"RenameBusyTable", "RenameMapTable", "RenameFreeList"}) {
+      generated.insert(family);
+      generated.insert(family + "_Variant2");
+    }
+    generated.insert({"RenameStage", "RenameStage_Variant2", "PredRenameStage",
+                      "BoomWritebackUnit", "BoomProbeUnit", "BoomIOMSHR",
+                      "FetchBuffer", "BranchDecode", "BranchKillableQueue"});
+    for (unsigned i = 2; i <= 5; ++i)
+      generated.insert("BranchKillableQueue_Variant" + to_string(i));
+    generated.insert({"RegisterFileSynthesizable",
+                      "RegisterFileSynthesizable_Variant2",
+                      "RegisterFileSynthesizable_Variant3"});
+    arraysClasses(generated, b);
     networkClasses(generated, b);
     protectionClasses(generated, core);
     fpClasses(generated, core, false);
@@ -448,7 +488,16 @@ Program hybrid(const fs::path &sources, const fs::path &design,
     linked.fields.at("core").fields.emplace("memWidth", Value::integer(width));
     buildRocketBuffers(p, tree, b);
     buildNetwork(p, tree, b, tile);
-    buildPMA(p, tree, b);
+    buildUnitLeaves(p, tree, core);
+    buildPrediction(p, tree, b, tile);
+    buildMultiply(p, tree, b, linked);
+    buildArrays(p, tree, b, linked);
+    buildCacheUnits(p, tree, b, linked);
+    buildRegfile(p, tree, b, linked);
+    buildRename(p, tree, b, linked);
+    buildBranch(p, tree, b, linked);
+    buildIssue(p, tree, b, linked);
+    buildCsr(p, tree, b, linked);
     buildProtection(p, tree, b, core);
     buildCompressed(p, tree, core);
     buildDivider(p, tree, core);

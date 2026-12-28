@@ -419,6 +419,10 @@ void masks(Program &p, const Tree &tree, const Value &core) {
   m.assign("io.debug_branch_mask", "branch_mask");
 }
 } // namespace
+void buildPipelinedMultiplier(Program &p, const Tree &tree, unsigned width,
+                              unsigned latency) {
+  multiplier(p, tree, width, latency);
+}
 void multiplyClasses(std::set<string> &keys, const Boundary &) {
   keys.insert({"PipelinedMultiplier", "DivUnit", "BranchMaskGenerationLogic"});
 }
@@ -430,8 +434,9 @@ void buildMultiply(Program &p, const Tree &tree, const Boundary &,
   const auto &core = tile.at("core");
   unsigned width = core.at("xLen").asInt();
   require(width == 64, "linked multiplier and divider require RV64");
-  exe.seek("val imul = Module(new PipelinedMulUnit(imulLatency,xLen))");
-  divider(p, tree, units, exe);
+  exe.seek("imul = Module(new PipelinedMulUnit(imulLatency,xLen))");
+  if (tree.boom.filename() != "v3")
+    divider(p, tree, units, exe);
   units.seek("class PipelinedMulUnit(numStages:Int,dataWidth:Int)");
   units.seek("val imul = Module(new PipelinedMultiplier(xLen,numStages))");
   multiplier(p, tree, width, core.at("imulLatency").asInt());

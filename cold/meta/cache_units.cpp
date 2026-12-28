@@ -30,7 +30,8 @@ struct Cache {
   const Boundary &b;
   const diplomacy::Edge &edge;
   unsigned rows, ways, block, rowBits, mshrs, cycles;
-  Cache(const Boundary &boundary, const Value &dc, bool rocket = false)
+  Cache(const Boundary &boundary, const Value &dc, bool rocket = false,
+        bool buffered = true)
       : b(boundary), edge(b.from("dcache.node")), rows(dc.at("nSets").asInt()),
         ways(dc.at("nWays").asInt()), block(dc.at("blockBytes").asInt()),
         rowBits(dc.at("rowBits").asInt()), mshrs(dc.at("nMSHRs").asInt()),
@@ -38,7 +39,7 @@ struct Cache {
     if (rocket)
       b.requireManagers();
     else
-      b.requireLargeBoom();
+      b.requireLargeBoom(buffered);
     require(edge.beatBytes && block % edge.beatBytes == 0,
             "invalid cache beat size");
     cycles = block / edge.beatBytes;
@@ -581,7 +582,8 @@ void legalRelease(Machine &g, const Tree &tree, const string &lgSize,
 void emitWriteback(Program &p, const Tree &tree, Scala s, const Cache &c,
                    const TileLink &tl) {
   s.seek("class BoomWritebackUnit");
-  auto io = cachePorts(p, s, c, writeback, "Bundle");
+  auto io = cachePorts(p, s, c, writeback,
+                       tree.boom.filename() == "v3" ? "Bundle_3" : "Bundle");
   s.expect("val req=Reg(new WritebackReq(edge.bundle))");
   Module m(p, writeback, writeback, "io", io);
   Machine g(m, s, c, tl);
@@ -613,10 +615,12 @@ void emitWriteback(Program &p, const Tree &tree, Scala s, const Cache &c,
        to_string(logBits(c.block)));
   for (bool voluntary : {false, true}) {
     string name = voluntary ? "voluntaryRelease" : "probeResponse";
-    s.expect("val " + name + "=edge." +
-             (voluntary ? "Release(fromSource=id.U"
-                        : "ProbeAck(fromSource=req.source") +
-             ",toAddress=r_address,lgSize=lgCacheBlockBytes.U," +
+    s.expect("val " + name + "=edge." + (voluntary ? "Release" : "ProbeAck") +
+             "(fromSource=");
+    bool fixed = s.take("id.U");
+    if (!fixed)
+      s.expect("req.source");
+    s.expect(string(",toAddress=r_address,lgSize=lgCacheBlockBytes.U,") +
              (voluntary ? "shrinkPermissions" : "reportPermissions") +
              "=req.param,data=wb_buffer(data_req_cnt))");
     if (voluntary)
@@ -626,7 +630,7 @@ void emitWriteback(Program &p, const Tree &tree, Scala s, const Cache &c,
     if (voluntary)
       legalRelease(g, tree, size);
     tl.reply(m, name, voluntary ? "ReleaseData" : "ProbeAckData", "req.param",
-             size, voluntary ? literal(c.mshrs) : "req.source", "r_address",
+             size, fixed ? literal(c.mshrs) : "req.source", "r_address",
              "wb_buffer[" + index + "]");
     g.signals[name] = name;
   }
@@ -702,7 +706,8 @@ void shrink(Machine &g, const Tree &tree, const string &state,
 void emitProbe(Program &p, const Tree &tree, const string &source, Scala s,
                const Cache &c, const TileLink &tl) {
   s.seek("class BoomProbeUnit");
-  auto io = cachePorts(p, s, c, probe, "Bundle_2");
+  auto io = cachePorts(p, s, c, probe,
+                       tree.boom.filename() == "v3" ? "Bundle_4" : "Bundle_2");
   Module m(p, probe, probe, "io", io);
   Machine g(m, s, c, tl);
   g.states();
@@ -998,7 +1003,8 @@ void emitIoMshr(Program &p, const Tree &tree, const Cache &c,
   require(id < c.edge.endSourceId,
           "IO MSHR source ID exceeds negotiated range");
   s.seek("class BoomIOMSHR(id:Int)");
-  auto io = cachePorts(p, s, c, ioMshr, "Bundle_6");
+  auto io = cachePorts(p, s, c, ioMshr,
+                       tree.boom.filename() == "v3" ? "Bundle_8" : "Bundle_6");
   Module m(p, ioMshr, ioMshr, "io", io);
   Machine g(m, s, c, tl);
   Commands commands(tree);
@@ -1067,9 +1073,14 @@ void emitIoMshr(Program &p, const Tree &tree, const Cache &c,
   g.signals["send_resp"] = g.access("send_resp", true, true);
   g.assignment();
   g.assignment();
+  auto after = s;
+  bool last = !after.take("io.resp.bits.data");
+  if (last)
+    g.assignment();
   s.expect("io.resp.bits.data:=loadgen.data");
   m.assign("io.resp.bits.data", loadData(g, bytes));
-  g.assignment();
+  if (!last)
+    g.assignment();
   while (s.take("when"))
     g.conditional();
   s.expect("}");
@@ -2448,11 +2459,14 @@ void buildCacheUnits(Program &p, const Tree &tree, const Boundary &b,
                      const Value &tile) {
   auto source = readSource(tree.boom / "lsu/dcache.scala");
   Scala s(source);
-  Cache c(b, tile.at("dcache"));
+  bool v3 = tree.boom.filename() == "v3";
+  Cache c(b, tile.at("dcache"), false, !v3);
   TileLink tl(tree);
   emitWriteback(p, tree, s, c, tl);
   emitProbe(p, tree, source, s, c, tl);
   emitIoMshr(p, tree, c, tl);
+  if (v3)
+    return;
   emitMshrFile(p, tree, c, tl, tile);
   emitMiss(p, tree, c, tl, tile);
 }

@@ -60,7 +60,13 @@ def check(root, oracle):
     assert [q["iqType"] for q in core["issueParams"]] == [2, 1, 4]
     generated = set(report["generatedClasses"])
     assert {"BoomTile", "ForwardingAgeLogic", "AMOALU", "ITLB", "NBDTLB", "PTW",
-            "FPToInt", "ComposedBranchPredictorBank", "BoomRAS"} <= generated
+            "FPToInt", "ComposedBranchPredictorBank", "BoomRAS", "BranchDecode",
+            "FetchBuffer", "CSRFile", "BasicDispatcher", "BoomProbeUnit",
+            "BoomWritebackUnit", "BoomIOMSHR", "RenameStage", "PredRenameStage",
+            "RenameBusyTable", "RenameMapTable", "RenameFreeList", "Mul54",
+            "DivSqrtRecF64ToRaw_mulAddZ31", "BranchKillableQueue_Variant5",
+            "RegisterFileSynthesizable", "RegisterFileSynthesizable_Variant2",
+            "RegisterFileSynthesizable_Variant3", "TageTable_Variant6", "BranchPredictor", "PipelinedMultiplier"} <= generated
     ported = {p.stem for p in boom3.HERE.glob("*.nch")} - {"Bundles", "Main"}
     assert not generated & ported and ported == set(report["portedClasses"])
     assert report["portedClassCount"] == len(ported) and len(ported | generated) == 173
@@ -75,6 +81,13 @@ def check(root, oracle):
     tree = shutil.copytree(UPSTREAM / v3, sources / v3)
     ras = tree / "ifu/bpd/ras.scala"
     ras.write_text(ras.read_text().replace("ras(io.read_idx)", "ras(io.write_idx)"))
+    tage = tree / "ifu/bpd/tage.scala"
+    tage.write_text(tage.read_text().replace("uBitPeriod: Int = 2048", "uBitPeriod: Int = 4096"))
+    mshrs = tree / "lsu/mshrs.scala"
+    mshrs.write_text(mshrs.read_text().replace("u => u.uses_ldq", "u => u.uses_stq", 1))
+    regfile = tree / "exu/register-read/regfile.scala"
+    regfile.write_text(regfile.read_text().replace(
+        "x.bits.addr === read_addrs(i)", "x.bits.addr =/= read_addrs(i)"))
     alternative = root / "alternative"
     alternative.mkdir()
     events = alternative / "events.fcb"
@@ -83,7 +96,9 @@ def check(root, oracle):
     subprocess.run(cmd, check=True)
     assert (work / "events.fcb").read_bytes() != events.read_bytes()
     subprocess.run([boom3.TOOLS / "direct", events, "fast"], cwd=alternative, check=True)
-    assert (work / "BoomRAS.sv").read_bytes() != (alternative / "BoomRAS.sv").read_bytes()
+    for file in ("BoomRAS.sv", "BranchKillableQueue.sv", "TageTable.sv", "TageTable_5.sv",
+                 "RegisterFileSynthesizable_1.sv"):
+        assert (work / file).read_bytes() != (alternative / file).read_bytes(), file
 
     dcache = tree / "lsu/dcache.scala"
     dcache.write_text(dcache.read_text().replace("cfg.nMSHRs + 1", "cfg.nMSHRs + 2"))

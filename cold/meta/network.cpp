@@ -89,7 +89,7 @@ struct Width {
   }
 };
 
-vector<Width> widgets(const Boundary &b) {
+vector<Width> widgets(const Boundary &b, bool onlyEqual = false) {
   vector<Width> result;
   std::map<unsigned, unsigned> variant;
   for (auto &out : b.edges) {
@@ -97,6 +97,8 @@ vector<Width> widgets(const Boundary &b) {
       continue;
     auto in = std::find_if(b.edges.begin(), b.edges.end(),
                            [&](auto &e) { return e.sink == out.source; });
+    if (onlyEqual && in != b.edges.end() && in->beatBytes != out.beatBytes)
+      continue;
     require(in != b.edges.end() && in->beatBytes == out.beatBytes &&
                 in->shortName() == out.shortName(),
             "requires equal-width TLWidthWidget");
@@ -402,8 +404,9 @@ void masterXbar(Program &p, const Tree &tree, const Boundary &b,
               "unexpected master crossbar port");
       ins[edge.sinkPort] = &edge;
     }
-  require(ins[0] && ins[1] && ins[0]->hasBCE && !ins[1]->hasBCE && o.hasBCE,
-          "BOOM master requires one coherent and one uncached input");
+  require(ins[0] && ins[1] && ins[0]->hasBCE != ins[1]->hasBCE && o.hasBCE,
+          "master requires one coherent and one uncached input");
+  unsigned coherent = ins[0]->hasBCE ? 0 : 1;
   string bus = "Bus_" + o.shortName();
   string io = "MasterXbarPorts";
   record(p, io,
@@ -576,9 +579,9 @@ void masterXbar(Program &p, const Tree &tree, const Boundary &b,
               "input.ready := Mux1H(select, filtered.map(_.ready))");
   roundRobin(g, tree, o, ports['A'], beats['A']);
   for (char c : string("CE"))
-    m.assign("out[0]." + ch(c), ports[c][0]);
+    m.assign("out[0]." + ch(c), ports[c][coherent]);
   for (char c : string("CE"))
-    m.assign(ports[c][1] + ".ready", zero);
+    m.assign(ports[c][1 - coherent] + ".ready", zero);
   for (unsigned i = 0; i < 2; ++i) {
     for (char c : string("BD")) {
       if (active(i, c))
@@ -591,7 +594,7 @@ void masterXbar(Program &p, const Tree &tree, const Boundary &b,
       m.assign(ports['B'][i] + ".ready", zero);
   }
 }
-void slaveXbar(Program &p, const Tree &tree, const string &tile) {
+void emptyXbar(Program &p, const Tree &tree, const string &name) {
   Scala hierarchy(
       readSource(tree.rocket / "subsystem/HierarchicalElement.scala"));
   hierarchy.seek("val tlSlaveXbar = LazyModule(new TLXbar(nameSuffix = "
@@ -605,7 +608,7 @@ void slaveXbar(Program &p, const Tree &tree, const string &tile) {
   x.seek("val wide_bundle = TLBundleParameters.union((node.in ++ "
          "node.out).map(_._2.bundle))");
   x.seek("TLXbar.circuit(policy, node.in, node.out)");
-  Module m(p, slave(tile), slave(tile), "auto", "BundleMap");
+  Module m(p, name, name, "auto", "BundleMap");
   for (string side : {"in", "out"}) {
     x.seek("val " + side + " = Wire(Vec(io_" + side +
            ".size, TLBundle(wide_bundle)))");
@@ -624,10 +627,22 @@ void emitNetwork(Program &p, const Tree &tree, const Boundary &b,
   bridges(p, Scala(readSource(tree.rocket / "tile/BaseTile.scala")), params);
   for (auto w : widgets(b))
     widget(p, tree, b, w);
-  slaveXbar(p, tree, tile);
+  emptyXbar(p, tree, slave(tile));
   masterXbar(p, tree, b, tile);
 }
 } // namespace
+
+void buildLocalNetwork(Program &p, const Tree &tree, const Boundary &b,
+                       const Value &params, const string &tile,
+                       const string &extraXbar) {
+  bridges(p, Scala(readSource(tree.rocket / "tile/BaseTile.scala")), params);
+  for (auto w : widgets(b, true))
+    widget(p, tree, b, w);
+  emptyXbar(p, tree, slave(tile));
+  if (!extraXbar.empty())
+    emptyXbar(p, tree, extraXbar);
+  masterXbar(p, tree, b, tile);
+}
 
 void networkClasses(std::set<string> &keys, const Boundary &b) {
   addNetwork(keys, b, "BoomTile");
