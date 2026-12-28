@@ -219,11 +219,83 @@ class Data extends Module {
                 raise SystemExit("Constant propagation removed a preserved port")
 
 
+def check_feedback(root):
+    """Check paths through distinct instances of the same nested modules and memory aliases."""
+    template = """import chisel3._
+
+class Relay extends Module {
+  val i = IO(Input(UInt(3.W)))
+  val y = IO(Output(UInt(3.W)))
+  y := i ^ 3.U
+}
+
+class Bridge extends Module {
+  val i = IO(Input(UInt(3.W)))
+  val y = IO(Output(UInt(3.W)))
+  val relay = Module(new Relay)
+  relay.i := i
+  y := relay.y
+}
+
+class Feedback extends Module {
+  val a = IO(Input(UInt(3.W)))
+  val y = IO(Output(UInt(3.W)))
+"""
+    hierarchy = """
+  val left = Module(new Bridge)
+  val right = Module(new Bridge)
+  left.i := right.y
+  right.i := left.y ^ a
+  y := left.y
+"""
+    memory = """
+  val index = Wire(UInt(3.W))
+  val ram = Mem(8, UInt(3.W))
+  ram(a) := 1.U
+  index := ram(index) ^ a
+  y := index
+"""
+    combined = memory.replace(
+        "index := ram(index) ^ a",
+        "val bridge = Module(new Bridge)\n  bridge.i := ram(index)\n  index := bridge.y",
+    )
+    for label, body, cycle in (
+        ("instances", hierarchy, True),
+        ("unused", hierarchy.replace("y := left.y", "y := a"), True),
+        ("registered", hierarchy.replace("left.i := right.y", "left.i := RegNext(right.y)"), False),
+        ("asynchronous", memory, True),
+        ("synchronous", memory.replace("Mem(", "SyncReadMem("), False),
+        ("crossing", combined, True),
+    ):
+        work = root / label
+        work.mkdir()
+        source = work / "Feedback.scala"
+        source.write_text(template + body + "}\n")
+        events = work / "feedback.fcb"
+        subprocess.run(
+            [BUILDER.parent / "chisel", "--generate", events, "Feedback", source], cwd=work, check=True
+        )
+        for profile in ("fast", "release"):
+            result = subprocess.run(
+                [BUILDER, events, profile, "--timing"], cwd=work, capture_output=True, timeout=10, check=False
+            )
+            if cycle:
+                if result.returncode != 1 or b"combinational cycle" not in result.stderr:
+                    raise SystemExit(f"{profile} failed to diagnose {label} feedback")
+            elif result.returncode:
+                raise SystemExit(f"{profile} rejected legal {label} feedback: {result.stderr!r}")
+            elif profile == "fast" and (
+                b"CheckScalarLoops" not in result.stderr or b"CheckCombLoops" in result.stderr
+            ):
+                raise SystemExit(f"{label} feedback bypassed the scalar checker")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="fc-verify-") as tmp:
         root = Path(tmp)
         check_sharing(root)
         check_propagation(root)
+        check_feedback(root)
         invalid = root / "invalid"
         for bad in [b"FIRRTL version 3.3.0\n", b"FCB1\0\0\0\x08Boom"]:
             invalid.write_bytes(bad)

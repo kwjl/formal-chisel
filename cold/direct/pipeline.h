@@ -2,6 +2,7 @@
 // The caller adds HW to SV lowering and export after this function.
 #pragma once
 
+#include "acyclic.h"
 #include "propagate.h"
 
 #include "circt/Conversion/Passes.h"
@@ -78,11 +79,15 @@ inline void populateBoomPipeline(mlir::PassManager &pm,
   auto &expand = circuit.nest<FModuleOp>();
   expand.addPass(createExpandWhens());
   expand.addPass(createSFCCompat());
-  circuit.addPass(createCheckCombLoops());
+  const bool sim =
+      opt.isRandomEnabled(firtool::FirtoolOptions::RandomKind::Reg);
+  if (sim)
+    circuit.addPass(createCheckCombLoops());
+  else
+    circuit.addPass(std::make_unique<direct::CheckScalarLoops>());
   circuit.addPass(createInliner());
 
   auto &canonical = circuit.nest<FModuleOp>();
-  const bool sim = opt.isRandomEnabled(firtool::FirtoolOptions::RandomKind::Reg);
   if (sim) {
     canonical.addPass(createRandomizeRegisterInit());
     canonical.addPass(createSimpleCanonicalizerPass());
