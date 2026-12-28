@@ -1,0 +1,4 @@
+interface:
+  display_name: "Formal Chisel Proprietary Core"
+  short_description: "Handle private generators and RTL in a local workspace"
+  default_prompt: "Use $formal-chisel-private-core to run the approved local core job and report only the verification status."

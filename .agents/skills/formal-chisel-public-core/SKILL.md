@@ -1,0 +1,63 @@
+---
+name: formal-chisel-public-core
+description: Build, port, configure or verify public RISC-V cores and Chisel modules in Formal Chisel. Use for upstream BOOM, Rocket, Chipyard, reusable .fcgen products, open RTL adapters and matched JVM-free benchmarks. Use the private workflow for restricted sources, specifications or integration details.
+---
+
+# Public core integration
+
+Work from the Formal Chisel checkout with `cold/chipyard/generator.py` and `Makefile`. Use the requested revision and top. Record the source pin, license and required notices before redistributing any code or generated artifacts. Public access alone says little about redistribution. Keep nonpublic patches, specs, devices and results in the private workflow even for an open CPU.
+
+## Choose the boundary
+
+| Requested deliverable | Route |
+| --- | --- |
+| Parameterized Chisel class or upstream submodule | Compile the explicit Scala file set with its child classes. Supply inherited numeric fields and constructor parameters in a `module` spec. |
+| Configurable Rocket / Large BOOM v4 SoC | Compile `ChipyardSystem` once. Elaborate `system` specs into `NativeSystem` with external AXI RAM. |
+| Existing BOOM v3, Shuttle, VexiiRiscv, Ibex, CVA6 or Sodor variant | Choose a fixed native build from [core ports](references/ports.md). These have separate frontends and integration limits. |
+| New processor, RTL delivery or unsupported Scala | Follow [core ports](references/ports.md) to check the real boundary, implement the missing adapter or extend the evaluator and test it. |
+| Previously compiled, trusted generator | Inspect it and start at elaboration. A spec change needs no generator recompilation. |
+
+Use the checkout's `cold/chipyard/GENERATORS.md` for the spec schema and `cold/meta/README.md` for supported Scala. Provision missing tools with `make bootstrap` and `make hybrid-tools` on a network-enabled setup. Both can acquire public dependencies. Reuse installed tools offline.
+
+## Compile once and vary the hardware
+
+This example uses the BOOM revision in `cold/sources.lock` and its prepared source tree. Use a fresh output directory so an experiment leaves existing products intact.
+
+```sh
+fc=target/release/fc
+mkdir -p build
+work=$(mktemp -d build/public-core.XXXXXXXX)
+"$fc" compile-generator --top BoomRAS \
+  --sources .tools/upstream/boom/src/main/scala/v4/ifu/bpd/ras.scala \
+  --output "$work/ras.fcgen"
+"$fc" inspect-generator "$work/ras.fcgen"
+for depth in 16 32
+do
+  "$fc" elaborate "$work/ras.fcgen" --spec "examples/products/ras$depth.yaml" \
+    --out "$work/ras$depth" --emit systemverilog --verify lean4
+done
+```
+
+Check `ports.json` against the intended design. Here the read and write indices grow from four to five bits while both address ports stay at 40 bits. The example specs constrain both indices and the read address in Lean. Check the write address directly or add `io_write_addr: 40` under `portWidths` in a copied spec.
+
+An empty explicit signature can still use inherited parameters. For a new module, add independent `portWidths` requirements to the spec and check a meaningful structural or behavioral change. Use `examples/products/xor-small.yaml` as a starting point.
+
+For a system, use the same `fc` and `work` setup.
+
+```sh
+"$fc" compile-generator --top ChipyardSystem --sources .tools/upstream \
+  --output "$work/system.fcgen"
+"$fc" inspect-generator "$work/system.fcgen"
+"$fc" elaborate "$work/system.fcgen" --spec examples/products/mixed.yaml --out "$work/mixed"
+"$fc" elaborate "$work/system.fcgen" --spec examples/products/boom64.yaml --out "$work/boom64"
+```
+
+Use either ordered `cores` groups or `config` with `WithNBigCores` and `WithNLargeBooms`. The rightmost CDE mixin gets the lowest IDs. Check `cde.json`, `fabric.json` and `system.dts` together. Verify hart IDs, TileLink port permutation, source ranges, RAM and cache geometry. Supported compositions have 1–64 harts with fixed tile microarchitectures. The fabric supports one manager and an optional compiled MMIO peripheral. Stock Chipyard harnesses and arbitrary LazyModules need separate integration.
+
+## Verify the requested claim
+
+- Use `manifest.json` for the top, RTL order, proof names and digests. Run consumers from the product directory with `filelist.f`. Confirm the output has the requested top and parameters.
+- `fc elaborate` performs linked CIRCT import and Lean 4 checks. Explain the proven properties, such as interface widths or ID and address separation. Require simulation or differential evidence for behavioral claims. A stub only validates the wrapper.
+- For generator changes run `make verify-generators`. For a JVM-free claim use `make check-jvm-free`. Select adapter tests from [core ports](references/ports.md) when the boundary changes.
+- For a requested 64-hart Large BOOM comparison use `make bench-generators` with the Scala reference provisioned. Report cold medians including generator compilation, separate archive reuse, matched payload hashes, verification scope and exclusions from `build/chipyard/bench-generators.json`. The reference requires a JVM. Never count a cache hit or reuse as cold.
+- Return the source revision, configuration, archive and product locations, passing checks and any unsupported or untested behavior. Identify any specialized native path used.

@@ -14,6 +14,23 @@ Build RISC-V SystemVerilog through CIRCT. The Rust binary `fc` supports the foll
 
 The cluster paths compile one hardware definition and instantiate it across all harts. **The clusters require an external memory system.** They expose independent interfaces and omit a shared coherent fabric and platform peripherals. `fc boom` and `fc build` can reuse a compiled tile across count changes. `fc cold` always elaborates and lowers from scratch.
 
+## Agent skills for CPU integration
+
+Use the repository skills from the Formal Chisel checkout.
+
+| Skill | Example request |
+| --- | --- |
+| [`$formal-chisel-public-core`](.agents/skills/formal-chisel-public-core/SKILL.md) | Compile the upstream BOOM return stack once, generate 16- and 32-entry designs and check the interface proofs. |
+| [`$formal-chisel-private-core`](.agents/skills/formal-chisel-private-core/SKILL.md) | Run the approved private job locally and report only the check status and scope. |
+
+Use the private workflow when a public CPU has a restricted patch, device or
+specification. A system `.fcgen` archive can contain complete source files.
+The [private job runner](.agents/skills/formal-chisel-private-core/references/jobs.md)
+keeps generated artifacts and diagnostics in an owner-only directory outside
+the checkout. Use a trusted host with the required network and storage
+controls. Plain RTL jobs check CIRCT import only. Generator products also
+run Lean 4. Run `make verify-core-skills` with public fixtures to test the workflow.
+
 ## Compile once, configure each product
 
 Run from the repository root with the native toolchain installed.

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Formal Chisel Public Core"
+  short_description: "Build and integrate public RISC-V cores and verify RTL"
+  default_prompt: "Use $formal-chisel-public-core to compile an upstream BOOM generator once and verify two SystemVerilog products."

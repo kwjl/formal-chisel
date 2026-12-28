@@ -82,6 +82,10 @@ verify-generators: hybrid-tools
 	python3 tests/library_ir.py
 	python3 tests/generators.py
 
+.PHONY: verify-core-skills
+verify-core-skills: verify-generators
+	python3 tests/core_skills.py
+
 boot-generators: hybrid-tools
 	python3 tests/generators.py --boot
 
