@@ -1,0 +1,47 @@
+{
+  "design": "64 Large BOOM v4 tiles on the native platform",
+  "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "scope": "Time to launch check-sv and import the entire linked system through Moore verification. Excludes source compilation, lowering, assembly, Lean and publishing.",
+  "method": "Alternate six pairs beginning with merged. Both variants use the same fresh WithNLargeBooms(64) events, fast profile, and native platform files. Separate adds --separate-always to direct for the tile. Pass NativeSystem and the files in filelist.f order to .tools/cold/check-sv.",
+  "sha256_common_files": {
+    "NativeAXI.sv": "0800d895cdccbb6968d4dc5d20f3237819fded06d3606c206713416f5e43fe32",
+    "NativeCoherence.sv": "d4d9ff8a92c4ad43651f1ef62ecd85fa5d1fba062257de9ecd1138e2e89c5e7e",
+    "NativeDevices.sv": "1004af8d7084b7cb9e245901846dd30f9a07721a8bca91382c540642b995bdd7",
+    "NativePlatform.sv": "5d7c4754308d2ba7b38d6c808966f99319902c98447e0d8f4be2d4582aba347c",
+    "NativeSystem.sv": "a3abe40607691e1a47c9c88df69f8205d8b73ab2623456628a1a307b4aae98b7"
+  },
+  "sha256_events": "36af161236ef45b87c68005b40b405695a7248aa5d6796de8b1f5e15f81ac57b",
+  "tile": {
+    "merged": {
+      "bytes": 12309433,
+      "sha256": "13695a49cee7b8d5a8c54251d5ecf6fde84a9a49c977eb34689abbb966af930e"
+    },
+    "separate": {
+      "bytes": 13707885,
+      "sha256": "9886529ce0b42c47cdc6403e1f22a88845e01149e58917d71eedf36f90e82288"
+    }
+  },
+  "seconds": {
+    "merged": [
+      1.8792612500255927,
+      1.6133562079630792,
+      1.6387517499970272,
+      1.6136872499482706,
+      1.6064218340907246,
+      1.6042670420138165
+    ],
+    "separate": [
+      1.16417099989485,
+      1.1302090419922024,
+      1.1524877500487491,
+      1.1334195419913158,
+      1.1115896250121295,
+      1.1195802500005811
+    ]
+  },
+  "median_seconds": {
+    "merged": 1.613521728955675,
+    "separate": 1.131814291991759
+  },
+  "reduction_percent": 29.854412761809723
+}

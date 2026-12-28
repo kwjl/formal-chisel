@@ -39,18 +39,27 @@ bodies need a source port update.
 
 | Tile | Evaluated on the native path | Specialized native source |
 | --- | --- | --- |
-| BOOM v3 | 128 classes including TAGE tables, branch queues, rename tables, register files, CSR, cache arrays, TLB and PTW | 45 constructors |
-| Shuttle, either width | 111 classes including fetch buffer, cache banks, HardFloat arithmetic and converters, page-table walker and TileLink crossbars | 20 constructors per width, with common classes shared |
-| Vexii | Chipyard bindings, PMA decoders, register files, divider, square root, GShare, streams, TileLink fabric and width conversion | One component containing the main CPU plugin logic |
+| BOOM v3 | 168 classes including all four predictor banks, issue and register-read variants, floating-point pipeline, instruction cache and MSHRs | Five constructors for BoomCore, BoomFrontend, BoomNonBlockingDCache, LSU and Rob |
+| Shuttle, either width | 129 classes including the tile, frontend, BTB, instruction cache, both TLBs, MSHRs, floating-point pipeline, CSR file and TileLink width converter | ShuttleCore and ShuttleDCache per width |
+| Vexii | Eight pipelines, compressed and integer decoders, 12 integer execution plugins, operand selection, atomic ALU, L1 arbitration, register files, divider, square root, GShare, streams and TileLink fabric | One component for the remaining CPU logic including branch control, MMU, dispatch, floating-point arithmetic and most cache control |
+
+These counts include shared C++ generators that recognize specific Scala
+patterns. The native frontend still relies on specialized bundle schemas.
+BOOM v3 retains 454 declarations and Shuttle shares 174 across both widths.
+A JVM-free build of the pinned configurations does not establish compatibility
+with arbitrary upstream edits or new plugins.
 
 The optional Scala comparisons in `tests/chipyard_boom3.py --oracle`
 and `tests/chipyard_shuttle.py --scala` compare full tile RTL with fresh
 Chisel builds. The 185 BOOM v3 files and all 136 files for each Shuttle
 width matched byte for byte. These tests cover the negotiated native tile
-boundary. The Vexii comparison checks 16 components over 4,096 randomized
-cycles each and runs an upstream SpinalHDL CPU beside
-each native hart. TileLink transfers matched through the dirty cache-line
-handoff at cycle 4,283.
+boundary. The [Vexii comparison](vexii_native/README.md) checks all
+65,536 compressed input words, both layers of the integer decoder, the
+integer execution units, operand, atomic and cache arbitration logic,
+and 16 other components. Lean checks that each of the 81 integer masks
+admits a 32-bit instruction word and that overlaps select the same operation.
+A separate test runs an upstream SpinalHDL CPU beside each native hart.
+TileLink transfers matched through the dirty cache-line handoff at cycle 4,283.
 
 ```sh
 make scala-tools
@@ -150,37 +159,54 @@ before linking and verifying the complete system.
 
 | Local wall time in seconds | Run 1 | Run 2 | Run 3 | Median |
 | --- | ---: | ---: | ---: | ---: |
-| Native | 4.248 | 4.708 | 5.116 | 4.708 |
-| Scala Chisel | 37.951 | 39.419 | 45.566 | 39.419 |
+| Native | 3.150 | 3.103 | 3.045 | 3.103 |
+| Scala Chisel | 32.764 | 32.301 | 32.496 | 32.496 |
 
 The [three paired runs](../../benchmarks/native-system.json) on an Apple
-M4 Pro measured **8.37×** for the 64-hart Large BOOM v4 system. The
-100× target would require 0.394 seconds for the complete native build.
-Native generation and lowering took a median 2.676 seconds. Linked RTL
-import and Lean verification ran concurrently and took a median 1.846
-seconds. Phase medians are computed independently.
+M4 Pro measured **10.47×** for the 64-hart Large BOOM v4 system. The
+100× target would require 0.325 seconds for the complete native build.
+Native generation and lowering took a median 1.870 seconds. Linked RTL
+import and Lean verification ran concurrently and took a median 1.092
+seconds. Each of these phases exceeds the entire 100× budget. Phase
+medians are computed independently.
 
-The preceding run measured 5.188 seconds native and 45.915 seconds Scala
-(8.85×). Native wall time decreased 9.3% and Scala wall time decreased
-14.1%. These runs were taken at different times and cannot isolate the
-impact of the compiler changes. The complete artifact digest stayed the
-same. The benchmark writes a new report to
+The preceding measurements were 4.708 seconds native and 39.419 seconds
+Scala (8.37×). The runs were taken at different times. This comparison
+cannot isolate the compiler changes. The RTL digest changed from that run
+because register assignments now use separate clocked blocks. The outputs
+from both frontends matched in every new pair. The benchmark writes
 `build/chipyard/bench-system.json` on each run.
 
 ## Direct CIRCT measurements
 
-The compiler now prepares aggregate names while CIRCT infers widths
-and resets. It constructs local dependency graphs across module depths
-in parallel, then checks combinational cycles in child-first order.
-[Eight alternating pairs](../../benchmarks/native-system-direct.json)
-timed only the direct CIRCT step, using fresh BOOM events each time.
-The wall-time median went from 2.267 to 2.217 seconds (2.2% lower).
-All 220 files matched. The first four pairs included concurrent builds.
-The quieter four-pair subset went from 2.169 to 2.143 seconds.
-These small differences can be sensitive to machine load.
+The direct builder interns declaration names before parallel construction
+and prepares aggregate names and node attributes during inference. The fast
+path uses an [adapted CIRCT intermodule dead code elimination pass](../direct/dce.h)
+that scans modules in parallel and uses a compact liveness worklist. The
+simulation path keeps the upstream pass.
+
+[12 alternating pairs](../../benchmarks/native-system-direct.json) compared
+the direct process against commit `f6902ac` on freshly generated BOOM events.
+All 220 output files matched. Median wall time decreased from 1.989 to 1.652
+seconds (16.95%). MLIR construction fell from 248 to 140 ms. Passes including
+export fell from 1,646 to 1,432 ms, including a decrease from 223 to 94 ms
+in intermodule dead code elimination. [The measurement script](../direct/bench.py)
+excludes the frontend, system assembly, linked verification and Lean from
+these individual backend measurements.
 
 [check-sv](../direct/check-sv.cpp) imports and verifies Moore IR in memory
 using the same CIRCT library. The driver falls back to the CLI for SDKs
-without ImportVerilog or when `CIRCT_VERILOG` is set. These figures cover
-the native platform and its shared tile boundary. Whole ChipyardSystem
-builds have a different scope.
+without ImportVerilog or when `CIRCT_VERILOG` is set.
+
+For the integrated BOOM v4 systems both frontends now request
+`--separate-always` during tile lowering. This keeps Slang's dataflow
+analysis from processing thousands of local variables in one procedure.
+In [six alternating pairs](../../benchmarks/native-system-linked.json) on the
+same 64-hart system, median linked import time fell from 1.614 to 1.132
+seconds. The tile file grew from 12.31 to 13.71 MB. The fast and release
+pipelines emitted identical sets of 220 files with this option. It is off
+by default for standalone builds, including the 12-pair direct benchmark
+above.
+
+These figures cover the native platform and its shared tile boundary.
+Whole ChipyardSystem builds have a different scope.
