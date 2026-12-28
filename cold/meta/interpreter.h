@@ -29,6 +29,15 @@ struct LinkContext {
   // Scala Option wrapper on reads of imported Bundle fields.
   std::map<string, std::set<string>> optionalFields;
   bool sourceNames = false;
+  string symbol;
+  vector<fs::path> dependencies;
+  // Import text parameters and a method body from its declaring class.
+  std::map<string, string> text;
+  struct Method {
+    fs::path file;
+    string owner, name;
+  };
+  vector<Method> methods;
 };
 void buildLinked(Program &, const fs::path &file, const string &top,
                  const std::map<string, int> &params, const LinkContext &links);
@@ -41,6 +50,22 @@ struct BoundEdge {
 struct BoundNode {
   vector<BoundEdge> in, out;
 };
+// Additional source declarations, Scala values in the outer constructor,
+// and externally elaborated child specializations for a LazyModuleImp.
+struct DiplomacyContext {
+  vector<fs::path> sources;
+  std::map<string, LinkedClass> values;
+  std::map<string, vector<LinkedClass>> modules;
+  // Optional fields omitted from imported child port layouts.
+  std::map<string, std::set<string>> absent;
+  // Fields outside the negotiated record that have a fresh, zero-valued
+  // WireDefault fallback. Bind by path to support distinct edge shapes.
+  std::map<string, string> zeroDefaults;
+};
+void interpretDiplomacyBody(Module &, const fs::path &file, const string &outer,
+                            const string &impl,
+                            const std::map<string, BoundNode> &nodes,
+                            const DiplomacyContext &context);
 void interpretDiplomacyBody(Module &, const fs::path &file, const string &outer,
                             const string &impl,
                             const std::map<string, BoundNode> &nodes);

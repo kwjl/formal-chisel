@@ -1,6 +1,5 @@
-// Evaluate the generic RegisterFile[T] family in boom.v4.exu. Scala mutable
-// arrays hold references to Chisel nodes: writing an Array element changes
-// future expressions, whereas := appends an ordered hardware connection.
+// Bind the enclosing BOOM parameter expressions and pass the original
+// Scala construction sites to the shared Chisel interpreter.
 #include "regfile.h"
 namespace native::upstream {
 namespace elab {
@@ -110,14 +109,9 @@ Val Eval::valueBlock(Code code, const string &scope, const string &bind) {
 }
 Val Eval::each(const Val &seq, Code fn, const string &scope,
                const string &bind) {
-  vector<Val> v = seq.seq;
-  if (seq.kind == Val::Sig) {
-    int n = get(seq.name.ends_with(".write_ports") ? "numWritePorts"
-                                                   : "numReadPorts");
-    for (int i = 0; i < n; ++i)
-      v.push_back(sig(index(seq.name, i)));
-  } else if (seq.kind != Val::List)
+  if (seq.kind != Val::List)
     reject("map without collection");
+  const auto &v = seq.seq;
   string arg = "_";
   if (fn.size() > 1 && fn[1].text == "=>") {
     arg = fn[0].text;
@@ -241,7 +235,7 @@ Val Eval::expr(Code s, const string &scope, const string &bind) {
         name = label.name;
       }
     } else
-      key = factory.instantiate(family, args, env);
+      reject("unlinked child module " + family);
     if (module)
       m().instantiate(name, key);
     v = Val(Val::Inst, name);
@@ -329,15 +323,6 @@ Val Eval::expr(Code s, const string &scope, const string &bind) {
       m().def(key, "Reg(" + t + ", clock)");
       m().assign(key, src);
       v = sig(key);
-    } else if (id == "bankIdx" && !bankFn.empty()) {
-      auto old = env.extract(bankArg);
-      env[bankArg] = arg(1);
-      v = expr(bankFn, scope, bind);
-      env.erase(bankArg);
-      env.insert(std::move(old));
-    } else if (id == "Mux1H") {
-      arg(2);
-      v = mux1h(scope, vals[0], vals[1]);
     } else if (id == "PopCount")
       v = popcount(scope, arg(1).seq);
     else if (id == "UIntToOH")
@@ -416,10 +401,6 @@ Val Eval::expr(Code s, const string &scope, const string &bind) {
                   ? expr(r.need("(")).count()
                   : std::max(1, int(std::bit_width(unsigned(v.integer()))));
       v = sig(literal(v.integer(), w), w);
-    } else if (member == "asBools") {
-      auto vals = expand(scope, v, get("numPhysicalReadPorts"));
-      v = Val(Val::List);
-      v.seq = std::move(vals);
     } else if (member == "fire")
       v = op(scope, "and(" + v.signal() + ".ready, " + v.signal() + ".valid)",
              bind);
@@ -443,12 +424,11 @@ Val Eval::expr(Code s, const string &scope, const string &bind) {
       if (v.kind == Val::Sig)
         packed.insert(v.name);
     } else {
-      static const std::set<string> ports = {
-          "addr",  "data",          "bits",           "valid",
-          "ready", "arb_read_reqs", "rrd_read_resps", "write_ports"};
+      static const std::set<string> ports = {"addr", "data", "bits", "valid",
+                                             "ready"};
       if (!ports.contains(member) && !this->ports.contains(member))
         reject("unknown member " + member);
-      v = sig(v.signal() + "." + member, member == "addr" ? factory.addr : 0);
+      v = sig(v.signal() + "." + member);
       if (env.contains(v.name))
         v = var(v.name);
     }
@@ -475,19 +455,6 @@ void Eval::stmt(Code s) {
     r.need(":");
     r.need("String");
     r.need("=");
-    return;
-  }
-  if (r.take("def")) {
-    r.need("bankIdx");
-    Reader arg{r.need("(")};
-    bankArg = arg.next().text;
-    arg.need(":");
-    arg.need("UInt");
-    arg.done();
-    r.need(":");
-    r.need("UInt");
-    r.need("=");
-    bankFn = r.code;
     return;
   }
   if (r.take("for")) {
@@ -522,23 +489,11 @@ void Eval::stmt(Code s) {
             .signal();
     if (connect && connect(dest, src))
       return;
-    if (dest.ends_with(".write_ports")) {
-      for (int i = 0; i < get("numWritePorts"); ++i)
-        m().connect(writeType, index(dest, i), index(src, i));
-    } else if (src == "DontCare" && vectors.contains(dest)) {
+    if (src == "DontCare" && vectors.contains(dest)) {
       for (int i = 0; i < var(dest).n; ++i)
         m().assign(index(dest, i), src);
     } else
       m().assign(dest, src);
-    return;
-  } else if (auto n = find(s, "<>"); n < s.size()) {
-    auto a = expr(s.first(n)).signal(), b = expr(s.subspan(n + 1)).signal();
-    for (int i = 0; i < get("numWritePorts"); ++i)
-      m().assign(index(b + ".write_ports", i), index(a + ".write_ports", i));
-    m().assign(a + ".rrd_read_resps", b + ".rrd_read_resps");
-    for (int i = 0; i < get("numReadPorts"); ++i)
-      m().assign(index(b + ".arb_read_reqs", i),
-                 index(a + ".arb_read_reqs", i));
     return;
   } else if (auto n = find(s, "="); n < s.size()) {
     auto id = r.next().text;
@@ -557,66 +512,6 @@ void Eval::stmt(Code s) {
     return;
   }
   r.done();
-}
-string Eval::ioType(const string &key, Code rhs) {
-  Reader io{rhs};
-  io.need("IO");
-  Reader decl{io.need("(")};
-  io.done();
-  decl.need("new");
-  decl.need("BoomBundle");
-  auto body = decl.need("{");
-  decl.done();
-  vector<string> fields;
-  while (!body.empty()) {
-    Reader d{statement(body)};
-    d.need("val");
-    auto name = d.next().text;
-    d.need("=");
-    d.need("Vec");
-    auto args = split(d.need("("));
-    d.done();
-    if (args.size() != 2)
-      reject("invalid Vec");
-    auto n = expr(args[0]).count();
-    Reader item{args[1]};
-    bool flipped = item.take("Flipped");
-    if (!flipped)
-      item.need("Output");
-    Reader elem{item.need("(")};
-    item.done();
-    string t;
-    if (elem.take("Decoupled")) {
-      auto data = expr(elem.need("("));
-      elem.done();
-      t = key + "_request";
-      record(factory.p, t,
-             {"flip ready: U1", "valid: U1", "bits: " + data.name});
-    } else if (elem.take("Valid")) {
-      Reader b{elem.need("(")};
-      elem.done();
-      b.need("new");
-      b.need("Bundle");
-      auto members = b.need("{");
-      b.done();
-      vector<string> bits;
-      while (!members.empty()) {
-        Reader field{statement(members)};
-        field.need("val");
-        auto id = field.next().text;
-        field.need("=");
-        bits.push_back(id + ": " + expr(field.code).name);
-      }
-      record(factory.p, key + "_write", bits);
-      t = writeType = key + "_valid";
-      record(factory.p, t, {"valid: U1", "bits: " + key + "_write"});
-    } else
-      t = expr(elem.code).name;
-    fields.push_back((flipped ? "flip " : "") + name + ": Vec(" + to_string(n) +
-                     ", " + t + ")");
-  }
-  record(factory.p, key + "_io", fields);
-  return key + "_io";
 }
 Env Eval::arguments(Code args, Code params) {
   Env vars;
@@ -639,45 +534,6 @@ Env Eval::arguments(Code args, Code params) {
       reject("missing argument " + param[0].text);
   return vars;
 }
-string Factory::instantiate(const string &family, Code args,
-                            const Env &parent) {
-  if (!families.contains(family))
-    reject("unsupported module " + family);
-  Reader decl{classDecl(source.root, family)};
-  decl.need("[");
-  auto vars = Eval(*this, parent).arguments(args, decl.need("("));
-  string signature = family;
-  for (auto &[k, v] : vars)
-    if (k != "typeStr")
-      signature += k + v.key();
-  if (specializations.contains(signature))
-    return specializations.at(signature);
-  auto key = variant(family, ++counts[family]);
-  if (!p.classes.contains(key))
-    reject("unavailable specialization " + key);
-  specializations[signature] = key;
-  decl.need("(");
-  decl.need("extends");
-  decl.need("RegisterFile");
-  Reader base{classDecl(source.root, "RegisterFile")};
-  base.need("[");
-  Eval e(*this, vars);
-  auto inherited = e.arguments(decl.need("("), base.need("("));
-  e.env.insert(inherited.begin(), inherited.end());
-  e.env["maxPregSz"] = addr;
-  auto inheritedBody = classBody(source.root, "RegisterFile");
-  Reader io{statement(inheritedBody)};
-  io.need("val");
-  io.need("io");
-  io.need("=");
-  auto port = e.ioType(key, io.code);
-  Module module(p, key, family, "io", port);
-  e.module = &module;
-  e.env["io"] = sig("io");
-  e.block(inheritedBody);
-  e.block(decl.need("{"));
-  return key;
-}
 } // namespace elab
 using namespace elab;
 void regfileClasses(std::set<string> &out, const Boundary &) {
@@ -687,7 +543,7 @@ void regfileClasses(std::set<string> &out, const Boundary &) {
 }
 void buildRegfile(Program &p, const Tree &tree, const Boundary &,
                   const Value &tileParams) {
-  Factory f(p, tree);
+  Factory f(p);
   Eval e(f, {});
   auto &core = tileParams.at("core");
   for (auto key : {"xLen", "lsuWidth", "numFrfBanks", "numIrfBanks",
@@ -699,7 +555,7 @@ void buildRegfile(Program &p, const Tree &tree, const Boundary &,
   e.env["coreWidth"] = core.at("decodeWidth").asInt();
   e.env["ftqSz"] = core.at("ftq").at("nEntries").asInt();
   e.env["fLen"] = core.at("fpu").at("fLen").asInt();
-  f.addr =
+  int addr =
       std::max(width(e.get("numIntPhysRegs")), width(e.get("numFpPhysRegs")));
   // Bind enclosing execution units as host values. Only nReaders is
   // demanded by the register file construction site.
@@ -734,15 +590,31 @@ void buildRegfile(Program &p, const Tree &tree, const Boundary &,
         find(fpBody[i + 1].args, "numFrfReadPorts") < fpBody[i + 1].args.size())
       e.stmt(fpBody.subspan(i, 2));
   }
-  // Follow module construction order for Chisel's specialization names.
-  for (string id : {"numFrfLogicalReadPorts", "numFrfWritePorts",
-                    "fregfileBankedWriteArray", "fregfile"})
-    e.env[id] = e.expr(definition(fpBody, id), "", id);
-  for (string id : {"numIrfLogicalReadPorts", "numIrfWritePorts",
-                    "numImmReaders", "iregfileBankedWriteArray", "iregfile",
-                    "pregfile", "immregfile", "bregfile"})
-    e.env[id] = e.expr(definition(classBody(cpu.root, "BoomCore"), id), "", id);
-  if (f.counts != families)
-    reject("unsupported register file specialization set");
+  vector<Application> sites;
+  auto collect = [&](Code body, const vector<string> &keys) {
+    for (const auto &key : keys) {
+      auto expr = definition(body, key);
+      Reader r{expr};
+      if (!r.take("Module")) {
+        e.env[key] = e.expr(expr, "", key);
+        continue;
+      }
+      Reader ctor{r.need("(")};
+      r.done();
+      ctor.need("new");
+      auto family = ctor.next().text;
+      sites.push_back({family, ctor.need("(")});
+      ctor.done();
+    }
+  };
+  collect(fpBody, {"numFrfLogicalReadPorts", "numFrfWritePorts",
+                   "fregfileBankedWriteArray", "fregfile"});
+  collect(classBody(cpu.root, "BoomCore"),
+          {"numIrfLogicalReadPorts", "numIrfWritePorts", "numImmReaders",
+           "iregfileBankedWriteArray", "iregfile", "pregfile", "immregfile",
+           "bregfile"});
+  e.env["maxPregSz"] = addr;
+  elaborateApplications(p, tree.boom / "exu/register-read/regfile.scala", e.env,
+                        sites, {"BrInfoBundle"});
 }
 } // namespace native::upstream

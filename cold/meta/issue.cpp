@@ -1,5 +1,5 @@
-// The same Scala evaluator used by the register files elaborates both
-// dispatch and the ALU issue bank. Inner issue queues are linked modules.
+// Dispatch uses the shared Scala interpreter. The ALU issue bank links
+// the separately generated inner issue queues.
 #include "issue.h"
 #include "regfile.h"
 
@@ -38,20 +38,6 @@ string portType(Eval &e, Code rhs, bool &flip) {
     auto elem = portType(e, args[1], flip);
     return "Vec(" + to_string(count) + ", " + elem + ")";
   }
-  if (r.take("MixedVec")) {
-    auto types = e.expr(r.need("("));
-    r.done();
-    if (types.kind != Val::List)
-      reject("MixedVec requires Seq");
-    vector<string> fields;
-    for (size_t i = types.seq.size(); i-- > 0;) {
-      if (types.seq[i].kind != Val::Type)
-        reject("MixedVec element must be Data");
-      fields.push_back(to_string(i) + ": " + types.seq[i].name);
-    }
-    record(e.factory.p, "DispatcherMixed", fields);
-    return "DispatcherMixed";
-  }
   auto t = e.expr(rhs);
   if (t.kind != Val::Type)
     reject("expected Data in IO");
@@ -71,40 +57,6 @@ void interface(Eval &e, const string &name, Code fields) {
     decl.push_back((flip ? "flip " : "") + key + ": " + t);
   }
   record(e.factory.p, name, decl);
-}
-
-// MixedVec uses record field names for the first index and ordinary vector
-// indices for the dispatch lanes. Preserve that distinction in Scala maps.
-void dispatch(Program &p, const Tree &tree, const Env &vars) {
-  Factory f(p, tree.boom / "exu/dispatch.scala");
-  Eval e(f, vars);
-  auto base = classBody(f.source.root, "Dispatcher");
-  Reader field{definition(base, "io")};
-  field.need("IO");
-  Reader ctor{field.need("(")};
-  field.done();
-  ctor.need("new");
-  auto bundle = ctor.next().text;
-  ctor.done();
-  interface(e, "DispatcherPorts", classBody(f.source.root, bundle));
-  Val queues(Val::List);
-  for (auto &ip : e.var("issueParams").seq) {
-    auto id = to_string(queues.seq.size());
-    Val lanes(Val::List);
-    for (int i = 0; i < ip.fields.at("dispatchWidth").count(); ++i)
-      lanes.seq.push_back(sig(index("io.dis_uops." + id, i)));
-    queues.seq.push_back(lanes);
-  }
-  e.env["io.dis_uops"] = queues;
-  e.ports.insert("iq_type");
-  Module module(p, "BasicDispatcher", "BasicDispatcher", "io",
-                "DispatcherPorts");
-  e.module = &module;
-  Reader cls{classDecl(f.source.root, "BasicDispatcher")};
-  cls.need("(");
-  cls.need("extends");
-  cls.need("Dispatcher");
-  e.block(cls.need("{"));
 }
 
 void banked(Program &p, const Tree &tree, Env vars, const Value &core) {
@@ -246,7 +198,10 @@ void buildIssue(Program &p, const Tree &tree, const Boundary &,
   elab::Env vars = {{"coreWidth", core.at("decodeWidth").asInt()},
                     {"issueParams", issueParams(core)},
                     {"io", elab::sig("io")}};
-  dispatch(p, tree, vars);
+  auto params = vars;
+  params.erase("io");
+  elab::elaborateApplications(p, tree.boom / "exu/dispatch.scala", params,
+                              {{"BasicDispatcher", {}}}, {"MicroOp"});
   banked(p, tree, vars, core);
 }
 } // namespace native::upstream

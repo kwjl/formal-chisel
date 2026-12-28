@@ -256,6 +256,16 @@ struct Val {
   }
 };
 using Env = std::map<string, Val>;
+
+// Run ordinary Scala constructors at the boundary between expression
+// evaluators. Only host values and linked Data types cross this boundary.
+struct Application {
+  string name;
+  Code args;
+};
+void elaborateApplications(Program &, const fs::path &, const Env &,
+                           const vector<Application> &,
+                           const std::set<string> &types);
 inline Val sig(string name, int w = 0) {
   return Val(Val::Sig, std::move(name), w);
 }
@@ -269,14 +279,10 @@ const std::map<string, int> families = {
 struct Factory {
   Program &p;
   Source source;
-  int addr = 0;
-  std::map<string, string> specializations;
-  std::map<string, int> counts;
+  string filename;
   explicit Factory(Program &p) : p(p) {}
-  Factory(Program &p, const fs::path &file) : p(p), source(file) {}
-  Factory(Program &p, const Tree &t)
-      : p(p), source(t.boom / "exu/register-read/regfile.scala") {}
-  string instantiate(const string &, Code, const Env &);
+  Factory(Program &p, const fs::path &file)
+      : p(p), source(file), filename(file.filename().string()) {}
 };
 
 struct Eval {
@@ -286,7 +292,7 @@ struct Eval {
   std::map<string, unsigned> names;
   std::map<string, string> vectors;
   // External modules resolve to a linked specialization by their evaluated
-  // Scala constructor arguments. Local definitions continue through Factory.
+  // Scala constructor arguments.
   std::function<string(const string &, const vector<Val> &)> link;
   std::function<bool(const string &, const string &)> connect;
   std::set<string> ports;
@@ -298,9 +304,6 @@ struct Eval {
   Val cat(const string &scope, std::span<const Val> data,
           const string &suffix = "");
   void generators(Code generators, Code body);
-  Code bankFn;
-  string bankArg;
-  string writeType;
   Eval(Factory &factory, Env vars) : factory(factory), env(std::move(vars)) {}
   Module &m() {
     if (!module)
@@ -353,10 +356,6 @@ struct Eval {
   }
   Val mux1h(const string &scope, const Val &sel, const Val &data) {
     auto parts = data.seq;
-    if (data.kind == Val::Sig) {
-      for (int j = 0; j < get("numPhysicalReadPorts"); ++j)
-        parts.push_back(sig(index(data.name, j)));
-    }
     auto enables = expand(scope, sel, parts.size());
     if (enables.size() != parts.size() || parts.empty())
       reject("mux size mismatch");
@@ -406,7 +405,7 @@ struct Eval {
     }
     auto &src = factory.source.lines.at(line - 1);
     auto at = src.find_first_not_of(" \t");
-    text += "\\n    at regfile.scala:" + to_string(line) + " " +
+    text += "\\n    at " + factory.filename + ":" + to_string(line) + " " +
             src.substr(at) + "\\n";
     m().def(fresh("printf"), "printf(clock, \"" + text + "\")");
     m().emit("}");
@@ -419,7 +418,6 @@ struct Eval {
              const string &bind);
   void block(Code s);
   void stmt(Code s);
-  string ioType(const string &key, Code rhs);
   Env arguments(Code args, Code params);
 };
 

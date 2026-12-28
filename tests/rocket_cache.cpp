@@ -110,7 +110,19 @@ void test(const fs::path &root) {
     throw std::runtime_error("accepted invalid cache, expected " + message);
   };
   reject(changed("Enum(10)", "Enum(9)"), "release state count");
-  reject(changed("wordMask(i)", "wordMask(0)"), "wordMask");
+  auto sameWord = compile(changed("wordMask(i)", "wordMask(0)"));
+  auto &array = sameWord.classes.at("DCacheDataArray").body;
+  require(std::count_if(array.begin(), array.end(),
+                        [](const string &line) {
+                          return line.find(
+                                     "bits(io.req.bits.wordMask, 0, 0)") !=
+                                 string::npos;
+                        }) == 2 &&
+              array != baseline.classes.at("DCacheDataArray").body &&
+              sameWord.classes.at("DCache").body ==
+                  baseline.classes.at("DCache").body,
+          "wordMask edit failed to readdress both SRAMs");
+  reject(changed("wordMask(i)", "wordMask(3)"), "invalid slice");
   reject(changed("s2_grow_param, s2_new_hit_state", "s2_grow_param"),
          "tuple arity");
   reject(changed("new DCacheDataReq, 4", "new DCacheDataReq, 3"),

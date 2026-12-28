@@ -60,9 +60,9 @@ void check(const fs::path &root) {
       return line.find(token) != string::npos;
     });
   };
-  require(count(reference, data, "SyncReadMem(256,Vec(2, U64))") == 8,
+  require(count(reference, data, "SyncReadMem(256, Vec(2, U64))") == 8,
           "expected eight data arrays");
-  require(count(reference, meta, "SyncReadMem(64,Vec(8,U22))") == 1,
+  require(count(reference, meta, "SyncReadMem(64, Vec(8, U22))") == 1,
           "missing tag array");
   require(count(reference, pma, "(2147483648).S(33.W)") == 2 &&
               count(reference, pma, "(-2147483648).S(32.W)") == 2,
@@ -87,6 +87,12 @@ void check(const fs::path &root) {
   auto nack = patch("io.s1_nacks(j) := false.B", "io.s1_nacks(j) := true.B");
   require(count(nack, data, "io.s1_nacks[0] := 1.U(1.W)") == 1,
           "nack edit lost");
+  auto predicate = patch("io.write.bits.way_en(w) && io.write.valid",
+                         "io.write.bits.way_en(w) || io.write.valid");
+  require(count(predicate, data, "or(_T, io.write.valid)") == 1 &&
+              predicate.classes.at(meta).body ==
+                  reference.classes.at(meta).body,
+          "write predicate edit failed to reach the data array");
   auto reset =
       patch("def onReset = L1Metadata(0.U", "def onReset = L1Metadata(7.U");
   require(count(reset, meta, "rstVal.tag := 7.U(3.W)") == 1,

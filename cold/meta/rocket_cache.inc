@@ -233,9 +233,11 @@ void Run::rocketCache(const Tree &t, const Boundary &b, const Value &tile,
             auto ports = types.ports(key);
             require(ports.size() == 3 && ports.back().name == "io", "expected Arbiter IO");
             inst(id, key, ports.back().type);
-          } else if (key == "DCacheDataArray")
-            inst(id, key, "RocketArrayIO");
-          else if (key == "AMOALU")
+          } else if (key == "DCacheDataArray") {
+            auto ports = types.ports(key);
+            require(ports.size() == 3 && ports.back().name == "io", "expected DCacheDataArray IO");
+            inst(id, key, ports.back().type);
+          } else if (key == "AMOALU")
             inst(id, key, "AMOALUIO");
           else
             reject("unsupported DCache child " + key);

@@ -1,4 +1,4 @@
-#include "generator.h"
+#include "network.h"
 #include "queue.h"
 #include "rocket_tile.h"
 
@@ -17,7 +17,6 @@ unsigned literal(const string &s) {
 
 struct Channel {
   string payload, decoupled;
-  vector<std::pair<string, unsigned>> widths;
   bool flip = false, present = false;
 };
 
@@ -99,7 +98,6 @@ Channels types(Program &p, const string &source, const Edge &edge,
       }
       require(width > 0, "zero-width channel field");
       fields.push_back(key + ": " + bits(width));
-      ch.widths.emplace_back(key, width);
     }
     s.expect("}");
     record(p, ch.payload, fields);
@@ -143,26 +141,8 @@ Channels types(Program &p, const string &source, const Edge &edge,
   return channels;
 }
 
-// Accessing a missing optional channel creates a fresh WireDefault, including
-// a separate zero-asTypeOf value. Preserve the direction of ready.
-void tieOff(Module &m, const Channel &ch, unsigned &wires, const string &field,
-            bool value) {
-  require(!ch.present && (field == "valid" || field == "ready"),
-          "invalid optional channel tie-off");
-  string zero = numbered("_WIRE", wires++);
-  string wire = numbered("_WIRE", wires++);
-  m.def(zero, "Wire(" + ch.decoupled + ")");
-  for (auto i = ch.widths.rbegin(); i != ch.widths.rend(); ++i)
-    m.assign(zero + ".bits." + i->first, "0.U(" + to_string(i->second) + ".W)");
-  m.assign(zero + ".valid", "0.U(1.W)");
-  m.assign(zero + ".ready", "0.U(1.W)");
-  m.def(wire, "Wire(" + ch.decoupled + ")");
-  for (const auto &part : {".bits", ".valid", ".ready"})
-    m.assign(wire + part, zero + part);
-  m.assign(wire + "." + field, value ? "1.U(1.W)" : "0.U(1.W)");
-}
-
 struct Adapter {
+  const Edge &in;
   const Edge &out;
   bool bypass;
   string name() const { return "TLBuffer_" + out.shortName(); }
@@ -184,7 +164,7 @@ vector<Adapter> adapters(const Boundary &b) {
     require((delay == 0 || delay == 2) &&
                 delay == in->minLatency - out.minLatency,
             "unsupported buffer latency");
-    result.push_back({out, delay == 0});
+    result.push_back({*in, out, delay == 0});
   }
   return result;
 }
@@ -206,21 +186,12 @@ void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
   const auto bundles = readSource(tree.rocket / "tilelink/Bundles.scala");
   Scala parameters(readSource(tree.rocket / "diplomacy/Parameters.scala"));
   parameters.seek("case class BufferParams(");
-  parameters.seek("def apply[T <: Data](x: DecoupledIO[T]) = if (isDefined) "
-                  "Queue(x, depth, flow=flow, pipe=pipe) else x");
   parameters.seek(
       "object BufferParams { implicit def apply(depth:Int): BufferParams = "
       "BufferParams(depth,false,false) val default = BufferParams(");
   unsigned depth = literal(parameters.next());
   parameters.expect(") val none = BufferParams(0)");
   require(depth == 2, "linked TileLink queue requires BufferParams(2)");
-  Scala impl(readSource(tree.rocket / "tilelink/Buffer.scala"));
-  impl.seek("class TLBuffer(");
-  impl.seek("val node = new TLBufferNode(a,b,c,d,e)");
-  impl.seek("override def desiredName = (Seq(\"TLBuffer\") ++ "
-            "node.out.headOption.map(_._2.bundle.shortName)).mkString(\"_\")");
-  impl.expect("(node.in zip node.out) foreach { case ((in, edgeIn), (out, "
-              "edgeOut)) =>");
   std::map<string, Channels> layouts;
   if (rocket) {
     // Rocket connects both cache ports directly through width widgets.
@@ -232,7 +203,8 @@ void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
           layouts[bus] = types(p, bundles, e, bus, false);
       }
   }
-  for (auto &a : adapters(b)) {
+  const auto ports = adapters(b);
+  for (const auto &a : ports) {
     string bus = "Bus_" + a.out.shortName();
     if (!layouts.contains(bus)) {
       layouts[bus] = types(p, bundles, a.out, bus, !rocket);
@@ -242,6 +214,18 @@ void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
     const auto &channels = layouts.at(bus);
     if (rocket)
       require(a.bypass, "Rocket boundary requires a bypass TLBuffer");
+    if (!a.bypass) {
+      for (auto &[channel, c] : channels) {
+        if (!c.present)
+          continue;
+        queues.add(p, "Queue" + to_string(depth) + "_" + c.payload, c.payload,
+                   c.decoupled, depth, false, false);
+      }
+    }
+  }
+  queues.elaborate(p, tree, false);
+  for (const auto &a : ports) {
+    string bus = "Bus_" + a.out.shortName();
     Module m(p, rocket ? a.name() : a.key(), a.name(), "auto", bus + "_IO");
     if (!rocket && a.bypass)
       p.directives[m.cls.name].inlineModule = true;
@@ -249,59 +233,27 @@ void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
     m.wire(a.bypass ? "nodeIn" : "nodeOut", bus);
     m.assign("auto.out", "nodeOut");
     m.assign("nodeIn", "auto.in");
-    Scala s = impl;
-    std::set<string> connected;
-    unsigned wires = 0;
-    auto connection = [&](bool active) {
-      string dst = s.id();
-      s.expect(".");
-      string ch = s.id();
-      s.expect("<> " + ch + "(");
-      string src = s.id();
-      s.expect("." + ch + ")");
-      const auto &c = channels.at(ch);
-      require(dst == (c.flip ? "in" : "out") && src == (c.flip ? "out" : "in"),
-              "invalid TLBuffer channel direction");
-      if (!active)
-        return;
-      require(c.present && connected.insert(ch).second,
-              "duplicate or absent TLBuffer channel");
-      dst = c.flip ? "nodeIn" : "nodeOut";
-      src = c.flip ? "nodeOut" : "nodeIn";
-      if (a.bypass)
-        m.assign(dst + "." + ch, src + "." + ch);
-      else
-        enqueue(queues, m, dst + "_" + ch + "_q",
-                "Queue" + to_string(depth) + "_" + c.payload, c.payload,
-                c.decoupled, src + "." + ch, dst + "." + ch, depth);
-    };
-    connection(true);
-    connection(true);
-    s.expect("if (edgeOut.manager.anySupportAcquireB && "
-             "edgeOut.client.anySupportProbe) {");
-    for (int i = 0; i < 3; i++)
-      connection(a.out.hasBCE);
-    s.expect("} else {");
-    while (!s.take("}")) {
-      auto side = s.id();
-      require(side == "in" || side == "out", "invalid TLBuffer endpoint");
-      s.expect(".");
-      const auto &ch = channels.at(s.id());
-      s.expect(".");
-      auto field = s.id();
-      s.expect(":=");
-      bool value = s.take("true");
-      if (!value)
-        s.expect("false");
-      s.expect(".B");
-      if (!a.out.hasBCE)
-        tieOff(m, ch, wires, field, value);
+    DiplomacyContext context;
+    auto node = adapterNode(b, a.in, a.out, "node", context);
+    const auto &channels = layouts.at(bus);
+    for (auto &[channel, c] : channels) {
+      context.values[channel] = {"BufferParams",
+                                 {a.bypass ? 0 : int(depth), 0, 0}};
+      if (!a.bypass && c.present) {
+        auto spec =
+            queues.sites.at("Queue" + to_string(depth) + "_" + c.payload);
+        // Queue.apply passes both defaults explicitly to the constructor.
+        spec.arguments.emplace_back(0); // useSyncReadMem
+        spec.arguments.emplace_back(0); // hasFlush
+        context.modules["Queue"].push_back(spec);
+      }
     }
-    s.expect("} } }");
-    require(connected.size() == (a.out.hasBCE ? 5 : 2),
-            "incomplete TLBuffer binding");
+    context.absent["Queue"] = {"io.flush"};
+    context.sources = {tree.rocket / "diplomacy/Parameters.scala",
+                       tree.chisel / "util/Decoupled.scala"};
+    interpretDiplomacyBody(m, tree.rocket / "tilelink/Buffer.scala", "TLBuffer",
+                           "Impl", {{"node", node}}, context);
   }
-  queues.elaborate(p, tree, false);
 }
 } // namespace
 

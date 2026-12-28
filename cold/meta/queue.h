@@ -10,9 +10,4 @@ struct QueueSites {
            const string &decoupled, unsigned depth, bool pipe, bool flow);
   void elaborate(Program &, const Tree &, bool splitWrites) const;
 };
-// Chisel Queue.apply with combinational reads, no flow/pipe and no flush.
-void enqueue(QueueSites &sites, Module &m, const string &instance,
-             const string &className, const string &payloadType,
-             const string &decoupledType, const string &src, const string &dst,
-             unsigned depth = 2);
 } // namespace native::upstream

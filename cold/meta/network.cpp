@@ -1,4 +1,5 @@
 #include "network.h"
+#include "rename_link.h"
 #include "rocket_tile.h"
 #include <bit>
 
@@ -79,6 +80,7 @@ void bridges(Program &p, Scala s, const Value &params) {
 }
 
 struct Width {
+  const Edge &in;
   const Edge &edge;
   unsigned index;
   string name() const { return "TLWidthWidget" + to_string(edge.beatBytes); }
@@ -98,7 +100,7 @@ vector<Width> widgets(const Boundary &b) {
     require(in != b.edges.end() && in->beatBytes == out.beatBytes &&
                 in->shortName() == out.shortName(),
             "requires equal-width TLWidthWidget");
-    result.push_back({out, variant[out.beatBytes]++});
+    result.push_back({*in, out, variant[out.beatBytes]++});
   }
   return result;
 }
@@ -113,28 +115,27 @@ string optionalChannel(Module &m, const Edge &e, const string &ch,
          wire = numbered("_WIRE", counter++);
   string type = "Decoupled_TLBundle" + string(1, char(ch[0] - 'a' + 'A')) +
                 "_" + e.shortName();
-  std::map<string, unsigned> widths = {{".bits.param", ch == "b" ? 2u : 3u},
-                                       {".bits.opcode", 3},
-                                       {".bits.address", e.addressBits},
-                                       {".bits.size", e.sizeBits},
-                                       {".bits.mask", e.beatBytes},
-                                       {".bits.source", e.sourceBits},
-                                       {".bits.data", e.dataBits},
-                                       {".bits.sink", e.sinkBits},
-                                       {".bits.corrupt", 1},
-                                       {".valid", 1},
-                                       {".ready", 1}};
+  LinkedTypes layout(m.program);
   m.def(zero, "Wire(" + type + ")");
-  auto &leaves = m.program.bundles.at(type).leaves;
-  for (auto i = leaves.begin(); i != leaves.end(); ++i)
-    m.assign(zero + i->first, "0.U(" + to_string(widths.at(i->first)) + ".W)");
+  auto clear = [&](auto &self, string path, const string &ty) -> void {
+    if (!m.program.bundles.contains(ty)) {
+      auto width = parseType(ty, m.program.bundles).width;
+      require(ty.starts_with("U") && width > 0, "non-UInt channel");
+      m.assign(path, "0.U(" + to_string(width) + ".W)");
+      return;
+    }
+    auto fields = layout.fields(ty);
+    for (auto it = fields.rbegin(); it != fields.rend(); ++it)
+      self(self, path + "." + it->name, it->type);
+  };
+  clear(clear, zero, type);
   m.def(wire, "Wire(" + type + ")");
   for (auto field : {".bits", ".valid", ".ready"})
     m.assign(wire + field, zero + field);
   return wire;
 }
 
-void widget(Program &p, Scala s, const Width &w) {
+void widget(Program &p, const Tree &tree, const Boundary &b, const Width &w) {
   const auto &edge = w.edge;
   string bus = "Bus_" + edge.shortName();
   record(p, bus + "_Anon", {"flip anon_in: " + bus, "anon_out: " + bus});
@@ -145,86 +146,10 @@ void widget(Program &p, Scala s, const Width &w) {
   m.wire("anonIn", bus);
   m.assign("auto.anon_out", "anonOut");
   m.assign("anonIn", "auto.anon_in");
-  s.seek("override lazy val desiredName = s\"TLWidthWidget$innerBeatBytes\"");
-  s.seek("def splice[T <: TLDataChannel]");
-  s.seek("if (edgeIn.manager.beatBytes == edgeOut.manager.beatBytes) {");
-  Scala pass = s;
-  auto splice = [&](bool active) {
-    s.expect("splice(");
-    auto endpoint = [&]() {
-      bool input = s.take("edgeIn");
-      if (!input)
-        s.expect("edgeOut");
-      s.expect(input ? ", in." : ", out.");
-      auto channel = s.id();
-      s.expect(",");
-      return std::pair{input, channel};
-    };
-    auto [forward, ch] = endpoint();
-    auto [reverse, dst] = endpoint();
-    s.expect("sourceMap)");
-    require(ch == dst && forward != reverse &&
-                (forward ? ch == "a" || ch == "c" : ch == "b" || ch == "d"),
-            "invalid TileLink splice");
-    if (!active)
-      return;
-    auto body = pass;
-    auto port = [&]() {
-      bool source = body.take("in");
-      if (!source)
-        body.expect("out");
-      body.expect(".");
-      return string(source == forward ? "anonIn." : "anonOut.") + ch + "." +
-             body.id();
-    };
-    while (!body.take("}")) {
-      auto lhs = port();
-      body.expect(":=");
-      auto rhs = port();
-      if (!forward && lhs.ends_with(".bits")) {
-        auto type = "TLBundle" + string(1, char(ch[0] - 'a' + 'A')) + "_" +
-                    edge.shortName();
-        for (auto &[field, _] : p.bundles.at(type).leaves)
-          m.assign(lhs + field, rhs + field);
-      } else
-        m.assign(lhs, rhs);
-    }
-  };
-  s.seek("(node.in zip node.out) foreach");
-  s.seek("else Mux(bypass, a_sel, sources(source)) }");
-  splice(true);
-  splice(true);
-  s.expect("if (edgeOut.manager.anySupportAcquireB && "
-           "edgeIn.client.anySupportProbe) {");
-  splice(edge.hasBCE);
-  splice(edge.hasBCE);
-  auto side = [&]() -> string {
-    if (s.take("in."))
-      return "anonIn.";
-    s.expect("out.");
-    return "anonOut.";
-  };
-  while (!s.take("}")) {
-    auto dest = side();
-    auto field = s.ref();
-    s.expect(":=");
-    auto src = side();
-    s.expect(field);
-    if (edge.hasBCE)
-      m.assign(dest + field, src + field);
-  }
-  s.expect("else {");
-  unsigned counter = 0;
-  while (!s.take("}")) {
-    side();
-    auto channel = s.id();
-    s.expect(".");
-    auto field = s.id();
-    s.expect(":=");
-    auto value = boolExpr(s);
-    if (!edge.hasBCE)
-      m.assign(optionalChannel(m, edge, channel, counter) + "." + field, value);
-  }
+  DiplomacyContext context;
+  auto node = adapterNode(b, w.in, edge, "anon", context);
+  interpretDiplomacyBody(m, tree.rocket / "tilelink/WidthWidget.scala",
+                         "TLWidthWidget", "Impl", {{"node", node}}, context);
 }
 
 string master(const Boundary &b, const string &tile) {
@@ -429,23 +354,21 @@ void roundRobin(Network &g, const Tree &tree, const Edge &edge,
   string wire = "_out_0_a_bits_WIRE";
   m.def(wire, "Wire(" + data + ")");
   ++g.counters[wire];
-  std::map<string, unsigned> widths = {{".corrupt", 1},
-                                       {".mask", edge.beatBytes},
-                                       {".data", edge.dataBits},
-                                       {".address", edge.addressBits},
-                                       {".source", edge.sourceBits},
-                                       {".size", edge.sizeBits},
-                                       {".param", 3},
-                                       {".opcode", 3}};
-  for (auto &[field, _] : m.program.bundles.at(data).leaves) {
-    if (field == ".address")
-      for (string empty : {".echo", ".user"}) {
-        auto tmp = numbered(wire, g.counters[wire]++);
-        m.def(tmp, "Wire(BundleMap)");
-        m.assign(wire + empty, tmp);
-      }
-    m.assign(wire + field, mux1h("_out_0_a_bits", "muxState", ".bits" + field,
-                                 bits(widths.at(field))));
+  // Mux over the negotiated payload in Chisel element order, including
+  // zero-width metadata records, rather than fixing names or widths here.
+  auto fields = LinkedTypes(m.program).fields(data);
+  for (auto i = fields.rbegin(); i != fields.rend(); ++i) {
+    auto field = "." + i->name;
+    if (m.program.bundles.contains(i->type)) {
+      require(m.program.bundles.at(i->type).leaves.empty(),
+              "unsupported nonempty TL metadata");
+      auto tmp = numbered(wire, g.counters[wire]++);
+      m.def(tmp, "Wire(" + i->type + ")");
+      m.assign(wire + field, tmp);
+    } else {
+      m.assign(wire + field,
+               mux1h("_out_0_a_bits", "muxState", ".bits" + field, i->type));
+    }
   }
   m.connect(data, sink + ".bits", wire);
 }
@@ -699,9 +622,8 @@ void addNetwork(std::set<string> &generated, const Boundary &b,
 void emitNetwork(Program &p, const Tree &tree, const Boundary &b,
                  const Value &params, const string &tile) {
   bridges(p, Scala(readSource(tree.rocket / "tile/BaseTile.scala")), params);
-  Scala s(readSource(tree.rocket / "tilelink/WidthWidget.scala"));
   for (auto w : widgets(b))
-    widget(p, s, w);
+    widget(p, tree, b, w);
   slaveXbar(p, tree, tile);
   masterXbar(p, tree, b, tile);
 }

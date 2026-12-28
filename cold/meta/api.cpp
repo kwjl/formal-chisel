@@ -20,8 +20,10 @@
 #include "rocket.h"
 #include "rocket_cache.h"
 #include "rocket_tile.h"
+#include <deque>
 #include <fstream>
 #include <future>
+#include <pthread.h>
 #include <sstream>
 
 namespace native::upstream {
@@ -44,7 +46,32 @@ string summarize(const Config &cfg) {
 // Publish in dependency order and reject conflicting exports at the join.
 class Elaboration {
   Program declarations;
-  vector<std::future<Program>> pending;
+  // Recursive Scala evaluation needs more than Darwin's default 512 KiB
+  // worker stack, particularly when the compiler is built with assertions.
+  // Keep task addresses stable and join on exceptions before declarations die.
+  struct Worker {
+    std::packaged_task<Program()> task;
+    std::future<Program> result;
+    pthread_t thread;
+    template <typename F>
+    explicit Worker(F fn) : task(std::move(fn)), result(task.get_future()) {
+      pthread_attr_t attr;
+      require(!pthread_attr_init(&attr), "cannot initialize worker attributes");
+      auto error = pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
+      if (!error)
+        error = pthread_create(
+            &thread, &attr,
+            [](void *worker) -> void * {
+              static_cast<Worker *>(worker)->task();
+              return nullptr;
+            },
+            this);
+      pthread_attr_destroy(&attr);
+      require(!error, "cannot launch elaboration worker");
+    }
+    ~Worker() { pthread_join(thread, nullptr); }
+  };
+  std::deque<Worker> pending;
 
 public:
   explicit Elaboration(const Program &p) {
@@ -58,15 +85,15 @@ public:
     }
   }
   template <typename F> void submit(F fn) {
-    pending.emplace_back(std::async(std::launch::async, [this, fn] {
+    pending.emplace_back([this, fn] {
       Program local = declarations;
       fn(local);
       return local;
-    }));
+    });
   }
   void link(Program &target) {
     for (auto &job : pending) {
-      Program local = job.get();
+      Program local = job.result.get();
       for (auto &[name, cls] : local.classes) {
         if (cls.ports.empty() && cls.body.empty() && cls.scala.empty())
           continue;
@@ -406,6 +433,8 @@ Program hybrid(const fs::path &sources, const fs::path &design,
     buildPrediction(part, tree, b, tile);
     buildCacheUnits(part, tree, b, tile);
     buildPredictor(part, tree, core, extended);
+  });
+  groups.submit([&](Program &part) {
     buildBuffers(part, tree, b);
     buildNetwork(part, tree, b, tile);
     library.build(part, tree, tile);
@@ -415,6 +444,8 @@ Program hybrid(const fs::path &sources, const fs::path &design,
     buildIssue(part, tree, b, tile);
     buildCollapsing(part, tree, b, tile);
     buildMultiply(part, tree, b, tile);
+  });
+  groups.submit([&](Program &part) {
     buildArrays(part, tree, b, tile);
     buildBranch(part, tree, b, tile);
   });

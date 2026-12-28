@@ -217,6 +217,12 @@ def test(path, work):
         (hf / "MulAddRecFN.scala", "rawA.sign ^ rawB.sign ^ io.op(1)", "rawA.sign ^ rawB.sign ^ io.op(0)"),
         (hf / "DivSqrtRecFN_small.scala", "rawOutValid && ! sqrtOp_Z", "rawOutValid && sqrtOp_Z"),
         (hf / "rawFloatFromFN.scala", "Mux(isZeroExpIn, 2.U, 1.U)", "Mux(isZeroExpIn, 3.U, 1.U)"),
+        (rocket / "tile/FPU.scala", "if(latency==2) 1 else 0", "if(latency==1) 1 else 0"),
+        (
+            src / "chisel/src/chisel3/util/Valid.scala",
+            "RegEnable(enqBits, enqValid)",
+            "RegEnable(enqBits, !enqValid)",
+        ),
         (rocket / "tile/FPU.scala", "isnan1 && isnan2", "isnan1 || isnan2"),
         (
             rocket / "tile/FPU.scala",

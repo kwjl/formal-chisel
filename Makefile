@@ -114,7 +114,7 @@ build/meta/scala.o: cold/native/scala.cpp cold/native/scala.h
 
 build/meta/test-network: build/meta/network.o build/meta/buffer.o build/meta/queue.o build/meta/diplomacy.o
 build/meta/test-library: build/meta/library.o build/meta/queue.o build/meta/diplomacy.o
-build/meta/test-regfile: build/meta/regfile.o build/meta/issue.o
+build/meta/test-regfile: build/meta/regfile.o build/meta/issue.o build/meta/records.o build/meta/boom_types.o build/meta/interface_types.o build/meta/diplomacy.o
 build/meta/test-branch: build/meta/branch.o
 build/meta/test-multiply: build/meta/multiply.o build/meta/branch.o
 build/meta/test-collapsing: build/meta/collapsing.o build/meta/regfile.o
@@ -136,7 +136,7 @@ build/meta/test-csr: build/meta/csr.o build/meta/csr_decode.o build/meta/rename_
 build/meta/test-interface_types: build/meta/interface_types.o build/meta/diplomacy.o
 build/meta/test-bundle_eval: build/meta/boom_types.o build/meta/records.o build/meta/interface_types.o build/meta/diplomacy.o
 INTERPRETER_OBJECTS := build/meta/interpreter.o build/meta/rocket_decode.o build/meta/csr_decode.o build/meta/rename_decode.o
-build/meta/test-interpreter build/meta/test-network build/meta/test-library build/meta/test-rocket_cache build/meta/test-decoder: $(INTERPRETER_OBJECTS)
+build/meta/test-arrays build/meta/test-regfile build/meta/test-collapsing build/meta/test-rename build/meta/test-prediction build/meta/test-interpreter build/meta/test-network build/meta/test-library build/meta/test-rocket_cache build/meta/test-decoder: $(INTERPRETER_OBJECTS)
 build/meta/test-rocket_cache: build/meta/records.o build/meta/boom_types.o build/meta/interface_types.o $(RENAME_OBJECTS) build/meta/rocket_cache.o build/meta/rocket_tile.o build/meta/buffer.o build/meta/queue.o build/meta/library.o build/meta/tile.o build/meta/network.o
 GENERATOR_TESTS := $(addprefix build/meta/test-,interface_types bundle_eval rocket_cache interpreter network library regfile branch multiply collapsing arrays prediction rename execution csr)
 build/meta/test-rename build/meta/test-execution: tests/ready_valid.h
@@ -151,6 +151,7 @@ verify-meta: hybrid-tools $(GENERATOR_TESTS) build/meta/test-decoder build/meta/
 	for test in $(GENERATOR_TESTS); do $$test .tools/upstream || exit 1; done
 	python3 tests/arbiter.py --lean "$(LEAN)"
 	python3 tests/feedback.py --lean "$(LEAN)"
+	python3 tests/regfile.py --lean "$(LEAN)"
 	python3 tests/decoder.py --lean "$(LEAN)"
 	python3 tests/meta.py
 	python3 tests/modules.py

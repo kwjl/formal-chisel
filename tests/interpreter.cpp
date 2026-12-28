@@ -44,6 +44,102 @@ template <typename F> void rejects(F f, const string &expected) {
   }
   throw std::runtime_error("unexpected success: " + expected);
 }
+void arraysAndRawModules(TemporarySources &src) {
+  auto test = src.write("ArrayPorts.scala", R"(
+    class Choose extends RawModule {
+      val lanes = IO(Input(MixedVec(Seq(UInt(3.W), UInt(7.W)))))
+      val result = IO(Output(UInt(7.W)))
+      val slots = Array.fill(2)(0)
+      val alias = slots
+      alias(0) = 1
+      val snapshot = slots.toArray
+      slots(0) = 0
+      require(snapshot(0) == 1)
+      require(slots(0) == 0)
+      val widths = Array(3, 7)
+      widths(0) = widths(1)
+      require(widths(0) == 7)
+      result := lanes(snapshot(0))
+    }
+    class Outer extends Module {
+      val data = IO(Input(UInt(7.W)))
+      val result = IO(Output(UInt(7.W)))
+      val child = Module(new Choose)
+      child.lanes(0) := 0.U
+      child.lanes(1) := data
+      result := child.result
+    }
+  )");
+  auto p = interpret({test}, "Outer");
+  require(contains(p, "Choose", "result := lanes.1") &&
+              contains(p, "Outer", "child.lanes.1 := data") &&
+              !contains(p, "Outer", "child.clock") &&
+              !contains(p, "Outer", "child.reset"),
+          "mutable arrays, MixedVec ordering and unclocked child ports");
+  auto raw = src.write("Clocked.scala", R"(
+    class Clocked extends RawModule {
+      val clock = IO(Input(Clock()))
+      val in = IO(Input(MixedVec(Seq(Decoupled(UInt(3.W))))))
+      val out = IO(Output(UInt(3.W)))
+      val state = withClock(clock) { RegNext(in(0).bits) }
+      out := state
+    }
+  )");
+  auto clocked = interpret({raw}, "Clocked");
+  require(contains(clocked, "Clocked", ", clock)") &&
+              contains(clocked, "Clocked", "in.0.bits"),
+          "explicit raw module clock and passive MixedVec");
+  auto linked = src.write("LinkedRaw.scala", R"(
+    class LinkedRaw extends Module {
+      val result = IO(Output(UInt(3.W)))
+      val child = Module(new ExplicitClock)
+      child.clock := clock
+      child.in(0).bits := 0.U
+      child.in(0).valid := true.B
+      child.in(0).ready := true.B
+      result := child.out
+    }
+  )");
+  buildInterpreted(clocked, {linked}, "LinkedRaw", {},
+                   {{"ExplicitClock", "Clocked"}});
+  require(contains(clocked, "LinkedRaw", "child.in.0.bits") &&
+              !contains(clocked, "LinkedRaw", "child.reset"),
+          "linked MixedVec with explicit clock");
+  auto unclocked = src.write("Unclocked.scala", R"(
+    class Unclocked extends RawModule {
+      val y = IO(Output(Bool()))
+      y := RegNext(false.B)
+    }
+  )");
+  rejects([&] { interpret({unclocked}, "Unclocked"); },
+          "requires an active clock");
+  auto wide = src.write("Wide.scala", R"(
+    class Wide extends Module {
+      val data = IO(Input(UInt(8.W)))
+      val sel = IO(Input(UInt(2.W)))
+      val result = IO(Output(UInt(8.W)))
+      val selected = Mux1H(sel, Seq(0.U(1.W), data))
+      val observed = data & 1.U
+      dontTouch(observed)
+      result := selected
+    }
+  )");
+  Program mux;
+  LinkContext ctx;
+  ctx.sourceNames = true;
+  buildLinked(mux, wide, "Wide", {}, ctx);
+  require(
+      contains(mux, "Wide", "Wire(U8)") &&
+          mux.directives.at("Wide").preserve == vector<string>{"observed"},
+      "Mux1H should retain the widest input and dontTouch the resolved name");
+  auto invalid = src.write("Bounds.scala", R"(
+    class Bounds extends Module {
+      val slots = Array.fill(2)(0)
+      slots(2) = 1
+    }
+  )");
+  rejects([&] { interpret({invalid}, "Bounds"); }, "Array index out of range");
+}
 void custom(TemporarySources &src) {
   auto infer = src.write("Infer.scala", R"(
     class Tagged(k: Int) extends Bundle {
@@ -482,6 +578,7 @@ int main(int argc, char **argv) {
     require(argc == 2, "expected Rocket + BOOM source root");
     TemporarySources files;
     custom(files);
+    arraysAndRawModules(files);
     parameters(files);
     linkedGenerators(Tree(argv[1]), files);
     templateIsolation(files);

@@ -77,6 +77,7 @@ def chisel_sources(destination, fetch_only):
         for path in (
             "chisel3/util/Arbiter.scala",
             "chisel3/util/Counter.scala",
+            "chisel3/util/Valid.scala",
             "chisel3/util/Decoupled.scala",
             "chisel3/util/random/LFSR.scala",
             "chisel3/util/random/PRNG.scala",

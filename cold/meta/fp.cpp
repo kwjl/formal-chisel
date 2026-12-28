@@ -1,4 +1,5 @@
 #include "fp.h"
+#include "interpreter.h"
 #include <bit>
 #include <map>
 
@@ -81,12 +82,15 @@ struct Sources {
   explicit Sources(const Tree &t)
       : tree(t), common(readSource(tree.hardfloat / "common.scala")),
         decode(readSource(tree.hardfloat / "rawFloatFromRecFN.scala")) {}
-  Scala module(const string &type) const {
+  fs::path file(const string &type) const {
     string unit = type.starts_with("MulAdd")    ? "MulAddRecFN"
                   : type.starts_with("DivSqrt") ? "DivSqrtRecFN_small"
                   : type.starts_with("Round")   ? "RoundAnyRawFNToRecFN"
                                                 : type;
-    Scala s(readSource(tree.hardfloat / (unit + ".scala")));
+    return tree.hardfloat / (unit + ".scala");
+  }
+  Scala module(const string &type) const {
+    Scala s(readSource(file(type)));
     s.seek("class " + type + "(");
     return s;
   }
@@ -937,6 +941,27 @@ void divSqrt(Expr &e, const Sources &src) {
       m.assign(dst, e.expression());
   }
 }
+// Source specializations share linked children with the surrounding generator.
+// Interpret the original constructor including helper methods and nested
+// Modules.
+void sourceModule(Program &p, const Sources &src, const string &type,
+                  const vector<int> &args,
+                  const std::map<string, vector<int>> &children = {}) {
+  Signature sig(src, type, args);
+  LinkContext links;
+  links.symbol = sig.name;
+  links.sourceNames = true;
+  links.dependencies = {src.tree.hardfloat / "common.scala",
+                        src.tree.hardfloat / "rawFloatFromRecFN.scala"};
+  for (auto &[name, params] : children) {
+    auto &child = links.modules[name];
+    child.key = Signature(src, name, params).name;
+    for (int n : params)
+      child.arguments.emplace_back(n);
+  }
+  buildLinked(p, src.file(type), type, sig.args, links);
+}
+
 string mulName(Format f, int latency);
 void compile(Program &p, const Sources &src, const string &type,
              const vector<int> &params) {
@@ -944,8 +969,6 @@ void compile(Program &p, const Sources &src, const string &type,
   Signature sig(src, type, params);
   auto &s = sig.s;
   auto args = sig.args;
-  if (type == "RecFNToRecFN")
-    args["sigWidth"] = args.at("inSigWidth");
   vector<string> fields;
   s.expect("val io = IO(new Bundle {");
   while (s.take("val")) {
@@ -1019,18 +1042,7 @@ void compile(Program &p, const Sources &src, const string &type,
           stride + ").orR reducedVec.asUInt } }");
     }
   }
-  bool branch = false;
   while (!s.take("}")) {
-    if (s.take("if")) {
-      s.expect("((inExpWidth == outExpWidth) && (inSigWidth <= outSigWidth))");
-      require(args.at("inExpWidth") != args.at("outExpWidth") ||
-                  args.at("inSigWidth") > args.at("outSigWidth"),
-              "unsupported widening conversion");
-      s.skipBlock();
-      s.expect("else {");
-      branch = true;
-      continue;
-    }
     bool decl = s.take("val");
     auto dst = s.ref();
     s.expect(decl ? "=" : ":=");
@@ -1040,9 +1052,8 @@ void compile(Program &p, const Sources &src, const string &type,
       vector<int> params;
       do {
         if (s.take("flRoundOpt_sigMSBitAlwaysZero")) {
-          if (type == "INToRecFN")
-            s.expect("| flRoundOpt_neverUnderflows");
-          params.push_back(type == "INToRecFN" ? 5 : 1);
+          s.expect("| flRoundOpt_neverUnderflows");
+          params.push_back(5);
         } else if (s.take("intAsRawFloat.expWidth"))
           params.push_back(args.at("intExpWidth"));
         else
@@ -1051,8 +1062,7 @@ void compile(Program &p, const Sources &src, const string &type,
       s.expect("))");
       Signature child(src, cls, params);
       if (cls.starts_with("Round")) {
-        // Resolve the sink from its declared IO, including extra significand
-        // bits on the div/sqrt path.
+        // Resolve the sink from its declared IO.
         auto ports = child.s;
         ports.seek("val in=Input(new RawFloat(");
         auto exp = integer(ports, child.args);
@@ -1063,8 +1073,7 @@ void compile(Program &p, const Sources &src, const string &type,
       }
       // desiredName omits options. The linked arithmetic is specialized
       // for exactly one choice per caller, even at identical widths.
-      int expected = type == "INToRecFN" ? 5 : type == "RecFNToRecFN" ? 1 : 0;
-      require(child.args.at("options") == expected,
+      require(type == "INToRecFN" && child.args.at("options") == 5,
               "unsupported HardFloat child options in " + type);
       if (cls == "RoundAnyRawFNToRecFN")
         compile(p, src, cls, params);
@@ -1103,8 +1112,6 @@ void compile(Program &p, const Sources &src, const string &type,
     }
     s.take(";");
   }
-  if (branch)
-    s.expect("}");
 }
 
 // A chisel3.util.Pipe stage registers the data only on valid cycles and
@@ -1141,32 +1148,8 @@ string mulName(Format f, int latency) {
          "_s" + to_string(f.sig);
 }
 
-void mulPipe(Program &p, const Sources &src, Scala s, Format f, int latency) {
-  s.seek("class MulAddRecFNPipe(latency:Int, expWidth:Int, sigWidth:Int) "
-         "extends Module { override def desiredName = s"
-         "\"MulAddRecFNPipe_l${latency}_e${expWidth}_s${sigWidth}\" "
-         "require(latency<=2) val io = IO(new Bundle {");
-  require(latency == 2, "unsupported linked FMA pipeline latency");
-  auto name = mulName(f, latency);
+void pipelineTypes(Program &p, const Sources &src, Format f, int latency) {
   Args args{{"expWidth", f.exp}, {"sigWidth", f.sig}};
-  vector<string> fields;
-  std::map<string, string> types;
-  while (s.take("val")) {
-    auto key = s.id();
-    s.expect("=");
-    bool input = s.take("Input");
-    if (!input)
-      s.expect("Output");
-    s.expect("(");
-    auto type = dataType(s, args);
-    s.expect(")");
-    types["io." + key] = type;
-    fields.push_back((input ? "flip " : "") + key + ": " + type);
-  }
-  s.expect("})");
-  record(p, name + "_Ports", fields);
-  Module m(p, name, name, "io", name + "_Ports");
-  Expr e{m, s, args, {}, ""};
   auto inter = src.module("MulAddRecFN_interIo");
   inter.expect("expWidth:Int,sigWidth:Int) extends Bundle {");
   vector<string> recordFields;
@@ -1176,65 +1159,26 @@ void mulPipe(Program &p, const Sources &src, Scala s, Format f, int latency) {
     recordFields.push_back(key + ": " + dataType(inter, args));
   }
   inter.expect("}");
-  auto intermediate = name + "_interIo";
-  record(p, intermediate, recordFields);
-  types["false.B"] = "U1";
-  while (!s.take("}")) {
-    bool decl = s.take("val");
-    auto dst = s.ref();
-    s.expect(decl ? "=" : ":=");
-    if (decl && s.take("Module(new hardfloat.")) {
-      auto cls = s.id();
-      s.expect("(expWidth,sigWidth");
-      vector<int> params{f.exp, f.sig};
-      if (cls == "RoundRawFNToRecFN") {
-        s.expect(",0");
-        params.push_back(0);
-      } else if (cls == "MulAddRecFNToRaw_preMul") {
-        types[dst + ".io.toPostMul"] = intermediate;
-      } else {
-        require(cls == "MulAddRecFNToRaw_postMul", "unknown FMA stage");
-        types[dst + ".io.rawOut"] = rawType(p, src, {f.exp, f.sig + 2});
-        types[dst + ".io.invalidExc"] = "U1";
-      }
-      s.expect("))");
-      Signature child(src, cls, params);
-      m.instantiate(dst, child.name, child.clocked);
-    } else if (decl && s.take("Wire(")) {
-      types[dst] = dataType(s, args);
-      s.expect(")");
-      m.def(dst, "Wire(" + types.at(dst) + ")");
-    } else if (decl && s.take("if(")) {
-      if (s.take("latency > 0"))
-        args[dst] = latency > 0;
-      else {
-        s.expect("latency == 2");
-        args[dst] = latency == 2;
-      }
-      s.expect(") 1 else 0");
-    } else if (decl) {
-      e.bind(dst, dst);
-      types[dst] = bits(2 * f.sig + 1);
-    } else if (s.take("Pipe(")) {
-      auto valid = s.ref();
-      s.expect(",");
-      auto input = s.ref();
-      s.expect(",");
-      require(integer(s, args) == 1, "unsupported synthesised Pipe depth");
-      s.expect(").");
-      auto field = s.id();
-      require(field == "valid" || field == "bits", "unknown Pipe output");
-      auto type = types.at(input);
-      auto out = pipeStage(m, dst, valid,
-                           input == "false.B" ? "0.U(1.W)" : input, type);
-      if (field == "bits" && p.bundles.contains(type))
-        m.connect(type, dst, out + ".bits");
-      else
-        m.assign(dst, out + "." + field);
-    } else {
-      m.assign(dst, e.expression());
-    }
+  record(p, mulName(f, latency) + "_interIo", recordFields);
+}
+void mulPipe(Program &p, const Sources &src, Format f, int latency) {
+  LinkContext links;
+  links.symbol = mulName(f, latency);
+  links.sourceNames = true;
+  links.dependencies = {src.tree.chisel / "util/Valid.scala"};
+  for (string child : {"MulAddRecFNToRaw_preMul", "MulAddRecFNToRaw_postMul",
+                       "RoundRawFNToRecFN"}) {
+    vector<int> args{f.exp, f.sig};
+    if (child == "RoundRawFNToRecFN")
+      args.push_back(0);
+    auto &link = links.modules[child];
+    link.key = Signature(src, child, args).name;
+    for (auto val : args)
+      link.arguments.emplace_back(val);
   }
+  buildLinked(p, src.tree.rocket / "tile/FPU.scala", "MulAddRecFNPipe",
+              {{"latency", latency}, {"expWidth", f.exp}, {"sigWidth", f.sig}},
+              links);
 }
 
 string fmaName(Format f, int latency) {
@@ -1751,27 +1695,42 @@ void buildFP(Program &p, const Tree &tree, const Value &core) {
   auto fs = formats(core);
   for (auto f : fs) {
     int latency = fmaLatency(core, f);
-    mulPipe(p, src, pipes, f, std::min(latency - 1, 2));
+    pipelineTypes(p, src, f, std::min(latency - 1, 2));
     compile(p, src, "MulAddRecFNToRaw_preMul", {f.exp, f.sig});
     compile(p, src, "MulAddRecFNToRaw_postMul", {f.exp, f.sig});
     fmaPipe(p, src, pipes, f, latency, core.at("fpu").at("minFLen").asInt());
   }
-  for (auto f : fs)
-    for (auto cls : {"DivSqrtRecFN_small", "DivSqrtRecFNToRaw_small",
-                     "DivSqrtRawFN_small", "RoundRawFNToRecFN"})
-      compile(p, src, cls, {f.exp, f.sig, 0});
+  for (auto f : fs) {
+    vector<int> args{f.exp, f.sig, 0};
+    vector<int> round{f.exp, f.sig + 2, f.exp, f.sig, 0};
+    compile(p, src, "DivSqrtRawFN_small", args);
+    compile(p, src, "RoundAnyRawFNToRecFN", round);
+    sourceModule(p, src, "RoundRawFNToRecFN", args,
+                 {{"RoundAnyRawFNToRecFN", round}});
+    sourceModule(p, src, "DivSqrtRecFNToRaw_small", args,
+                 {{"DivSqrtRawFN_small", args}});
+    mulPipe(p, src, f, std::min(fmaLatency(core, f) - 1, 2));
+    sourceModule(
+        p, src, "DivSqrtRecFN_small", args,
+        {{"DivSqrtRecFNToRaw_small", args}, {"RoundRawFNToRecFN", args}});
+  }
   for (auto f : fs)
     compile(p, src, "INToRecFN", {64, f.exp, f.sig});
   for (int width : {32, 64})
     compile(p, src, "RecFNToIN", {fs.back().exp, fs.back().sig, width});
-  compile(p, src, "RecFNToRecFN",
-          {fs.back().exp, fs.back().sig, fs.front().exp, fs.front().sig});
+  vector<int> widths{fs.back().exp, fs.back().sig, fs.front().exp,
+                     fs.front().sig};
+  auto round = widths;
+  round.push_back(1);
+  compile(p, src, "RoundAnyRawFNToRecFN", round);
+  sourceModule(p, src, "RecFNToRecFN", widths,
+               {{"RoundAnyRawFNToRecFN", round}});
   intToFP(p, src, fpConvert, fs,
           rocket ? core.at("fpu").at("ifpuLatency").asInt()
                  : core.at("intToFpLatency").asInt());
   fpToFP(p, fpConvert, fs.back(), fs.front(),
          rocket ? core.at("fpu").at("fpmuLatency").asInt()
                 : fmaLatency(core, fs.back()));
-  compile(p, src, "CompareRecFN", {fs.back().exp, fs.back().sig});
+  sourceModule(p, src, "CompareRecFN", {fs.back().exp, fs.back().sig});
 }
 } // namespace native::upstream

@@ -13,12 +13,10 @@ Val seq(const string &name, int n) {
 }
 struct Unit : Eval {
 
-  string file, slotIO, context;
+  string slotIO, context;
   Code counter, micro;
-  Unit(Factory &f, Env vars, bool isSlot, Code micro)
-      : Eval(f, std::move(vars)),
-        file(isSlot ? "issue-slot.scala" : "issue-unit-age-ordered.scala"),
-        micro(micro) {
+  Unit(Factory &f, Env vars, Code micro)
+      : Eval(f, std::move(vars)), micro(micro) {
     ports = {"request",
              "grant",
              "iss_uop",
@@ -648,10 +646,9 @@ void Unit::exec(Code c) {
     assertion(args, line);
     for (; start < m().cls.body.size(); ++start) {
       auto &s = m().cls.body[start];
-      auto p = s.find("regfile.scala");
+      auto p = s.find(factory.filename);
       if (p == string::npos)
         continue;
-      s.replace(p, 13, file);
       for (auto i = s.find('"', p); i < s.size() - 2; i = s.find('"', i + 2))
         s.insert(i, "\\");
     }
@@ -821,7 +818,7 @@ void buildCollapsing(Program &p, const Tree &t, const Boundary &,
     vars["isFp"] = int(i == 1);
     auto slotId = variant(slotName, std::min(i, 3));
     if (i <= 3) {
-      Unit e(slots, vars, true, micro);
+      Unit e(slots, vars, micro);
       e.interface(classBody(slots.source.root, "IssueSlotIO"),
                   slotId + "_Ports");
       Module module(p, slotId, slotName, "io", slotId + "_Ports");
@@ -844,7 +841,7 @@ void buildCollapsing(Program &p, const Tree &t, const Boundary &,
     }
     {
       auto id = variant(queueName, i);
-      Unit e(queues, vars, false, micro);
+      Unit e(queues, vars, micro);
       auto parent = classBody(base.root, "IssueUnit");
       for (string name :
            {"numIssueSlots", "dispatchWidth", "issueWidth", "iqType"})

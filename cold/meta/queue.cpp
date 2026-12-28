@@ -30,25 +30,4 @@ void QueueSites::elaborate(Program &p, const Tree &tree,
   for (const auto &[key, _] : sites)
     p.classes.at(key).base = key.substr(0, key.find("_Variant"));
 }
-
-void enqueue(QueueSites &sites, Module &m, const string &instance,
-             const string &className, const string &payloadType,
-             const string &decoupledType, const string &src, const string &dst,
-             unsigned depth) {
-  sites.add(m.program, className, payloadType, decoupledType, depth, false,
-            false);
-  m.instantiate(instance, className);
-  auto enq = instance + ".io.enq";
-  auto deq = instance + ".io.deq";
-  m.assign(enq + ".valid", src + ".valid");
-  if (m.program.bundles.contains(payloadType))
-    m.connect(payloadType, enq + ".bits", src + ".bits");
-  else
-    m.assign(enq + ".bits", src + ".bits");
-  m.assign(src + ".ready", enq + ".ready");
-  // Decoupled <> uses a bulk assignment for bits, and flips ready.
-  m.assign(dst + ".bits", deq + ".bits");
-  m.assign(dst + ".valid", deq + ".valid");
-  m.assign(deq + ".ready", dst + ".ready");
-}
 } // namespace native::upstream
