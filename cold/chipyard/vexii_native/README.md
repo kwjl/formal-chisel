@@ -20,6 +20,9 @@ saved generator commands, FIRRTL or previously emitted Verilog.
   native Diplomacy graph allocates each hart's 15 IDs. The cache uses local
   IDs 8 through 14. The manager directs probes to 8. The build checks the
   wiring and uses Lean to prove capacity and separation of the two ranges.
+  The arbiter records its three client offsets and widths in `fabric.json`.
+  For each local source ID, Lean checks that the high bits of the encoded ID
+  recover the originating port and the low bits recover its local ID.
 * The register-file generator reads the scopt actions, plugin depths,
   memory options and zipped port assignments in the pinned upstream
   Scala sources. [regfile.py](regfile.py) specializes the asynchronous
@@ -30,15 +33,34 @@ saved generator commands, FIRRTL or previously emitted Verilog.
   memory. The L1 data path requires tracked memory. The uncached path
   recognizes all mapped addresses. The [source mutation test](../../../tests/chipyard_vexii_native.py)
   changes an executable bit and checks that the emitted hardware changes.
+* The [Scala evaluator](spinal.py) and [typed bit-vector operations](logic.py)
+  execute a subset of Scala and SpinalHDL directly from the pinned archives.
+  The [component bindings](components.py) evaluate DivRadix, FpuSqrt, two
+  StreamFifo instances and nine StreamArbiter instances. Arbitration and lock
+  policies come from the Scala call sites. The evaluator handles host loops,
+  collections and closures, generated areas, conditional assignments, memory
+  ports, and stream and bundle operations.
+* The [branch predictor](predictor.py) evaluates the GShare plugin's hash,
+  4 KiB counter memory, synchronous read and bypass, learning updates and
+  initialization from Scala. The fetch and learn service connections use
+  the fixed stage and port layout of the pinned core.
+* The [TileLink bindings](tilelink.py) follow the fiber's master ordering,
+  infer payload shapes from the active CPU interfaces, and instantiate the
+  Scala Arbiter, WidthAdapter and ContextAsyncBufferFull. The top generator
+  binds interrupts and the memory node, then evaluates ChannelA.compliantMask
+  for the output beat width. The supported adapter upsizes single-beat MMIO.
+  The compiler rejects a request for multibeat MMIO conversion.
 
 ## Limits
 
-The [native program](Main.nch) uses 18 specialized Spinal component ports
-for the remaining logic, including the execution plugins in
-[VexiiRiscv.nch](VexiiRiscv.nch). These retain the upstream plugin topology
-and resolved bit widths. A change such as a third execution lane needs
-new generator support. This frontend cannot run arbitrary SpinalHDL
-plugins. It implements just the pinned wrapper's Chisel constructs.
+One specialized component remains in the [native program](Main.nch).
+[VexiiRiscv.nch](VexiiRiscv.nch) contains the main CPU plugin logic,
+including the execution lanes, queues, predictors, MMU and caches. This
+accounts for most of the design. It retains the upstream topology and
+resolved widths. New plugins or changes to this logic require compiler
+or port updates. The source bindings support the pinned Scala structure
+and rely on native implementations of selected library methods. They
+cannot interpret arbitrary Scala macros or SpinalHDL plugins.
 
 Like the Chipyard wrapper, the two-lane specialization fixes reset at
 0x10000 and ties the supervisor external interrupt low. The wrapper's
@@ -55,8 +77,15 @@ programs on real CPU instances. They do not prove ISA equivalence.
 python3 tests/chipyard_vexii_native.py --oracle
 ```
 
-This optional test requires a JDK and Verilator 5. It compiles the
-unmodified pinned SpinalHDL generator for the negotiated memory map. Each
+This optional test requires a JDK, Icarus Verilog and Verilator 5. It compiles the
+unmodified pinned SpinalHDL generator for the negotiated memory map.
+Icarus compares 16 individual components to the SpinalHDL reference for
+4,096 randomized cycles each. Payloads are checked on valid cycles, excluding
+unspecified A-channel data, mask and corrupt fields for read-only clients.
+The default JVM-free test also mutates upstream divider, FIFO and GShare statements,
+checks for changes in the resulting RTL, and rejects an unknown operation.
+
+Each
 native hart has a reference CPU observing the same bus inputs. The test
 compares TileLink valid signals, ready signals during requests and the
 applicable payload fields on each cycle. It masks the unused data of
@@ -79,8 +108,8 @@ the [pinned reference dependencies](../vexii.py). A custom Spinal phase
 walks typed Scala component objects before Verilog emission. It maps
 partial assignments to slices, conditional updates to Chisel control
 flow, and masked stores to independently writable lanes. The offline
-lifter recovers affine loops, removes the migrated register files and
-replaces PMA logic with calls to the native generator. To reproduce
+lifter recovers affine loops, retains only the CPU and manifest, binds the GShare plugin,
+and replaces PMA logic with calls to the native generator. To reproduce
 the specialized source files in a fresh directory, run
 
 ```sh

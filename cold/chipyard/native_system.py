@@ -243,8 +243,9 @@ def compile_vexii(work, out, tiles, *, profile="fast"):
     bus = negotiate(out, tiles, [client["endSourceId"]] * len(tiles))
     for edge in bus["edges"][:-1]:
         edge["probeSource"] = client["probeSource"]
+    boundary = vexii_native.build(work, out, client, bus, profile=profile)
     (out / "fabric.json").write_text(json.dumps(bus, indent=2) + "\n")
-    return vexii_native.build(work, out, client, bus, profile=profile), bus
+    return boundary, bus
 
 
 def standalone(out, core, lean):

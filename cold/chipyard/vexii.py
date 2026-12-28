@@ -20,15 +20,11 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from sources import ROOT, source
-from vexii_sources import VEXII, WRAPPER
+from vexii_sources import SPINAL, VEXII, WRAPPER
 
 sys.path.insert(0, str(ROOT / "cold"))
 import prepare
 
-SPINAL = (
-    "SpinalHDL", "SpinalHDL/SpinalHDL", "fc89224e30e9122905da5b706fd5d1ee02332489",
-    "d6fad7a407cde13e35a6093b0bbe8d62fa737989ae0c395caeaded5308030faf",
-)
 RVLS = (
     "rvls", "SpinalHDL/rvls", "2c8665ea418a6829686417615efeeb79023a5cf5",
     "6489e2bf3c11715cb7222e062f09cb6999392a8053b8e9c5689510a761082bbd",

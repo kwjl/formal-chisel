@@ -3,6 +3,7 @@ include VexiiTile
 scala VexiiPma()
 include VexiiRiscvTilelink
 include VexiiRiscv
+include GSharePlugin
 include StreamFifo
 include StreamArbiter
 include DivRadix

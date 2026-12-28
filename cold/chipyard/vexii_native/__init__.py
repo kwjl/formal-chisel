@@ -7,8 +7,8 @@ import subprocess
 from pathlib import Path
 
 from sources import ROOT, source
-from vexii_sources import VEXII, WRAPPER
-from . import regfile
+from vexii_sources import SPINAL, VEXII, WRAPPER
+from . import components, predictor, regfile
 
 HERE = Path(__file__).resolve().parent
 TOOLS = ROOT / ".tools/cold"
@@ -115,7 +115,30 @@ def probe_proof(bus):
            for e in bus["edges"][:-1]):
         raise ValueError("Vexii probe routed to the wrong TileLink client")
     base, end = expected["probeSource"], expected["endSourceId"]
+    clients = bus["vexiiClients"]
+    if not clients or any(c["width"] != expected["sourceBits"] for c in clients):
+        raise ValueError("Unexpected Vexii memory source width")
+    selector = (len(clients)-1).bit_length()
+    shift = expected["sourceBits"]-selector
+    spans = [(c["offset"],c["count"]) for c in clients]
+    coherent, = [c for c in clients if c["coherent"]]
+    if (coherent["offset"] != base or any(
+            count <= 0 or offset != i << shift or count > 1 << shift or
+            offset+count > (end if clients[i]["coherent"] else base)
+            for i,(offset,count) in enumerate(spans))):
+        raise ValueError("Invalid source routing inside Vexii")
+    # The arbiter forms source by bitwise OR and selects the return port
+    # with the upper selector bits. Check both directions for every local ID.
+    routing = "\n".join(f"""
+theorem vexii_route_{i} : ∀ j : Fin {count},
+    ({offset} ||| j.val) >>> {shift} = {i} ∧
+    ({offset} ||| j.val) % {1<<shift} = j.val ∧
+    ({offset} ||| j.val) < {end if clients[i]["coherent"] else base} := by decide"""
+        for i,(offset,count) in enumerate(spans))
     return f"""
+theorem vexii_clients : Platform.Separate {expected['sourceBits']} {spans} :=
+  Platform.checked (by decide)
+{routing}
 theorem probe_partition : Platform.Separate {expected['sourceBits']} [(0, {base}), ({base}, {end-base})] :=
   Platform.checked (by decide)
 """
@@ -125,6 +148,7 @@ def build(work, out, boundary, bus, profile="fast"):
     work.mkdir(exist_ok=True)
     opts = (wrapper() / "VexiiRiscvBlackbox.scala").read_text()
     options = dict(re.findall(r'"--([\w-]+)(?:[= ]([^"]+))?"', opts))
+    predictor.generate(work, source(*VEXII) / "src/main/scala/vexiiriscv", options)
     regfile.generate(work, source(*VEXII) / "src/main/scala/vexiiriscv", options)
     for flag in ("--reset-vector=0x10000", "--tl-sink-width=4"):
         if flag not in opts:
@@ -134,6 +158,8 @@ def build(work, out, boundary, bus, profile="fast"):
         raise ValueError("Incompatible Vexii bus")
     for p in HERE.glob("*.nch"):
         (work / p.name).symlink_to(p)
+    bus["vexiiClients"] = components.generate(work, source(*VEXII) / "src/main/scala/vexiiriscv",
+                        source(*SPINAL) / "lib/src/main/scala/spinal/lib", options, bus)
     (work / "annotations.json").write_text("[]")
     (work / "Bundles.nch").write_text("")
     (work / "VexiiTile.nch").write_text(tile(bus))

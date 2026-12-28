@@ -47,13 +47,13 @@ def main():
         sys.path.insert(0, str(ROOT / "cold/chipyard"))
         from sources import CACHE, source
         from shuttle import PIN
-        from vexii_sources import WRAPPER, VEXII
+        from vexii_sources import WRAPPER, VEXII, SPINAL
         for name in ("boom3", "shuttle", "vexii_native"):
             src = Path("cold/chipyard") / name
             shutil.copytree(ROOT / src, work / src, ignore=shutil.ignore_patterns("__pycache__"))
         archives = work / ".tools/chipyard/archives"
         archives.mkdir(parents=True)
-        for pin in (PIN, WRAPPER, VEXII):
+        for pin in (PIN, WRAPPER, VEXII, SPINAL):
             source(*pin)
             archive = f"{pin[0]}-{pin[2]}.tgz"
             shutil.copyfile(CACHE / "archives" / archive, archives / archive)

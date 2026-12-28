@@ -5460,8 +5460,6 @@ class VexiiRiscv as VexiiRiscv {
   fetch_logic_ctrls_0_down_Prediction_BRANCH_HISTORY := DontCare
   val fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH = Wire(U12)
   fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH := DontCare
-  val _zz_30 = Wire(U1)
-  _zz_30 := DontCare
   val decode_ctrls_0_down_PC_1 = Wire(U39)
   decode_ctrls_0_down_PC_1 := DontCare
   val decode_ctrls_0_down_PrivilegedPlugin_PC_TRIGGER_HITS_1 = Wire(U1)
@@ -8860,20 +8858,6 @@ class VexiiRiscv as VexiiRiscv {
   val PrefetcherNextLinePlugin_logic_unbuffered_rData_pc = Reg(U39, clk)
   val when_Stream_l393 = Wire(U1)
   when_Stream_l393 := DontCare
-  val GSharePlugin_logic_mem_write_valid = Wire(U1)
-  GSharePlugin_logic_mem_write_valid := DontCare
-  val GSharePlugin_logic_mem_write_payload_address = Wire(U12)
-  GSharePlugin_logic_mem_write_payload_address := DontCare
-  for i in 0 until 4 {
-    val GSharePlugin_logic_mem_write_payload_data_${i} = Wire(U2)
-    GSharePlugin_logic_mem_write_payload_data_${i} := DontCare
-  }
-  val _zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH = Wire(U12)
-  _zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH := DontCare
-  val _zz_fetch_logic_ctrls_1_down_GSharePlugin_GSHARE_COUNTER_0 = Wire(U8)
-  _zz_fetch_logic_ctrls_1_down_GSharePlugin_GSHARE_COUNTER_0 := DontCare
-  val when_GSharePlugin_l82 = Wire(U1)
-  when_GSharePlugin_l82 := DontCare
   val BtbPlugin_logic_ras_ptr_push = RegInit(U2, clk, asAsyncReset(reset), 0.U(2.W))
   val BtbPlugin_logic_ras_ptr_pop = RegInit(U2, clk, asAsyncReset(reset), 3.U(2.W))
   val BtbPlugin_logic_ras_ptr_pushIt = Wire(U1)
@@ -10306,29 +10290,6 @@ class VexiiRiscv as VexiiRiscv {
   FpuFlagsWritebackPlugin_logic_flagsOr_DZ := DontCare
   val FpuFlagsWritebackPlugin_logic_flagsOr_NV = Wire(U1)
   FpuFlagsWritebackPlugin_logic_flagsOr_NV := DontCare
-  val _zz_GSharePlugin_logic_onLearn_hash = Wire(U12)
-  _zz_GSharePlugin_logic_onLearn_hash := DontCare
-  val GSharePlugin_logic_onLearn_hash = Wire(U12)
-  GSharePlugin_logic_onLearn_hash := DontCare
-  for i in 0 until 4 {
-    val GSharePlugin_logic_onLearn_updated_${i} = Wire(U2)
-    GSharePlugin_logic_onLearn_updated_${i} := DontCare
-  }
-  val GSharePlugin_logic_onLearn_incrValue = Wire(U2)
-  GSharePlugin_logic_onLearn_incrValue := DontCare
-  val GSharePlugin_logic_onLearn_overflow = Wire(U1)
-  GSharePlugin_logic_onLearn_overflow := DontCare
-  val when_GSharePlugin_l104 = Wire(U1)
-  when_GSharePlugin_l104 := DontCare
-  for i in 0 until 3 {
-    val when_GSharePlugin_l104_${i+1} = Wire(U1)
-    when_GSharePlugin_l104_${i+1} := DontCare
-  }
-  val GSharePlugin_logic_initializer_counter = RegInit(U13, clk, asAsyncReset(reset), 0.U(13.W))
-  val GSharePlugin_logic_initializer_busy = Wire(U1)
-  GSharePlugin_logic_initializer_busy := DontCare
-  val _zz_GSharePlugin_logic_mem_write_payload_data_0 = Wire(U8)
-  _zz_GSharePlugin_logic_mem_write_payload_data_0 := DontCare
   val BtbPlugin_logic_onLearn_hash = Wire(U16)
   BtbPlugin_logic_onLearn_hash := DontCare
   val BtbPlugin_logic_onLearn_port_valid = Wire(U1)
@@ -15410,16 +15371,6 @@ class VexiiRiscv as VexiiRiscv {
     val PrefetcherRptPlugin_logic_storage_ram_port21_lane0 = memPort(PrefetcherRptPlugin_logic_storage_ram, write, PrefetcherRptPlugin_logic_storage_write_payload_address, clk)
     PrefetcherRptPlugin_logic_storage_ram_port21_lane0 := bits(cat(PrefetcherRptPlugin_logic_storage_write_payload_data_missed, cat(PrefetcherRptPlugin_logic_storage_write_payload_data_advance, cat(PrefetcherRptPlugin_logic_storage_write_payload_data_score, cat(PrefetcherRptPlugin_logic_storage_write_payload_data_stride, cat(PrefetcherRptPlugin_logic_storage_write_payload_data_address, PrefetcherRptPlugin_logic_storage_write_payload_data_tag))))), 51, 0)
   }
-  val GSharePlugin_logic_mem_counter = Mem(4096, U8)
-  when (_zz_30) {
-    val GSharePlugin_logic_mem_counter_port22_lane0 = memPort(GSharePlugin_logic_mem_counter, write, GSharePlugin_logic_mem_write_payload_address, clk)
-    GSharePlugin_logic_mem_counter_port22_lane0 := bits(cat(GSharePlugin_logic_mem_write_payload_data_3, cat(GSharePlugin_logic_mem_write_payload_data_2, cat(GSharePlugin_logic_mem_write_payload_data_1, GSharePlugin_logic_mem_write_payload_data_0))), 7, 0)
-  }
-  val GSharePlugin_logic_mem_counter_port23 = Reg(U8, clk)
-  val GSharePlugin_logic_mem_counter_port23_lane0 = memPort(GSharePlugin_logic_mem_counter, read, fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, clk)
-  when (fetch_logic_ctrls_0_down_isReady) {
-    GSharePlugin_logic_mem_counter_port23 := GSharePlugin_logic_mem_counter_port23_lane0
-  }
   val BtbPlugin_logic_mem_lane0 = Mem(256, U58)
   val BtbPlugin_logic_mem_lane1 = Mem(256, U58)
   when (BtbPlugin_logic_onLearn_port_valid) {
@@ -15752,7 +15703,6 @@ class VexiiRiscv as VexiiRiscv {
   }
   early0_BranchPlugin_logic_jumpLogic_history_fromFetch_shifter_1 := early0_BranchPlugin_logic_jumpLogic_history_fromFetch_shifter
   _zz_29 := 0.U(1.W)
-  _zz_30 := 0.U(1.W)
   decode_ctrls_1_down_TRAP_1 := decode_ctrls_1_TRAP_1_bypass
   decode_ctrls_1_TRAP_1_bypass := decode_ctrls_1_up_TRAP_1
   decode_ctrls_1_down_TRAP_0 := decode_ctrls_1_TRAP_0_bypass
@@ -18233,26 +18183,28 @@ class VexiiRiscv as VexiiRiscv {
   PrefetcherNextLinePlugin_io_cmd_valid := PrefetcherNextLinePlugin_logic_unbuffered_m2sPipe_valid
   PrefetcherNextLinePlugin_logic_unbuffered_m2sPipe_ready := PrefetcherNextLinePlugin_io_cmd_ready
   PrefetcherNextLinePlugin_io_cmd_payload_pc := PrefetcherNextLinePlugin_logic_unbuffered_m2sPipe_payload_pc
-  when (GSharePlugin_logic_mem_write_valid) {
-    _zz_30 := 1.U(1.W)
-  }
-  _zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH := bits(fetch_logic_ctrls_0_down_Fetch_WORD_PC, 14, 3)
-  val term_351 = cat(bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 0, 0), cat(bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 1, 1), cat(bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 2, 2), cat(bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 3, 3), cat(bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 4, 4), cat(bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 5, 5), cat(bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 6, 6), cat(bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 7, 7), cat(bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 8, 8), cat(bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 9, 9), cat(bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 10, 10), bits(_zz_fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH, 11, 11))))))))))))
-  fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH := xor(term_351, fetch_logic_ctrls_0_down_Prediction_BRANCH_HISTORY)
-  fetch_logic_ctrls_0_down_GSharePlugin_logic_BYPASS_valid := GSharePlugin_logic_mem_write_valid
-  fetch_logic_ctrls_0_down_GSharePlugin_logic_BYPASS_payload_address := GSharePlugin_logic_mem_write_payload_address
+  val gshare = Module(GSharePlugin)
+  gshare.clk := clk
+  gshare.reset := reset
+  gshare.learn_valid := LearnPlugin_logic_learn_valid
+  gshare.learn_taken := LearnPlugin_logic_learn_payload_taken
+  gshare.learn_isBranch := LearnPlugin_logic_learn_payload_isBranch
+  gshare.learn_pc := LearnPlugin_logic_learn_payload_pcOnLastSlice
+  gshare.learn_history := LearnPlugin_logic_learn_payload_history
+  gshare.ready := fetch_logic_ctrls_0_down_isReady
+  gshare.fetch_pc := fetch_logic_ctrls_0_down_Fetch_WORD_PC
+  gshare.fetch_history := fetch_logic_ctrls_0_down_Prediction_BRANCH_HISTORY
+  gshare.prev_hash := fetch_logic_ctrls_1_down_GSharePlugin_logic_HASH
+  gshare.bypass_valid := fetch_logic_ctrls_1_down_GSharePlugin_logic_BYPASS_valid
+  gshare.bypass_address := fetch_logic_ctrls_1_down_GSharePlugin_logic_BYPASS_payload_address
+  fetch_logic_ctrls_0_down_GSharePlugin_logic_HASH := gshare.hash
+  fetch_logic_ctrls_0_down_GSharePlugin_logic_BYPASS_valid := gshare.write_valid
+  fetch_logic_ctrls_0_down_GSharePlugin_logic_BYPASS_payload_address := gshare.write_address
   for i in 0 until 4 {
-    fetch_logic_ctrls_0_down_GSharePlugin_logic_BYPASS_payload_data_${i} := GSharePlugin_logic_mem_write_payload_data_${i}
-  }
-  _zz_fetch_logic_ctrls_1_down_GSharePlugin_GSHARE_COUNTER_0 := GSharePlugin_logic_mem_counter_port23
-  for i in 0 until 4 {
-    fetch_logic_ctrls_1_down_GSharePlugin_GSHARE_COUNTER_${i} := bits(_zz_fetch_logic_ctrls_1_down_GSharePlugin_GSHARE_COUNTER_0, ${i*2+1}, ${i*2})
-  }
-  when_GSharePlugin_l82 := and(fetch_logic_ctrls_1_down_GSharePlugin_logic_BYPASS_valid, eq(fetch_logic_ctrls_1_down_GSharePlugin_logic_BYPASS_payload_address, fetch_logic_ctrls_1_down_GSharePlugin_logic_HASH))
-  when (when_GSharePlugin_l82) {
-    for i in 0 until 4 {
-      fetch_logic_ctrls_1_down_GSharePlugin_GSHARE_COUNTER_${i} := fetch_logic_ctrls_1_down_GSharePlugin_logic_BYPASS_payload_data_${i}
-    }
+    gshare.learn_counter_${i} := LearnPlugin_logic_learn_payload_ctx_GSharePlugin_GSHARE_COUNTER_${i}
+    gshare.bypass_data_${i} := fetch_logic_ctrls_1_down_GSharePlugin_logic_BYPASS_payload_data_${i}
+    fetch_logic_ctrls_0_down_GSharePlugin_logic_BYPASS_payload_data_${i} := gshare.write_data_${i}
+    fetch_logic_ctrls_1_down_GSharePlugin_GSHARE_COUNTER_${i} := gshare.response_${i}
   }
   BtbPlugin_logic_ras_ptr_pushIt := 0.U(1.W)
   BtbPlugin_logic_ras_ptr_popIt := 0.U(1.W)
@@ -20850,37 +20802,6 @@ class VexiiRiscv as VexiiRiscv {
   FpuFlagsWritebackPlugin_logic_flagsOr_OF := or(FpuFlagsWritebackPlugin_logic_afterCommit_0_0_OF, FpuFlagsWritebackPlugin_logic_afterCommit_0_1_OF)
   FpuFlagsWritebackPlugin_logic_flagsOr_DZ := or(FpuFlagsWritebackPlugin_logic_afterCommit_0_0_DZ, FpuFlagsWritebackPlugin_logic_afterCommit_0_1_DZ)
   FpuFlagsWritebackPlugin_logic_flagsOr_NV := or(FpuFlagsWritebackPlugin_logic_afterCommit_0_0_NV, FpuFlagsWritebackPlugin_logic_afterCommit_0_1_NV)
-  _zz_GSharePlugin_logic_onLearn_hash := bits(LearnPlugin_logic_learn_payload_pcOnLastSlice, 14, 3)
-  GSharePlugin_logic_onLearn_hash := xor(cat(bits(_zz_GSharePlugin_logic_onLearn_hash, 0, 0), cat(bits(_zz_GSharePlugin_logic_onLearn_hash, 1, 1), cat(bits(_zz_GSharePlugin_logic_onLearn_hash, 2, 2), cat(bits(_zz_GSharePlugin_logic_onLearn_hash, 3, 3), cat(bits(_zz_GSharePlugin_logic_onLearn_hash, 4, 4), cat(bits(_zz_GSharePlugin_logic_onLearn_hash, 5, 5), cat(bits(_zz_GSharePlugin_logic_onLearn_hash, 6, 6), cat(bits(_zz_GSharePlugin_logic_onLearn_hash, 7, 7), cat(bits(_zz_GSharePlugin_logic_onLearn_hash, 8, 8), cat(bits(_zz_GSharePlugin_logic_onLearn_hash, 9, 9), cat(bits(_zz_GSharePlugin_logic_onLearn_hash, 10, 10), bits(_zz_GSharePlugin_logic_onLearn_hash, 11, 11)))))))))))), LearnPlugin_logic_learn_payload_history)
-  GSharePlugin_logic_onLearn_incrValue := mux(LearnPlugin_logic_learn_payload_taken, 1.U(2.W), 3.U(2.W))
-  GSharePlugin_logic_onLearn_overflow := 0.U(1.W)
-  GSharePlugin_logic_onLearn_updated_0 := bits(add(LearnPlugin_logic_learn_payload_ctx_GSharePlugin_GSHARE_COUNTER_0, mux(eq(bits(LearnPlugin_logic_learn_payload_pcOnLastSlice, 2, 1), 0.U(2.W)), GSharePlugin_logic_onLearn_incrValue, 0.U(2.W))), 1, 0)
-  when_GSharePlugin_l104 := or(and(and(LearnPlugin_logic_learn_payload_taken, bits(LearnPlugin_logic_learn_payload_ctx_GSharePlugin_GSHARE_COUNTER_0, 1, 1)), not(bits(GSharePlugin_logic_onLearn_updated_0, 1, 1))), and(and(not(LearnPlugin_logic_learn_payload_taken), not(bits(LearnPlugin_logic_learn_payload_ctx_GSharePlugin_GSHARE_COUNTER_0, 1, 1))), bits(GSharePlugin_logic_onLearn_updated_0, 1, 1)))
-  when (when_GSharePlugin_l104) {
-    GSharePlugin_logic_onLearn_overflow := 1.U(1.W)
-  }
-  for i in 0 until 3 {
-    GSharePlugin_logic_onLearn_updated_${i+1} := bits(add(LearnPlugin_logic_learn_payload_ctx_GSharePlugin_GSHARE_COUNTER_${i+1}, mux(eq(bits(LearnPlugin_logic_learn_payload_pcOnLastSlice, 2, 1), ${i+1}.U(2.W)), GSharePlugin_logic_onLearn_incrValue, 0.U(2.W))), 1, 0)
-    when_GSharePlugin_l104_${i+1} := or(and(and(LearnPlugin_logic_learn_payload_taken, bits(LearnPlugin_logic_learn_payload_ctx_GSharePlugin_GSHARE_COUNTER_${i+1}, 1, 1)), not(bits(GSharePlugin_logic_onLearn_updated_${i+1}, 1, 1))), and(and(not(LearnPlugin_logic_learn_payload_taken), not(bits(LearnPlugin_logic_learn_payload_ctx_GSharePlugin_GSHARE_COUNTER_${i+1}, 1, 1))), bits(GSharePlugin_logic_onLearn_updated_${i+1}, 1, 1)))
-    when (when_GSharePlugin_l104_${i+1}) {
-      GSharePlugin_logic_onLearn_overflow := 1.U(1.W)
-    }
-  }
-  GSharePlugin_logic_mem_write_valid := and(and(LearnPlugin_logic_learn_valid, LearnPlugin_logic_learn_payload_isBranch), not(GSharePlugin_logic_onLearn_overflow))
-  GSharePlugin_logic_mem_write_payload_address := GSharePlugin_logic_onLearn_hash
-  for i in 0 until 4 {
-    GSharePlugin_logic_mem_write_payload_data_${i} := GSharePlugin_logic_onLearn_updated_${i}
-  }
-  GSharePlugin_logic_initializer_busy := not(bits(GSharePlugin_logic_initializer_counter, 12, 12))
-  when (GSharePlugin_logic_initializer_busy) {
-    GSharePlugin_logic_initializer_counter := bits(add(GSharePlugin_logic_initializer_counter, 1.U(13.W)), 12, 0)
-    GSharePlugin_logic_mem_write_valid := 1.U(1.W)
-    GSharePlugin_logic_mem_write_payload_address := bits(GSharePlugin_logic_initializer_counter, 11, 0)
-    _zz_GSharePlugin_logic_mem_write_payload_data_0 := 0.U(8.W)
-    for i in 0 until 4 {
-      GSharePlugin_logic_mem_write_payload_data_${i} := bits(_zz_GSharePlugin_logic_mem_write_payload_data_0, ${i*2+1}, ${i*2})
-    }
-  }
   BtbPlugin_logic_onLearn_hash := bits(LearnPlugin_logic_learn_payload_pcOnLastSlice, 26, 11)
   BtbPlugin_logic_onLearn_port_valid := and(LearnPlugin_logic_learn_valid, and(LearnPlugin_logic_learn_payload_badPredictedTarget, LearnPlugin_logic_learn_payload_taken))
   BtbPlugin_logic_onLearn_port_payload_address := bits(shr(LearnPlugin_logic_learn_payload_pcOnLastSlice, 3), 7, 0)
@@ -27983,7 +27904,7 @@ class VexiiRiscv as VexiiRiscv {
   WhiteboxerPlugin_logic_storeConditional_miss := execute_ctrl3_down_LsuPlugin_logic_onCtrl_SC_MISS_lane0
   WhiteboxerPlugin_logic_storeBroadcast_fire := LsuPlugin_logic_onWb_storeBroadcast
   WhiteboxerPlugin_logic_storeBroadcast_storeId := execute_ctrl3_down_Decode_STORE_ID_lane0
-  TrapPlugin_logic_initHold := orr(cat(not(float_RegFilePlugin_logic_initalizer_done), cat(not(CsrRamPlugin_logic_flush_done), cat(PrefetcherRptPlugin_logic_initializer_busy, cat(or(not(LsuL1Plugin_logic_initializer_done), LsuL1Plugin_logic_initializerMem_busy), cat(not(integer_RegFilePlugin_logic_initalizer_done), cat(or(FetchL1Plugin_logic_invalidate_firstEver, FetchL1Plugin_logic_initializer_busy), cat(GSharePlugin_logic_initializer_busy, BtbPlugin_logic_initializer_busy))))))))
+  TrapPlugin_logic_initHold := orr(cat(not(float_RegFilePlugin_logic_initalizer_done), cat(not(CsrRamPlugin_logic_flush_done), cat(PrefetcherRptPlugin_logic_initializer_busy, cat(or(not(LsuL1Plugin_logic_initializer_done), LsuL1Plugin_logic_initializerMem_busy), cat(not(integer_RegFilePlugin_logic_initalizer_done), cat(or(FetchL1Plugin_logic_invalidate_firstEver, FetchL1Plugin_logic_initializer_busy), cat(gshare.busy, BtbPlugin_logic_initializer_busy))))))))
   WhiteboxerPlugin_logic_wfi := TrapPlugin_logic_harts_0_trap_fsm_wfi
   WhiteboxerPlugin_logic_perf_executeFreezed := execute_freeze_valid
   WhiteboxerPlugin_logic_perf_dispatchHazards := orr(cat(and(DispatchPlugin_logic_candidates_2_ctx_valid, not(DispatchPlugin_logic_candidates_2_fire)), cat(and(DispatchPlugin_logic_candidates_1_ctx_valid, not(DispatchPlugin_logic_candidates_1_fire)), and(DispatchPlugin_logic_candidates_0_ctx_valid, not(DispatchPlugin_logic_candidates_0_fire)))))
