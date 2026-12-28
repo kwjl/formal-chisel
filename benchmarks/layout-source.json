@@ -1,0 +1,272 @@
+{
+  "jvm_free_frontend": "hybrid",
+  "design": "Large BOOM v4",
+  "cores": 64,
+  "machine": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "tools": {
+    "java": "openjdk 27.0.1.0.3 2026-10-24\nOpenJDK Runtime Environment Homebrew (build 27.0.1.0.3)\nOpenJDK 64-Bit Server VM Homebrew (build 27.0.1.0.3, mixed mode, sharing)",
+    "fc": "fc 0.1.0",
+    "direct_sdk_sha256": "2583aae320ffa75929862d6ff4065611848a214ea5393a40b1443ca32799da0c",
+    "direct_allocator": "libjemalloc.2.dylib",
+    "cxx": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "firtool": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1",
+    "circt-verilog": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1\nslang version 11.0.0+0",
+    "lean": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "scala-compiler": "2.13.16",
+    "chisel_2.13": "6.7.0"
+  },
+  "runs_per_case": 3,
+  "method": "Fresh process and output directory per run, no warmups, OS caches retained. Wall time includes native source compilation within fc, elaboration, CIRCT, linking and Lean. Lean overlaps CIRCT on both paths. Downloads and independent SV and digest checks excluded. Clean Scala compilation included. Native C++ compilers preinstalled.",
+  "workload": "One homogeneous Large BOOM tile definition, 64 independent TileLink instances. The reference uses the upstream general-purpose Scala Chisel generator. Hybrid runs use the pinned upstream sources, a configuration-specific native frontend, source-derived interface types and annotations. The entire legacy port is excluded. They also verify TileLink ID separation and address decoding in Lean.",
+  "generator_inputs_sha256": {
+    "jvm": "5f272c79f4477642b1a821040459578619a9a04ebc447f3659bf9f55310c81f5",
+    "native": "079d01dc4559e93cc67c0de3afdbe2f6676bb608c613514e267fdee6928e88ef"
+  },
+  "sources": {
+    "boom": "cf8e6d7ac36bd252ccc2a41767588634228da73b",
+    "rocket-chip": "8f1e33b253e3bce741861c0a2e3ba8b7ff85b292",
+    "diplomacy": "6590276fa4dac315ae7c7c01371b954c5687a473",
+    "hardfloat": "4225367ed282aadd70f4cbd131f6959f4d00c502",
+    "cde": "2bcaeae2b9914bd25497ce3c6fa62dc5ca80e09f"
+  },
+  "circt_profiles": {
+    "firrtl_release": [
+      "-O=release",
+      "--strip-debug-info",
+      "--disable-all-randomization",
+      "--lowering-options=disallowPortDeclSharing"
+    ],
+    "direct_fast": [
+      "fast"
+    ]
+  },
+  "inputs_by_ir": {
+    "firrtl": {
+      "input_digest": "f68cdd71abb568b87bef50179ad4a3ce76e1c7a7a801aeac0999e43d5a9eb69c",
+      "input_bytes": 88423457
+    },
+    "direct": {
+      "input_digest": "ceed6432930bafc41823f6e2e645516d24b9329a432a0ebd50058be0725bfd90",
+      "input_bytes": 50274571
+    }
+  },
+  "identical_outputs": {
+    "BoomCluster.sv_sha256": "37d1fddc64e3090dcae8eb72c78b6fadef25c5f1d95b935d52b9633a127a4d55",
+    "HartId.lean_sha256": "9a220ee168e9aa431c2273da9e44dc28d6460b73ce3c6789154654cd900f98b6"
+  },
+  "sv_elaboration_check": "passed",
+  "samples": [
+    {
+      "case": "jvm_firrtl_release",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 36986.117417,
+      "elaborate_ms": 3564.891125,
+      "circt_ms": 9904.314167,
+      "link_ms": 11.763167,
+      "lean_ms": 126.544084,
+      "prepare_ms": 23491.917292,
+      "setup_seconds": {
+        "macros": 1.122072041966021,
+        "classes": 19.75926595798228,
+        "driver": 2.0642006249399856
+      }
+    },
+    {
+      "case": "jvm_direct_fast",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 30083.378084,
+      "elaborate_ms": 3562.335167,
+      "circt_ms": 2911.833791,
+      "link_ms": 6.392583,
+      "lean_ms": 1719.942208,
+      "shared_modules": 209,
+      "mlir_ms": 187.9242,
+      "passes_ms": 2255.412,
+      "prepare_ms": 23587.664542,
+      "setup_seconds": {
+        "macros": 1.0873727910220623,
+        "classes": 20.08043833298143,
+        "driver": 1.9382080000359565
+      }
+    },
+    {
+      "case": "hybrid_direct_fast",
+      "heap_args": [],
+      "wall_ms": 3099.756916,
+      "elaborate_ms": 369.559958,
+      "circt_ms": 2572.52025,
+      "link_ms": 12.562583,
+      "lean_ms": 251.174334,
+      "diplomacy_lean_ms": 251.174334,
+      "Diplomacy.lean_sha256": "9acfaa2e5f392040de6f4ee8daf30ccaa38cae314d8ad8e5b52da85c56f39b11",
+      "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073",
+      "generated_classes": 192,
+      "ported_classes": 0,
+      "shared_modules": 209,
+      "mlir_ms": 233.6669,
+      "passes_ms": 2264.032,
+      "prepare_ms": 131.435125,
+      "setup_seconds": {
+        "extract": 0.13142200000584126
+      }
+    },
+    {
+      "case": "jvm_direct_fast",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 29782.705167,
+      "elaborate_ms": 3683.420917,
+      "circt_ms": 2448.1614170000003,
+      "link_ms": 6.733917,
+      "lean_ms": 2014.8687500000003,
+      "shared_modules": 209,
+      "mlir_ms": 181.078,
+      "passes_ms": 2192.343,
+      "prepare_ms": 23630.800125,
+      "setup_seconds": {
+        "macros": 1.3309325000736862,
+        "classes": 19.812371250009164,
+        "driver": 1.9900887919357046
+      }
+    },
+    {
+      "case": "hybrid_direct_fast",
+      "heap_args": [],
+      "wall_ms": 3075.018291,
+      "elaborate_ms": 339.387417,
+      "circt_ms": 2579.1101670000003,
+      "link_ms": 20.607875,
+      "lean_ms": 276.970084,
+      "diplomacy_lean_ms": 276.970084,
+      "Diplomacy.lean_sha256": "9acfaa2e5f392040de6f4ee8daf30ccaa38cae314d8ad8e5b52da85c56f39b11",
+      "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073",
+      "generated_classes": 192,
+      "ported_classes": 0,
+      "shared_modules": 209,
+      "mlir_ms": 221.5726,
+      "passes_ms": 2280.338,
+      "prepare_ms": 122.197875,
+      "setup_seconds": {
+        "extract": 0.12218370893970132
+      }
+    },
+    {
+      "case": "jvm_firrtl_release",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 36985.097875,
+      "elaborate_ms": 3664.563167,
+      "circt_ms": 9773.386792,
+      "link_ms": 7.445167,
+      "lean_ms": 2004.680125,
+      "prepare_ms": 23516.279916,
+      "setup_seconds": {
+        "macros": 1.2026204579742625,
+        "classes": 19.93307516700588,
+        "driver": 1.8578215839806944
+      }
+    },
+    {
+      "case": "hybrid_direct_fast",
+      "heap_args": [],
+      "wall_ms": 3717.418417,
+      "elaborate_ms": 381.707334,
+      "circt_ms": 3173.1508750000003,
+      "link_ms": 19.590083,
+      "lean_ms": 262.30008300000003,
+      "diplomacy_lean_ms": 262.30008300000003,
+      "Diplomacy.lean_sha256": "9acfaa2e5f392040de6f4ee8daf30ccaa38cae314d8ad8e5b52da85c56f39b11",
+      "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073",
+      "generated_classes": 192,
+      "ported_classes": 0,
+      "shared_modules": 209,
+      "mlir_ms": 200.5651,
+      "passes_ms": 2288.48,
+      "prepare_ms": 130.240292,
+      "setup_seconds": {
+        "extract": 0.1302262080134824
+      }
+    },
+    {
+      "case": "jvm_firrtl_release",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 37128.883375,
+      "elaborate_ms": 3549.31925,
+      "circt_ms": 9906.884541,
+      "link_ms": 12.679542,
+      "lean_ms": 1989.908792,
+      "prepare_ms": 23637.079,
+      "setup_seconds": {
+        "macros": 1.363713041995652,
+        "classes": 19.736264457926154,
+        "driver": 2.0199075000127777
+      }
+    },
+    {
+      "case": "jvm_direct_fast",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 29920.61,
+      "elaborate_ms": 3400.435583,
+      "circt_ms": 3079.4739999999997,
+      "link_ms": 6.591667,
+      "lean_ms": 1690.3311250000002,
+      "shared_modules": 209,
+      "mlir_ms": 212.1103,
+      "passes_ms": 2240.939,
+      "prepare_ms": 23421.033625,
+      "setup_seconds": {
+        "macros": 1.2898482090095058,
+        "classes": 19.583917375071906,
+        "driver": 2.031773417023942
+      }
+    }
+  ],
+  "medians": {
+    "jvm_firrtl_release": {
+      "wall_ms": 36986.117417,
+      "prepare_ms": 23516.279916,
+      "elaborate_ms": 3564.891125,
+      "circt_ms": 9904.314167,
+      "link_ms": 11.763167,
+      "lean_ms": 1989.908792
+    },
+    "jvm_direct_fast": {
+      "wall_ms": 29920.61,
+      "prepare_ms": 23587.664542,
+      "elaborate_ms": 3562.335167,
+      "circt_ms": 2911.833791,
+      "link_ms": 6.591667,
+      "lean_ms": 1719.942208,
+      "mlir_ms": 187.9242,
+      "passes_ms": 2240.939
+    },
+    "hybrid_direct_fast": {
+      "wall_ms": 3099.756916,
+      "prepare_ms": 130.240292,
+      "elaborate_ms": 369.559958,
+      "circt_ms": 2579.1101670000003,
+      "link_ms": 19.590083,
+      "lean_ms": 262.30008300000003,
+      "mlir_ms": 221.5726,
+      "passes_ms": 2280.338
+    }
+  },
+  "speedup": {
+    "jvm_firrtl_release_over_hybrid_direct_fast": 11.931941251937836,
+    "jvm_direct_fast_over_hybrid_direct_fast": 9.652566575643057
+  },
+  "target_100x": {
+    "max_native_wall_ms": 369.86117417,
+    "met": false
+  }
+}

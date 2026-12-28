@@ -1,0 +1,291 @@
+{
+  "jvm_free_frontend": "hybrid",
+  "design": "Large BOOM v4",
+  "cores": 64,
+  "machine": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "tools": {
+    "java": "openjdk 27.0.1.0.3 2026-10-24\nOpenJDK Runtime Environment Homebrew (build 27.0.1.0.3)\nOpenJDK 64-Bit Server VM Homebrew (build 27.0.1.0.3, mixed mode, sharing)",
+    "fc": "fc 0.1.0",
+    "direct_sdk_sha256": "2583aae320ffa75929862d6ff4065611848a214ea5393a40b1443ca32799da0c",
+    "direct_allocator": "libjemalloc.2.dylib",
+    "cxx": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "firtool": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1",
+    "circt-verilog": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1\nslang version 11.0.0+0",
+    "lean": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "scala-compiler": "2.13.16",
+    "chisel_2.13": "6.7.0"
+  },
+  "runs_per_case": 3,
+  "method": "Fresh process and output directory per run, no warmups, OS caches retained. Wall time includes native source compilation within fc, elaboration, CIRCT, linking and Lean. Lean overlaps CIRCT on both paths. Downloads and independent SV and digest checks excluded. Precompiled JVM classes. Native C++ compilers preinstalled.",
+  "workload": "One homogeneous Large BOOM tile definition, 64 independent TileLink instances. The reference uses the upstream general-purpose Scala Chisel generator. Hybrid runs use the pinned upstream sources, a configuration-specific native frontend, source-derived interface types and annotations. The entire legacy port is excluded. They also verify TileLink ID separation and address decoding in Lean.",
+  "generator_inputs_sha256": {
+    "jvm": "5f272c79f4477642b1a821040459578619a9a04ebc447f3659bf9f55310c81f5",
+    "native": "079d01dc4559e93cc67c0de3afdbe2f6676bb608c613514e267fdee6928e88ef"
+  },
+  "sources": {
+    "boom": "cf8e6d7ac36bd252ccc2a41767588634228da73b",
+    "rocket-chip": "8f1e33b253e3bce741861c0a2e3ba8b7ff85b292",
+    "diplomacy": "6590276fa4dac315ae7c7c01371b954c5687a473",
+    "hardfloat": "4225367ed282aadd70f4cbd131f6959f4d00c502",
+    "cde": "2bcaeae2b9914bd25497ce3c6fa62dc5ca80e09f"
+  },
+  "circt_profiles": {
+    "firrtl_release": [
+      "-O=release",
+      "--strip-debug-info",
+      "--disable-all-randomization",
+      "--lowering-options=disallowPortDeclSharing"
+    ],
+    "direct_fast": [
+      "fast"
+    ],
+    "direct_stock": [
+      "stock"
+    ]
+  },
+  "inputs_by_ir": {
+    "firrtl": {
+      "input_digest": "f68cdd71abb568b87bef50179ad4a3ce76e1c7a7a801aeac0999e43d5a9eb69c",
+      "input_bytes": 88423457
+    },
+    "direct": {
+      "input_digest": "ceed6432930bafc41823f6e2e645516d24b9329a432a0ebd50058be0725bfd90",
+      "input_bytes": 50274571
+    }
+  },
+  "identical_outputs": {
+    "BoomCluster.sv_sha256": "37d1fddc64e3090dcae8eb72c78b6fadef25c5f1d95b935d52b9633a127a4d55",
+    "HartId.lean_sha256": "9a220ee168e9aa431c2273da9e44dc28d6460b73ce3c6789154654cd900f98b6"
+  },
+  "sv_elaboration_check": "passed",
+  "samples": [
+    {
+      "case": "jvm_firrtl_release",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 13370.340792,
+      "elaborate_ms": 3861.74775,
+      "circt_ms": 9488.774167000001,
+      "link_ms": 6.450540999999999,
+      "lean_ms": 122.19841600000001
+    },
+    {
+      "case": "jvm_direct_fast",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 5979.663542,
+      "elaborate_ms": 3365.757834,
+      "circt_ms": 2594.3556660000004,
+      "link_ms": 6.156584,
+      "lean_ms": 129.14879100000002,
+      "shared_modules": 209,
+      "mlir_ms": 215.1173,
+      "passes_ms": 2306.246
+    },
+    {
+      "case": "hybrid_direct_stock",
+      "heap_args": [],
+      "wall_ms": 4931.566958,
+      "elaborate_ms": 339.65166600000003,
+      "circt_ms": 4570.815791,
+      "link_ms": 6.939459,
+      "lean_ms": 257.55699999999996,
+      "diplomacy_lean_ms": 257.55699999999996,
+      "Diplomacy.lean_sha256": "9acfaa2e5f392040de6f4ee8daf30ccaa38cae314d8ad8e5b52da85c56f39b11",
+      "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073",
+      "generated_classes": 192,
+      "ported_classes": 0,
+      "shared_modules": 0,
+      "mlir_ms": 224.6327,
+      "passes_ms": 4269.736
+    },
+    {
+      "case": "hybrid_direct_fast",
+      "heap_args": [],
+      "wall_ms": 2939.39125,
+      "elaborate_ms": 352.704666,
+      "circt_ms": 2564.784708,
+      "link_ms": 6.868084,
+      "lean_ms": 251.34699999999998,
+      "diplomacy_lean_ms": 251.34699999999998,
+      "Diplomacy.lean_sha256": "9acfaa2e5f392040de6f4ee8daf30ccaa38cae314d8ad8e5b52da85c56f39b11",
+      "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073",
+      "generated_classes": 192,
+      "ported_classes": 0,
+      "shared_modules": 209,
+      "mlir_ms": 225.021,
+      "passes_ms": 2264.826
+    },
+    {
+      "case": "jvm_direct_fast",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 6236.659833,
+      "elaborate_ms": 3551.7870829999997,
+      "circt_ms": 2662.0524579999997,
+      "link_ms": 6.477417,
+      "lean_ms": 127.136875,
+      "shared_modules": 209,
+      "mlir_ms": 222.3655,
+      "passes_ms": 2366.267
+    },
+    {
+      "case": "hybrid_direct_stock",
+      "heap_args": [],
+      "wall_ms": 4894.684458,
+      "elaborate_ms": 349.871459,
+      "circt_ms": 4523.7970829999995,
+      "link_ms": 6.677207999999999,
+      "lean_ms": 253.66958400000001,
+      "diplomacy_lean_ms": 253.66958400000001,
+      "Diplomacy.lean_sha256": "9acfaa2e5f392040de6f4ee8daf30ccaa38cae314d8ad8e5b52da85c56f39b11",
+      "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073",
+      "generated_classes": 192,
+      "ported_classes": 0,
+      "shared_modules": 0,
+      "mlir_ms": 220.6037,
+      "passes_ms": 4228.457
+    },
+    {
+      "case": "hybrid_direct_fast",
+      "heap_args": [],
+      "wall_ms": 3057.2365,
+      "elaborate_ms": 348.9515,
+      "circt_ms": 2671.509083,
+      "link_ms": 23.718542,
+      "lean_ms": 251.00045799999998,
+      "diplomacy_lean_ms": 251.00045799999998,
+      "Diplomacy.lean_sha256": "9acfaa2e5f392040de6f4ee8daf30ccaa38cae314d8ad8e5b52da85c56f39b11",
+      "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073",
+      "generated_classes": 192,
+      "ported_classes": 0,
+      "shared_modules": 209,
+      "mlir_ms": 234.2632,
+      "passes_ms": 2363.233
+    },
+    {
+      "case": "jvm_firrtl_release",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 13557.538625,
+      "elaborate_ms": 3631.949083,
+      "circt_ms": 9906.282125,
+      "link_ms": 6.054375,
+      "lean_ms": 120.705167
+    },
+    {
+      "case": "hybrid_direct_stock",
+      "heap_args": [],
+      "wall_ms": 4794.631583,
+      "elaborate_ms": 349.6105,
+      "circt_ms": 4424.079709,
+      "link_ms": 6.81825,
+      "lean_ms": 250.07845899999998,
+      "diplomacy_lean_ms": 250.07845899999998,
+      "Diplomacy.lean_sha256": "9acfaa2e5f392040de6f4ee8daf30ccaa38cae314d8ad8e5b52da85c56f39b11",
+      "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073",
+      "generated_classes": 192,
+      "ported_classes": 0,
+      "shared_modules": 0,
+      "mlir_ms": 225.3116,
+      "passes_ms": 4124.412
+    },
+    {
+      "case": "hybrid_direct_fast",
+      "heap_args": [],
+      "wall_ms": 2961.467083,
+      "elaborate_ms": 351.998584,
+      "circt_ms": 2588.954167,
+      "link_ms": 6.631125,
+      "lean_ms": 258.667667,
+      "diplomacy_lean_ms": 258.667667,
+      "Diplomacy.lean_sha256": "9acfaa2e5f392040de6f4ee8daf30ccaa38cae314d8ad8e5b52da85c56f39b11",
+      "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073",
+      "generated_classes": 192,
+      "ported_classes": 0,
+      "shared_modules": 209,
+      "mlir_ms": 235.5814,
+      "passes_ms": 2278.735
+    },
+    {
+      "case": "jvm_firrtl_release",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 13602.834917,
+      "elaborate_ms": 3682.613792,
+      "circt_ms": 9901.968166999999,
+      "link_ms": 6.117541,
+      "lean_ms": 120.758333
+    },
+    {
+      "case": "jvm_direct_fast",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 6260.713042,
+      "elaborate_ms": 3599.942292,
+      "circt_ms": 2635.1313750000004,
+      "link_ms": 10.857459,
+      "lean_ms": 126.42683299999999,
+      "shared_modules": 209,
+      "mlir_ms": 219.8164,
+      "passes_ms": 2342.855
+    }
+  ],
+  "medians": {
+    "jvm_firrtl_release": {
+      "wall_ms": 13557.538625,
+      "elaborate_ms": 3682.613792,
+      "circt_ms": 9901.968166999999,
+      "link_ms": 6.117541,
+      "lean_ms": 120.758333
+    },
+    "jvm_direct_fast": {
+      "wall_ms": 6236.659833,
+      "elaborate_ms": 3551.7870829999997,
+      "circt_ms": 2635.1313750000004,
+      "link_ms": 6.477417,
+      "lean_ms": 127.136875,
+      "mlir_ms": 219.8164,
+      "passes_ms": 2342.855
+    },
+    "hybrid_direct_stock": {
+      "wall_ms": 4894.684458,
+      "elaborate_ms": 349.6105,
+      "circt_ms": 4523.7970829999995,
+      "link_ms": 6.81825,
+      "lean_ms": 253.66958400000001,
+      "mlir_ms": 224.6327,
+      "passes_ms": 4228.457
+    },
+    "hybrid_direct_fast": {
+      "wall_ms": 2961.467083,
+      "elaborate_ms": 351.998584,
+      "circt_ms": 2588.954167,
+      "link_ms": 6.868084,
+      "lean_ms": 251.34699999999998,
+      "mlir_ms": 234.2632,
+      "passes_ms": 2278.735
+    }
+  },
+  "speedup": {
+    "jvm_firrtl_release_over_hybrid_direct_fast": 4.577980522838045,
+    "jvm_direct_fast_over_hybrid_direct_fast": 2.1059358953543366,
+    "hybrid_direct_stock_over_hybrid_direct_fast": 1.6527904315051944,
+    "direct_stock_over_fast_passes_only": 1.8556159448114853
+  },
+  "target_100x": {
+    "max_native_wall_ms": 135.57538624999998,
+    "met": false
+  },
+  "setup_seconds": {
+    "macros": 1.1098079580115154,
+    "classes": 19.842470624949783,
+    "driver": 1.7136207919102162
+  }
+}
