@@ -106,7 +106,84 @@ def check_sharing(root):
         if json.loads(result.stdout)["shared_modules"] != expected:
             raise SystemExit(f"Unexpected sharing for {label}: {result.stdout!r}")
 
-    # A failed width inference must join the worker interning aggregate names
+    # One unknown width flows through a module port and a conditional wire.
+    # Both arms constrain it, and connecting to a smaller output requires
+    # implicit truncation after inference, including for signed integers.
+    def ref(name):
+        return b"\x01" + blob(name)
+
+    def connect(dest, src):
+        return b"\x06" + dest + src
+
+    for typ in (b"\x01", b"\x02"):
+        events = root / "narrow.fcb"
+        child = (
+            b"\x01" + blob(b"Channel") + word(2)
+            + blob(b"x") + b"\0" + typ + word(-1)
+            + blob(b"z") + b"\1" + typ + word(-1)
+            + blob(connect(ref(b"z"), ref(b"x")))
+        )
+        body = (
+            b"\x04" + blob(b"child") + blob(b"Channel")
+            + connect(b"\x02" + ref(b"child") + blob(b"x"), ref(b"wide"))
+            + ref(b"tmp") + typ + word(-1)
+            + connect(ref(b"tmp"), ref(b"small"))
+            + b"\x08" + ref(b"sel") + word(1)
+            + connect(ref(b"tmp"), b"\x02" + ref(b"child") + blob(b"z")) + word(0)
+            + connect(ref(b"out"), ref(b"tmp"))
+        )
+        top = (
+            b"\x01" + blob(b"Narrow") + word(4)
+            + blob(b"wide") + b"\0" + typ + word(19)
+            + blob(b"small") + b"\0" + typ + word(3)
+            + blob(b"sel") + b"\0" + uint
+            + blob(b"out") + b"\1" + typ + word(7)
+            + blob(body)
+        )
+        events.write_bytes(b"FCB1" + blob(b"Narrow") + blob(b"[]") + word(2) + child + top)
+        outputs = []
+        for profile in ("fast", "release"):
+            work = root / f"narrow-{typ[0]}-{profile}"
+            work.mkdir()
+            run = subprocess.run([BUILDER, events, profile, "--timing"], cwd=work,
+                                 check=True, capture_output=True, timeout=10)
+            if profile == "fast" and (b"direct::WidthSlice" not in run.stderr or b"InferWidths" in run.stderr):
+                raise SystemExit("Width test failed to exercise sparse inference")
+            outputs.append({f.name: f.read_bytes() for f in work.iterdir()})
+        if outputs[0] != outputs[1] or b"[18:0]" not in outputs[0].get("Channel.sv", b""):
+            raise SystemExit("Width inference changed ports or truncation at a conditional join")
+
+    # A mux whose result width is known can still constrain its selector.
+    # Unsized literal widths also require resizing the backing integer, so
+    # the fast pipeline must delegate this case to the full stock solver.
+    three = b"\x01" + word(3)
+    ports = (blob(b"x") + b"\0" + three + blob(b"y") + b"\0" + three + blob(b"z") + b"\1" + three)
+    selector = (
+        ref(b"w") + b"\x01" + word(-1)
+        + connect(ref(b"w"), ref(b"x"))
+        + connect(ref(b"z"), b"\x07" + ref(b"w") + ref(b"x") + ref(b"y"))
+    )
+    literal = connect(ref(b"z"), b"\x05" + word(-1) + blob(b"4"))
+    for label, body in (("selector", selector), ("literal", literal)):
+        events = root / f"{label}.fcb"
+        top = b"\x01" + blob(b"Probe") + word(3) + ports + blob(body)
+        events.write_bytes(b"FCB1" + blob(b"Probe") + blob(b"[]") + word(1) + top)
+        outputs = []
+        for profile in ("fast", "release"):
+            work = root / f"{label}-{profile}"
+            work.mkdir()
+            run = subprocess.run([BUILDER, events, profile, "--timing"], cwd=work,
+                                 capture_output=True, timeout=10)
+            if label == "selector":
+                if run.returncode != 1 or b"cannot satisfy all width requirements" not in run.stderr:
+                    raise SystemExit(f"{profile} lost the selector width constraint")
+            elif run.returncode or b"InferWidths" not in run.stderr:
+                raise SystemExit(f"{profile} failed to invoke stock inference for an unsized literal")
+            outputs.append({f.name: f.read_bytes() for f in work.iterdir()})
+        if outputs[0] != outputs[1]:
+            raise SystemExit(f"Width fallback changed {label} output")
+
+    # A failed width inference must join the workers interning aggregate names
     # and propagate CIRCT's diagnostic without emitting a partial design.
     directory = root / "inference-failure"
     directory.mkdir()

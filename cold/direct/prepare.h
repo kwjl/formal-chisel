@@ -1,6 +1,7 @@
 // Prepare direct FIRRTL for structural deduplication and parallel scalarization.
 #pragma once
 
+#include "width_slice.h"
 #include "circt/Dialect/FIRRTL/AnnotationDetails.h"
 #include "circt/Dialect/FIRRTL/FIRRTLAnnotations.h"
 #include "circt/Dialect/FIRRTL/FIRRTLOps.h"
@@ -70,12 +71,15 @@ public:
       snapshot.push_back({root, type, node});
   }
 
-  void intern(Declaration decl) {
+  void internNode(Declaration decl) {
     // FoldNodeName frequently moves a node name onto a primitive that
     // has no other discardable attributes. Intern that common dictionary
     // here while inference runs. CIRCT still decides every actual rename.
     if (decl.node)
       (void)DictionaryAttr::get(ctx, {NamedAttribute(nameKey, decl.root)});
+  }
+
+  void internName(Declaration decl) {
     if (!isa<BundleType, FVectorType>(decl.type) ||
         !seen.insert({decl.root, decl.type}).second)
       return;
@@ -111,7 +115,7 @@ public:
       SmallVector<preparation::AggregateNames::Declaration> snapshot;
     };
     SmallVector<Work, 0> work;
-    std::shared_future<void> pending;
+    std::shared_future<void> pending, nodes;
     if (ctx->isMultithreadingEnabled()) {
       for (auto mod : circuit.getOps<FModuleOp>())
         work.push_back({mod, {}});
@@ -120,16 +124,28 @@ public:
           preparation::AggregateNames::collect(*op, w.snapshot);
         });
       });
+      // Dictionary and string uniquing have independent storage. Build
+      // them concurrently while CIRCT solves the reduced constraint graph.
+      nodes = ctx->getThreadPool().async([&] {
+        preparation::AggregateNames names(ctx);
+        for (const auto &w : work)
+          for (auto decl : w.snapshot)
+            names.internNode(decl);
+      });
       pending = ctx->getThreadPool().async([&] {
         preparation::AggregateNames names(ctx);
         for (const auto &w : work)
           for (auto decl : w.snapshot)
-            names.intern(decl);
+            names.internName(decl);
       });
     }
     mlir::OpPassManager infer(CircuitOp::getOperationName());
-    prepareTypes(infer);
+    infer.addPass(std::make_unique<WidthSlice>());
+    infer.addPass(createInferResets());
+    infer.addPass(createDropConst());
     auto result = runPipeline(infer, circuit);
+    if (nodes.valid())
+      nodes.get();
     if (pending.valid())
       pending.get();
     if (failed(result))

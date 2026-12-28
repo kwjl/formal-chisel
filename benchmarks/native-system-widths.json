@@ -1,0 +1,382 @@
+{
+  "name": "boom",
+  "design": "WithNLargeBooms(64), BOOM v4 tile from cold/src/main/scala/Elaborate.scala",
+  "scope": "Prepared direct CIRCT fast backend. Each process reads fresh native events. Timing excludes frontend compilation, generation, system assembly, linked verification and Lean.",
+  "method": "cold/direct/bench.py alternates the reference and candidate each pair. Both run fast --timing --separate-always and write a fresh output directory. Each events digest and the complete sorted filename to SHA256 map must match.",
+  "system_tile": true,
+  "phases": {
+    "wall_ms": "Direct process from launch to exit, including timing output",
+    "mlir_ms": "Read events, construct FIRRTL dialect operations and verify initial MLIR",
+    "passes_ms": "Run the CIRCT pipeline through split SystemVerilog export",
+    "imdead_ms": "Intermodule dead code elimination within passes_ms, from the MLIR wall timer",
+    "width_ms": "Stock width inference or the complete WidthSlice pass within passes_ms"
+  },
+  "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "design_sources": {
+    "cold/src/main/scala/Elaborate.scala": "18083fe5769a12ad4c742561f78f36512cc2b9f38be4465f3f28e0959aba52dc",
+    "cold/meta/large.json": "0ff3a165a3ff857bc662afcef03a4613a5ca4fe496d01ffaf5bb9154ca10d07a"
+  },
+  "baseline_commit": "ee852e79c113bbf99ee0474ce1fd29e764179653",
+  "direct_sources": {
+    "acyclic.h": "c124865a46cad8e1b6106baf8bab81b0a7f48ab26bcd5aa2edb27cc0c4357b49",
+    "bench.py": "953c92d6cbf2f806032a202b3f7d5c7f27ae7ba1b899d0ffd0a2189ca8eb1d4d",
+    "build.sh": "9afef47dcc01258ec7be4519ee0663ebedef5970bee5f99be9311e6c5df81382",
+    "check-sv.cpp": "fcfeb6d15bfdf93d05842562da2eb11d0f46850045e445873623a21bc0fcf6b0",
+    "dce.h": "c24aba95409f75c1d632212f1b5b3be03224c3b18e1a20cfe34d9051cf7236f1",
+    "ir.h": "d9a004fea787e615abc6b0e4897a8d359ed43538418c6310db86f1c0cb829ac3",
+    "main.cpp": "e2aa474dfd31ee08ca8f7627ab9c053e1d56e3a82367869b8fc8de3a6f270418",
+    "pipeline.h": "9dadbd444158e27db1242bebd16a1e07a2bd7e2e180d67f39cadaa89c19697a2",
+    "prepare.h": "7651df0d9fc7af9b8c7a53f6f08f020c5809d36b17d1c60d31e64a82ece58392",
+    "propagate.h": "a3308039d32656de71b17f7678dbe35930914c6e18f741a2aafae94e9545c87b",
+    "width_slice.h": "f858963e10e8b3b985d94b374b20977a7e385369cbda578b4f8b037f3f49f95b"
+  },
+  "sdk_sha256": "2583aae320ffa75929862d6ff4065611848a214ea5393a40b1443ca32799da0c",
+  "builders": {
+    "chisel": "e9b028516f86505533e70940ffe20929010555b9ec9ad637edb7a1b66d109215",
+    "baseline": "a91d1d02c66b931668938c12a5c4290a20215b7dee005ca8c1cfe45d2db90f3a",
+    "direct": "9a3b339b79e0fefbd6f93ae8103666547046b75b34689ca2d8f24a4a00c38243"
+  },
+  "samples": [
+    {
+      "tool": "baseline",
+      "pair": 1,
+      "wall_ms": 1866.25525,
+      "mlir_ms": 144.4649,
+      "passes_ms": 1559.838,
+      "shared_modules": 209,
+      "imdead_ms": 94.6,
+      "width_ms": 96.1
+    },
+    {
+      "tool": "direct",
+      "pair": 1,
+      "wall_ms": 1950.528125,
+      "mlir_ms": 151.2596,
+      "passes_ms": 1712.728,
+      "shared_modules": 209,
+      "imdead_ms": 108.7,
+      "width_ms": 45.1
+    },
+    {
+      "tool": "direct",
+      "pair": 2,
+      "wall_ms": 1868.40475,
+      "mlir_ms": 145.9824,
+      "passes_ms": 1639.563,
+      "shared_modules": 209,
+      "imdead_ms": 109.6,
+      "width_ms": 40.0
+    },
+    {
+      "tool": "baseline",
+      "pair": 2,
+      "wall_ms": 1973.250542,
+      "mlir_ms": 162.2342,
+      "passes_ms": 1720.74,
+      "shared_modules": 209,
+      "imdead_ms": 104.3,
+      "width_ms": 101.7
+    },
+    {
+      "tool": "baseline",
+      "pair": 3,
+      "wall_ms": 1882.229333,
+      "mlir_ms": 152.1118,
+      "passes_ms": 1644.908,
+      "shared_modules": 209,
+      "imdead_ms": 100.6,
+      "width_ms": 97.3
+    },
+    {
+      "tool": "direct",
+      "pair": 3,
+      "wall_ms": 1884.2865,
+      "mlir_ms": 145.3593,
+      "passes_ms": 1654.197,
+      "shared_modules": 209,
+      "imdead_ms": 108.2,
+      "width_ms": 41.2
+    },
+    {
+      "tool": "direct",
+      "pair": 4,
+      "wall_ms": 1813.569667,
+      "mlir_ms": 153.6633,
+      "passes_ms": 1575.979,
+      "shared_modules": 209,
+      "imdead_ms": 106.0,
+      "width_ms": 42.0
+    },
+    {
+      "tool": "baseline",
+      "pair": 4,
+      "wall_ms": 1742.842625,
+      "mlir_ms": 138.818,
+      "passes_ms": 1521.65,
+      "shared_modules": 209,
+      "imdead_ms": 96.2,
+      "width_ms": 92.0
+    },
+    {
+      "tool": "baseline",
+      "pair": 5,
+      "wall_ms": 1808.79675,
+      "mlir_ms": 142.8516,
+      "passes_ms": 1583.337,
+      "shared_modules": 209,
+      "imdead_ms": 101.5,
+      "width_ms": 97.2
+    },
+    {
+      "tool": "direct",
+      "pair": 5,
+      "wall_ms": 1716.896125,
+      "mlir_ms": 140.3098,
+      "passes_ms": 1496.641,
+      "shared_modules": 209,
+      "imdead_ms": 100.0,
+      "width_ms": 38.2
+    },
+    {
+      "tool": "direct",
+      "pair": 6,
+      "wall_ms": 1767.026334,
+      "mlir_ms": 136.5887,
+      "passes_ms": 1547.528,
+      "shared_modules": 209,
+      "imdead_ms": 103.3,
+      "width_ms": 41.4
+    },
+    {
+      "tool": "baseline",
+      "pair": 6,
+      "wall_ms": 1923.555541,
+      "mlir_ms": 156.6349,
+      "passes_ms": 1682.644,
+      "shared_modules": 209,
+      "imdead_ms": 102.0,
+      "width_ms": 96.2
+    },
+    {
+      "tool": "baseline",
+      "pair": 7,
+      "wall_ms": 1809.169792,
+      "mlir_ms": 147.4027,
+      "passes_ms": 1577.41,
+      "shared_modules": 209,
+      "imdead_ms": 117.9,
+      "width_ms": 97.3
+    },
+    {
+      "tool": "direct",
+      "pair": 7,
+      "wall_ms": 1975.592875,
+      "mlir_ms": 146.793,
+      "passes_ms": 1744.24,
+      "shared_modules": 209,
+      "imdead_ms": 118.4,
+      "width_ms": 41.9
+    },
+    {
+      "tool": "direct",
+      "pair": 8,
+      "wall_ms": 2179.791584,
+      "mlir_ms": 199.5797,
+      "passes_ms": 1889.132,
+      "shared_modules": 209,
+      "imdead_ms": 109.4,
+      "width_ms": 45.3
+    },
+    {
+      "tool": "baseline",
+      "pair": 8,
+      "wall_ms": 2260.12525,
+      "mlir_ms": 157.5817,
+      "passes_ms": 2012.719,
+      "shared_modules": 209,
+      "imdead_ms": 121.6,
+      "width_ms": 99.4
+    },
+    {
+      "tool": "baseline",
+      "pair": 9,
+      "wall_ms": 1946.034375,
+      "mlir_ms": 165.9307,
+      "passes_ms": 1691.895,
+      "shared_modules": 209,
+      "imdead_ms": 109.8,
+      "width_ms": 105.9
+    },
+    {
+      "tool": "direct",
+      "pair": 9,
+      "wall_ms": 1751.67375,
+      "mlir_ms": 142.0735,
+      "passes_ms": 1524.279,
+      "shared_modules": 209,
+      "imdead_ms": 95.9,
+      "width_ms": 41.0
+    },
+    {
+      "tool": "direct",
+      "pair": 10,
+      "wall_ms": 1751.271333,
+      "mlir_ms": 149.1904,
+      "passes_ms": 1519.204,
+      "shared_modules": 209,
+      "imdead_ms": 100.5,
+      "width_ms": 39.2
+    },
+    {
+      "tool": "baseline",
+      "pair": 10,
+      "wall_ms": 1768.740625,
+      "mlir_ms": 143.4386,
+      "passes_ms": 1542.918,
+      "shared_modules": 209,
+      "imdead_ms": 101.2,
+      "width_ms": 93.6
+    },
+    {
+      "tool": "baseline",
+      "pair": 11,
+      "wall_ms": 1981.339666,
+      "mlir_ms": 169.598,
+      "passes_ms": 1726.139,
+      "shared_modules": 209,
+      "imdead_ms": 103.6,
+      "width_ms": 97.9
+    },
+    {
+      "tool": "direct",
+      "pair": 11,
+      "wall_ms": 1779.872916,
+      "mlir_ms": 153.3633,
+      "passes_ms": 1546.005,
+      "shared_modules": 209,
+      "imdead_ms": 99.7,
+      "width_ms": 40.1
+    },
+    {
+      "tool": "direct",
+      "pair": 12,
+      "wall_ms": 2147.360625,
+      "mlir_ms": 173.8021,
+      "passes_ms": 1885.02,
+      "shared_modules": 209,
+      "imdead_ms": 113.6,
+      "width_ms": 53.6
+    },
+    {
+      "tool": "baseline",
+      "pair": 12,
+      "wall_ms": 2108.02825,
+      "mlir_ms": 188.6469,
+      "passes_ms": 1827.621,
+      "shared_modules": 209,
+      "imdead_ms": 104.7,
+      "width_ms": 105.4
+    },
+    {
+      "tool": "baseline",
+      "pair": 13,
+      "wall_ms": 2010.477875,
+      "mlir_ms": 165.6678,
+      "passes_ms": 1758.786,
+      "shared_modules": 209,
+      "imdead_ms": 102.9,
+      "width_ms": 101.8
+    },
+    {
+      "tool": "direct",
+      "pair": 13,
+      "wall_ms": 2289.654958,
+      "mlir_ms": 171.4819,
+      "passes_ms": 2028.556,
+      "shared_modules": 209,
+      "imdead_ms": 119.7,
+      "width_ms": 43.8
+    },
+    {
+      "tool": "direct",
+      "pair": 14,
+      "wall_ms": 1848.491167,
+      "mlir_ms": 159.7436,
+      "passes_ms": 1594.541,
+      "shared_modules": 209,
+      "imdead_ms": 102.6,
+      "width_ms": 42.8
+    },
+    {
+      "tool": "baseline",
+      "pair": 14,
+      "wall_ms": 1815.047666,
+      "mlir_ms": 141.4636,
+      "passes_ms": 1591.736,
+      "shared_modules": 209,
+      "imdead_ms": 103.2,
+      "width_ms": 92.7
+    },
+    {
+      "tool": "baseline",
+      "pair": 15,
+      "wall_ms": 1761.369292,
+      "mlir_ms": 134.8185,
+      "passes_ms": 1544.878,
+      "shared_modules": 209,
+      "imdead_ms": 99.4,
+      "width_ms": 92.3
+    },
+    {
+      "tool": "direct",
+      "pair": 15,
+      "wall_ms": 1742.108958,
+      "mlir_ms": 139.6184,
+      "passes_ms": 1517.44,
+      "shared_modules": 209,
+      "imdead_ms": 99.4,
+      "width_ms": 41.8
+    },
+    {
+      "tool": "direct",
+      "pair": 16,
+      "wall_ms": 1862.849667,
+      "mlir_ms": 147.2335,
+      "passes_ms": 1632.884,
+      "shared_modules": 209,
+      "imdead_ms": 111.7,
+      "width_ms": 41.2
+    },
+    {
+      "tool": "baseline",
+      "pair": 16,
+      "wall_ms": 1757.051083,
+      "mlir_ms": 145.5626,
+      "passes_ms": 1530.962,
+      "shared_modules": 209,
+      "imdead_ms": 92.8,
+      "width_ms": 96.1
+    }
+  ],
+  "identity": {
+    "events_sha256": "36af161236ef45b87c68005b40b405695a7248aa5d6796de8b1f5e15f81ac57b",
+    "files": 220,
+    "rtl_sha256": "0d53f665a9e2a254295a501929ba472ec8a5cc3309562192b060c81a1bc43155"
+  },
+  "medians": {
+    "baseline": {
+      "wall_ms": 1874.2422915,
+      "mlir_ms": 149.75725,
+      "passes_ms": 1618.3220000000001,
+      "imdead_ms": 102.45,
+      "width_ms": 97.25
+    },
+    "direct": {
+      "wall_ms": 1855.6704169999998,
+      "mlir_ms": 148.21195,
+      "passes_ms": 1613.7125,
+      "imdead_ms": 107.1,
+      "width_ms": 41.599999999999994
+    }
+  }
+}
