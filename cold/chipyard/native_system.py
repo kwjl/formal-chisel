@@ -120,7 +120,7 @@ def negotiate(out, tiles, limits, *, product=None):
         size = product.memory
         mode = ["--fabric-mmio", str(product.peripheral["address"])] if product.peripheral else ["--fabric"]
         command = [*product.command, *mode, product.root / "Fabric.scala"]
-        clients = [f"{i}:{limits[i]}" + (":ul" if tiles[i] in product.adapters else "")
+        clients = [f"{i}:{limits[i]}" + (cpu.client(product.adapters[tiles[i]]) if tiles[i] in product.adapters else "")
                    for i in product.order]
     result = json.loads(subprocess.check_output([*command, str(size), *clients]))
     ports = result["edges"][:-1]
@@ -190,32 +190,44 @@ def instance(module, name, ports):
     return f"  {module} {name} (\n    {bindings}\n  );\n"
 
 
-def word_master(desc, i, edge, ports):
-    """Wire a blocking CPU into one negotiated A/D slot of NativeCoherence."""
-    if (edge["hasBCE"] or edge["endSourceId"] != 1 or edge["beatBytes"] != 16
-            or edge.get("wordBytes") != 4):
-        raise ValueError("incompatible uncached CPU edge")
+def adapter_master(desc, i, edge, ports):
+    """Bind all five coherent channels directly, or insert the negotiated A/D bridge."""
+    cpu.check_edge(desc, edge)
     slot = edge["sinkPort"]
-    rtl = ""
-    signals = {}
-    for key, width in cpu.MEMORY.items():
-        net = f"word_{i}_{key}"
-        signals[key] = net
-        rtl += f"  wire [{width - 1}:0] {net};\n"
+    mode = cpu.protocol(desc)
+    rtl, signals = "", {}
     clock = dict(clock="clock", reset="reset")
     pins = {**clock, "io_hartid": f"10'd{i}", "io_reset_vector": "32'h10000",
-            **{f"io_{irq}": f"{irq}[{i}]" for irq in ("msip", "mtip", "meip", "seip")},
-            **signals}
-    rtl += instance(desc["top"], f"tile_{i}", {desc["pins"].get(p, p): net for p, net in pins.items()})
+            **{f"io_{irq}": f"{irq}[{i}]" for irq in ("msip", "mtip", "meip", "seip")}}
+    if mode != "tlc":
+        inputs, outputs = cpu.interface(desc)
+        for key, width in (inputs | outputs).items():
+            if key not in cpu.COMMON:
+                net = f"{mode}_{i}_{key}"
+                signals[key] = net
+                rtl += f"  wire [{width - 1}:0] {net};\n"
+        pins.update(signals)
     bridge = {**clock, **signals}
     for direction, _, pin in ports:
         net = f"{pin}[{slot}]"
-        if pin.startswith(("auto_buffer_out_a_", "auto_buffer_out_d_")):
+        if mode == "tlc":
+            width = cpu.source_bits(desc)
+            if width < 4 and pin.endswith("_source"):
+                if direction == "input":
+                    rtl += f"  assign {net}[3:{width}] = '0;\n"
+                net += f"[{width - 1}:0]"
+            pins[pin.replace("auto_buffer_out_", "io_tl_")] = net
+        elif pin.startswith(("auto_buffer_out_a_", "auto_buffer_out_d_")):
             bridge[pin] = net
         elif direction == "input":
-            # An uncached client never acquires, probes or releases a line.
             rtl += f"  assign {net} = '0;\n"
-    return rtl + instance("NativeWordTL", f"bridge_{i}", bridge)
+    rtl += instance(desc["top"], f"tile_{i}", {desc["pins"].get(p, p): net for p, net in pins.items()})
+    if mode != "tlc":
+        module = cpu.BRIDGES[mode]
+        if mode == "axi4":
+            module += f' #(.ID_BITS({desc["idBits"]}), .DEPTH({desc["depth"]}))'
+        rtl += instance(module, f"bridge_{i}", bridge)
+    return rtl
 
 
 def manager_ports(out):
@@ -233,8 +245,8 @@ def coherent(out, bus, boundaries, assets=HERE):
     ports = manager_ports(out)
     rtl = "".join(f"  wire [{count - 1}:0]{width} {p};\n" for _, width, p in ports)
     adapters = bus.get("adapters", {})
-    if adapters:
-        shutil.copyfile(assets / "NativeWordTL.sv", out / "NativeWordTL.sv")
+    for file in cpu.bridges(adapters):
+        shutil.copyfile(assets / file, out / file)
     unused = {}
     for kind in boundaries:
         tile = TILE_NAMES[kind]
@@ -244,7 +256,7 @@ def coherent(out, bus, boundaries, assets=HERE):
         edge = bus["edges"][i]
         slot = edge["sinkPort"]
         if kind in adapters:
-            rtl += word_master(adapters[kind], i, edge, ports)
+            rtl += adapter_master(adapters[kind], i, edge, ports)
             continue
         tile = TILE_NAMES[kind]
         width = boundaries[kind]["sourceBits"]
@@ -269,11 +281,17 @@ def coherent(out, bus, boundaries, assets=HERE):
 def manager(bus):
     # Probe the client's D-cache range. Its base is zero for Rocket,
     # BOOM and Shuttle. Vexii uses a separate range for uncached traffic.
-    bases = {edge.get("probeSource", 0) for edge in bus["edges"][:-1]}
-    if len(bases) != 1:
-        raise ValueError("The coherence manager requires a common probe base")
-    base = bases.pop()
-    extra = f", .PROBE_SOURCE(4'd{base})" if base else ""
+    ports = bus["edges"][:-1]
+    if any(e.get("protocol") == "tlc" for e in ports):
+        # Nibbles are indexed by negotiated crossbar slot, not by hart ID.
+        packed = sum(e.get("probeSource", 0) << (4 * e["sinkPort"]) for e in ports)
+        extra = f", .PROBE_SOURCES({4 * len(ports)}'h{packed:x})"
+    else:
+        bases = {edge.get("probeSource", 0) for edge in ports}
+        if len(bases) != 1:
+            raise ValueError("Inconsistent probe bases")
+        base = bases.pop()
+        extra = f", .PROBE_SOURCE(4'd{base})" if base else ""
     return f"  NativeCoherence #(.N({len(bus['tiles'])}){extra}) manager (.*);\n"
 
 
@@ -312,7 +330,8 @@ def wrapper(out, bus, boundaries, axi, assets=HERE):
     sup = int(first != "ibex")
     contexts = f".SUPERVISOR({sup})"
     if bus.get("adapters"):
-        mask = "".join("0" if t in bus["adapters"] else "1" for t in reversed(bus["tiles"]))
+        mask = "".join("1" if t not in bus["adapters"] or bus["adapters"][t].get("supervisor") else "0"
+                       for t in reversed(bus["tiles"]))
         contexts = f".SUPERVISOR_MASK({count}'b{mask})"
     valid, data, error = "device_valid", "device_rdata", "device_error"
     if "peripheral" in bus:
@@ -470,7 +489,8 @@ def certificate(out, tiles, memory=0x10000000, cache_lines=1024, order=None, ada
         ids = []
         if adapters:
             wiring = manager_ports(out)
-            bridges = dict(re.findall(r"^  NativeWordTL bridge_(\d+) \((.*?)\n  \);", sv, re.M | re.S))
+            bridges = {idx: (module, body) for module, idx, body in re.findall(
+                r"^  (Native(?:Word|AXI4)TL[^\n]*?) bridge_(\d+) \((.*?)\n  \);", sv, re.M | re.S)}
             routes = []
         for i, (kind, index, ports) in enumerate(matches):
             edge = bus["edges"][i]
@@ -478,7 +498,8 @@ def certificate(out, tiles, memory=0x10000000, cache_lines=1024, order=None, ada
                 raise ValueError("Unexpected processor instance")
             if tiles[i] in adapters:
                 desc = adapters[tiles[i]]
-                hart, slot = cpu.route(desc, ports, bridges.get(index, ""), wiring, sv)
+                cpu.check_edge(desc, edge)
+                hart, slot = cpu.route(desc, ports, bridges.get(index), wiring, sv)
                 if kind != desc["top"] or slot != edge["sinkPort"] or hart != i:
                     raise ValueError(f"Incorrect CPU adapter wiring on hart {i}")
                 ids.append(hart)
@@ -544,7 +565,10 @@ theorem cache_geometry : {depth} = 2^{index} ∧ {index} + ({entry} - 128) + 4 =
     if adapters:
         from native_tree import adapter_proof
         proof = adapter_proof(tiles, adapters, (out / "bootrom.bin").read_bytes(), sv)
-        proof += cpu.proof(out, adapters, routes, [bus["edges"][i] for i, _ in routes])
+        proof += cpu.proof(out, adapters, routes, [bus["edges"][i] for i, _ in routes], sv)
+        if "CVA6" in adapters:
+            import cva6
+            proof += cva6.adapter_proof(out / adapters["CVA6"]["file"], memory, count == 1)
     elif tiles[0] == "vexii":
         from vexii_native import probe_proof
         proof = probe_proof(bus)

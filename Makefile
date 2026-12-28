@@ -86,6 +86,24 @@ verify-generators: hybrid-tools
 verify-core-skills: verify-generators
 	python3 tests/core_skills.py
 
+.PHONY: protocol-products verify-protocol-adapters boot-protocol-adapters
+protocol-products: hybrid-tools
+	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --cpu-adapter ibex-tlc --cpu-adapter cva6 --cpu-adapter ibex --output build/generators/protocols.fcgen
+	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/ibex-tlc.yaml
+	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/cva6-axi.yaml
+	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/tlc-axi.yaml
+	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/protocols64.yaml
+
+verify-protocol-adapters: protocol-products
+	python3 tests/axi4_tl.py
+	python3 tests/generator_protocols.py
+	python3 tests/private_protocols.py
+
+boot-protocol-adapters: protocol-products
+	python3 tests/axi4_boot.py build/products/cva6_axi
+	python3 tests/tlc_boot.py build/products/ibex_tlc
+	python3 tests/tlc_boot.py build/products/tlc_axi
+
 .PHONY: adapter-products verify-cpu-adapters boot-cpu-adapters
 adapter-products: hybrid-tools
 	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --cpu-adapter ibex --output build/generators/adapters.fcgen
@@ -137,7 +155,7 @@ verify-datapath: hybrid-tools scala-tools
 	python3 tests/datapath_oracle.py
 
 METAFLAGS := -std=c++20 -O2 -Wall -Wextra -Werror -I cold/native -I cold/meta
-build/meta/test-config: tests/config.cpp cold/meta/config.cpp cold/meta/config.h cold/native/library_ir.h
+build/meta/test-config: tests/config.cpp cold/meta/config.cpp cold/meta/config.h cold/meta/diplomacy.h cold/native/library_ir.h
 	mkdir -p build/meta
 	$(CXX) $(METAFLAGS) tests/config.cpp cold/meta/config.cpp -o $@
 

@@ -61,12 +61,15 @@ and an optional Chisel MMIO device. The tile microarchitectures are pinned.
 The system uses the repo's native fabric and requires external AXI RAM.
 
 Add [reusable CPU adapters](cold/chipyard/CPU_ADAPTERS.md) with
-`--cpu-adapter ibex` or repeat `--cpu-adapter cpu.json` for local RTL and
-compiled Chisel modules. The native CDE evaluator assigns hart IDs and
-Diplomacy negotiates uncached 32-bit word clients alongside coherent tiles.
-`make adapter-products` builds a single archive and emits dual Ibex,
-Ibex/Rocket and Ibex/Rocket/BOOM products. Run `make verify-cpu-adapters`
-for contract tests or `make boot-cpu-adapters` for Verilator 5 simulations.
+`--cpu-adapter ibex`, `ibex-tlc` or `cva6`. Repeat `--cpu-adapter cpu.json`
+for local RTL and compiled Chisel modules. Native CDE assigns hart IDs and
+Diplomacy negotiates word, coherent TileLink-C and nonblocking 64-bit AXI4
+clients. `make protocol-products` compiles once and emits four designs,
+including a [64-hart mix](examples/products/protocols64.yaml). Run
+`make verify-protocol-adapters` for link, protocol and Lean checks or
+`make boot-protocol-adapters` for Verilator 5 tests of outstanding AXI
+requests and dirty cache-line transfers. The shared manager serializes
+memory service. The word-only examples remain in `make adapter-products`.
 
 On the 64-hart Large BOOM v4 product, [three matched cold pairs](benchmarks/generators-system.json)
 measured **3.869 s native and 34.428 s Scala Chisel (8.90×)**. Reusing the

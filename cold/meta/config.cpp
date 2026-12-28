@@ -1,6 +1,7 @@
 // A source evaluator for CDE configuration fragments. Only the selected
 // Config classes, demanded case bodies and their constructor defaults execute.
 #include "config.h"
+#include "diplomacy.h"
 #include "../native/library_ir.h"
 #include <algorithm>
 #include <bit>
@@ -629,7 +630,14 @@ void Evaluator::install(const string &name, Slice args, const Env &scope) {
   if (name == "WithNAdapterCores") {
     // Native platform mixin. Use the same CDE evaluator as the upstream
     // constructors so site overrides and up(NumTiles) work across families.
-    auto env = bind({{"name", "String", {}}, {"n", "Int", {}}}, args, scope);
+    const bool legacy = split(args).size() == 2;
+    Signature formals{{"name", "String", {}}, {"n", "Int", {}}};
+    if (!legacy)
+      formals.insert(formals.end(), {{"protocol", "String", {}},
+                                     {"endSourceId", "Int", {}},
+                                     {"probeSource", "Int", {}},
+                                     {"idBits", "Int", {}}});
+    auto env = bind(formals, args, scope);
     const auto &id = env.at("name").asString();
     auto letter = [](char c) {
       return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
@@ -641,12 +649,27 @@ void Evaluator::install(const string &name, Slice args, const Env &scope) {
       bad(args, "invalid adapter identifier");
     if (env.at("n").asInt() < 1 || env.at("n").asInt() > 64)
       bad(args, "adapter count must be in [1,64]");
+    if (legacy) {
+      env.emplace("protocol", V::string("ul"));
+      env.emplace("endSourceId", V::integer(1));
+      env.emplace("probeSource", V::integer(0));
+      env.emplace("idBits", V::integer(0));
+      env.emplace("wordBytes", V::integer(4));
+    } else {
+      const auto &protocol = env.at("protocol").asString();
+      if (protocol != "tlc" && protocol != "axi4")
+        bad(args, "unknown CPU adapter protocol");
+      env.emplace("wordBytes", V::integer(protocol == "axi4" ? 8 : 0));
+    }
     products.try_emplace("AdapterTileParams",
                          Signature{{"name", "String", {}},
                                    {"tileId", "Int", {}},
                                    {"beatBytes", "Int", {}},
                                    {"wordBytes", "Int", {}},
-                                   {"endSourceId", "Int", {}}});
+                                   {"endSourceId", "Int", {}},
+                                   {"protocol", "String", {}},
+                                   {"probeSource", "Int", {}},
+                                   {"idBits", "Int", {}}});
     products.try_emplace("AdapterTileAttachParams",
                          Signature{{"tileParams", "AdapterTileParams", {}}});
     static const auto rules = Lexer{R"(
@@ -655,7 +678,8 @@ void Evaluator::install(const string &name, Slice args, const Env &scope) {
           val prev = up(TilesLocated(InSubsystem), site)
           val offset = up(NumTiles)
           List.tabulate(n)(i => AdapterTileAttachParams(AdapterTileParams(
-            name, offset + i, site(SystemBusKey).beatBytes, 4, 1))) ++ prev
+            name, offset + i, site(SystemBusKey).beatBytes,
+            wordBytes, endSourceId, protocol, probeSource, idBits))) ++ prev
         }
         case NumTiles => up(NumTiles) + n
       }
@@ -1382,11 +1406,30 @@ Config evaluate(const path &sources, string_view expression, int beat,
     fail("NumTiles disagrees with TilesLocated");
   for (auto &tile : tiles.items) {
     if (tile.type == "AdapterTileAttachParams") {
-      const auto &p = tile.at("tileParams");
+      auto &p = tile.fields.at("tileParams");
       const auto beat = p.at("beatBytes").asInt();
-      if (p.at("wordBytes").asInt() != 4 || p.at("endSourceId").asInt() != 1 ||
-          beat < 4 || !std::has_single_bit(unsigned(beat)))
-        fail("invalid adapter transfer geometry");
+      const auto word = p.at("wordBytes").asInt();
+      const auto sources = p.at("endSourceId").asInt();
+      const auto probe = p.at("probeSource").asInt();
+      const auto bits = p.at("idBits").asInt();
+      const auto &protocol = p.at("protocol").asString();
+      if (protocol == "tlc") {
+        if (!native::diplomacy::validTLC(sources, probe) || bits || word ||
+            beat != 16 || lookup("CacheBlockBytes").asInt() != 64)
+          fail("invalid TL-C adapter transfer geometry");
+      } else if (protocol == "axi4") {
+        if (!native::diplomacy::validAXI4(sources, bits) || probe ||
+            word != 8 || beat != 16)
+          fail("invalid AXI4 adapter transfer geometry");
+      } else {
+        if (protocol != "ul" || word != 4 || sources != 1 || probe || bits ||
+            beat < 4 || !std::has_single_bit(unsigned(beat)))
+          fail("invalid adapter transfer geometry");
+        // Keep the original two-argument mixin's serialized product stable.
+        p.fields.erase("protocol");
+        p.fields.erase("probeSource");
+        p.fields.erase("idBits");
+      }
       continue;
     }
     if (tile.type != "BoomTileAttachParams" &&

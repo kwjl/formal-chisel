@@ -1,0 +1,7 @@
+system:
+  name: ibex_tlc
+  config: new WithNAdapterCores("IbexTLC", 2)
+  interconnect:
+    portOrder: [1, 0]
+  memory:
+    size: 64MiB

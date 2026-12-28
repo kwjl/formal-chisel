@@ -79,16 +79,25 @@ def parameters(scala: Path) -> dict[str, int]:
         "AXI_ID_WIDTH": int(values["idBits"]),
         "DEBUG_BASE": 0,
     }
-    # WithDefaultMemPort, WithBootROM and CVA6TileModuleImp. Split the
-    # cacheable regions around the two uncached host communication lines.
-    base, size = 0x80000000, 0x10000000
+    params.update(_regions(0x10000000, True))
+    return params
+
+
+def _regions(memory: int, cache: bool) -> dict[str, int]:
+    """Program CVA6TileModuleImp's execute regions and optional private caches."""
+    if not (1 << 20) <= memory <= (1 << 30) or memory & (memory - 1):
+        raise ValueError("CVA6 requires power-of-two RAM from 1 MiB to 1 GiB")
+    base = 0x80000000
     tohost, end_host = 0x80001000, 0x80001080
     regions = {
-        "EXEC": [(base, size), (0x10000, 0x10000), (params["DEBUG_BASE"], 0x1000)],
-        "CACHE": [(end_host, base + size - end_host), (base, tohost - base)],
+        "EXEC": [(base, memory), (0x10000, 0x10000), (0, 0x1000)],
+        "CACHE": [(end_host, base + memory - end_host), (base, tohost - base)],
     }
+    params = {}
     for kind, ranges in regions.items():
-        params[f"{kind}_REG_CNT"] = 5
+        # A plain AXI master cannot accept TileLink probes. With multiple
+        # harts, make every lookup miss the private cacheability rules.
+        params[f"{kind}_REG_CNT"] = 0 if kind == "CACHE" and not cache else 5
         for i, (addr, length) in enumerate(ranges + [(0, 0)] * (5 - len(ranges))):
             params[f"{kind}_REG_BASE_{i}"] = addr
             params[f"{kind}_REG_SZ_{i}"] = length
@@ -172,18 +181,44 @@ def build(out: Path) -> str:
     return TOP
 
 
-def proof(out: Path) -> str:
-    """Prove the emitted execute/cache rule sets against the independent default map."""
-    rtl, shell = (out / f"{TOP}.sv").read_text().split(f"module {TOP}(")
+_RULE = re.compile(r"\.((?:EXEC|CACHE)_REG_\w+)\(64'h([0-9a-f]{1,16})\)")
+
+
+def _bindings(text: str) -> tuple[str, dict[str, int]]:
+    rtl, shell = text.split(f"module {TOP}(")
     # The pinned Ariane functions OR together the first CNT base/size
     # comparisons. Arithmetic in range_check is unsigned and 64 bits wide.
     if "return (address >= base) && (address < (base+len));" not in rtl:
         raise ValueError("CVA6 range_check changed")
-    args = shell.split("CVA6CoreBlackbox #(", 1)[1].split(") cpu (.*);", 1)[0]
-    pairs = re.findall(r"\.((?:EXEC|CACHE)_REG_\w+)\(64'h([0-9a-f]{1,16})\)", args)
+    _, args = shell.split("CVA6CoreBlackbox #(")
+    args, _ = args.split(") cpu (.*);")
+    pairs = _RULE.findall(args)
     params = {key: int(value, 16) for key, value in pairs}
-    if len(params) != 22 or len(pairs) != len(params):
+    if len(pairs) != len(params) or params.keys() != _regions(0x10000000, True).keys():
         raise ValueError("Incomplete or duplicate CVA6 region bindings")
+    return args, params
+
+
+def specialize(src: Path, dest: Path, memory: int, cache: bool) -> None:
+    """Rebind just the region literals of the archived default CPU shell."""
+    text = src.read_text()
+    args, defaults = _bindings(text)
+    if defaults != _regions(0x10000000, True):
+        raise ValueError("CVA6 archived region bindings changed")
+    regions = _regions(memory, cache)
+    updated = _RULE.sub(lambda m: f".{m[1]}(64'h{regions[m[1]]:x})", args)
+    dest.write_text(text.replace(args, updated, 1))
+
+
+def proof(out: Path) -> str:
+    """Prove the standalone execute/cache rule sets against the default map."""
+    return "import Std.Tactic.BVDecide\n" + adapter_proof(out / f"{TOP}.sv", 0x10000000, True)
+
+
+def adapter_proof(path: Path, memory: int, cache: bool) -> str:
+    """Prove the emitted CVA6 region tests against the selected product map."""
+    _, params = _bindings(path.read_text())
+    end = hex(0x80000000 + memory)
 
     def union(kind: str) -> str:
         count = params[f"{kind}_REG_CNT"]
@@ -195,7 +230,12 @@ def proof(out: Path) -> str:
             hits.append(f"hit a {base} {size}")
         return " ∨\n  ".join(hits) or "False"
 
-    return f"""import Std.Tactic.BVDecide
+    cache_map = f"""cacheable a ↔ (0x80000000 ≤ a ∧ a < {end}) ∧
+      ¬ (0x80001000 ≤ a ∧ a < 0x80001080) := by
+  simp only [cacheable, hit]
+  bv_decide""" if cache else "¬ cacheable a := by simp [cacheable]"
+
+    return f"""
 namespace CVA6
 
 def hit (a base len : BitVec 64) : Prop :=
@@ -204,20 +244,16 @@ def hit (a base len : BitVec 64) : Prop :=
 def executable (a : BitVec 64) : Prop :=
   {union("EXEC")}
 
-def cacheable (a : BitVec 64) : Prop :=
+def cacheable ({"a" if params["CACHE_REG_CNT"] else "_a"} : BitVec 64) : Prop :=
   {union("CACHE")}
 
 theorem execute_map (a : BitVec 64) :
     executable a ↔ a < 0x1000 ∨ (0x10000 ≤ a ∧ a < 0x20000) ∨
-      (0x80000000 ≤ a ∧ a < 0x90000000) := by
+      (0x80000000 ≤ a ∧ a < {end}) := by
   simp only [executable, hit]
   bv_decide
 
-theorem cache_map (a : BitVec 64) :
-    cacheable a ↔ (0x80000000 ≤ a ∧ a < 0x90000000) ∧
-      ¬ (0x80001000 ≤ a ∧ a < 0x80001080) := by
-  simp only [cacheable, hit]
-  bv_decide
+theorem cache_map (a : BitVec 64) : {cache_map}
 
 end CVA6
 """

@@ -12,8 +12,7 @@ def platform(tiles, memory_bytes=0x10000000, peripheral=None, *, adapters=None):
     scratch = tiles[0] not in adapters and tiles[0].startswith("sodor")
     for i, tile in enumerate(tiles):
         if tile in adapters:
-            # The uncached adapter has machine mode only, even for RV64.
-            isa, supervisor = adapters[tile]["isa"], False
+            isa, supervisor = adapters[tile]["isa"], adapters[tile].get("supervisor", False)
         else:
             isa = "rv32i" if scratch else "rv32imc" if tile == "ibex" else "rv64imafdc"
             supervisor = isa.startswith("rv64")
@@ -157,7 +156,7 @@ def adapter_proof(tiles, adapters, image, sv):
     count = len(tiles)
     instances = re.findall(
         r"NativeDevices #\(\.N\((\d+)\), \.SUPERVISOR_MASK\((\d+)'b([01]+)\)\) devices \(", sv)
-    expected = "".join("0" if t in adapters else "1" for t in reversed(tiles))
+    expected = "".join("1" if t not in adapters or adapters[t].get("supervisor") else "0" for t in reversed(tiles))
     if instances != [(str(count), str(count), expected)]:
         raise ValueError("Incorrect CPU supervisor context mask")
     mask = int(instances[0][2], 2)

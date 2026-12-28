@@ -132,6 +132,63 @@ void adapterClients() {
   changed.get = {8, 64};
   rejected([&] { resolve(changed, 16); }, "Get");
   rejected([&] { resolve(ram, 2); }, "word exceeds");
+
+  const Client tlc{3, 64, 0, 0, Protocol::TLC, 2, 0};
+  const Client axi{8, 0, 0, 8, Protocol::AXI4, 0, 6};
+  Graph mixed;
+  mixed.client("axim", {axi});
+  mixed.client("cache", {tlc});
+  mixed.manager("mem", {{{ram, rom}, 16, 16, 1}});
+  elaborate(mixed, R"(
+    val x = LazyModule(new TLXbar)
+    Seq(axim, cache).foreach { port => x.node := port }
+    mem := x.node
+  )");
+  auto ports = mixed.resolve();
+  check(ports.size() == 3 && ports[0].protocol == Protocol::AXI4 &&
+            ports[0].wordBytes == 8 && ports[0].idBits == 6 &&
+            !ports[0].hasBCE && ports[0].probeBytes == 0 &&
+            ports[0].sourceOffset == 0 && ports[0].sourceBits == 3 &&
+            ports[1].protocol == Protocol::TLC && ports[1].hasBCE &&
+            ports[1].probeBytes == 64 && ports[1].probeSource == 2 &&
+            ports[1].sourceOffset == 8 && ports[1].endSourceId == 3 &&
+            ports[2].protocol == Protocol::Native && ports[2].hasBCE &&
+            ports[2].endSourceId == 11 && !ports[2].idBits &&
+            !ports[2].probeSource && !ports[2].wordBytes,
+        "AXI4 and TL-C retain local capabilities across a shared nexus");
+  auto connect = [](Client client, Region r, unsigned beat = 16) {
+    Graph graph;
+    graph.client("processor", {client});
+    graph.manager("memory", {{{r}, beat, r.acquireB.max ? 16u : 0u, 1}});
+    graph.bind("memory", ":=", "processor");
+    return graph.resolve().at(0);
+  };
+  auto single = connect({1, 64, 0, 0, Protocol::TLC}, ram);
+  check(single.hasBCE && single.endSourceId == 1, "single-source TL-C");
+  auto uncached = ram;
+  uncached.kind = "UNCACHED";
+  uncached.acquireB = uncached.acquireT = {};
+  auto multi = connect(axi, uncached);
+  check(!multi.hasBCE && multi.endSourceId == 8 && multi.endSinkId == 0,
+        "multi-source AXI4 without a coherent manager");
+  rejected([&] { connect(tlc, uncached); }, "coherent manager");
+  changed = ram;
+  changed.acquireT = {};
+  rejected([&] { connect(tlc, changed); }, "64-byte Acquire");
+  changed = ram;
+  changed.get = {2, 64};
+  rejected([&] { connect(axi, changed); }, "Get");
+  changed = ram;
+  changed.putPartial = {2, 64};
+  rejected([&] { connect(axi, changed); }, "PutPartial");
+  rejected([&] { connect(axi, ram, 8); }, "16-byte TileLink beat");
+  rejected([&] { connect(tlc, ram, 8); }, "16-byte TileLink beat");
+  rejected([&] { connect({3, 64, 0, 0, Protocol::TLC, 3}, ram); },
+           "invalid TL-C");
+  rejected([&] { connect({3, 0, 0, 8, Protocol::AXI4, 0, 2}, ram); },
+           "invalid AXI4");
+  rejected([&] { connect({2, 64, 0, 8, Protocol::AXI4, 0, 2}, ram); },
+           "invalid AXI4");
 }
 
 void expressions() {

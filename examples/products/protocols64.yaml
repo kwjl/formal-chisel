@@ -1,0 +1,14 @@
+system:
+  name: protocols64
+  cores:
+    - generator: IbexTLC
+      count: 16
+    - generator: CVA6
+      count: 16
+    - generator: Ibex
+    - generator: BigRocket
+      count: 15
+    - generator: LargeBoom
+      count: 16
+  axiDepths:
+    CVA6: 16

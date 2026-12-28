@@ -709,17 +709,33 @@ int main(int argc, char **argv) {
           arg.remove_prefix(colon + 1);
         }
         auto name = "tile" + to_string(id);
-        bool ul = arg.ends_with(":ul");
-        if (ul)
-          arg.remove_suffix(3);
-        int count = native::program_detail::integer(arg);
+        size_t colon = arg.find(':');
+        int count = native::program_detail::integer(arg.substr(0, colon));
         if (count < 1 || count > 16)
           error("invalid tile source limit");
-        if (ul && count != 1)
-          error("uncached CPU adapter requires one source ID");
-        coherent |= count > 1;
-        graph.client(name, {{unsigned(count), count > 1 ? 64u : 0u, 0,
-                             ul ? 4u : 0u}});
+        Client client{unsigned(count)};
+        if (colon == string_view::npos) {
+          // Unqualified upstream ports retain the legacy inference rule.
+          client.probeBytes = count > 1 ? 64 : 0;
+        } else {
+          arg.remove_prefix(colon + 1);
+          if (arg == "ul") {
+            if (count != 1)
+              error("uncached CPU adapter requires one source ID");
+            client.wordBytes = 4;
+          } else if (arg.starts_with("tlc:")) {
+            client.protocol = Protocol::TLC;
+            client.probeBytes = 64;
+            client.probeSource = native::program_detail::integer(arg.substr(4));
+          } else if (arg.starts_with("axi4:")) {
+            client.protocol = Protocol::AXI4;
+            client.wordBytes = 8;
+            client.idBits = native::program_detail::integer(arg.substr(5));
+          } else
+            error("unknown fabric adapter protocol");
+        }
+        coherent |= client.probeBytes != 0;
+        graph.client(name, {client});
         if (i != 4)
           scala += ", ";
         scala += name;

@@ -29,7 +29,8 @@ def main():
             shutil.copytree(ROOT / name, work / name)
         (work / "cold/chipyard").mkdir()
         for name in ("build.py", "sources.py", "generator.py", "cpu_adapters.py", "native_tree.py", "native_system.py", "Fabric.scala",
-                     "ibex.py", "WordIbex.sv", "NativeWordTL.sv", "system.lock", "vexii_sources.py",
+                     "ibex.py", "WordIbex.sv", "NativeWordTL.sv", "TLCIbex.sv", "system.lock", "vexii_sources.py",
+                     "cva6.py", "AxiCVA6.sv", "NativeAXI4TL.sv",
                      "NativeAXI.scala", "NativePlatform.scala", "NativeCoherence.sv", "NativeDevices.sv"):
             shutil.copy2(ROOT / "cold/chipyard" / name, work / "cold/chipyard" / name)
         # Only the pinned binary dependencies are provisioned. In particular
@@ -47,6 +48,7 @@ def main():
         # Neither the JVM launcher nor any migration tools are installed.
         sys.path.insert(0, str(ROOT / "cold/chipyard"))
         from sources import CACHE, source
+        from cva6 import CVA6, DEPS, WRAPPER as CVA6_WRAPPER
         from ibex import IBEX, WRAPPER as IBEX_WRAPPER
         from shuttle import PIN
         from vexii_sources import WRAPPER, VEXII, SPINAL
@@ -55,13 +57,13 @@ def main():
             shutil.copytree(ROOT / src, work / src, ignore=shutil.ignore_patterns("__pycache__"))
         archives = work / ".tools/chipyard/archives"
         archives.mkdir(parents=True)
-        for pin in (PIN, WRAPPER, VEXII, SPINAL, IBEX, IBEX_WRAPPER):
+        for pin in (PIN, WRAPPER, VEXII, SPINAL, IBEX, IBEX_WRAPPER, CVA6, CVA6_WRAPPER, *DEPS.values()):
             source(*pin)
             archive = f"{pin[0]}-{pin[2]}.tgz"
             shutil.copyfile(CACHE / "archives" / archive, archives / archive)
         deny = work / "denied"
         deny.mkdir()
-        for name in ("java", "javac", "scalac", "scala", "native-image", "sbt", "firtool"):
+        for name in ("java", "javac", "scalac", "scala", "native-image", "sbt", "firtool", "curl"):
             exe = deny / name
             exe.write_text('#!/bin/sh\necho "$0" >> "$FORBIDDEN"\nexit 99\n')
             exe.chmod(0o755)
@@ -116,7 +118,8 @@ def main():
         driver = work / "target/release/fc"
         package = work / "chipyard.fcgen"
         subprocess.run([driver, "compile-generator", "--top", "ChipyardSystem",
-                        "--sources", ".tools/upstream", "--cpu-adapter", "ibex", "--output", package],
+                        "--sources", ".tools/upstream", "--cpu-adapter", "ibex",
+                        "--cpu-adapter", "ibex-tlc", "--cpu-adapter", "cva6", "--output", package],
                        cwd=work, env=env, check=True)
         # Check that Rocket can stand alone without even BOOM source files
         shutil.rmtree(work / ".tools/upstream/boom")
@@ -164,7 +167,8 @@ def main():
         for ext in ("*.scala", "*.sv"):
             for source in (work / "cold/chipyard").glob(ext):
                 source.unlink()
-        for name in ("mixed.yaml", "boom64.yaml", "ibex-rocket.yaml", "ibex-pair.yaml"):
+        for name in ("mixed.yaml", "boom64.yaml", "ibex-rocket.yaml", "ibex-pair.yaml",
+                     "ibex-tlc.yaml", "cva6-axi.yaml", "tlc-axi.yaml"):
             out_dir = work / "detached" / Path(name).stem
             subprocess.run([driver, "elaborate", package, "--spec", ROOT / "examples/products" / name,
                             "--out", out_dir], cwd=work, env=env, check=True)
@@ -172,7 +176,7 @@ def main():
         for item in json.loads((system / "manifest.json").read_text())["sha256"]:
             if (system / item).read_bytes() != (detached / item).read_bytes():
                 raise SystemExit(f"Detached generator changed BOOM-64 {item}")
-        print("PASS: detached generator produced Ibex, Ibex/Rocket, mixed and matched 64-hart products")
+        print("PASS: detached generator produced word, TL-C, AXI4, mixed and matched 64-hart products")
         if log.exists():
             raise SystemExit("Unexpected tool invocation " + log.read_text())
         out = work / "build/cold64"

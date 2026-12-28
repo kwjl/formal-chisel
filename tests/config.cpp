@@ -147,9 +147,42 @@ void adapters(const fs::path &root) {
               p.at("name").asString() == (i == 5 ? "Other32" : "Local_CPU") &&
               p.at("beatBytes").asInt() == 16 &&
               p.at("wordBytes").asInt() == 4 &&
-              p.at("endSourceId").asInt() == 1,
+              p.at("endSourceId").asInt() == 1 && p.fields.size() == 5,
           "adapter attachment parameters");
   }
+  auto mixed = evaluate(root, R"(
+    new WithNAdapterCores("Cached", 2, "tlc", 3, 2, 0)
+      ++ new WithNAdapterCores("AXI", 1, protocol="axi4", endSourceId=8,
+                               idBits=6, probeSource=0)
+      ++ new WithNAdapterCores("Legacy", 1)
+  )");
+  const auto &tlc = tile(mixed, 1);
+  const auto &axi = tile(mixed, 2);
+  check(mixed.numTiles == 4 && tlc.at("tileId").asInt() == 3 &&
+            tlc.at("protocol").asString() == "tlc" &&
+            tlc.at("endSourceId").asInt() == 3 &&
+            tlc.at("probeSource").asInt() == 2 &&
+            tlc.at("idBits").asInt() == 0 && tlc.at("wordBytes").asInt() == 0 &&
+            axi.at("tileId").asInt() == 1 && axi.at("beatBytes").asInt() == 16 &&
+            axi.at("protocol").asString() == "axi4" &&
+            axi.at("endSourceId").asInt() == 8 &&
+            axi.at("probeSource").asInt() == 0 &&
+            axi.at("idBits").asInt() == 6 && axi.at("wordBytes").asInt() == 8 &&
+            tile(mixed, 3).fields.size() == 5,
+        "protocol-specific CDE adapter parameters");
+  for (auto args : {"0,0,0", "17,0,0", "3,3,0", "1,0,1"})
+    rejection(root, string(R"(new WithNAdapterCores("C",1,"tlc",)") + args + ")",
+              "invalid TL-C");
+  for (auto args : {"1,0,1", "3,0,2", "32,0,2", "8,1,2", "8,0,0", "8,0,9"})
+    rejection(root, string(R"(new WithNAdapterCores("A",1,"axi4",)") + args + ")",
+              "invalid AXI4");
+  rejection(root, R"(new WithNAdapterCores("C",1,"tlc",2,0))", "missing required");
+  rejection(root, R"(new WithNAdapterCores("A",1,"axi",2,0,2))", "unknown CPU");
+  rejection(root, R"(new Config((s,h,u) => {case CacheBlockBytes => 32})
+                  ++ new WithNAdapterCores("C",1,"tlc",1,0,0))", "invalid TL-C");
+  rejection(root, R"(new Config((s,h,u) => {
+                    case SystemBusKey => u(SystemBusKey, s).copy(beatBytes = 8)
+                  }) ++ new WithNAdapterCores("A",1,"axi4",2,0,1))", "invalid AXI4");
   rejection(root, R"(new WithNAdapterCores("0CPU", 2))", "invalid adapter");
   rejection(root, R"(new WithNAdapterCores("X.Y", 2))", "invalid adapter");
   rejection(root, R"(new WithNAdapterCores("CPU", 0))", "adapter count");

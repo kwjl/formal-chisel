@@ -1,0 +1,12 @@
+system:
+  name: tlc_axi
+  cores:
+    - generator: IbexTLC
+    - generator: CVA6
+    - generator: BigRocket
+  interconnect:
+    portOrder: [2, 0, 1]
+  memory:
+    size: 128MiB
+  axiDepths:
+    CVA6: 4

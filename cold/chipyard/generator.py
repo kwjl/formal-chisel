@@ -250,7 +250,7 @@ def system_expression(spec, adapters):
             if adapter and adapter[1] in adapters:
                 n = integer(int(adapter[2]), 1, 64, "count")
                 count += n
-                chain.append(f'new WithNAdapterCores("{adapter[1]}", {n})')
+                chain.append(cpu.mixin(adapters[adapter[1]], n))
                 continue
             if not m:
                 raise ValueError(f"unsupported CDE mixin {term!r}")
@@ -266,7 +266,7 @@ def system_expression(spec, adapters):
             n = integer(group.get("count", 1), 1, 64, "count")
             count += n
             if family in adapters:
-                chain.append(f'new WithNAdapterCores("{family}", {n})')
+                chain.append(cpu.mixin(adapters[family], n))
             elif family in FAMILIES:
                 chain.append(f"new {FAMILIES[family][0]}({n})")
             else:
@@ -278,8 +278,13 @@ def system_expression(spec, adapters):
 class Product:
     def __init__(self, spec, assets, out):
         fields(spec, ("name", "config", "cores", "cache", "memory", "interconnect",
-                      "peripheral", "adapterParameters"), "system")
+                      "peripheral", "adapterParameters", "axiDepths"), "system")
         adapters = cpu.available(assets)
+        masters = {k for k, d in adapters.items() if cpu.protocol(d) == "axi4"}
+        depths = fields(spec.get("axiDepths", {}), masters, "axiDepths")
+        for family, depth in depths.items():
+            cpu.check_depth(depth)
+            adapters[family]["depth"] = depth
         self.expression, count = system_expression(spec, adapters)
         memory = fields(spec.get("memory", {}), ("size",), "memory")
         self.memory = capacity(memory.get("size", "256MiB"), 1 << 20, 1 << 30, "RAM")
@@ -333,13 +338,14 @@ class Product:
             if t["type"] == "AdapterTileAttachParams":
                 params = t["tileParams"]
                 family = params["name"]
-                if (params["beatBytes"], params["wordBytes"], params["endSourceId"]) != (16, 4, 1):
+                if any(params.get(k) != v for k, v in cpu.geometry(adapters[family]).items()):
                     raise ValueError("incompatible CPU adapter CDE parameters")
                 self.adapters[family] = adapters[family]
                 self.limits[family] = params["endSourceId"]
                 self.tiles.append(family)
             else:
                 self.tiles.append(kinds[t["type"]])
+        fields(depths, self.adapters, "axiDepths")
         configurable = {k for k, d in self.adapters.items() if d["kind"] == "module"}
         self.parameters = fields(spec.get("adapterParameters", {}), configurable, "adapterParameters")
         self.cpu_files = cpu.materialize(self, out, lower_module, system.contents)

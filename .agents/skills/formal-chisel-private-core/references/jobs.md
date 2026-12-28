@@ -68,12 +68,20 @@ For a compiled Chisel CPU, a matching `cpu.json` could contain
 ```
 
 For local Verilog replace `generator` with `"rtl":["Core.sv","WordTile.sv"]`.
-Keep descriptor inputs relative to its own directory. Use the required word
-master interface and optional pin mapping in the checkout's
+Keep descriptor inputs relative to its own directory. Select the word,
+TileLink-C or AXI4 master interface and optional pin mapping in the checkout's
 `cold/chipyard/CPU_ADAPTERS.md`. Select `LocalHart` alongside `BigRocket`
 or `LargeBoom` in `system.cores`. The system job checks the CPU's linked
 interface with CIRCT and Lean. A later generator job can consume the
 system archive without the original files.
+
+For a coherent CPU descriptor use `"protocol":"tilelink-c"`, `"endSourceId":8`
+and `"probeSource":2` for an example three-bit source interface. For a
+64-bit AXI4 CPU use `"protocol":"axi4"`, `"idBits":4` and `"depth":4`.
+Set these fields from the approved interface. A second system spec can
+override queue capacity with `"axiDepths":{"LocalHart":8}`. Use local
+descriptor paths only. The public presets may download dependencies
+and are excluded from private jobs. The archive contains the CPU delivery.
 
 ### RTL import
 

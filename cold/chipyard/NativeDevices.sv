@@ -74,8 +74,9 @@ module NativeDevices #(
       // Claim uses enabled priorities independently of the interrupt threshold.
       assign claim[c] = read && address == context_base + 4 &&
                         pending && enabled[c] && |irq_priority;
+      // Unstrobed bytes of a partial write carry arbitrary data.
       assign complete[c] = write && base == context_base && wmask[4] &&
-                           wdata[63:32] == 1 && enabled[c];
+                           (wdata[63:32] & byte_mask[63:32]) == 32'd1 && enabled[c];
       always @(posedge clock) begin
         if (reset) begin
           enabled[c] <= 0;

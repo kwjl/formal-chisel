@@ -27,12 +27,18 @@ If the skill is installed separately, use the script relative to this SKILL.md. 
 | --- | --- |
 | Authorized Scala source | List only the required files. Compile once, then bind one or more specs. Check independent width contracts and the effect of changed parameters. The frontend implements a Scala subset. |
 | Trusted `.fcgen` | Reuse directly with new specs. A checksum identifies corruption. Establish provenance separately. |
-| Mixed system | Register local RTL or a compiled Chisel CPU through `cpuAdapters` on an upstream job. Check the uncached master contract in `cold/chipyard/CPU_ADAPTERS.md`. Add coherent Rocket/BOOM harts, a supported fabric or an MMIO peripheral as needed. |
+| Mixed system | Register local RTL or a compiled Chisel CPU through `cpuAdapters` on an upstream job. Choose the word, coherent TileLink-C or nonblocking 64-bit AXI4 contract in `cold/chipyard/CPU_ADAPTERS.md`. Add coherent Rocket/BOOM harts, a supported fabric or an MMIO peripheral as needed. |
 | Plain self-contained SV or Verilog | Import the complete ordered RTL with its real wrapper top. The runner checks elaboration and linking only. Test behavior separately. |
 | Encrypted IP, licensed netlist or interface-only delivery | Use the vendor-approved local tool and model when authorized. Preserve the opaque boundary. Use only permitted interface information for a stub. Keep implementation checks pending until the delivered IP is linked and exercised. |
 
 ## Verify the boundary and report precisely
 
 For an adapter, check reset polarity and vector, hart identity, interrupt routing, widths, transaction IDs, byte enables, ordering, stalls, errors and coherence against the approved contract. Test reset to first fetch, memory traffic and interrupt acknowledgement with the real model when available. Treat black-box behavior as explicit assumptions in wrapper proofs.
+
+For TileLink-C, check the negotiated probe source, all five channels,
+dirty writeback and GrantAck. For AXI4, verify the ID width, queue depth,
+response ordering and W-before-AW behavior. The shared manager serializes
+memory service. AXI4 receives no probes. Verify the supplier's policy for
+caching shared writes and handling atomics before claiming SMP support.
 
 For generated products, distinguish Lean 4 interface, address, identifier and cache checks from CPU behavior or ISA equivalence. Give only the approved summary. If the job fails, keep the raw log private, diagnose locally within scope or reproduce with a synthetic example. Keep earlier successful products separate from a failed batch. Follow the workspace's retention rules.

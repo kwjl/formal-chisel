@@ -106,9 +106,16 @@ Bundle join(const Client &client, const Manager &manager) {
   b.minLatency = manager.minLatency;
   b.maxTransfer = client.probeBytes;
   require(client.wordBytes <= b.beatBytes, "CPU word exceeds TileLink beat");
+  if (client.protocol != Protocol::Native)
+    require(b.beatBytes == 16, "CPU adapter requires a 16-byte TileLink beat");
   for (const Region &r : manager.regions) {
+    if (client.protocol == Protocol::TLC && r.acquireB.max)
+      require(r.acquireB.contains({64, 64}) && r.acquireT.contains({64, 64}),
+              "TL-C adapter requires 64-byte AcquireB and AcquireT");
     if (client.wordBytes) {
-      Transfer word{client.wordBytes, client.wordBytes};
+      // AXI size encodes byte, halfword, word and doubleword requests.
+      Transfer word{client.protocol == Protocol::AXI4 ? 1u : client.wordBytes,
+                    client.wordBytes};
       require(r.get.contains(word), "manager cannot service a CPU Get");
       if (r.putFull.max)
         require(r.putPartial.contains(word),
@@ -118,6 +125,8 @@ Bundle join(const Client &client, const Manager &manager) {
     b.maxTransfer = std::max(b.maxTransfer, largest(r));
     b.hasBCE |= client.probeBytes && r.acquireB.max;
   }
+  require(client.protocol != Protocol::TLC || b.hasBCE,
+          "TL-C adapter requires a coherent manager");
   require(b.maxTransfer >= b.beatBytes,
           "largest TL transfer smaller than beat");
   b.addressBits = std::max(1u, unsigned(std::bit_width(maxAddress)));
@@ -141,11 +150,22 @@ void Graph::add(string name, Node node) {
           "duplicate or empty node " + name);
 }
 void Graph::client(string name, vector<Client> ports) {
-  for (auto &p : ports)
+  for (const auto &p : ports) {
     require(p.endSourceId &&
                 (!p.probeBytes || std::has_single_bit(p.probeBytes)) &&
                 (!p.wordBytes || std::has_single_bit(p.wordBytes)),
             "invalid client " + name);
+    if (p.protocol == Protocol::TLC)
+      require(validTLC(p.endSourceId, p.probeSource) && p.probeBytes == 64 &&
+                  !p.wordBytes && !p.idBits,
+              "invalid TL-C client " + name);
+    else if (p.protocol == Protocol::AXI4)
+      require(validAXI4(p.endSourceId, p.idBits) && !p.probeBytes &&
+                  !p.probeSource && p.wordBytes == 8,
+              "invalid AXI4 client " + name);
+    else
+      require(!p.probeSource && !p.idBits, "invalid native client " + name);
+  }
   Node n(Kind::Client);
   n.clients = std::move(ports);
   add(std::move(name), std::move(n));
@@ -296,10 +316,9 @@ vector<Edge> Graph::resolve() const {
       for (auto j : in)
         sizes.push_back(down[j].endSourceId);
       auto base = offsets(sizes);
-      Client merged = down[in.front()];
       // A nexus can combine clients with different transfer requirements.
       // Validate each input separately against the upstream manager view.
-      merged.wordBytes = 0;
+      Client merged{0, 0, down[in.front()].minLatency};
       for (size_t i = 0; i < in.size(); ++i) {
         auto j = in[i];
         result[j].sourceOffset = base[i];
@@ -355,6 +374,9 @@ vector<Edge> Graph::resolve() const {
     result[i].clientLatency = down[i].minLatency;
     result[i].probeBytes = down[i].probeBytes;
     result[i].wordBytes = down[i].wordBytes;
+    result[i].protocol = down[i].protocol;
+    result[i].probeSource = down[i].probeSource;
+    result[i].idBits = down[i].idBits;
   }
   return result;
 }
@@ -1992,7 +2014,11 @@ string Boundary::json() const {
         << ",\"probeBytes\":" << e.probeBytes
         << ",\"sourceOffset\":" << e.sourceOffset
         << ",\"sinkOffset\":" << e.sinkOffset << ",";
-    if (e.wordBytes)
+    if (e.protocol != Protocol::Native)
+      out << "\"protocol\":\"" << (e.protocol == Protocol::TLC ? "tlc" : "axi4")
+          << "\",\"probeSource\":" << e.probeSource << ",\"idBits\":" << e.idBits
+          << ",";
+    if (e.wordBytes || e.protocol != Protocol::Native)
       out << "\"wordBytes\":" << e.wordBytes << ",";
     fields(e);
     out << "}";

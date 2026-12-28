@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bit>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -22,11 +23,23 @@ struct Region {
   int fifoId = -1;
   bool operator==(const Region &) const = default;
 };
+// A reusable CPU adapter's local interface, before conversion to TileLink.
+// A source limit describes a half-open interval, independent of probe support.
+enum class Protocol { Native, TLC, AXI4 };
+constexpr bool validTLC(unsigned sources, unsigned probeSource) {
+  return sources <= 16 && probeSource < sources;
+}
+constexpr bool validAXI4(unsigned depth, unsigned idBits) {
+  return depth >= 2 && depth <= 16 && std::has_single_bit(depth) &&
+         idBits >= 1 && idBits <= 8;
+}
 struct Client {
   unsigned endSourceId, probeBytes = 0, minLatency = 0;
   // Nonzero for a single-beat master requiring Get and masked writes of
   // this size. The word can occupy a subset of the negotiated data lanes.
   unsigned wordBytes = 0;
+  Protocol protocol = Protocol::Native;
+  unsigned probeSource = 0, idBits = 0;
 };
 struct Manager {
   std::vector<Region> regions;
@@ -44,6 +57,8 @@ struct Edge : Bundle {
   unsigned sourcePort = 0, sinkPort = 0, clientLatency = 0, probeBytes = 0;
   unsigned wordBytes = 0;
   unsigned sourceOffset = 0, sinkOffset = 0; // remapping at an adjacent xbar
+  Protocol protocol = Protocol::Native;
+  unsigned probeSource = 0, idBits = 0;
 };
 
 // First bind the graph. Only after every connection exists can we solve port

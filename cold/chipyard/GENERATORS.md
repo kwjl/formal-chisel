@@ -18,8 +18,10 @@ and its own manager, devices and AXI bridge. Stock ChipyardSystem, its
 inclusive LLC, debug, clocking, pads and harness have a different integration.
 The existing 16 [native system builds](NATIVE.md#native-generator-coverage)
 remain available separately. The base archive covers Rocket and BOOM v4.
-Use [CPU adapters](CPU_ADAPTERS.md) to include Ibex, proprietary or
-public RTL and compiled Chisel modules with the word master interface.
+Use [CPU adapters](CPU_ADAPTERS.md) to include Ibex, CVA6, public or
+proprietary RTL and compiled Chisel modules. Register a blocking word,
+coherent TileLink-C or nonblocking 64-bit AXI4 master. The shared
+TileLink manager serializes service to the platform and external RAM.
 
 ## First build
 
@@ -164,6 +166,7 @@ resolve the same CDE configuration.
 | --- | --- |
 | `system.cores` | Groups in ascending hart-ID order. Each `count` defaults to one. Total 1–64. |
 | `system.config` | Alternative to `cores`. Join `new WithNLargeBooms(n)`, `new WithNBigCores(n)` or `new WithNAdapterCores("Name", n)` with `++`. The rightmost mixin gets the lowest IDs. |
+| `system.axiDepths` | Queue capacity by selected AXI4 CPU family. Choose 2, 4, 8 or 16 independently of the CPU's AXI ID width. |
 | `system.adapterParameters` | Numeric bindings by selected [compiled CPU family](CPU_ADAPTERS.md#bind-a-specification). All harts in that family share the specialization. |
 | `memory.size` | Power of two from 1 MiB to 1 GiB. Default 256 MiB, base `0x80000000`. |
 | `cache.shared` | Power of two from 256 B to 64 KiB. Default 16 KiB. Native direct-mapped write-through cache with 16-byte sectors. |
@@ -286,7 +289,7 @@ archive. Checksums detect damage and do not establish provenance.
   NativePlatform and NativeAXI modules and the hand-authored
   NativeDevices and NativeCoherence RTL primitives. An optional
   `peripheral.ir` embeds a standalone module generator.
-* Optional `--cpu-adapter` inputs add an adapter registry, TileLink bridge
+* Optional `--cpu-adapter` inputs add an adapter registry, any required bridges
   and one implementation per family. Supplied RTL is stored as source.
   A compiled module retains its parameterized IR. No product FCB1 stream,
   elaborated FIRRTL, MLIR, Scala classes or JVM image are needed. Changes in widths and structure
@@ -342,7 +345,7 @@ Lean runs with warnings treated as errors. Both checks must succeed.
 | `Interface.lean`, `ports.json` | Positive extracted port widths and the optional user-specified width constraints at their actual port indices |
 | `Platform.lean` | Emitted contiguous hart IDs, distinct ten-bit encodings, unique in-range crossbar slots, non-overlapping address and source ranges, and cache tag/index/offset arithmetic against emitted SRAM geometry |
 | Attached module | ABI names and directions checked by the driver, port-width proof appended to the system certificate |
-| CPU adapters | Linked Moore interface widths and directions, bridge slots, client geometry, byte lanes, reset handoffs and per-hart PLIC routing |
+| CPU adapters | Linked Moore interface widths and directions, bridge slots, probe sources, AXI queue and ID geometry, byte lanes, reset handoffs and per-hart PLIC routing |
 | Import, simulation and differential tests | Link and type consistency, behavior exercised by the tests, and exact output agreement at the selected reference boundary |
 
 The host-language parser, source bindings, RTL extraction, linking and
@@ -380,6 +383,9 @@ memory remain separate tasks.
 | Command | Coverage |
 | --- | --- |
 | `make verify-generators` | Deterministic and relocatable IR, corruption and typo rejection, parameter changes, mixed CDE, custom fabric, peripheral relocation, invalid specs and preservation of the last good product. Requires Icarus. |
+| `make protocol-products` | One archive with three public CPU presets and four products up to 64 harts. |
+| `make verify-protocol-adapters` | Queued AXI4 bridge simulations, typed CPU links, negative proof tests and private runner tests with public fixtures. |
+| `make boot-protocol-adapters` | Verilator 5 tests for overlapping CVA6 fetch and store requests and dirty line handoff to Ibex and CVA6. |
 | `make boot-generators` | Public CLI tests plus Verilator 5 boot from AXI, peripheral reset, word and byte writes, readback and MSIP. Set `VERILATOR` if needed. |
 | `make check-jvm-free` | Offline compiler rebuild with Java, Scala and firtool launch blocked. Removes the source trees and platform files in an isolated copy, then uses the archive twice and compares BOOM-64 outputs. |
 | `make verify-meta` | Chisel, CDE and Diplomacy evaluator tests and scoped Lean proofs. |

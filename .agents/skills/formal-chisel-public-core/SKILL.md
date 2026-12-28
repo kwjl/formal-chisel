@@ -13,7 +13,7 @@ Work from the Formal Chisel checkout with `cold/chipyard/generator.py` and `Make
 | --- | --- |
 | Parameterized Chisel class or upstream submodule | Compile the explicit Scala file set with its child classes. Supply inherited numeric fields and constructor parameters in a `module` spec. |
 | Configurable Rocket / Large BOOM v4 SoC | Compile `ChipyardSystem` once. Elaborate `system` specs into `NativeSystem` with external AXI RAM. |
-| Ibex, public RTL or Chisel CPU with an uncached word port | Use `--cpu-adapter ibex` or `--cpu-adapter cpu.json` on the system compile. See `cold/chipyard/CPU_ADAPTERS.md` for the port contract. |
+| Ibex, CVA6, public RTL or compiled Chisel CPU | Repeat `--cpu-adapter` with `ibex`, `ibex-tlc`, `cva6` or a descriptor. Match the word, coherent TileLink-C or 64-bit AXI4 contract in `cold/chipyard/CPU_ADAPTERS.md`. |
 | Existing BOOM v3, Shuttle, VexiiRiscv, CVA6 or Sodor variant | Choose a fixed native build from [core ports](references/ports.md). These have separate frontends and integration limits. |
 | New processor, RTL delivery or unsupported Scala | Follow [core ports](references/ports.md) to check the real boundary, implement the missing adapter or extend the evaluator and test it. |
 | Previously compiled, trusted generator | Inspect it and start at elaboration. A spec change needs no generator recompilation. |
@@ -61,6 +61,11 @@ For registered CPUs select a family in `cores` or use
 `new WithNAdapterCores("Ibex", 2)`. Verify `cpu-ports.json` and run
 `make verify-cpu-adapters`. Use `make boot-cpu-adapters` for the Ibex/Rocket
 boot and the same public model delivered through a local descriptor.
+For TileLink-C or nonblocking AXI4 run `make verify-protocol-adapters`
+and `make boot-protocol-adapters`. Check probe IDs by negotiated slot and
+`system.axiDepths` by family. Distinguish outstanding CPU requests from
+the shared manager's serialized memory service. State the cacheability
+and system-wide atomicity assumptions for any AXI master.
 
 - Use `manifest.json` for the top, RTL order, proof names and digests. Run consumers from the product directory with `filelist.f`. Confirm the output has the requested top and parameters.
 - `fc elaborate` performs linked CIRCT import and Lean 4 checks. Explain the proven properties, such as interface widths or ID and address separation. Require simulation or differential evidence for behavioral claims. A stub only validates the wrapper.

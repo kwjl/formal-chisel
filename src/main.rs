@@ -38,8 +38,8 @@ enum Action {
         /// Bundle a reusable Chisel module for the optional memory-mapped peripheral slot.
         #[arg(long, value_name = "MODULE.fcgen")]
         peripheral: Option<PathBuf>,
-        /// Bundle a CPU adapter descriptor or the public 'ibex' preset (repeatable).
-        #[arg(long, value_name = "FILE.json|ibex")]
+        /// Bundle a CPU adapter descriptor or a public CPU preset (repeatable).
+        #[arg(long, value_name = "FILE.json|ibex|ibex-tlc|cva6")]
         cpu_adapter: Vec<PathBuf>,
         #[arg(long, value_name = "FILE.fcgen")]
         output: PathBuf,

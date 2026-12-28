@@ -16,10 +16,13 @@ def boot(product, *, family="Ibex"):
             [(e["source"], e["sinkPort"], e["hasBCE"]) for e in edges] !=
             [("tile0", 1, False), ("tile1", 0, True)] or edges[0].get("wordBytes") != 4):
         raise ValueError("expected Ibex and Big Rocket with portOrder [1, 0] and no peripheral")
+    simulate(product, Path(__file__).resolve().with_suffix(".sv"), "PASS Ibex + Rocket boot")
+
+
+def simulate(product, bench, success):
     verilator = shutil.which(os.environ.get("VERILATOR", "verilator"))
     if not verilator:
         raise FileNotFoundError("set VERILATOR to the Verilator 5 executable")
-    bench = Path(__file__).resolve().with_suffix(".sv")
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([Path(verilator).absolute(), "--binary", "--timing", "-j", "4",
                         "-DSYNTHESIS", "--top-module", "test", "-Wno-fatal",
@@ -28,7 +31,7 @@ def boot(product, *, family="Ibex"):
         simulation = subprocess.run([Path(tmp) / "Vtest"], stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, cwd=tmp,
                                     timeout=60, check=False)
-        if simulation.returncode or "PASS Ibex + Rocket boot" not in simulation.stdout:
+        if simulation.returncode or success not in simulation.stdout:
             raise AssertionError(simulation.stdout)
         print(simulation.stdout.splitlines()[0])
 

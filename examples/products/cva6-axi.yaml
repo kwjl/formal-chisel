@@ -1,0 +1,6 @@
+system:
+  name: cva6_axi
+  cores:
+    - generator: CVA6
+  axiDepths:
+    CVA6: 8
