@@ -164,7 +164,7 @@ void mutation(Tree tree, const Boundary &b, const Value &tile,
           "expected 8-bit LFSR from Chisel tap table");
 }
 
-void test(const fs::path &root, bool dump) {
+void test(const fs::path &root, string_view mode) {
   Tree tree(root);
   auto cfg = meta::evaluate(root, "new WithNLargeBooms(64)");
   auto b = boundary(tree);
@@ -175,6 +175,17 @@ void test(const fs::path &root, bool dump) {
   for (const auto &key : keys)
     generated.classes[key].name = key;
   library.build(generated, tree, cfg.tiles.front().at("tileParams"));
+  if (mode == "--feedback") {
+    for (auto &[key, cls] : generated.classes) {
+      if (cls.base != "MaxPeriodFibonacciLFSR")
+        continue;
+      std::cout << key << '\n';
+      for (const auto &line : cls.body)
+        std::cout << '\t' << line << '\n';
+    }
+    return;
+  }
+  const bool dump = mode == "--arbiters";
   if (dump)
     arbiters(generated, keys, 1);
   Program reference("cold/boom");
@@ -202,11 +213,13 @@ void test(const fs::path &root, bool dump) {
 }
 } // namespace
 int main(int argc, char **argv) try {
-  const bool dump = argc == 3 && string_view(argv[2]) == "--arbiters";
-  if (argc != 2 && !dump)
-    throw std::runtime_error("expected Scala source tree [--arbiters]");
-  test(argv[1], dump);
-  if (!dump)
+  string_view mode = argc == 3 ? argv[2] : "";
+  if (argc != 2 &&
+      !(argc == 3 && (mode == "--arbiters" || mode == "--feedback")))
+    throw std::runtime_error(
+        "expected Scala source tree [--arbiters|--feedback]");
+  test(argv[1], mode);
+  if (mode.empty())
     std::cout << "Native library generators matched 27 ported modules\n";
   return 0;
 } catch (const std::exception &e) {

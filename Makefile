@@ -150,6 +150,7 @@ verify-meta: hybrid-tools $(GENERATOR_TESTS) build/meta/test-decoder build/meta/
 	build/meta/test-scala .tools/upstream
 	for test in $(GENERATOR_TESTS); do $$test .tools/upstream || exit 1; done
 	python3 tests/arbiter.py --lean "$(LEAN)"
+	python3 tests/feedback.py --lean "$(LEAN)"
 	python3 tests/decoder.py --lean "$(LEAN)"
 	python3 tests/meta.py
 	python3 tests/modules.py
