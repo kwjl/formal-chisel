@@ -193,6 +193,22 @@ def invoke(case, out, from_source, rebuild_tools=False):
     return sample, identity, source, data["flags"]
 
 
+def within_round_speedups(samples, fastest):
+    """Pair the runs within each rotation, including slow samples on either path."""
+    cases = list(dict.fromkeys(sample["case"] for sample in samples))
+    ratios = {case: [] for case in cases if case != fastest}
+    for start in range(0, len(samples), len(cases)):
+        row = {s["case"]: s["wall_ms"] for s in samples[start : start + len(cases)]}
+        if len(row) != len(cases):
+            raise ValueError("incomplete benchmark round")
+        for case, values in ratios.items():
+            values.append(row[case] / row[fastest])
+    return {
+        f"{case}_over_{fastest}": {"ratios": values, "median": median(values)}
+        for case, values in ratios.items()
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=3, help="samples per case (default 3)")
@@ -347,6 +363,7 @@ def main():
         "samples": samples,
         "medians": medians,
         "speedup": speedup,
+        "within_round_speedup": within_round_speedups(samples, fastest),
         "target_100x": {"max_native_wall_ms": baseline / 100, "met": native <= baseline / 100},
     }
     if not args.from_source:
