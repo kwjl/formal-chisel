@@ -41,7 +41,7 @@ check-boom: boom
 .PHONY: direct-tools native-tools cold-tools scala-tools cold check-cold verify-direct boot-cold bench-cold bench-cold-source verify-native verify-scala check-jvm-free
 direct-tools: .tools/cold/direct
 
-.tools/cold/direct: cold/direct/main.cpp $(wildcard cold/direct/*.h) cold/direct/build.sh cold/sdk.sh
+.tools/cold/direct: cold/direct/main.cpp cold/direct/check-sv.cpp $(wildcard cold/direct/*.h) cold/direct/build.sh cold/sdk.sh
 	cold/sdk.sh
 	cold/direct/build.sh
 

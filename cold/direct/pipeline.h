@@ -11,6 +11,7 @@
 #include "circt/Dialect/FIRRTL/Passes.h"
 #include "circt/Dialect/HW/HWOps.h"
 #include "circt/Dialect/HW/HWPasses.h"
+#include "circt/Dialect/SV/SVAttributes.h"
 #include "circt/Dialect/Verif/VerifPasses.h"
 #include "circt/Firtool/Firtool.h"
 #include "circt/Support/Passes.h"
@@ -19,6 +20,52 @@
 #include "mlir/Transforms/Passes.h"
 
 namespace direct {
+// Scalarization introduces a wire per field between an aggregate port and
+// the logic using it. Once ExpandWhens resolves all drivers, contract only
+// pure aliases of ports, registers and instance results. No expression is
+// folded and every read keeps the same dependency, including feedback
+// through instance ports. Leave wire chains and expressions to the usual
+// canonicalizer so name selection stays unchanged.
+class ForwardWires final
+    : public mlir::PassWrapper<ForwardWires,
+                               mlir::OperationPass<circt::firrtl::FModuleOp>> {
+public:
+  MLIR_DEFINE_EXPLICIT_INTERNAL_INLINE_TYPE_ID(ForwardWires)
+
+  void runOnOperation() override {
+    using namespace circt;
+    using namespace circt::firrtl;
+    auto mod = getOperation();
+    for (auto wire : llvm::make_early_inc_range(mod.getOps<WireOp>())) {
+      auto value = wire.getResult();
+      if (!isa<IntType, ClockType, AsyncResetType, ResetType>(value.getType()) ||
+          wire.isForceable() || !wire.getDomains().empty() ||
+          !hasDroppableName(wire) || wire.getInnerSymAttr() ||
+          !AnnotationSet(wire).empty() || sv::hasSVAttributes(wire))
+        continue;
+      auto driver = getSingleConnectUserOf(value);
+      if (!driver || driver->getBlock() != mod.getBodyBlock())
+        continue;
+      auto source = driver.getSrc();
+      if (source.getType() != value.getType())
+        continue;
+      // The write need not precede the reads in FIRRTL, but its source
+      // must dominate every read after substitution.
+      if (auto *op = source.getDefiningOp()) {
+        if (!isa<InstanceOp, RegOp, RegResetOp>(op) ||
+            !llvm::all_of(value.getUsers(), [&](Operation *user) {
+              return op->getBlock() == user->getBlock() &&
+                     op->isBeforeInBlock(user);
+            }))
+          continue;
+      }
+      driver.erase();
+      value.replaceAllUsesWith(source);
+      wire.erase();
+    }
+  }
+};
+
 // In storage-heavy leaves, many fields share one address or enable. Fold
 // them together in the cleanup traversal after propagation and wire removal.
 // Retain the original order for hierarchy and synchronous RAMs, where
@@ -101,6 +148,8 @@ inline void populateBoomPipeline(mlir::PassManager &pm,
   auto &expand = circuit.nest<FModuleOp>();
   expand.addPass(createExpandWhens());
   expand.addPass(createSFCCompat());
+  if (!sim)
+    expand.addPass(std::make_unique<direct::ForwardWires>());
   if (sim)
     circuit.addPass(createCheckCombLoops());
   else

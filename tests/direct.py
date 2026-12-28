@@ -208,7 +208,41 @@ class Prepare extends Module {
   y := RegNext(lanes)
 }
 """
-    for top, source in (("Shared", shared), ("Data", widths), ("Prepare", prepare)):
+    # A late source cannot replace a wire at an earlier use. Preserve
+    # annotations and last-connect priority while forwarding simple aliases.
+    aliases = """import chisel3._
+
+class AliasSource extends Module {
+  val i = IO(Input(UInt(8.W)))
+  val y = IO(Output(UInt(8.W)))
+  y := i + 1.U
+}
+class Aliases extends Module {
+  val x = IO(Input(UInt(8.W)))
+  val select = IO(Input(Bool()))
+  val y = IO(Output(UInt(8.W)))
+  val inputAlias = Wire(UInt(8.W))
+  inputAlias := x
+  val late = Wire(UInt(8.W))
+  val saved = RegNext(late)
+  val source = Module(new AliasSource)
+  source.i := inputAlias
+  late := source.y
+  val kept = Wire(UInt(8.W))
+  kept := saved
+  dontTouch(kept)
+  val selected = Wire(UInt(8.W))
+  selected := kept
+  when(select) { selected := source.y }
+  y := selected
+}
+"""
+    for top, source in (
+        ("Shared", shared),
+        ("Data", widths),
+        ("Prepare", prepare),
+        ("Aliases", aliases),
+    ):
         scala = root / (top + ".scala")
         scala.write_text(source)
         events = root / (top + ".fcb")
@@ -233,6 +267,8 @@ class Prepare extends Module {
             raise SystemExit(f"Fast pipeline changed {top} RTL")
         if top == "Prepare" and set(outputs["fast"]) != {"Prepare.sv", "Sum.sv", "Difference.sv"}:
             raise SystemExit("Deduplication merged the wrong modules")
+        if top == "Aliases" and b"kept" not in outputs["fast"]["Aliases.sv"]:
+            raise SystemExit("Wire forwarding removed a preserved alias")
         if top == "Shared":
             sink = outputs["fast"]["Sink.sv"]
             if b"common" in sink or b"mixed" not in sink or b"different" not in sink:
@@ -295,8 +331,12 @@ class Feedback extends Module {
         "index := ram(index) ^ a",
         "val bridge = Module(new Bridge)\n  bridge.i := ram(index)\n  index := bridge.y",
     )
+    alias = hierarchy.replace(
+        "left.i := right.y", "val link = Wire(UInt(3.W))\n  link := right.y\n  left.i := link"
+    )
     for label, body, cycle in (
         ("instances", hierarchy, True),
+        ("alias", alias, True),
         ("unused", hierarchy.replace("y := left.y", "y := a"), True),
         ("registered", hierarchy.replace("left.i := right.y", "left.i := RegNext(right.y)"), False),
         ("asynchronous", memory, True),
@@ -326,12 +366,54 @@ class Feedback extends Module {
                 raise SystemExit(f"{label} feedback bypassed the scalar checker")
 
 
+def check_sv(root):
+    """Exercise the optional in-process CIRCT verifier used for linked SoCs."""
+    checker = BUILDER.with_name("check-sv")
+    if not checker.is_file():
+        return
+    (root / "definitions.sv").write_text("""`ifdef SYNTHESIS
+`define SOURCE Source
+`endif
+module Source(output logic q);
+  assign q = 1'b1;
+endmodule
+""")
+    (root / "linked.sv").write_text("""module Linked(output logic q);
+  `SOURCE src(.q(q));
+endmodule
+""")
+    (root / "bad.sv").write_text("module Bad; Unknown child(); endmodule\n")
+    # Slang accepts this class, but the pinned Moore importer rejects its
+    # constraint block. A parse-only or lint-only check would miss this.
+    (root / "unsupported.sv").write_text("""module Unsupported;
+  class C;
+    rand int x;
+    constraint positive { x > 0; }
+  endclass
+  C c;
+  initial c = new();
+endmodule
+""")
+    for top, files, valid in (
+        ("Linked", ["definitions.sv", "linked.sv"], True),
+        ("Linked", ["linked.sv", "definitions.sv"], False),
+        ("Absent", ["definitions.sv", "linked.sv"], False),
+        ("Bad", ["bad.sv"], False),
+        ("Unsupported", ["unsupported.sv"], False),
+        ("Bad", ["missing.sv"], False),
+    ):
+        run = subprocess.run([checker, top, *files], cwd=root, capture_output=True, timeout=10)
+        if run.returncode != (0 if valid else 1) or run.stdout or (not valid and not run.stderr):
+            raise SystemExit(f"Unexpected SystemVerilog import result for {top} {files}: {run!r}")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="fc-verify-") as tmp:
         root = Path(tmp)
         check_sharing(root)
         check_propagation(root)
         check_feedback(root)
+        check_sv(root)
         invalid = root / "invalid"
         for bad in [b"FIRRTL version 3.3.0\n", b"FCB1\0\0\0\x08Boom"]:
             invalid.write_bytes(bad)

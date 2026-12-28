@@ -313,8 +313,13 @@ def verify(out, core, count, lean):
     proof = certificate(out, tiles)
     with ThreadPoolExecutor(max_workers=1) as pool:
         job = pool.submit(lean, out, "Platform.lean", proof)
-        subprocess.run([circt_verilog(), "--import-only", "--single-unit", "-DSYNTHESIS",
-                        "--top=NativeSystem", "@filelist.f", "-o", os.devnull], cwd=out, check=True)
+        checker = TOOLS / "check-sv"
+        if checker.is_file() and not os.getenv("CIRCT_VERILOG"):
+            inputs = (out / "filelist.f").read_text().splitlines()
+            subprocess.run([checker, "NativeSystem", *inputs], cwd=out, check=True)
+        else:
+            subprocess.run([circt_verilog(), "--import-only", "--single-unit", "-DSYNTHESIS",
+                            "--top=NativeSystem", "@filelist.f", "-o", os.devnull], cwd=out, check=True)
         job.result()
     if core.startswith("sodor"):
         import sodor

@@ -23,6 +23,14 @@ class Solver {
   llvm::DenseMap<Value, IntegerAttr> constants;
   SmallVector<Value> work;
 
+  struct Body {
+    FModuleOp module;
+    SmallVector<WireOp> wires;
+    SmallVector<InstanceOp> sites;
+    bool supported = true;
+  };
+  SmallVector<Body, 0> bodies;
+
   IntegerAttr lookup(Value v) const {
     if (!v)
       return {};
@@ -201,24 +209,38 @@ public:
         if (!isa<IntType, ClockType, ResetType, AsyncResetType>(port.getType()))
           return false;
       modules[mod.getName()] = mod;
+      bodies.emplace_back().module = mod;
     }
-    for (auto mod : circuit.getOps<FModuleOp>()) {
-      for (auto &op : *mod.getBodyBlock()) {
-        if (op.getNumRegions() || isa<InstanceChoiceOp>(op))
-          return false;
+    // Scan the large operation lists in parallel once. Each worker writes
+    // only to its module. Merge instance sites and seed constants in the
+    // original circuit order, preserving deterministic folding and names.
+    mlir::parallelForEach(circuit.getContext(), bodies, [](Body &body) {
+      for (auto &op : *body.module.getBodyBlock()) {
+        if (op.getNumRegions() || isa<InstanceChoiceOp>(op)) {
+          body.supported = false;
+          return;
+        }
         if (auto inst = dyn_cast<InstanceOp>(op))
-          if (auto target = modules.lookup(inst.getModuleName()))
-            instances[target].push_back(inst);
+          body.sites.push_back(inst);
+        else if (auto w = dyn_cast<WireOp>(op))
+          body.wires.push_back(w);
       }
+    });
+    for (auto &body : bodies) {
+      if (!body.supported)
+        return false;
+      for (auto inst : body.sites)
+        if (auto target = modules.lookup(inst.getModuleName()))
+          instances[target].push_back(inst);
     }
     return true;
   }
 
   void run(CircuitOp circuit) {
-    for (auto mod : circuit.getOps<FModuleOp>()) {
-      for (auto port : mod.getBodyBlock()->getArguments())
+    for (auto &body : bodies) {
+      for (auto port : body.module.getBodyBlock()->getArguments())
         resolve(port, true);
-      for (auto w : mod.getOps<WireOp>())
+      for (auto w : body.wires)
         wire(w);
     }
     for (size_t i = 0; i < work.size(); ++i) {

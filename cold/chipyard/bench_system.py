@@ -20,17 +20,26 @@ import prepare
 
 
 def worker(out, scala):
+    start = time.perf_counter()
     if scala:
         subprocess.run([sys.executable, ROOT / "cold/prepare.py", "--force"], cwd=ROOT, check=True)
         sources = prepare.SOURCE_DIR
     else:
         sources = out / "sources"
         prepare.sources(sources, native=True)
+    ready = time.perf_counter()
     rtl = out / "new"
     rtl.mkdir()
     build(rtl, "boom", 64, {}, upstream=sources, scala_tile=scala)
+    emitted = time.perf_counter()
     verify(rtl, "boom", 64, lean)
+    verified = time.perf_counter()
     publish(rtl, out / "result", "boom", 64, "NativeSystem", "native-systems")
+
+    (out / "phases.json").write_text(json.dumps({
+        "prepare": ready - start, "generate_and_lower": emitted - ready,
+        "rtl_import_and_lean": verified - emitted, "publish": time.perf_counter() - verified,
+    }))
 
 
 def sample(out, mode):
@@ -59,7 +68,7 @@ def sample(out, mode):
                  "system.dts", "Platform.lean"]:
         fingerprint.update(name.encode() + b"\0" + bytes.fromhex(info["sha256"][name]))
     print(f"{mode} {elapsed:.3f} s", flush=True)
-    return elapsed, fingerprint.hexdigest()
+    return elapsed, fingerprint.hexdigest(), json.loads((out / "phases.json").read_text())
 
 
 def main():
@@ -75,11 +84,13 @@ def main():
         parser.error("expected a positive number of runs")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     times = {"native": [], "scala": []}
+    phases = {k: [] for k in times}
     digests = set()
     for run in range(args.runs):
         for mode in list(times)[::(-1 if run % 2 else 1)]:
             with tempfile.TemporaryDirectory(dir=args.out.parent.absolute()) as tmp:
-                wall, digest = sample(Path(tmp), mode)
+                wall, digest, measurements = sample(Path(tmp), mode)
+                phases[mode].append(measurements)
                 times[mode].append(wall)
                 digests.add(digest)
                 if len(digests) != 1:
@@ -87,7 +98,11 @@ def main():
         medians = {k: statistics.median(v) for k, v in times.items()}
         report = {"design": "64 Large BOOM v4 tiles on the native platform", "sha256": digest,
                   "seconds": times, "median_seconds": medians,
-                  "speedup": medians["scala"] / medians["native"]}
+                  "speedup": medians["scala"] / medians["native"],
+                  "target_seconds_100x": medians["scala"] / 100,
+                  "median_phase_seconds": {
+                      k: {phase: statistics.median(m[phase] for m in samples)
+                          for phase in samples[0]} for k, samples in phases.items()}}
         print(json.dumps(report), flush=True)
         args.out.write_text(json.dumps(report, indent=2) + "\n")
 
