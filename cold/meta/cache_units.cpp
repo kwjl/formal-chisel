@@ -1625,7 +1625,7 @@ struct MshrFile : Machine {
                                          {".param", 3},
                                          {".opcode", 3},
                                          {".sink", e.sinkBits}};
-    for (auto &[field, _] : m.program.bundles.at(type).leaves) {
+    for (auto &[field, _] : aggregate(m.program, type).leaves) {
       if (field == ".address")
         for (auto extra : {".echo", ".user"})
           m.assign(out + extra, def(wire, "Wire(BundleMap)"));

@@ -236,6 +236,8 @@ struct Engine : Module {
     port("reset", "Reset", false);
   }
   void port(const string &id, const string &type, bool output) {
+    if (type.starts_with("Valid_") || type.starts_with("DecoupledIO_"))
+      aggregate(program, type);
     ports += program_detail::field(id, output) +
              parseType(type, program.bundles).encoded;
     ++nports;
@@ -1434,7 +1436,7 @@ struct Engine : Module {
     else if (dst.ends_with(".io.enq.bits"))
       connect("ExeUnitResp", dst, src);
     else if (bulk && !dst.ends_with(".io.enq"))
-      connect("DecoupledIO_U5", dst, src);
+      connectReadyValid(dst, src);
     else
       assign(dst, src);
   }

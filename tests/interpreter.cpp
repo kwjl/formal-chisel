@@ -56,11 +56,15 @@ void custom(TemporarySources &src) {
       val r = RegInit(0.U)
       val fixed = RegInit(0.U(1.W))
       val flag = RegInit(false.B)
-      r := a.result
+      dontTouch(a)
+      r := dontTouch(a.result)
       y := r + b.result
     }
   )");
   auto inferred = interpret({infer}, "Infer");
+  auto &kept = inferred.directives.at("Infer").preserve;
+  require(kept.size() == 2 && kept.front() == "a.x" && !kept.back().empty(),
+          "dontTouch preserves bundle leaves and returns its argument");
   require(contains(inferred, "Infer", "RegInit(U, ") &&
               contains(inferred, "Infer", "fixed = RegInit(U1, ") &&
               contains(inferred, "Infer", "flag = RegInit(U1, "),

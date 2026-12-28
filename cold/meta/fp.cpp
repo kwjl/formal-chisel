@@ -940,6 +940,7 @@ void divSqrt(Expr &e, const Sources &src) {
 string mulName(Format f, int latency);
 void compile(Program &p, const Sources &src, const string &type,
              const vector<int> &params) {
+  std::map<string, string> rawInputs;
   Signature sig(src, type, params);
   auto &s = sig.s;
   auto args = sig.args;
@@ -1049,6 +1050,17 @@ void compile(Program &p, const Sources &src, const string &type,
       } while (s.take(","));
       s.expect("))");
       Signature child(src, cls, params);
+      if (cls.starts_with("Round")) {
+        // Resolve the sink from its declared IO, including extra significand
+        // bits on the div/sqrt path.
+        auto ports = child.s;
+        ports.seek("val in=Input(new RawFloat(");
+        auto exp = integer(ports, child.args);
+        ports.expect(",");
+        auto sig = integer(ports, child.args);
+        ports.expect("))");
+        rawInputs.emplace(dst + ".io.in", rawType(p, src, {exp, sig}));
+      }
       // desiredName omits options. The linked arithmetic is specialized
       // for exactly one choice per caller, even at identical widths.
       int expected = type == "INToRecFN" ? 5 : type == "RecFNToRecFN" ? 1 : 0;
@@ -1085,7 +1097,7 @@ void compile(Program &p, const Sources &src, const string &type,
       e.count = 0;
       auto rhs = e.expression();
       if (dst.ends_with(".io.in"))
-        m.connect("RawFloat", dst, rhs);
+        m.connect(rawInputs.at(dst), dst, rhs);
       else
         m.assign(dst, rhs);
     }

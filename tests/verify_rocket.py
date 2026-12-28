@@ -208,9 +208,6 @@ def rtl(events):
 
 
 def native_build(work):
-    schema = work / "schema"
-    schema.mkdir()
-    shutil.copyfile(ROOT / "cold/boom/Bundles.nch", schema / "Bundles.nch")
     events = work / "native.fcb"
     design = ROOT / "examples/RocketBoundary.scala"
     src = ROOT / ".tools/upstream"
@@ -222,7 +219,6 @@ def native_build(work):
             "--hybrid",
             src,
             design,
-            schema,
             ROOT / "cold/meta/large.json",
             report,
             events,
@@ -249,8 +245,6 @@ def native_build(work):
             "hybrid",
             "--design",
             design,
-            "--source",
-            schema,
             "--out",
             out,
         ],
@@ -298,7 +292,6 @@ def source_edits(work, clean):
         "--hybrid",
         src,
         ROOT / "examples/RocketBoundary.scala",
-        work / "schema",
         ROOT / "cold/meta/large.json",
         report,
         edited,

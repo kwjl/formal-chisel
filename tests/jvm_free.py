@@ -56,11 +56,9 @@ def main():
             CARGO_NET_OFFLINE="true",
         )
         subprocess.run(["make", "-j3", "cold"], cwd=work, env=env, check=True)
-        # Force the upstream build to stand on its own. Keep only the
-        # shared interface types and annotations, no port or manifest.
-        for source in (work / "cold/boom").iterdir():
-            if source.suffix in {".nch", ".scala"} and source.name != "Bundles.nch":
-                source.unlink()
+        # Remove the entire legacy port. Neither schema nor annotations
+        # nor any previously specialized class can be opened by the compiler.
+        shutil.rmtree(work / "cold/boom")
         subprocess.run(
             [work / "target/release/fc", "cold", "--frontend", "hybrid"],
             cwd=work,
@@ -82,9 +80,7 @@ def main():
         if not reuse.returncode or b"hybrid verification files" not in reuse.stderr:
             raise SystemExit("Allowed a stale proof alongside unrelated RTL")
         # Check that Rocket can stand alone without even BOOM source files
-        # or the BOOM annotation set. Both designs use the shared type schema.
         shutil.rmtree(work / ".tools/upstream/boom")
-        (work / "cold/boom/annotations.json").unlink()
         rocket = work / "build/rocket64"
         subprocess.run(
             [

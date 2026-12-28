@@ -32,8 +32,8 @@ unsigned logWidth(int count) {
 // supplies bits and chosen in the don't-care case of no valid requests.
 void arbiter(Program &p, const string &key, const string &payload, unsigned n) {
   require(n && n <= 65536, "unsupported Arbiter size");
-  auto io = key + "_IO", channel = key + "_Decoupled";
-  record(p, channel, {"flip ready: U1", "valid: U1", "bits: " + payload});
+  auto io = key + "_IO", channel = "DecoupledIO_" + payload;
+  aggregate(p, channel);
   record(p, io,
          {"flip in: Vec(" + to_string(n) + ", " + channel + ")",
           "out: " + channel, "chosen: " + bits(logWidth(n))});

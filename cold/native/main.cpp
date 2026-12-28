@@ -514,11 +514,63 @@ struct Design {
     stream.data.reserve(64 << 20);
     stream.data += "FCB1";
     stream.text(program.top);
-    stream.text(program.annotations);
+    stream.text(annotations());
     auto at = stream.count();
     if (instantiate(program.top) != program.top)
       error("top name mismatch");
     stream.set(at, instances);
+  }
+  string annotations() const {
+    if (program.directives.empty())
+      return program.annotations;
+    if (program.annotations != "[]")
+      error("conflicting annotation sources");
+    string out = "[";
+    auto add = [&](const string &s) {
+      if (out.size() > 1)
+        out += ',';
+      out += s;
+    };
+    // Annotation order follows elaboration rather than module-definition
+    // order. Reserve the target's name on entry and resolve its suffix with
+    // the same postorder traversal as instantiate().
+    map<string, unsigned> counts;
+    vector<pair<const Program::Directives *, string>> ordered;
+    set<string> stack;
+    unsigned visited = 0;
+    auto visit = [&](auto &self, const string &key) -> void {
+      if (stack.size() >= 256 || ++visited > 100000 ||
+          !stack.insert(key).second)
+        error("recursive or excessive module expansion");
+      const auto &cls = program.classes.at(key);
+      auto entry = program.directives.find(key);
+      size_t slot = ordered.size();
+      if (entry != program.directives.end())
+        ordered.emplace_back(&entry->second, cls.base);
+      for (auto &[_, child] : defs.at(key).children)
+        self(self, child);
+      unsigned idx = counts[cls.base]++;
+      if (idx && entry != program.directives.end())
+        ordered[slot].second += "_" + to_string(idx);
+      stack.erase(key);
+    };
+    visit(visit, program.top);
+    for (auto &[d, name] : ordered) {
+      if (d->inlineModule)
+        add(R"({"class":"firrtl.passes.InlineAnnotation","target":")" +
+            program.top + "." + name + R"("})");
+      for (auto &field : d->preserve) {
+        if (field.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP"
+                                    "QRSTUVWXYZ0123456789_$[].") !=
+            string::npos)
+          error("invalid dontTouch target");
+        add(R"({"class":"firrtl.transforms.DontTouchAnnotation","target":"~)" +
+            program.top + "|" + name + ">" + field + R"("})");
+      }
+      if (!d->resource.empty())
+        add(d->resource);
+    }
+    return out + "]";
   }
   size_t instances = 0;
   string instantiate(const string &key) {
@@ -582,12 +634,11 @@ int main(int argc, char **argv) {
            << "\n";
       return 0;
     } else if (mode == "--hybrid") {
-      if (argc != 8)
-        error("usage: chisel --hybrid sources design.scala port spec report "
+      if (argc != 7)
+        error("usage: chisel --hybrid sources design.scala spec report "
               "output.fcb");
-      program =
-          native::upstream::hybrid(argv[2], argv[3], argv[4], argv[5], argv[6]);
-      output = argv[7];
+      program = native::upstream::hybrid(argv[2], argv[3], argv[4], argv[5]);
+      output = argv[6];
     } else if (mode == "--module" || mode == "--generate") {
       if (argc < 5)
         error("usage: chisel --generate output.fcb class file.scala... "

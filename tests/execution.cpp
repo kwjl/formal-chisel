@@ -1,4 +1,5 @@
 #include "execution.h"
+#include "ready_valid.h"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -175,12 +176,11 @@ void test(const fs::path &root) {
     const auto &expected = reference.classes.at(key);
     require(actual.base == expected.base, key + " module name");
     require(actual.ports == expected.ports, key + " ports");
-    for (size_t i = 0; i < std::min(actual.body.size(), expected.body.size());
-         ++i)
-      require(actual.body[i] == expected.body[i],
-              key + " expected " + expected.body[i] + ", got " +
-                  actual.body[i]);
-    require(actual.body.size() == expected.body.size(), key + " body length");
+    auto body = referenceBody(reference, expected);
+    for (size_t i = 0; i < std::min(actual.body.size(), body.size()); ++i)
+      require(actual.body[i] == body[i],
+              key + " expected " + body[i] + ", got " + actual.body[i]);
+    require(actual.body.size() == body.size(), key + " body length");
   }
   mutations(tree, b, cfg.tiles.front().at("tileParams"), reference);
 }

@@ -10,6 +10,5 @@ namespace fs = std::filesystem;
 std::string configure(const fs::path &sources, std::string_view expression);
 std::string inspect(const fs::path &sources, const fs::path &design);
 Program hybrid(const fs::path &sources, const fs::path &design,
-               const fs::path &schema, const fs::path &spec,
-               const fs::path &report);
+               const fs::path &spec, const fs::path &report);
 } // namespace native::upstream

@@ -41,7 +41,7 @@ check-boom: boom
 .PHONY: direct-tools native-tools cold-tools scala-tools cold check-cold verify-direct boot-cold bench-cold bench-cold-source verify-native verify-scala check-jvm-free
 direct-tools: .tools/cold/direct
 
-.tools/cold/direct: cold/direct/main.cpp cold/direct/ir.h cold/direct/pipeline.h cold/direct/build.sh cold/sdk.sh
+.tools/cold/direct: cold/direct/main.cpp $(wildcard cold/direct/*.h) cold/direct/build.sh cold/sdk.sh
 	cold/sdk.sh
 	cold/direct/build.sh
 
@@ -133,11 +133,14 @@ build/meta/test-decoder: tests/decoder.cpp build/meta/rocket_decode.o build/meta
 build/meta/test-execution: $(EXECUTION_OBJECTS)
 build/meta/test-csr: build/meta/csr.o build/meta/csr_decode.o build/meta/rename_decode.o build/meta/diplomacy.o
 
+build/meta/test-interface_types: build/meta/interface_types.o build/meta/diplomacy.o
+build/meta/test-bundle_eval: build/meta/boom_types.o build/meta/records.o build/meta/interface_types.o build/meta/diplomacy.o
 build/meta/test-interpreter: build/meta/interpreter.o build/meta/rocket_decode.o build/meta/csr_decode.o build/meta/rename_decode.o
-build/meta/test-rocket_cache: $(RENAME_OBJECTS) build/meta/rocket_cache.o build/meta/rocket_tile.o build/meta/buffer.o build/meta/queue.o build/meta/library.o build/meta/tile.o build/meta/network.o
-GENERATOR_TESTS := $(addprefix build/meta/test-,rocket_cache interpreter network library regfile branch multiply collapsing arrays prediction rename execution csr)
+build/meta/test-rocket_cache: build/meta/records.o build/meta/boom_types.o build/meta/interface_types.o $(RENAME_OBJECTS) build/meta/rocket_cache.o build/meta/rocket_tile.o build/meta/buffer.o build/meta/queue.o build/meta/library.o build/meta/tile.o build/meta/network.o
+GENERATOR_TESTS := $(addprefix build/meta/test-,interface_types bundle_eval rocket_cache interpreter network library regfile branch multiply collapsing arrays prediction rename execution csr)
+build/meta/test-rename build/meta/test-execution: tests/ready_valid.h
 $(GENERATOR_TESTS): build/meta/test-%: tests/%.cpp build/meta/config.o build/meta/scala.o
-	$(CXX) $(METAFLAGS) $^ -o $@
+	$(CXX) $(METAFLAGS) $(filter-out %.h,$^) -o $@
 
 verify-meta: hybrid-tools $(GENERATOR_TESTS) build/meta/test-decoder build/meta/test-config build/meta/test-diplomacy build/meta/test-rocket build/meta/test-scala
 	build/meta/test-config .tools/upstream

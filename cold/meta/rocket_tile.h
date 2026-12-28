@@ -13,7 +13,6 @@ void buildBreakpointUnit(Program &, const Tree &, const Boundary &,
                          const Value &);
 void buildRocketICache(Program &, const Tree &, const Boundary &,
                        const Value &);
-void rocketTLBTypes(Program &, const Tree &, const Boundary &, const Value &);
 void rocketTranslationClasses(std::set<string> &, const Boundary &);
 void buildRocketTranslation(Program &, const Tree &, const Boundary &,
                             const Value &tile);

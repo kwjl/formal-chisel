@@ -61,6 +61,8 @@ string broadcast(Program &p, unsigned width, unsigned sinks) {
     edges.push_back(port(i) + ": " + type);
   record(p, name + "Ports", edges);
   Module m(p, name, name, "auto", name + "Ports", false);
+  if (p.top == "BoomTile")
+    p.directives[m.cls.name].inlineModule = true;
   m.wire("nodeIn", type);
   for (unsigned i = 0; i < sinks; ++i)
     m.wire(node(i), type);

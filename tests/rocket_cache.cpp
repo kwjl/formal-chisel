@@ -1,4 +1,5 @@
 #include "rocket_cache.h"
+#include "records.h"
 #include "rocket_tile.h"
 #include <chrono>
 #include <fstream>
@@ -63,9 +64,7 @@ void test(const fs::path &root) {
       diplomacy::negotiate(readSource("examples/RocketBoundary.scala"), args);
   auto original = source("rocket/DCache.scala");
   Program blank;
-  program_detail::loadBundles(
-      program_detail::lines(readSource("cold/boom/Bundles.nch")),
-      blank.bundles);
+  elaborateTypes(blank, tree, b, tile);
   auto arbiter = "Arbiter4_DCacheDataReq",
        metadata = "Arbiter8_DCacheMetadataReq";
   for (auto name : {"DCache", "DCacheDataArray", arbiter, metadata, "AMOALU",
@@ -74,7 +73,6 @@ void test(const fs::path &root) {
   auto buffer = "TLBuffer_" + b.shortName();
   blank.classes[buffer].name = buffer;
   buildRocketBuffers(blank, tree, b);
-  rocketTLBTypes(blank, tree, b, tile);
   Sources scratch(tree);
   tree.rocket = scratch.path;
   auto compile = [&](string text) {

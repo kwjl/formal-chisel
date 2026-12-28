@@ -235,6 +235,7 @@ struct Interpreter {
   Program &program;
   explicit Interpreter(Program &p) : program(p) {}
   bool standalone = true;
+  bool linkedConnections = false;
   map<string, string> links, typeLinks;
   set<string> importedTraits, missingPaths;
   map<string, std::function<bool(const Args &)>> linkedArguments;
@@ -588,7 +589,23 @@ void Interpreter::connect(V dst, V src, bool bulk) {
         require(layouts.at(dst.ty).size() == layouts.at(src.ty).size(),
                 "bulk connect shape mismatch");
     }
-    for (auto &[key, _] : layouts.at(dst.ty)) {
+    auto &fields = layouts.at(dst.ty);
+    // Chisel can preserve a passive aggregate when a linked child drives a
+    // matching output. Other connections visit Bundle fields in elements
+    // order (reverse declaration order) and Vec lanes in ascending order.
+    if (linkedConnections && !bulk && src.kind == V::Signal && !dst.flip &&
+        module().ports->vars.contains(
+            dst.name.substr(0, dst.name.find_first_of(".[")))) {
+      auto &target = program.bundles.at(dst.ty);
+      if (target.encoded == program.bundles.at(src.ty).encoded &&
+          std::none_of(target.leaves.begin(), target.leaves.end(),
+                       [](const auto &pair) { return pair.second; })) {
+        emit(dst.ref() + " := " + src.ref());
+        return;
+      }
+    }
+    for (size_t j = 0; j < fields.size(); ++j) {
+      auto &key = fields[linkedConnections ? fields.size() - j - 1 : j].first;
       auto lhs = select(dst, key);
       auto rhs = src.kind == V::Unit ? src : select(src, key);
       connect(lhs, rhs, bulk);
@@ -1074,8 +1091,12 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
       result = mux(sel[j], xs[j], result);
     return result;
   }
-  if (id == "dontTouch")
-    reject("dontTouch annotations require a supported annotation backend");
+  if (id == "dontTouch") {
+    require(args.size() == 1, "dontTouch takes one hardware argument");
+    auto &target = args.front();
+    preserve(program, *module().cls, target.ref(), target.type());
+    return target;
+  }
   reject("unknown Scala or Chisel function " + id);
 }
 
@@ -1320,7 +1341,9 @@ void Interpreter::init(const Decl &d, Scope *s, Args args, set<string> &seen,
 }
 V Interpreter::construct(string name, Args args, Scope *local) {
   if (typeLinks.contains(name)) {
-    require(args.empty(), "unexpected linked type arguments for " + name);
+    require(linkedArguments.contains(name) ? linkedArguments.at(name)(args)
+                                           : args.empty(),
+            "unexpected linked type arguments for " + name);
     return data(typeLinks.at(name));
   }
   auto *owner = local;
@@ -2688,6 +2711,46 @@ void buildInterpreted(Program &p, const vector<fs::path> &files,
   i.inputs(params);
   i.instantiate(ident(top), {}, true);
 }
+void buildLinked(Program &p, const fs::path &file, const string &top,
+                 const map<string, int> &params, const LinkContext &links) {
+  Interpreter i(p);
+  auto bind = [&](const auto &table, auto &dest) {
+    for (auto &[name, spec] : table) {
+      dest[name] = spec.key;
+      i.linkedArguments[name] = [&spec](const Args &args) {
+        if (args.size() != spec.arguments.size())
+          return false;
+        for (size_t j = 0; j < args.size(); ++j) {
+          if (!args[j].first.empty())
+            return false;
+          auto &a = args[j].second;
+          if (auto n = std::get_if<int>(&spec.arguments[j])) {
+            if (a.kind != V::Int || a.host() != *n)
+              return false;
+          } else if (a.kind != V::Data ||
+                     a.ty != std::get<string>(spec.arguments[j]))
+            return false;
+        }
+        return true;
+      };
+    }
+  };
+  i.linkedConnections = true;
+  i.importedTraits = links.traits;
+  for (auto &key : links.implicits) {
+    V object(V::Object, key);
+    object.env = i.scope(nullptr);
+    i.global.vars[key] = object;
+  }
+  bind(links.types, i.typeLinks);
+  map<string, string> modules;
+  bind(links.modules, modules);
+  i.import(modules);
+  i.read(file);
+  i.inputs(params);
+  i.instantiate(ident(top), {}, true);
+}
+
 void rocketFrontendClasses(set<string> &keys, const Boundary &) {
   keys.insert({"IBuf", "BTB", "ShiftQueue", "Frontend"});
 }

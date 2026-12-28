@@ -4,7 +4,6 @@
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -63,10 +62,6 @@ def digest(path):
 def check(tmp):
     source = tmp / "sources"
     prepare.sources(source, native=True)
-    schema = tmp / "schema"
-    schema.mkdir()
-    for name in ("Bundles.nch", "annotations.json"):
-        shutil.copyfile(ROOT / "cold/boom" / name, schema / name)
     events = tmp / "events.fcb"
     report = tmp / "negotiation.json"
 
@@ -78,7 +73,6 @@ def check(tmp):
                 "--hybrid",
                 source,
                 ROOT / "cold/src/main/scala/Elaborate.scala",
-                schema,
                 ROOT / "cold/meta/large.json",
                 report,
                 events,

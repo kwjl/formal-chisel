@@ -26,12 +26,16 @@ void bridges(Program &p, Scala s, const Value &params) {
          "BundleBridgeNameNode(\"mmio_address_prefix\")");
   // No input or consumer at this boundary.
   Module prefix(p, unused, unused, "auto", "BundleMap", false);
+  if (p.top == "BoomTile")
+    p.directives[prefix.cls.name].inlineModule = true;
 
   s.seek("val traceAuxNexusNode = BundleBridgeNexus[TraceAux](default = "
          "Some(() => {"
          "val aux = Wire(new TraceAux)");
   record(p, "TraceAuxOutput", {"out: TraceAux"});
   Module aux(p, trace, trace, "auto", "TraceAuxOutput", false);
+  if (p.top == "BoomTile")
+    p.directives[aux.cls.name].inlineModule = true;
   auto makeDefault = [&](Scala &body, const string &wire) {
     aux.def(wire, "Wire(TraceAux)");
     std::set<string> fields{"stall", "enable"};
@@ -68,6 +72,8 @@ void bridges(Program &p, Scala s, const Value &params) {
       "Vec(" + to_string(count) + (rocket ? ", BPWatch_2)" : ", BPWatch)");
   record(p, "WatchBridgeInput", {"flip in: " + watch});
   Module bp(p, unused + "_Variant2", unused, "auto", "WatchBridgeInput", false);
+  if (p.top == "BoomTile")
+    p.directives[bp.cls.name].inlineModule = true;
   bp.wire("nodeIn", watch);
   bp.assign("nodeIn", "auto.in");
 }
@@ -133,6 +139,8 @@ void widget(Program &p, Scala s, const Width &w) {
   string bus = "Bus_" + edge.shortName();
   record(p, bus + "_Anon", {"flip anon_in: " + bus, "anon_out: " + bus});
   Module m(p, w.key(), w.name(), "auto", bus + "_Anon");
+  if (p.top == "BoomTile")
+    p.directives[m.cls.name].inlineModule = true;
   m.wire("anonOut", bus);
   m.wire("anonIn", bus);
   m.assign("auto.anon_out", "anonOut");

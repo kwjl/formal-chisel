@@ -332,7 +332,7 @@ struct Body : Module {
     }
     // The recoded response is connected structurally across the memory.
     string previous;
-    for (auto &[leaf, _] : program.bundles.at(payload).leaves) {
+    for (auto &[leaf, _] : aggregate(program, payload).leaves) {
       auto field = leaf.substr(0, leaf.find_first_of(".[", 1));
       if (previous != field)
         assign(dest + field, source + field);

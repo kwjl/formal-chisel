@@ -36,6 +36,14 @@ struct Program {
   std::string top, annotations;
   std::map<std::string, Class> classes;
   std::map<std::string, Type> bundles;
+  // Target names are resolved when the linked hierarchy receives instance
+  // suffixes. A constructor can be used by several parents in the same run.
+  struct Directives {
+    bool inlineModule = false;
+    std::vector<std::string> preserve;
+    std::string resource;
+  };
+  std::map<std::string, Directives> directives;
   Program() = default;
   explicit Program(const std::filesystem::path &dir,
                    const std::set<std::string> &external = {});
@@ -144,6 +152,53 @@ inline string compact(View json) {
 }
 
 constexpr size_t maxLeaves = 1 << 20;
+inline Type type(View s, const std::map<string, Type> &bundles, unsigned depth);
+
+// Both the Scala evaluator and the original source reader use this encoder.
+// Aggregate declarations can be evaluated directly, without emitting a file.
+struct RecordBuilder {
+  string encoded;
+  std::set<string> names;
+  std::vector<Type> members;
+  void append(View key, bool flip, Type value) {
+    if (!names.insert(name(key)).second)
+      bad("duplicate field", key);
+    encoded += field(string(key), flip) + value.encoded;
+    for (auto &[path, dir] : value.leaves) {
+      path = "." + string(key) + path;
+      dir ^= flip;
+    }
+    members.push_back(std::move(value));
+  }
+  void append(View declaration, const std::map<string, Type> &bundles) {
+    auto [key, spec] = split(declaration, ":");
+    bool flip = key.starts_with("flip ");
+    if (flip)
+      key = trim(key.substr(5));
+    append(key, flip, type(spec, bundles, 0));
+  }
+  Type finish(View id) && {
+    Type bundle{"\x06" + word(names.size()) + encoded, 0, {}};
+    // Bulk connects visit fields in reverse declaration order, leaving
+    // the order of each nested field (in particular Vec indices) intact.
+    for (auto it = members.rbegin(); it != members.rend(); ++it) {
+      if (bundle.leaves.size() + it->leaves.size() > maxLeaves)
+        bad("too many bundle elements", id);
+      bundle.width =
+          it->width < 0 || bundle.width < 0 ? -1 : bundle.width + it->width;
+      if (bundle.width > INT32_MAX)
+        bad("excessive bundle width", id);
+      for (auto &leaf : it->leaves)
+        bundle.leaves.push_back(std::move(leaf));
+    }
+    return bundle;
+  }
+  void publish(const string &id, std::map<string, Type> &bundles) && {
+    if (!bundles.emplace(name(id), std::move(*this).finish(id)).second)
+      bad("duplicate bundle", id);
+  }
+};
+
 inline Type type(View s, const std::map<string, Type> &bundles,
                  unsigned depth) {
   s = trim(s);
@@ -167,6 +222,16 @@ inline Type type(View s, const std::map<string, Type> &bundles,
   }
   if (auto it = bundles.find(string(s)); it != bundles.end())
     return it->second;
+  // Standard Chisel channels are polymorphic in their payload.
+  if (s.starts_with("Valid_") || s.starts_with("DecoupledIO_")) {
+    RecordBuilder channel;
+    if (s.starts_with("DecoupledIO_"))
+      channel.append("ready", true, type("U1", bundles, depth + 1));
+    channel.append("valid", false, type("U1", bundles, depth + 1));
+    channel.append("bits", false,
+                   type(s.substr(s.find('_') + 1), bundles, depth + 1));
+    return std::move(channel).finish(s);
+  }
   Type scalar{{}, 1, {{"", false}}};
   if (s == "Clock")
     scalar.encoded = "\x03";
@@ -188,41 +253,12 @@ inline Type type(View s, const std::map<string, Type> &bundles,
 inline void loadBundles(const Lines &src, std::map<string, Type> &bundles) {
   for (size_t i = 0; i < src.size(); ++i) {
     auto id = name(inside(src[i], "bundle ", '{'));
-    std::set<string> fields;
-    std::vector<Type> members;
-    string encoded;
-    while (++i < src.size() && src[i] != "}") {
-      auto [key, spec] = split(src[i], ":");
-      bool flip = key.starts_with("flip ");
-      if (flip)
-        key = trim(key.substr(5));
-      if (!fields.insert(name(key)).second)
-        bad("duplicate field", key);
-      auto value = type(spec, bundles, 0);
-      encoded += field(string(key), flip) + value.encoded;
-      for (auto &[path, dir] : value.leaves) {
-        path = "." + string(key) + path;
-        dir ^= flip;
-      }
-      members.push_back(std::move(value));
-    }
+    RecordBuilder builder;
+    while (++i < src.size() && src[i] != "}")
+      builder.append(src[i], bundles);
     if (i == src.size())
       bad("unclosed bundle", id);
-    Type bundle{"\x06" + word(fields.size()) + encoded, 0, {}};
-    // Bulk connects visit fields in reverse declaration order, leaving
-    // the order of each nested field (in particular Vec indices) intact.
-    for (auto it = members.rbegin(); it != members.rend(); ++it) {
-      if (bundle.leaves.size() + it->leaves.size() > maxLeaves)
-        bad("too many bundle elements", id);
-      bundle.width =
-          it->width < 0 || bundle.width < 0 ? -1 : bundle.width + it->width;
-      if (bundle.width > INT32_MAX)
-        bad("excessive bundle width", id);
-      for (auto &leaf : it->leaves)
-        bundle.leaves.push_back(std::move(leaf));
-    }
-    if (!bundles.emplace(id, std::move(bundle)).second)
-      bad("duplicate bundle", id);
+    std::move(builder).publish(id, bundles);
   }
 }
 
@@ -343,8 +379,7 @@ inline void loadClass(const Lines &src, Class &cls,
   expandPLA(cls.body);
 }
 
-// The upstream frontend shares type declarations and CIRCT annotations with
-// the native source port, but never loads its manifest or module bodies.
+// Only the legacy source port and its reference tests load this schema.
 inline void loadSchema(Program &program, const std::filesystem::path &dir) {
   program.annotations = compact(read(dir / "annotations.json"));
   loadBundles(lines(read(dir / "Bundles.nch")), program.bundles);
@@ -401,6 +436,16 @@ inline void loadProgram(Program &program, const std::filesystem::path &dir,
 inline Type parseType(std::string_view text,
                       const std::map<std::string, Type> &bundles) {
   return program_detail::type(text, bundles, 0);
+}
+
+// Resolve dontTouch after evaluating the generator (including Vec.tabulate
+// and inherited Bundle members). Preserve the actual named hardware leaves.
+inline void preserve(Program &program, const Class &cls,
+                     const std::string &name, const std::string &type) {
+  auto signal = parseType(type, program.bundles);
+  auto &targets = program.directives[cls.name].preserve;
+  for (auto &[field, _] : signal.leaves)
+    targets.push_back(name + field);
 }
 
 inline Program::Program(const std::filesystem::path &dir,

@@ -159,16 +159,6 @@ impl Frontend {
         match self {
             Self::Native | Self::Hybrid => {
                 let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-                let default = root.join("cold/boom");
-                let source = source.unwrap_or(&default);
-                ensure!(
-                    source.is_dir(),
-                    "expected native source directory {}",
-                    source.display()
-                );
-                // The child process runs in a fresh directory, while --source
-                // is relative to the directory from which fc was invoked.
-                let source = source.canonicalize()?;
                 let binary = tools.join("chisel");
                 ensure!(
                     binary.is_file(),
@@ -176,13 +166,23 @@ impl Frontend {
                 );
                 let mut cmd = Command::new(binary);
                 if matches!(self, Self::Hybrid) {
+                    ensure!(source.is_none(), "--source is for the original native port. Use --upstream for hybrid builds");
                     cmd.arg("--hybrid")
                         .arg(upstream.sources()?)
                         .arg(upstream.entry()?)
-                        .arg(source)
                         .arg(root.join("cold/meta/large.json"))
                         .arg(report);
                 } else {
+                    let default = root.join("cold/boom");
+                    let source = source.unwrap_or(&default);
+                    ensure!(
+                        source.is_dir(),
+                        "expected native source directory {}",
+                        source.display()
+                    );
+                    // The child process runs in a fresh directory, while --source
+                    // is relative to the directory from which fc was invoked.
+                    let source = source.canonicalize()?;
                     cmd.arg(source);
                 }
                 Ok(cmd)

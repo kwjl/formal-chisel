@@ -13,7 +13,7 @@ string literal(unsigned n, unsigned width) {
 // records visits each element, retaining aggregate subfields as units.
 void writePayload(Module &q, const string &payload) {
   string previous;
-  for (const auto &[path, flipped] : q.program.bundles.at(payload).leaves) {
+  for (const auto &[path, flipped] : aggregate(q.program, payload).leaves) {
     require(!flipped, "Queue requires passive memory data");
     auto end = path.find_first_of(".[", 1);
     if (end != string::npos && path[end] == '[') {
@@ -37,7 +37,7 @@ void buildQueue(Program &p, const string &key, const string &payload,
   unsigned ptrWidth = std::bit_width(depth - 1);
   auto io = key + "_IO";
   auto &cls = p.classes.at(key);
-  const auto &channel = p.bundles.at(decoupled);
+  const auto &channel = aggregate(p, decoupled);
   using program_detail::field;
   using program_detail::word;
   auto bit = parseType("U1", p.bundles).encoded;

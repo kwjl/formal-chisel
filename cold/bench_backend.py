@@ -28,7 +28,6 @@ def measure(backend):
                 "--hybrid",
                 TOOLS / "upstream",
                 ROOT / "cold/src/main/scala/Elaborate.scala",
-                ROOT / "cold/boom",
                 ROOT / "cold/meta/large.json",
                 work / "negotiation.json",
                 events,

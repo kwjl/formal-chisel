@@ -342,7 +342,7 @@ struct Cache : Module {
       return 1;
     };
     auto initial = node("_WIRE", "Wire(" + type + ")");
-    for (const auto &[path, _] : program.bundles.at(type).leaves)
+    for (const auto &[path, _] : aggregate(program, type).leaves)
       assign(initial + path, lit(0, width(path)));
     auto result = node("_WIRE", "Wire(" + type + ")");
     for (string path : {".bits", ".valid", ".ready"})
@@ -888,17 +888,6 @@ struct Cache : Module {
         program_detail::trim(source.substr(pos, source.find('\n', pos) - pos)));
     line = 1 + std::count(source.begin(), source.begin() + pos, '\n');
     Scala s(source);
-    s.seek("class ICacheResp(val outer:ICache) extends Bundle {"
-           "val data=UInt((outer.icacheParams.fetchBytes*8).W) val "
-           "replay=Bool() val ae=Bool() }"
-           "class ICacheBundle(val outer:ICache) extends BoomBundle()(outer.p) "
-           "with HasBoomFrontendParameters {"
-           "val req=Flipped(Decoupled(new ICacheReq)) val "
-           "s1_paddr=Input(UInt(paddrBits.W))"
-           "val s1_kill=Input(Bool()) val s2_kill=Input(Bool()) val "
-           "s2_prefetch=Input(Bool())"
-           "val resp=Valid(new ICacheResp(outer)) val invalidate=Input(Bool())"
-           "val perf=Output(new Bundle {val acquire=Bool()}) }");
     s.seek("class ICacheModule(outer: ICache) extends LazyModuleImp(outer) "
            "with HasBoomFrontendParameters {"
            "override def tlBundleParams=outer.masterNode.out.head._2.bundle "
@@ -938,34 +927,6 @@ void buildRocketICache(Program &p, const Tree &tree, const Boundary &b,
               int(b.from("frontend.masterNode").dataBits) &&
           cfg.at("tagECC").type == "None" && cfg.at("dataECC").type == "None",
       "unsupported Rocket ICache parameters");
-  Scala s(readSource(tree.rocket / "rocket/ICache.scala"));
-  s.seek(
-      "class ICacheResp(outer:ICache)extends Bundle{val "
-      "data=UInt((outer.icacheParams.fetchBytes*8).W) val replay=Bool() val "
-      "ae=Bool()}"
-      "class ICachePerfEvents extends Bundle{val acquire=Bool()}"
-      "class ICacheBundle(val outer:ICache)extends CoreBundle()(outer.p){val "
-      "req=Flipped(Decoupled(new ICacheReq))"
-      "val s1_paddr=Input(UInt(paddrBits.W)) val "
-      "s2_vaddr=Input(UInt(vaddrBits.W)) val s1_kill=Input(Bool()) val "
-      "s2_kill=Input(Bool())"
-      "val s2_cacheable=Input(Bool()) val s2_prefetch=Input(Bool()) val "
-      "resp=Valid(new ICacheResp(outer)) val invalidate=Input(Bool())"
-      "val errors=new ICacheErrors val perf=Output(new ICachePerfEvents()) val "
-      "clock_enabled=Input(Bool()) val keep_clock_enabled=Output(Bool())}");
-  record(p, "RocketICacheResp",
-         {"data: " + bits(cfg.at("fetchBytes").asInt() * 8), "replay: U1",
-          "ae: U1"});
-  record(p, "RocketICacheValid", {"valid: U1", "bits: RocketICacheResp"});
-  record(p, "RocketICachePerfEvents", {"acquire: U1"});
-  record(p, "RocketICacheAuto", {"master_out: TLBundle_2"});
-  record(p, "RocketICacheBundle",
-         {"flip req: DecoupledIO_ICacheReq", "flip s1_paddr: U32",
-          "flip s2_vaddr: U39", "flip s1_kill: U1", "flip s2_kill: U1",
-          "flip s2_cacheable: U1", "flip s2_prefetch: U1",
-          "resp: RocketICacheValid", "flip invalidate: U1",
-          "errors: RocketICacheErrors", "perf: RocketICachePerfEvents",
-          "flip clock_enabled: U1", "keep_clock_enabled: U1"});
   Cache(p, tree, b, tile).rocketRun();
 }
 } // namespace native::upstream

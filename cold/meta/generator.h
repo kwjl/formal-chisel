@@ -12,8 +12,8 @@ using ::meta::Value;
 using std::to_string;
 
 // Native generator intrinsics shared between the Scala-backed constructors and
-// the library implementations. Every call goes through the same type and statement
-// compiler.
+// the library implementations. Every call goes through the same type and
+// statement compiler.
 struct Module {
   Program &program;
   Class &cls;
@@ -48,6 +48,12 @@ struct Module {
   void connect(const string &type, const string &dst, const string &src) {
     emit("connect(" + type + ", " + dst + ", " + src + ")");
   }
+  // BiConnect treats bits as one aggregate and reverses the ready path.
+  void connectReadyValid(const string &dst, const string &src) {
+    assign(dst + ".bits", src + ".bits");
+    assign(dst + ".valid", src + ".valid");
+    assign(src + ".ready", dst + ".ready");
+  }
   void instantiate(const string &name, const string &type,
                    bool clocked = true) {
     if (!program.classes.contains(type))
@@ -79,13 +85,31 @@ inline string numbered(const string &s, unsigned i) {
 inline string index(const string &s, unsigned i) {
   return s + "[" + to_string(i) + "]";
 }
+// Standard channels are generated from their actual element type on demand.
+inline const Type &aggregate(Program &p, const string &key) {
+  auto found = p.bundles.find(key);
+  if (found != p.bundles.end())
+    return found->second;
+  if (!key.starts_with("Valid_") && !key.starts_with("DecoupledIO_"))
+    throw std::runtime_error("unknown aggregate " + key);
+  auto element = key.substr(key.find('_') + 1);
+  if (element.starts_with("Valid_") || element.starts_with("DecoupledIO_"))
+    aggregate(p, element);
+  return p.bundles.emplace(key, parseType(key, p.bundles)).first->second;
+}
 inline void record(Program &p, const string &name,
                    const vector<string> &fields) {
-  string decl = "bundle " + name + " {\n";
-  for (auto &s : fields)
-    decl += s + "\n";
-  decl += "}";
-  program_detail::loadBundles(program_detail::lines(decl), p.bundles);
+  program_detail::RecordBuilder builder;
+  for (auto &field : fields) {
+    auto t = program_detail::split(field, ":").second;
+    while (t.starts_with("Vec("))
+      t = program_detail::split(program_detail::inside(t, "Vec(", ')'), ",")
+              .second;
+    if (t.starts_with("Valid_") || t.starts_with("DecoupledIO_"))
+      aggregate(p, string(t));
+    builder.append(field, p.bundles);
+  }
+  std::move(builder).publish(name, p.bundles);
 }
 inline string readSource(const fs::path &file) {
   return program_detail::read(file);

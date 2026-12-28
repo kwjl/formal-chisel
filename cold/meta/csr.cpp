@@ -238,7 +238,7 @@ struct Csr {
     if (structs.contains(type))
       return structs.at(type);
     auto &result = structs[type];
-    string_view code = m.program.bundles.at(type).encoded;
+    string_view code = aggregate(m.program, type).encoded;
     require(!code.empty() && code[0] == 6, "expected record type");
     code.remove_prefix(1);
     auto n = readWord(code);

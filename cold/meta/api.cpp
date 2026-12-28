@@ -14,6 +14,7 @@
 #include "network.h"
 #include "prediction.h"
 #include "protection.h"
+#include "records.h"
 #include "regfile.h"
 #include "rename.h"
 #include "rocket.h"
@@ -157,8 +158,7 @@ string inspect(const fs::path &sources, const fs::path &design) {
 }
 
 Program hybrid(const fs::path &sources, const fs::path &design,
-               const fs::path &schema, const fs::path &spec,
-               const fs::path &report) {
+               const fs::path &spec, const fs::path &report) {
   Design d(sources, design);
   Program p;
   auto &tree = d.tree;
@@ -212,8 +212,7 @@ Program hybrid(const fs::path &sources, const fs::path &design,
     }
     b.requireManagers();
     p.top = "RocketTile";
-    program_detail::loadBundles(
-        program_detail::lines(readSource(schema / "Bundles.nch")), p.bundles);
+    elaborateTypes(p, tree, b, tile);
     generated = {"Rocket",
                  "DCache",
                  "DCacheDataArray",
@@ -288,7 +287,8 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   fpClasses(generated, d.cfg.tiles.front().at("tileParams").at("core"));
   protectionClasses(generated, d.cfg.tiles.front().at("tileParams").at("core"));
   p.top = "BoomTile";
-  program_detail::loadSchema(p, schema);
+  p.annotations = "[]";
+  elaborateTypes(p, tree, b, tile);
   declare();
   // These members are inherited vals in BoomCoreParams, outside its
   // case-class constructor. Resolve the same values as CoreModule.
@@ -326,11 +326,15 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   amo.scala = readSource(tree.rocket / "rocket/AMOALU.scala") + "\n" +
               readSource(tree.rocket / "rocket/Consts.scala");
   amo.params = {{"operandBits", xlen}};
+  const auto resource =
+      readSource(tree.rocket.parent_path() / "resources/vsrc/plusarg_reader.v");
+  appendBlackBoxResource(p, "plusarg_reader", resource);
   p.classes.at("plusarg_reader") =
       compilePlusArg(p, readSource(tree.rocket / "util/PlusArg.scala"),
-                     readSource(tree.boom / "exu/core.scala"),
-                     readSource(tree.rocket.parent_path() /
-                                "resources/vsrc/plusarg_reader.v"));
+                     readSource(tree.boom / "exu/core.scala"), resource);
+  p.directives["plusarg_reader"].resource =
+      p.annotations.substr(1, p.annotations.size() - 2);
+  p.annotations = "[]";
   buildPrediction(p, tree, d.boundary, tile);
   buildCacheUnits(p, tree, d.boundary, tile);
   buildPredictor(p, tree, core, extended);
@@ -347,8 +351,8 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   buildCollapsing(p, tree, d.boundary, tile);
   buildMultiply(p, tree, d.boundary, tile);
   buildArrays(p, tree, d.boundary, tile);
-  buildUnits(p, tree, core);
   buildBranch(p, tree, d.boundary, tile);
+  buildUnits(p, tree, core);
   buildDCache(p, tree, d.boundary, tile);
   buildCsr(p, tree, d.boundary, tile);
   buildRename(p, tree, d.boundary, tile);

@@ -242,6 +242,8 @@ void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
     if (rocket)
       require(a.bypass, "Rocket boundary requires a bypass TLBuffer");
     Module m(p, rocket ? a.name() : a.key(), a.name(), "auto", bus + "_IO");
+    if (!rocket && a.bypass)
+      p.directives[m.cls.name].inlineModule = true;
     m.wire(a.bypass ? "nodeOut" : "nodeIn", bus);
     m.wire(a.bypass ? "nodeIn" : "nodeOut", bus);
     m.assign("auto.out", "nodeOut");

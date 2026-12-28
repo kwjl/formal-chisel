@@ -103,9 +103,6 @@ void Run::rocketCache(const Tree &t, const Boundary &b, const Value &tile,
     }
   auto bus = "Bus_" + port.shortName();
   record(p, "RocketDCacheAuto", {"out: " + bus});
-  record(p, "RocketHellaCacheBundle",
-         {"flip cpu: HellaCacheIO", "ptw: TLBPTWIO", "errors: DCacheErrors",
-          "tlb_port: RocketTLBPort"});
   Module dcMod(p, "DCache", "DCache", "auto", "RocketDCacheAuto");
   module = &dcMod;
   dcMod.cls.ports.replace(0, 4, program_detail::word(4));
@@ -237,7 +234,7 @@ void Run::rocketCache(const Tree &t, const Boundary &b, const Value &tile,
           } else if (key == "DCacheDataArray")
             inst(id, key, "RocketArrayIO");
           else if (key == "AMOALU")
-            inst(id, key, "Bundle_11");
+            inst(id, key, "AMOALUIO");
           else
             reject("unsupported DCache child " + key);
           continue;
@@ -516,7 +513,7 @@ bool Run::cacheStatement(Code s) {
       auto id = s[1].text + "_" + to_string(i);
       m().instantiate(id, "AMOALU");
       sourceNames[id] = ctor[1].text;
-      declare(ctor[1].text, V(V::Inst, id, "Bundle_11"));
+      declare(ctor[1].text, V(V::Inst, id, "AMOALUIO"));
       arms.seq.push_back(block(body, true));
     }
     declare(s[1].text, arms);

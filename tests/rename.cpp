@@ -1,4 +1,5 @@
 #include "../cold/meta/rename.h"
+#include "ready_valid.h"
 #include <bitset>
 #include <chrono>
 #include <fstream>
@@ -88,15 +89,16 @@ int main(int argc, char **argv) {
       std::cerr << id << " ports mismatch\n";
       ++errors;
     }
-    if (c.body.size() != r.body.size()) {
-      std::cerr << id << " lines " << c.body.size() << " vs " << r.body.size()
+    auto expected = referenceBody(ref, r);
+    if (c.body.size() != expected.size()) {
+      std::cerr << id << " lines " << c.body.size() << " vs " << expected.size()
                 << "\n";
       ++errors;
     }
-    for (size_t i = 0; i < std::min(c.body.size(), r.body.size()); ++i)
-      if (canonical(p, c.body[i]) != canonical(ref, r.body[i])) {
+    for (size_t i = 0; i < std::min(c.body.size(), expected.size()); ++i)
+      if (canonical(p, c.body[i]) != canonical(ref, expected[i])) {
         std::cerr << id << " line " << i << " generated " << c.body[i]
-                  << " vs expected " << r.body[i] << "\n";
+                  << " vs expected " << expected[i] << "\n";
         ++errors;
         break;
       }

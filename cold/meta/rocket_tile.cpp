@@ -226,7 +226,9 @@ struct Breakpoints : Module {
           s.before(key == "addressMatch" ? "}" : "def");
     }
     s.seek("class BreakpointUnit(n:Int)");
-    s.seek("val bpwatch=Output(Vec(n,new BPWatch(1)))})");
+    s.seek("val io=IO(new Bundle");
+    s.skipBlock();
+    s.expect(")");
     bindings["io"] = "io";
     statements(s);
     s.expect("(io.bpwatch zip io.bp).foldLeft((");
@@ -377,10 +379,10 @@ struct Hella : Module {
     }
   }
   void run(Scala &s) {
-    s.expect(
-        "class HellaCacheArbiter(n:Int)(implicit p:Parameters)extends Module{"
-        "val io=IO(new Bundle{val requestor=Flipped(Vec(n,new HellaCacheIO)) "
-        "val mem=new HellaCacheIO}) if(n==1)");
+    s.seek("class HellaCacheArbiter(n:Int)");
+    s.seek("val io=IO(new Bundle");
+    s.skipBlock();
+    s.expect(") if(n==1)");
     require(n > 1, "expected multiple HellaCache clients");
     s.skipBlock();
     s.expect("else { val s1_id=Reg(UInt()) val s2_id=RegNext(s1_id)");
@@ -484,9 +486,6 @@ void implementation(Module &m, const Tree &tree, const Boundary &b) {
   dc.seek("val dcachePorts=ListBuffer[HellaCacheIO]() val dcacheArb=Module(new "
           "HellaCacheArbiter(outer.nDCachePorts)(outer.p))");
   require(n == 2 && nPTW == 2, "unsupported Rocket cache client count");
-  record(p, "RocketHellaPorts",
-         {"flip requestor: Vec(" + to_string(n) + ", HellaCacheIO)",
-          "mem: HellaCacheIO"});
   Scala arb(readSource(tree.rocket / "rocket/HellaCacheArbiter.scala"));
   arb.seek("import org.chipsalliance.cde.config.Parameters");
   Hella(p, n).run(arb);
@@ -653,64 +652,6 @@ void rocketTileClasses(std::set<string> &keys, const Boundary &b) {
                "BundleBridgeNexus_UInt" + to_string(b.hartIdBits),
                "BundleBridgeNexus_UInt" + to_string(b.resetVectorBits)});
 }
-void rocketTLBTypes(Program &p, const Tree &tree, const Boundary &b,
-                    const Value &tile) {
-  auto &core = tile.at("core");
-  unsigned vaddr = 12 + 9 * core.at("pgLevels").asInt() + 1;
-  auto sizeBits = [](unsigned bytes) {
-    return std::bit_width(unsigned(std::bit_width(bytes - 1)));
-  };
-  auto size = sizeBits(core.at("xLen").asInt() / 8);
-  require(size == sizeBits(tile.at("icache").at("fetchBytes").asInt()),
-          "Rocket instruction and data TLB sizes disagree");
-  Scala source(readSource(tree.rocket / "rocket/TLB.scala")),
-      constants(readSource(tree.rocket / "rocket/Consts.scala"));
-  constants.seek("val M_SZ=");
-  auto cmd = bits(std::stoul(constants.next()));
-  for (string name : {"TLBReq", "TLBResp"}) {
-    source.seek("class " + name + "(lgMaxSize:Int");
-    source.seek("extends CoreBundle()(p){");
-    vector<string> fields;
-    while (source.take("val")) {
-      auto key = source.id();
-      source.expect("=");
-      string type;
-      if (source.take("Bool()"))
-        type = "U1";
-      else if (source.take("UInt(log2Ceil(lgMaxSize+1).W)"))
-        type = bits(size);
-      else if (source.take("UInt(vaddrBitsExtended.W)"))
-        type = bits(vaddr);
-      else if (source.take("UInt(paddrBits.W)"))
-        type = bits(b.addressBits);
-      else if (source.take("Bits(M_SZ.W)") || source.take("UInt(M_SZ.W)"))
-        type = cmd;
-      else if (source.take("UInt(PRV.SZ.W)"))
-        type = "U2";
-      else {
-        source.expect("new TLBExceptions");
-        type = "TLBExceptions";
-      }
-      fields.push_back(key + ": " + type);
-    }
-    source.expect("}");
-    record(p, "Rocket" + name, fields);
-  }
-  record(p, "RocketDecoupledTLBReq",
-         {"flip ready: U1", "valid: U1", "bits: RocketTLBReq"});
-  Scala d(readSource(tree.rocket / "rocket/DCache.scala"));
-  d.seek("class DCacheTLBPort(implicit p:Parameters)extends CoreBundle()(p){"
-         "val req=Flipped(Decoupled(new TLBReq(coreDataBytes.log2))) val "
-         "s1_resp=Output(new TLBResp(coreDataBytes.log2)) val "
-         "s2_kill=Input(Bool())}");
-  record(p, "RocketTLBPort",
-         {"flip req: RocketDecoupledTLBReq", "s1_resp: RocketTLBResp",
-          "flip s2_kill: U1"});
-  record(p, "RocketTLBIO",
-         {"flip req: RocketDecoupledTLBReq", "resp: RocketTLBResp",
-          "flip sfence: Valid_SFenceReq", "ptw: TLBPTWIO", "flip kill: U1"});
-}
-
 void buildBreakpointUnit(Program &p, const Tree &tree, const Boundary &b,
                          const Value &tile) {
   auto &core = tile.at("core");
@@ -725,37 +666,6 @@ void buildBreakpointUnit(Program &p, const Tree &tree, const Boundary &b,
   Scala use(readSource(tree.rocket / "rocket/RocketCore.scala"));
   use.seek("Module(new BreakpointUnit(nBreakpoints))");
   auto src = readSource(tree.rocket / "rocket/Breakpoint.scala");
-  Scala io(src);
-  io.seek("class BreakpointUnit(n:Int)");
-  io.seek("val io=IO(new Bundle{");
-  vector<string> fields;
-  while (io.take("val")) {
-    auto name = io.id();
-    io.expect("=");
-    bool input = io.take("Input(");
-    if (!input)
-      io.expect("Output(");
-    string t;
-    if (io.take("new MStatus()"))
-      t = "MStatus";
-    else if (io.take("Vec(n,new BP)"))
-      t = "Vec(" + to_string(n) + ", BP)";
-    else if (io.take("Vec(n,new BPWatch(1))"))
-      t = "Vec(" + to_string(n) + ", BPWatch_2)";
-    else if (io.take("UInt(vaddrBits.W)"))
-      t = "U39";
-    else if (io.take("UInt(coreParams.")) {
-      t = bits(core.at(io.id()).asInt());
-      io.expect(".W)");
-    } else {
-      io.expect("Bool()");
-      t = "U1";
-    }
-    io.expect(")");
-    fields.push_back((input ? "flip " : "") + name + ": " + t);
-  }
-  io.expect("})");
-  record(p, "RocketBreakpointIO", fields);
   Breakpoints(p, n).run(Scala(src));
 }
 
@@ -777,18 +687,9 @@ void buildRocketTile(Program &p, const Tree &tree, const Boundary &b,
       "unsupported RocketTile options");
   buildRocketBuffers(p, tree, b);
   buildRocketNetwork(p, tree, b, tile);
-  rocketTLBTypes(p, tree, b, tile);
   auto &ic = tile.at("icache");
   require(ic.at("dataECC").type == "None" && ic.at("tagECC").type == "None",
           "unsupported Rocket ICache ECC");
-  Scala errors(readSource(tree.rocket / "rocket/ICache.scala"));
-  errors.seek("class ICacheErrors");
-  errors.seek("val bus=Valid(UInt(paddrBits.W))");
-  record(p, "RocketICacheErrors", {"bus: Valid_U32"});
-  record(p, "RocketTraceBundle",
-         {"insns: Vec(" + to_string(core.at("retireWidth").asInt()) +
-              ", TracedInstruction)",
-          "time: " + bits(core.at("xLen").asInt())});
   // The unused ITIM slave has no connected edge. Diplomacy still
   // constructs connectTLSlave's fragmenter and width widget.
   Scala base(readSource(tree.rocket / "tile/BaseTile.scala"));

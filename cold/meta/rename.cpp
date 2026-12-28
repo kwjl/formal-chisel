@@ -303,7 +303,8 @@ struct Run : Eval {
   V lsuInstance(Reader &, const string &, const string &);
   void dcache(const Tree &, const Boundary &, const Value &);
   bool rocketCacheImpl = false;
-  void rocketCache(const Tree &, const Boundary &, const Value &, const string &);
+  void rocketCache(const Tree &, const Boundary &, const Value &,
+                   const string &);
   bool cacheStatement(Code);
   std::optional<V> cacheExpression(Code, const string &, const string &);
   Inputs &input;
@@ -1163,7 +1164,7 @@ void Run::dcache(const Tree &t, const Boundary &b, const Value &tile) {
     // instance.
     if (key == "AMOALU") {
       m().instantiate(id, key);
-      return V(V::Inst, id, "Bundle_11");
+      return V(V::Inst, id, "AMOALUIO");
     }
     auto ps = linked.ports(key);
     auto it = std::find_if(ps.begin(), ps.end(),
@@ -1658,7 +1659,7 @@ V Run::make(const string &id, Code args, const string &sc, const string &bind,
     if (t.empty())
       reject("unknown type in " + id);
     auto key =
-        fresh(!bind.empty()     ? bind
+        fresh(!bind.empty()               ? bind
               : rocketCacheImpl && enable ? join(sc, "r")
               : isLsu() && wire ? sc.empty() ? "_WIRE" : "_" + sc + "_WIRE"
                                 : join(sc, wire ? "WIRE" : "REG"));
@@ -2803,7 +2804,9 @@ void Run::execute(Code s) {
     return;
   }
   if (r.take("dontTouch")) {
-    value(r.need("("));
+    auto target = value(r.need("("));
+    if (input.p.top == "BoomTile")
+      preserve(input.p, m().cls, target.ref(), target.ty);
     r.done();
     return;
   }
@@ -2822,7 +2825,7 @@ void Run::execute(Code s) {
     }
     if (cache && !rocketCacheImpl) {
       if (a.name.starts_with("nodeOut.") || a.name.starts_with("io.lsu."))
-        m().connect("DecoupledIO_U5", a.ref(), b.ref());
+        m().connectReadyValid(a.ref(), b.ref());
       else
         m().assign(a.ref(), b.ref());
     } else if (a.ty == "TLBPTWIO" && b.ty == a.ty) {
@@ -2835,9 +2838,9 @@ void Run::execute(Code s) {
         } else
           m().assign(b.ref() + "." + field, a.ref() + "." + field);
       }
-      m().connect("DecoupledIO_U5", a.ref() + ".req", b.ref() + ".req");
+      m().connectReadyValid(a.ref() + ".req", b.ref() + ".req");
     } else if (a.ty.starts_with("RenameDecoupled_") && a.ty == b.ty)
-      m().connect("DecoupledIO_U5", a.ref(), b.ref());
+      m().connectReadyValid(a.ref(), b.ref());
     else if (a.ty.starts_with("FrontDecoupled_") && a.ty == b.ty)
       m().assign(a.ref(), b.ref());
     else
@@ -3070,7 +3073,8 @@ void Run::execute(Code s) {
     }
     m().def(fresh(join(scope, "printf")), "printf(clock, \"" + msg + "\\n\")");
     m().emit("}");
-    m().def(fresh(join(scope, "assert")), "assert(clock, " + pred.ref() + ", \"\")");
+    m().def(fresh(join(scope, "assert")),
+            "assert(clock, " + pred.ref() + ", \"\")");
     m().emit("}");
     return;
   }
@@ -3418,8 +3422,8 @@ void Run::frontend(const Tree &t, const Boundary &boundary, const Value &tile,
   local.assign(reset, "DontCare");
   local.assign(reset, "auto.reset_vector_sink_in");
   local.assign(child + ".auto.master_out.d", "auto.icache_master_out.d");
-  local.connect("DecoupledIO_U5", "auto.icache_master_out.a",
-                child + ".auto.master_out.a");
+  local.connectReadyValid("auto.icache_master_out.a",
+                          child + ".auto.master_out.a");
 
   // Only the members used by this generator are required from external
   // Rocket IP. All payloads crossing the BOOM fetch pipeline are constructed

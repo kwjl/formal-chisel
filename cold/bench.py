@@ -32,7 +32,6 @@ def native_digest(hybrid):
     files = [COLD / "sdk.sh"]
     for folder in ("native", "direct", "boom", "meta"):
         if folder == "boom" and hybrid:
-            files.extend([COLD / folder / "Bundles.nch", COLD / folder / "annotations.json"])
             continue
         files.extend(
             sorted(
@@ -327,7 +326,7 @@ def main():
         "The reference uses the upstream general-purpose Scala Chisel generator. "
         + (
             "Hybrid runs use the pinned upstream sources, a configuration-specific native frontend, "
-            "shared bundle definitions and annotations. No specialized class files are read. "
+            "source-derived interface types and annotations. The entire legacy port is excluded. "
             "They also verify TileLink ID separation and address decoding in Lean."
             if args.hybrid
             else "Native builds use the specialized source port in cold/boom. One-time migration is excluded."

@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -91,7 +92,7 @@ def test(path, work):
     def hybrid(reject=False, rocket=False):
         fcb.unlink(missing_ok=True)
         report.unlink(missing_ok=True)
-        run("--hybrid", src, design, port, SPEC, report, fcb, reject=reject)
+        run("--hybrid", src, design, SPEC, report, fcb, reject=reject)
         if reject:
             check(not fcb.exists(), "Failed build left a usable circuit")
             return None
@@ -145,9 +146,7 @@ def test(path, work):
 
     run(port, fcb)
     baseline = hashlib.sha256(fcb.read_bytes()).digest()
-    for file in port.iterdir():
-        if file.name not in {"annotations.json", "Bundles.nch"} and file.is_file():
-            file.unlink()
+    shutil.rmtree(port)
     digest, actual = hybrid()
     check(actual == upstream and digest == baseline, "Native upstream generators changed the baseline")
 
@@ -167,6 +166,11 @@ def test(path, work):
             changed != digest and predictor["connections"][1]["src"] == "resp_in",
             "Predictor wiring edit did not reach the hardware",
         )
+    preserved = b"~BoomTile|BoomFrontend>s0_tsrc"
+    check(preserved in fcb.read_bytes()[:8192], "Missing BOOM preservation directive")
+    with edit(src / "boom/src/main/scala/v4/ifu/frontend.scala", "dontTouch(s0_tsrc)", ""):
+        check(hybrid()[0] != digest, "Removing dontTouch was ignored")
+        check(preserved not in fcb.read_bytes()[:8192], "Stale BOOM preservation directive")
     rocket = src / "rocket-chip/src/main/scala"
     with edit(
         src / "boom/src/main/scala/v4/lsu/prefetcher.scala",
@@ -234,8 +238,19 @@ def test(path, work):
         check(hybrid()[0] != digest, "Floating-point multiply-add operand edit was ignored")
     with edit(rocket / "tilelink/Buffer.scala", "in.b.valid := false.B", "in.b.valid := true.B"):
         check(hybrid()[0] != digest, "Uncached tie-off changes did not reach the buffer")
+    # TLBundleA.param takes the maximum of three Scala constants. Widening
+    # permissions beyond the atomic opcode width must reach the tile boundary.
     with edit(rocket / "tilelink/Bundles.scala", "val aWidth = 2", "val aWidth = 4"):
-        hybrid(reject=True)
+        check(hybrid()[0] != digest, "TileLink permission width edit was ignored")
+        rtl = work / "wider"
+        rtl.mkdir()
+        subprocess.run([CHISEL.parent / "direct", fcb, "fast"], cwd=rtl, env=env, check=True)
+        check(
+            re.search(
+                r"output\s+\[3:0\]\s+auto_buffer_out_a_bits_param\b", (rtl / "BoomTile.sv").read_text()
+            ),
+            "Negotiated tile port did not pick up the widened TileLink field",
+        )
     with edit(
         rocket / "diplomacy/Parameters.scala",
         "val default = BufferParams(2)",
@@ -249,6 +264,25 @@ def test(path, work):
         run("--inspect", src, design, reject=True)
         hybrid(reject=True)
     check(hybrid()[0] == digest, "Restoring sources should restore the original hardware")
+
+    # The upstream generator has no fallback type or annotation directory.
+    stale = subprocess.run(
+        [
+            ROOT / "target/release/fc",
+            "cold",
+            "--frontend",
+            "hybrid",
+            "--source",
+            port,
+            "--out",
+            work / "stale",
+        ],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    check(stale.returncode != 0 and b"--upstream" in stale.stderr, "Hybrid accepted a legacy schema path")
 
     # Isolate the second obligation. Successful hart verification alone must
     # never publish a hybrid build when the crossbar proof fails.
