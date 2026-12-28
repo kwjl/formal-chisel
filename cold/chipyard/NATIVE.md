@@ -39,15 +39,16 @@ bodies need a source port update.
 
 | Tile | Evaluated on the native path | Specialized native source |
 | --- | --- | --- |
-| BOOM v3 | 80 generator classes including CDE-driven tile construction, predictor composition, TLB and PTW | 93 constructors |
-| Shuttle, either width | 37 classes including fetch buffer, data array banks and Chisel collection generators | 94 constructors per width, with common classes shared |
-| Vexii | Chipyard port bindings, PMA decoders, integer and floating-point register files | 18 SpinalHDL component ports including execution plugins |
+| BOOM v3 | 128 classes including TAGE tables, branch queues, rename tables, register files, CSR, cache arrays, TLB and PTW | 45 constructors |
+| Shuttle, either width | 111 classes including fetch buffer, cache banks, HardFloat arithmetic and converters, page-table walker and TileLink crossbars | 20 constructors per width, with common classes shared |
+| Vexii | Chipyard bindings, PMA decoders, register files, divider, square root, GShare, streams, TileLink fabric and width conversion | One component containing the main CPU plugin logic |
 
 The optional Scala comparisons in `tests/chipyard_boom3.py --oracle`
 and `tests/chipyard_shuttle.py --scala` compare full tile RTL with fresh
 Chisel builds. The 185 BOOM v3 files and all 136 files for each Shuttle
 width matched byte for byte. These tests cover the negotiated native tile
-boundary. The Vexii comparison runs an upstream SpinalHDL CPU beside
+boundary. The Vexii comparison checks 16 components over 4,096 randomized
+cycles each and runs an upstream SpinalHDL CPU beside
 each native hart. TileLink transfers matched through the dirty cache-line
 handoff at cycle 4,283.
 
@@ -55,7 +56,7 @@ handoff at cycle 4,283.
 make scala-tools
 python3 tests/chipyard_boom3.py --oracle
 python3 tests/chipyard_shuttle.py --scala
-python3 tests/chipyard_vexii_native.py --oracle   # also needs Verilator 5
+python3 tests/chipyard_vexii_native.py --oracle   # also needs Icarus and Verilator 5
 ```
 
 See [Shuttle notices](shuttle/README.md) before redistribution. The pinned
@@ -115,8 +116,9 @@ make verify-direct                 # includes Scala oracle checks
 Each normal native system build runs CIRCT's SystemVerilog importer and
 Lean. `Platform.lean` specializes the hart ID theorem to extracted tile
 bindings and verifies capacity and pairwise separation of source ranges
-and address windows. Vexii adds a proof of the uncached and coherent
-source partitions. Ibex, CVA6 and Sodor also retain their scoped CPU
+and address windows. Vexii checks the uncached and coherent partitions,
+the internal clients' source ranges and the return route for every local
+source ID. Ibex, CVA6 and Sodor also retain their scoped CPU
 proofs. The source extraction, hardware linker and RTL matching are trusted.
 The proofs do not cover ISA execution or protocol correctness.
 
@@ -142,29 +144,43 @@ linking, RTL import and Lean. Installed compilers, SDKs and downloaded
 archives are prerequisites. The timings exclude building the compiler
 executables, network downloads, synthesis and simulation. The benchmark
 checks the SHA-256 identity of the complete RTL file list and contents,
-fabric graph, ROM, DTS, DTB and proof before reporting any ratio.
+fabric graph, ROM, DTS, DTB and proof before reporting any ratio. Both
+paths now compile the fabric while CIRCT lowers the tile. They join
+before linking and verifying the complete system.
 
 | Local wall time in seconds | Run 1 | Run 2 | Run 3 | Median |
 | --- | ---: | ---: | ---: | ---: |
-| Native | 5.244 | 5.188 | 4.942 | 5.188 |
-| Scala Chisel | 46.135 | 45.915 | 43.937 | 45.915 |
+| Native | 4.248 | 4.708 | 5.116 | 4.708 |
+| Scala Chisel | 37.951 | 39.419 | 45.566 | 39.419 |
 
 The [three paired runs](../../benchmarks/native-system.json) on an Apple
-M4 Pro measured **8.85×** for the same native platform. The
-100× target would require a 0.459 s native build. Median generation and
-lowering took 3.008 s and concurrent RTL import and Lean took 2.009 s.
-The benchmark writes the timings and matched artifact digest to
-`build/chipyard/bench-system.json`. The previous run on this machine
-measured 4.432 s native and 33.013 s Scala. Both sides took longer this
-time, so the ratio alone cannot establish a wall-time improvement.
+M4 Pro measured **8.37×** for the 64-hart Large BOOM v4 system. The
+100× target would require 0.394 seconds for the complete native build.
+Native generation and lowering took a median 2.676 seconds. Linked RTL
+import and Lean verification ran concurrently and took a median 1.846
+seconds. Phase medians are computed independently.
 
-Separate alternating backend comparisons isolated the CIRCT changes.
-Forwarding dominated scalar wires after ExpandWhens and scanning modules
-in parallel for constant propagation reduced the BOOM backend median from
-2.276 s to 2.014 s over four pairs. All 220 files matched. A separate
-three-pair comparison of the linked system importer measured 1.981 s with
-`circt-verilog --import-only` and 1.714 s with [check-sv](../direct/check-sv.cpp).
-The latter imports and verifies Moore IR in memory using the same CIRCT
-library, skipping serialization to the null device. The driver falls
-back to the CLI for SDKs without ImportVerilog or when `CIRCT_VERILOG`
-is set. These figures do not measure upstream ChipyardSystem.
+The preceding run measured 5.188 seconds native and 45.915 seconds Scala
+(8.85×). Native wall time decreased 9.3% and Scala wall time decreased
+14.1%. These runs were taken at different times and cannot isolate the
+impact of the compiler changes. The complete artifact digest stayed the
+same. The benchmark writes a new report to
+`build/chipyard/bench-system.json` on each run.
+
+## Direct CIRCT measurements
+
+The compiler now prepares aggregate names while CIRCT infers widths
+and resets. It constructs local dependency graphs across module depths
+in parallel, then checks combinational cycles in child-first order.
+[Eight alternating pairs](../../benchmarks/native-system-direct.json)
+timed only the direct CIRCT step, using fresh BOOM events each time.
+The wall-time median went from 2.267 to 2.217 seconds (2.2% lower).
+All 220 files matched. The first four pairs included concurrent builds.
+The quieter four-pair subset went from 2.169 to 2.143 seconds.
+These small differences can be sensitive to machine load.
+
+[check-sv](../direct/check-sv.cpp) imports and verifies Moore IR in memory
+using the same CIRCT library. The driver falls back to the CLI for SDKs
+without ImportVerilog or when `CIRCT_VERILOG` is set. These figures cover
+the native platform and its shared tile boundary. Whole ChipyardSystem
+builds have a different scope.

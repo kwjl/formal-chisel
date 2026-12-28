@@ -1,0 +1,159 @@
+{
+  "name": "boom",
+  "builders": {
+    "chisel": "66cdfc59a58a9e040732bce993d8555c3d97996d7beef2312525d93ae1b90a36",
+    "baseline": "04c1311b781dc06b524876d7da62c134616a11ff76dc52339636ae8ff3d474ba",
+    "direct": "cbf9534a826432ca7492a3c931fd7e7fcf28f0991d9b0fa51d2555fd6c7c4164"
+  },
+  "samples": [
+    {
+      "tool": "baseline",
+      "pair": 1,
+      "wall_ms": 2288.901708,
+      "mlir_ms": 287.4699,
+      "passes_ms": 1912.446,
+      "shared_modules": 209
+    },
+    {
+      "tool": "direct",
+      "pair": 1,
+      "wall_ms": 2243.191041,
+      "mlir_ms": 285.4252,
+      "passes_ms": 1860.179,
+      "shared_modules": 209
+    },
+    {
+      "tool": "direct",
+      "pair": 2,
+      "wall_ms": 2321.740375,
+      "mlir_ms": 301.8925,
+      "passes_ms": 1921.266,
+      "shared_modules": 209
+    },
+    {
+      "tool": "baseline",
+      "pair": 2,
+      "wall_ms": 3622.395708,
+      "mlir_ms": 345.0412,
+      "passes_ms": 3178.498,
+      "shared_modules": 209
+    },
+    {
+      "tool": "baseline",
+      "pair": 3,
+      "wall_ms": 3781.269417,
+      "mlir_ms": 643.983,
+      "passes_ms": 2993.991,
+      "shared_modules": 209
+    },
+    {
+      "tool": "direct",
+      "pair": 3,
+      "wall_ms": 2628.649958,
+      "mlir_ms": 279.5997,
+      "passes_ms": 2230.477,
+      "shared_modules": 209
+    },
+    {
+      "tool": "direct",
+      "pair": 4,
+      "wall_ms": 2319.522959,
+      "mlir_ms": 329.5992,
+      "passes_ms": 1888.622,
+      "shared_modules": 209
+    },
+    {
+      "tool": "baseline",
+      "pair": 4,
+      "wall_ms": 2119.548416,
+      "mlir_ms": 247.4568,
+      "passes_ms": 1786.169,
+      "shared_modules": 209
+    },
+    {
+      "tool": "baseline",
+      "pair": 5,
+      "wall_ms": 1959.119791,
+      "mlir_ms": 231.9368,
+      "passes_ms": 1640.491,
+      "shared_modules": 209
+    },
+    {
+      "tool": "direct",
+      "pair": 5,
+      "wall_ms": 2190.747625,
+      "mlir_ms": 274.7747,
+      "passes_ms": 1829.873,
+      "shared_modules": 209
+    },
+    {
+      "tool": "direct",
+      "pair": 6,
+      "wall_ms": 2159.175458,
+      "mlir_ms": 283.8482,
+      "passes_ms": 1786.835,
+      "shared_modules": 209
+    },
+    {
+      "tool": "baseline",
+      "pair": 6,
+      "wall_ms": 2245.324917,
+      "mlir_ms": 257.1187,
+      "passes_ms": 1897.579,
+      "shared_modules": 209
+    },
+    {
+      "tool": "baseline",
+      "pair": 7,
+      "wall_ms": 2309.423458,
+      "mlir_ms": 290.3745,
+      "passes_ms": 1926.916,
+      "shared_modules": 209
+    },
+    {
+      "tool": "direct",
+      "pair": 7,
+      "wall_ms": 2127.306625,
+      "mlir_ms": 235.7964,
+      "passes_ms": 1804.374,
+      "shared_modules": 209
+    },
+    {
+      "tool": "direct",
+      "pair": 8,
+      "wall_ms": 2027.559,
+      "mlir_ms": 296.0075,
+      "passes_ms": 1644.762,
+      "shared_modules": 209
+    },
+    {
+      "tool": "baseline",
+      "pair": 8,
+      "wall_ms": 2092.22325,
+      "mlir_ms": 257.647,
+      "passes_ms": 1753.082,
+      "shared_modules": 209
+    }
+  ],
+  "identity": {
+    "events_sha256": "36af161236ef45b87c68005b40b405695a7248aa5d6796de8b1f5e15f81ac57b",
+    "files": 220,
+    "rtl_sha256": "f8d6f11b9c82b3006ee44ec223ee6c243827fb2cd8ac31ecc272bdf34b673f00"
+  },
+  "medians": {
+    "baseline": {
+      "wall_ms": 2267.1133124999997,
+      "mlir_ms": 272.55845,
+      "passes_ms": 1905.0124999999998
+    },
+    "direct": {
+      "wall_ms": 2216.969333,
+      "mlir_ms": 284.6367,
+      "passes_ms": 1845.026
+    }
+  },
+  "design": "Large BOOM v4, cold/src/main/scala/Elaborate.scala",
+  "scope": "Direct CIRCT fast profile only, fresh frontend events before each timed invocation. Pairs 1-4 include concurrent builds. Pairs 5-8 are a quieter rerun.",
+  "baseline_commit": "db3094c",
+  "direct_commit": "a536d8a"
+}
