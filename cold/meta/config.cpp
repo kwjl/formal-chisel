@@ -338,6 +338,8 @@ struct Evaluator {
 
   explicit Evaluator(const path &sources, int beat, int block, int bits);
 
+  path boom;
+  void importBoom();
   void load(const path &file);
   void extend(Slice s, const Env &scope);
   void install(const string &name, Slice args, const Env &scope);
@@ -452,14 +454,22 @@ void Evaluator::load(const path &file) {
   }
 }
 
-Evaluator::Evaluator(const path &sources, int beat, int blockSize, int bits) {
-  auto boom = sources / "boom/src/main/scala/v4";
-  auto rocket = sources / "rocket-chip/src/main/scala";
+// Rocket Chip supplies the base parameter classes for both tile families.
+// Bring BOOM into scope on demand, including in mixed Config compositions.
+void Evaluator::importBoom() {
+  if (boom.empty() || !std::filesystem::exists(boom))
+    return;
   for (auto path :
        {"common/config-mixins.scala", "common/parameters.scala",
         "common/consts.scala", "common/tile.scala",
         "exu/issue-units/issue-unit.scala", "ifu/fetch-target-queue.scala"})
     load(boom / path);
+  boom.clear();
+}
+
+Evaluator::Evaluator(const path &sources, int beat, int blockSize, int bits)
+    : boom(sources / "boom/src/main/scala/v4") {
+  auto rocket = sources / "rocket-chip/src/main/scala";
   for (auto path :
        {"rocket/Configs.scala", "rocket/RocketCore.scala",
         "rocket/HellaCache.scala", "rocket/ICache.scala",
@@ -544,6 +554,8 @@ void Evaluator::install(const string &name, Slice args, const Env &scope) {
     extend(args, scope);
     return;
   }
+  if (!classes.contains(name))
+    importBoom();
   auto it = classes.find(name);
   if (it == classes.end())
     bad(args, "unsupported Config fragment " + name);
@@ -689,6 +701,8 @@ Env Evaluator::bind(const Signature &formals, Slice args, const Env &scope) {
 
 V Evaluator::construct(const string &name, Slice args, const Env &scope) {
   V v(name);
+  if (name.starts_with("Boom") || name == "IssueParams" || name == "FtqParameters")
+    importBoom();
   auto sig = products.find(name);
   if (sig != products.end())
     v.fields = bind(sig->second, args, scope);

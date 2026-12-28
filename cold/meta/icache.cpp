@@ -1,7 +1,9 @@
 #include "execution.h"
+#include "rocket_tile.h"
 #include <bit>
+#include <sstream>
 
-// BOOM's two-bank ICache. The Scala evaluator here adds SyncReadMem ports,
+// BOOM and Rocket ICache. The Scala evaluator here adds SyncReadMem ports,
 // DescribedSRAM, way-wise collections and the TileLink reader primitives
 // to the expressions used by this generator.
 namespace native::upstream {
@@ -41,21 +43,26 @@ struct Cache : Module {
   std::map<string, unsigned> serial;
   string target, assertion;
   unsigned line = 0;
+  bool rocket;
   unsigned opcode;
   Cache(Program &p, const Tree &tree, const Boundary &b, const Value &tile)
-      : Module(p, "ICache", "ICache", "auto", "AutoBundle_11"), boundary(b),
-        edge(b.from("frontend.masterNode")), tree(tree), core(tile.at("core")) {
+      : Module(p, "ICache", "ICache", "auto",
+               tile.type == "RocketTileParams" ? "RocketICacheAuto"
+                                               : "AutoBundle_11"),
+        boundary(b), edge(b.from("frontend.masterNode")), tree(tree),
+        core(tile.at("core")), rocket(tile.type == "RocketTileParams") {
     auto &cfg = tile.at("icache");
     ways = cfg.at("nWays").asInt();
     sets = cfg.at("nSets").asInt();
     word = cfg.at("fetchBytes").asInt() * 8;
     block = cfg.at("blockBytes").asInt();
     require(ways >= 2 && ways <= 64 && sets >= 2 && sets <= 4096 &&
-                word == edge.dataBits && edge.beatBytes == 16 &&
+                (rocket ? word == 32 : word == edge.dataBits) &&
+                edge.dataBits == 128 && edge.beatBytes == 16 &&
                 edge.addressBits == 32 && edge.minLatency > 0 && !edge.hasBCE &&
                 edge.sizeBits == 4 && edge.sourceBits == 1 &&
                 edge.sinkBits == 4 && core.at("useVM").asBool(),
-            "unsupported linked BOOM ICache geometry");
+            "unsupported linked ICache geometry");
     lg(ways);
     off = lg(block);
     untag = off + lg(sets);
@@ -75,8 +82,9 @@ struct Cache : Module {
              {"lgCacheBlockBytes", to_string(off)},
              {"DontCare", "DontCare"}};
     cls.ports.replace(0, 4, program_detail::word(4));
-    cls.ports += program_detail::field("io", true) +
-                 p.bundles.at("ICacheBundle").encoded;
+    cls.ports +=
+        program_detail::field("io", true) +
+        p.bundles.at(rocket ? "RocketICacheBundle" : "ICacheBundle").encoded;
     def("masterNodeOut", "Wire(TLBundle_2)");
     emit("invalidate(TLBundle_2, masterNodeOut)");
     assign("auto.master_out", "masterNodeOut");
@@ -343,12 +351,12 @@ struct Cache : Module {
   }
   string read(const string &mem, const string &addr, const string &enable,
               bool tags) {
-    auto id = node(tags ? "_" + target + "_WIRE" : "_WIRE",
+    auto id = node(tags || rocket ? "_" + target + "_WIRE" : "_WIRE",
                    "Wire(" + bits(lg(tags ? sets : depth)) + ")");
     assign(id, "DontCare");
     when(enable);
     assign(id, addr);
-    auto out = node(tags ? target : "MPORT",
+    auto out = node(tags || rocket ? target : "MPORT",
                     "memPort(" + mem + ", read, " + id + ", clock)");
     emit("}");
     return out;
@@ -379,6 +387,20 @@ struct Cache : Module {
     auto x = lookup(s.id());
     while (s.take(".")) {
       auto field = s.id();
+      if (rocket) {
+        if (field == "error")
+          return op("or", zero, zero);
+        if (field == "uncorrectable" || field == "correctable")
+          return zero;
+        if (field == "uncorrected")
+          return x;
+        if (field == "asBool")
+          return slice(x, 0);
+        if (field == "asUInt") {
+          s.expect(".orR");
+          return op("orr", pack(target, lanes(x, ways)));
+        }
+      }
       if (field == "fire")
         return fire(x);
       if (field == "U")
@@ -404,7 +426,8 @@ struct Cache : Module {
         s.expect(",");
         auto ren = expr(s);
         s.expect(")");
-        return read(x, addr, ren, x == "tag_array");
+        return read(x, addr, ren,
+                    x == "tag_array" || (rocket && x == lookup("tag_array")));
       }
       if (x == "masterNodeOut" &&
           (field == "b" || field == "c" || field == "e")) {
@@ -428,6 +451,9 @@ struct Cache : Module {
     return x;
   }
   string atom(Scala &s) {
+    if (rocket)
+      if (auto v = rocketAtom(s); !v.empty())
+        return v;
     if (s.take("true.B"))
       return one;
     if (s.take("false.B"))
@@ -469,9 +495,11 @@ struct Cache : Module {
       if ((names.contains("mem_idx0") && x == names.at("mem_idx0")) ||
           (names.contains("mem_idx1") && x == names.at("mem_idx1")))
         type = bits(lg(depth));
-      auto id = target == "s2_miss" || target == "s1_bankid" ? target + "_REG"
-                : target.empty()                             ? "REG"
-                                                             : target;
+      auto id = target == "s2_miss" || target == "s1_bankid" ||
+                        target == "s2_request_refill"
+                    ? target + "_REG"
+                : target.empty() ? "REG"
+                                 : target;
       return reg(id, type, x, init);
     }
     if (s.take("RegEnable(")) {
@@ -479,18 +507,38 @@ struct Cache : Module {
       s.expect(",");
       auto pred = expr(s);
       s.expect(")");
-      auto out = reg(target, bits(edge.addressBits), "");
+      auto t = bits(edge.addressBits);
+      bool packed = rocket && s.take(".asUInt.orR");
+      if (rocket)
+        t = x == "io.req.bits.addr" || x == "s1_vaddr" ? "U39"
+            : x == "s1_dout"                           ? vectorType(word)
+            : x == "s1_tag_disparity" || target == "s2_tag_hit" ? vec(ways)
+            : x == "io.s1_paddr" ? bits(edge.addressBits)
+                                 : "U1";
+      auto out = reg(packed ? target + "_r" : target, t, "");
       when(pred);
       assign(out, x);
       emit("}");
-      return out;
+      return packed ? op("orr", pack(target, lanes(out, ways))) : out;
     }
     if (s.take("Cat(")) {
       auto hi = expr(s);
       s.expect(",");
       auto lo = expr(s);
+      if (rocket && s.take(",")) {
+        hi = named(target + "_hi", op("cat", hi, lo));
+        lo = expr(s);
+      }
       s.expect(")");
-      return op("cat", hi, lo);
+      auto cat = op("cat", hi, lo);
+      if (rocket && s.take(".pad(")) {
+        auto w = number(expr(s));
+        s.expect(")");
+        if (w > lg(sets) +
+                    std::max<unsigned>(1, std::bit_width(number(lookup("i")))))
+          cat = op("pad", cat, to_string(w));
+      }
+      return cat;
     }
     if (s.take("Mux(")) {
       auto pred = expr(s);
@@ -499,7 +547,15 @@ struct Cache : Module {
       s.expect(",");
       auto b = expr(s);
       s.expect(")");
-      return op("mux", pred, a, b);
+      auto v = op("mux", pred, a, b);
+      if (rocket && s.take("(")) {
+        auto hi = number(expr(s));
+        s.expect(",");
+        auto lo = number(expr(s));
+        s.expect(")");
+        return slice(v, hi, lo);
+      }
+      return v;
     }
     if (s.take("OHToUInt(")) {
       auto arg = expr(s);
@@ -544,10 +600,10 @@ struct Cache : Module {
   }
   string expr(Scala &s, int precedence = 0) {
     static const std::map<string_view, std::pair<int, string>> operators{
-        {"||", {0, "or"}},  {"|", {0, "or"}},   {"&&", {1, "and"}},
-        {"===", {2, "eq"}}, {"<=", {3, "leq"}}, {"<<", {3, "shl"}},
-        {">>", {3, "shr"}}, {"+", {4, "add"}},  {"-", {4, "sub"}},
-        {"/", {5, "div"}}};
+        {">", {3, "gt"}},   {"*", {5, "mul"}},  {"||", {0, "or"}},
+        {"|", {0, "or"}},   {"&&", {1, "and"}}, {"===", {2, "eq"}},
+        {"<=", {3, "leq"}}, {"<<", {3, "shl"}}, {">>", {3, "shr"}},
+        {"+", {4, "add"}},  {"-", {4, "sub"}},  {"/", {5, "div"}}};
     auto a = atom(s);
     for (;;) {
       auto it = operators.find(s.peek());
@@ -560,6 +616,8 @@ struct Cache : Module {
         auto x = number(a), y = number(b);
         if (fn == "add")
           x += y;
+        else if (fn == "mul")
+          x *= y;
         else if (fn == "sub" && x >= y)
           x -= y;
         else if (fn == "div" && y)
@@ -806,6 +864,7 @@ struct Cache : Module {
     s.expect("var mem_idx0:UInt=null var mem_idx1:UInt=null");
     statements(s, true);
   }
+#include "rocket_icache.h"
   void run() {
     Scala widths(readSource(tree.rocket / "tile/L1Cache.scala"));
     widths.seek(
@@ -866,5 +925,47 @@ struct Cache : Module {
 void buildICache(Program &p, const Tree &tree, const Boundary &b,
                  const Value &tile) {
   Cache(p, tree, b, tile).run();
+}
+
+void buildRocketICache(Program &p, const Tree &tree, const Boundary &b,
+                       const Value &tile) {
+  auto &cfg = tile.at("icache");
+  require(
+      tile.type == "RocketTileParams" && cfg.at("latency").asInt() == 2 &&
+          !cfg.at("prefetch").asBool() && cfg.at("cacheIdBits").asInt() == 0 &&
+          cfg.at("itimAddr").type == "None" &&
+          cfg.at("rowBits").asInt() ==
+              int(b.from("frontend.masterNode").dataBits) &&
+          cfg.at("tagECC").type == "None" && cfg.at("dataECC").type == "None",
+      "unsupported Rocket ICache parameters");
+  Scala s(readSource(tree.rocket / "rocket/ICache.scala"));
+  s.seek(
+      "class ICacheResp(outer:ICache)extends Bundle{val "
+      "data=UInt((outer.icacheParams.fetchBytes*8).W) val replay=Bool() val "
+      "ae=Bool()}"
+      "class ICachePerfEvents extends Bundle{val acquire=Bool()}"
+      "class ICacheBundle(val outer:ICache)extends CoreBundle()(outer.p){val "
+      "req=Flipped(Decoupled(new ICacheReq))"
+      "val s1_paddr=Input(UInt(paddrBits.W)) val "
+      "s2_vaddr=Input(UInt(vaddrBits.W)) val s1_kill=Input(Bool()) val "
+      "s2_kill=Input(Bool())"
+      "val s2_cacheable=Input(Bool()) val s2_prefetch=Input(Bool()) val "
+      "resp=Valid(new ICacheResp(outer)) val invalidate=Input(Bool())"
+      "val errors=new ICacheErrors val perf=Output(new ICachePerfEvents()) val "
+      "clock_enabled=Input(Bool()) val keep_clock_enabled=Output(Bool())}");
+  record(p, "RocketICacheResp",
+         {"data: " + bits(cfg.at("fetchBytes").asInt() * 8), "replay: U1",
+          "ae: U1"});
+  record(p, "RocketICacheValid", {"valid: U1", "bits: RocketICacheResp"});
+  record(p, "RocketICachePerfEvents", {"acquire: U1"});
+  record(p, "RocketICacheAuto", {"master_out: TLBundle_2"});
+  record(p, "RocketICacheBundle",
+         {"flip req: DecoupledIO_ICacheReq", "flip s1_paddr: U32",
+          "flip s2_vaddr: U39", "flip s1_kill: U1", "flip s2_kill: U1",
+          "flip s2_cacheable: U1", "flip s2_prefetch: U1",
+          "resp: RocketICacheValid", "flip invalidate: U1",
+          "errors: RocketICacheErrors", "perf: RocketICachePerfEvents",
+          "flip clock_enabled: U1", "keep_clock_enabled: U1"});
+  Cache(p, tree, b, tile).rocketRun();
 }
 } // namespace native::upstream

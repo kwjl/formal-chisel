@@ -1,6 +1,7 @@
 // Native Chisel compiler. Parse a class once, then instantiate its children
 // in declaration order. Only the resulting per-build events cross into CIRCT.
 #include "../meta/api.h"
+#include "../meta/interpreter.h"
 #include "program.h"
 #include "scala.h"
 #include <algorithm>
@@ -587,30 +588,40 @@ int main(int argc, char **argv) {
       program =
           native::upstream::hybrid(argv[2], argv[3], argv[4], argv[5], argv[6]);
       output = argv[7];
-    } else if (mode == "--module") {
+    } else if (mode == "--module" || mode == "--generate") {
       if (argc < 5)
-        error("usage: chisel --module output.fcb class file.scala... "
+        error("usage: chisel --generate output.fcb class file.scala... "
               "[param=integer ...]");
       output = argv[2];
-      program.top = native::program_detail::name(argv[3]);
-      program.annotations = "[]";
-      auto &cls = program.classes[program.top];
-      cls.base = cls.name = program.top;
+      auto top = native::program_detail::name(argv[3]);
+      vector<filesystem::path> files;
+      map<string, int> params;
       for (int i = 4; i < argc; ++i) {
         string_view arg = argv[i];
-        if (arg.ends_with(".scala"))
-          cls.scala += native::program_detail::read(argv[i]) + "\n";
-        else {
-          auto [key, value] = native::program_detail::split(arg, "=");
-          if (!cls.params
-                   .emplace(native::program_detail::name(key),
-                            native::program_detail::integer(value))
-                   .second)
-            error("duplicate parameter " + string(key));
+        if (arg.ends_with(".scala")) {
+          files.emplace_back(arg);
+          continue;
         }
+        auto [key, value] = native::program_detail::split(arg, "=");
+        if (key.empty() ||
+            !params.emplace(string(key), native::program_detail::integer(value))
+                 .second)
+          error("empty or duplicate parameter " + string(key));
       }
-      if (cls.scala.empty())
+      if (files.empty())
         error("expected at least one .scala file");
+      if (mode == "--generate") {
+        program = native::upstream::interpret(files, top, params);
+      } else {
+        program.top = top;
+        program.annotations = "[]";
+        auto &cls = program.classes[top];
+        cls.base = cls.name = top;
+        for (auto &[key, value] : params)
+          cls.params[native::program_detail::name(key)] = value;
+        for (auto &path : files)
+          cls.scala += native::program_detail::read(path) + "\n";
+      }
     } else {
       if (argc != 3)
         error("usage: chisel source-directory output.fcb");

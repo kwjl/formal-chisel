@@ -1,10 +1,11 @@
 #include "execution.h"
+#include "plru.h"
 #include <bit>
 #include <sstream>
 
-// Native elaboration for the single-way L2 TLB and Sv39 walker selected by
-// BOOM. Hardware expressions (including PTE methods and branch conditions)
-// are parsed directly from PTW.scala.
+// The Sv39 walker supports BOOM's single-way L2 TLB and both
+// non-leaf PTE caches generated for Rocket. Hardware expressions (including PTE
+// methods and branch conditions) are parsed directly from PTW.scala.
 namespace native::upstream {
 namespace {
 const string zero = "0.U(1.W)", one = "1.U(1.W)";
@@ -42,10 +43,28 @@ struct PTW : Module {
   unsigned levels, xlen, paddr, ppn, vpn, ways, sets, entries, indexBits,
       portCount, pmpCount;
   unsigned page = 12, levelBits = 9;
-  unsigned clockGateBit = 0;
+  unsigned clockGateBit = 0, chickenIndex = 2, pteEntries = 0;
+  static string interface(Program &p, const Tree &t, const Value &tile) {
+    if (tile.type != "RocketTileParams")
+      return "Bundle_113";
+    Scala ports(readSource(t.rocket / "rocket/PTW.scala"));
+    ports.seek("var nPTWPorts=");
+    auto n = num(ports.next());
+    ports.seek("new PTW(outer.nPTWPorts)");
+    Scala front(readSource(t.rocket / "rocket/Frontend.scala"));
+    front.seek("nPTWPorts+=");
+    n += num(front.next());
+    require(n == 2, "unsupported Rocket PTW clients");
+    record(p, "RocketPTWIO",
+           {"flip requestor: Vec(" + to_string(n) + ", TLBPTWIO)",
+            "mem: HellaCacheIO", "dpath: DatapathPTWIO"});
+    return "RocketPTWIO";
+  }
   PTW(Program &p, const Tree &t, const Boundary &b, const Value &tile)
-      : Module(p, "PTW", "PTW", "io", "Bundle_113"), tree(t), boundary(b) {
+      : Module(p, "PTW", "PTW", "io", interface(p, t, tile)), tree(t),
+        boundary(b) {
     auto &core = tile.at("core");
+    auto rocket = tile.type == "RocketTileParams";
     levels = core.at("pgLevels").asInt();
     xlen = core.at("xLen").asInt();
     paddr = b.addressBits;
@@ -55,28 +74,47 @@ struct PTW : Module {
     entries = core.at("nL2TLBEntries").asInt();
     pmpCount = core.at("nPMPs").asInt();
     require(levels == 3 && xlen == 64 && paddr == 32 && ways == 1 &&
-                entries == 512 && pmpCount == 8 && core.at("useVM").asBool() &&
+                entries == (rocket ? 0u : 512u) && pmpCount == 8 &&
+                core.at("useVM").asBool() &&
                 !tile.at("dcache").at("clockGate").asBool(),
             "unsupported linked PTW geometry");
     sets = entries / ways;
-    indexBits = std::bit_width(sets - 1);
-    Scala ports(readSource(t.boom / "common/tile.scala"));
-    ports.seek("val ptwPorts=ListBuffer(");
-    portCount = 0;
-    do {
-      ports.ref();
-      ++portCount;
-    } while (ports.take(","));
-    ports.expect(")");
-    ports.seek("new PTW(ptwPorts.length)");
-    require(portCount == 3, "unsupported number of PTW clients");
-    Scala params(readSource(t.boom / "common/parameters.scala"));
-    params.seek("val pmpGranularity:Int=4");
-    params.seek("val nPTECacheEntries=0 val useHypervisor=false");
-    params.seek("override def decls=enableOOOCSR.toSeq ++ enableBPDCSR.toSeq "
-                "++ bpmCSR.toSeq ++ chickenCSR ++ Seq(marchid)");
+    indexBits = sets ? std::bit_width(sets - 1) : 0;
+    if (rocket) {
+      checkPLRU(t);
+      portCount = 2;
+      pteEntries = core.at("nPTECacheEntries").asInt();
+      require(pteEntries >= 2 && pteEntries <= 64 &&
+                  std::has_single_bit(pteEntries) &&
+                  !core.at("useHypervisor").asBool() &&
+                  !core.at("branchPredictionModeCSR").asBool(),
+              "unsupported Rocket PTE cache");
+      Scala params(readSource(t.rocket / "rocket/RocketCore.scala"));
+      params.seek("val pmpGranularity:Int=if(useHypervisor)4096 else 4");
+      params.seek("class RocketCustomCSRs");
+      params.seek(
+          "override def decls=super.decls :+ marchid :+ mvendorid :+ mimpid");
+      chickenIndex = 0;
+    } else {
+      Scala ports(readSource(t.boom / "common/tile.scala"));
+      ports.seek("val ptwPorts=ListBuffer(");
+      portCount = 0;
+      do {
+        ports.ref();
+        ++portCount;
+      } while (ports.take(","));
+      ports.expect(")");
+      ports.seek("new PTW(ptwPorts.length)");
+      require(portCount == 3, "unsupported number of PTW clients");
+      Scala params(readSource(t.boom / "common/parameters.scala"));
+      params.seek("val pmpGranularity:Int=4");
+      params.seek("val nPTECacheEntries=0 val useHypervisor=false");
+      params.seek("override def decls=enableOOOCSR.toSeq ++ enableBPDCSR.toSeq "
+                  "++ bpmCSR.toSeq ++ chickenCSR ++ Seq(marchid)");
+    }
     Scala custom(readSource(t.rocket / "tile/CustomCSRs.scala"));
     custom.seek("protected def bpmCSR:Option[CustomCSR]=None");
+    custom.seek("def decls:Seq[CustomCSR]=bpmCSR.toSeq++chickenCSR");
     custom.seek("def disableDCacheClockGate=getOrElse(chickenCSR,_.value(");
     clockGateBit = num(custom.next());
     custom.expect("),false.B)");
@@ -106,6 +144,7 @@ struct PTW : Module {
   string pref(const string &id) const {
     return target.empty() ? id : target + "_" + id;
   }
+  string prefix(const string &id) const { return pref(id); }
   string stem() const { return target.empty() ? "_T" : "_" + target + "_T"; }
   string node(const string &id, const string &rhs) {
     auto key = fresh(id);
@@ -355,8 +394,8 @@ struct PTW : Module {
           x = index(x, num(idx));
         else
           x += "[" +
-               slice(op("or", idx, lit(0, std::bit_width(portCount - 1))), 1,
-                     0) +
+               slice(op("or", idx, lit(0, std::bit_width(portCount - 1))),
+                     std::bit_width(portCount - 1) - 1, 0) +
                "]";
       }
     }
@@ -364,6 +403,8 @@ struct PTW : Module {
       auto id = s.id();
       if (id == "B" || id == "U")
         return lit(num(x));
+      if (id == "orR" && key == "hits")
+        return op("orr", x);
       if (id == "fire")
         return op("and", x + ".ready", x + ".valid");
       if (id == "requestor") {
@@ -371,7 +412,7 @@ struct PTW : Module {
         x = index(x + ".requestor", num(expr(s)));
         s.expect(")");
       } else if (id == "disableDCacheClockGate")
-        return slice(x + ".csrs[2].value", clockGateBit);
+        return slice(index(x + ".csrs", chickenIndex) + ".value", clockGateBit);
       else if (id == "additionalPgLevels")
         return zero;
       else if (id == "orR" && key == "s2_hit_vec")
@@ -833,18 +874,156 @@ struct PTW : Module {
     s.expect(",");
     auto entry = expr(s);
     s.expect(")}else");
+    auto pteBody = s;
     s.skipBlock();
     for (unsigned i = 0; i < 2; ++i) {
       s.expect("val (");
-      env[s.id()] = hit;
+      auto hitName = s.id();
       s.expect(",");
-      env[s.id()] = entry;
+      auto dataName = s.id();
       s.expect(")=makePTECache(");
       s.expect(i ? "true)" : "false)");
+      if (pteEntries)
+        pteCache(pteBody, i, hitName, dataName);
+      else {
+        env[hitName] = hit;
+        env[dataName] = entry;
+      }
     }
     until(s, "val (l2_hit");
   }
+  // Inline makePTECache for each Scala Boolean, with separate lexical
+  // bindings for the two copies of the same state machine.
+  void pteCache(Scala s, bool stage2, const string &hitName,
+                const string &dataName) {
+    auto scope = env;
+    auto n = pteEntries;
+    auto plru = PseudoLRU{*this};
+    s.expect("{val plru=new PseudoLRU(coreParams.nPTECacheEntries)"
+             "val valid=RegInit(0.U(coreParams.nPTECacheEntries.W))"
+             "val "
+             "tags=Reg(Vec(coreParams.nPTECacheEntries,UInt((if("
+             "usingHypervisor)1+vaddrBits else paddrBits).W)))"
+             "val "
+             "data=Reg(Vec(coreParams.nPTECacheEntries,UInt((if("
+             "usingHypervisor&&s2)vpnBits else ppnBits).W)))");
+    auto state = reg("state_reg", bits(n - 1), lit(0, n - 1));
+    auto valid = env["valid"] = reg("valid", bits(n), lit(0, n));
+    auto tags = env["tags"] = reg("tags", vectorType(n, paddr));
+    auto data = env["data"] = reg("data", vectorType(n, ppn));
+    for (string key : {"can_hit", "can_refill"}) {
+      s.expect("val " + key + "=if(s2)");
+      target = key;
+      auto yes = s.before("else");
+      s.expect("else");
+      auto no = s.before("val");
+      Scala active(stage2 ? yes : no);
+      env[key] = named(key, expr(active));
+      require(active.peek().empty(), "unsupported PTW condition " + key);
+    }
+    s.expect(
+        "val tag=if(s2)Cat(true.B,stage2_pte_cache_addr.padTo(vaddrBits))"
+        "else Cat(r_req.vstage1,pte_addr.padTo(if(usingHypervisor)vaddrBits "
+        "else paddrBits))");
+    target = "tag";
+    auto addr = stage2 ? op("cat", lit(0, vpn + page - 1),
+                            lookup("stage2_pte_cache_addr"))
+                       : lookup("pte_addr");
+    auto tag = named(target, op("cat", stage2 ? one : "r_req.vstage1", addr));
+    s.expect("val hits=tags.map(_===tag).asUInt & valid");
+    target = "hits";
+    vector<string> match;
+    for (unsigned i = 0; i < n; i++)
+      match.push_back(op("eq", index(tags, i), tag));
+    auto low = pack(match, "hits_lo", 0, n / 2),
+         high = pack(match, "hits_hi", n / 2, n / 2);
+    auto hits = env["hits"] =
+        named(target, op("and", op("cat", high, low), valid));
+    target = "hit";
+    s.expect("val hit=");
+    env["hit"] = named(hitName, expr(s));
+    auto open = [&]() {
+      target.clear();
+      s.expect("when(");
+      when(expr(s));
+      s.expect("){");
+    };
+    auto touch = [&](const string &index) {
+      target = "state_reg";
+      auto way = named(pref("touch_way_sized"),
+                       slice(index, std::bit_width(n - 1) - 1, 0));
+      assign(state, plru.nextState(state, way, n));
+      target.clear();
+    };
+    open();
+    s.expect("val r=Mux(valid.andR,plru.way,PriorityEncoder(~valid))");
+    target = "r";
+    auto full = op("andr", valid);
+    auto older = plru.olderWay(state, n);
+    auto invalid = op("not", valid);
+    auto unpack = [&](const string &x) {
+      vector<string> v;
+      for (unsigned i = 0; i < n; i++)
+        v.push_back(slice(x, i));
+      return v;
+    };
+    auto available = unpack(invalid);
+    auto chosen = lit(n - 1);
+    for (unsigned i = n - 1; i-- > 0;)
+      chosen = op("mux", available.at(i), lit(i), chosen);
+    auto r = env["r"] = named(target, op("mux", full, older, chosen));
+    s.expect("valid:=");
+    target = "valid";
+    assign(valid, expr(s));
+    s.expect("tags(r):=tag data(r):=");
+    target = "data";
+    assign(tags + "[" + r + "]", tag);
+    assign(data + "[" + r + "]", expr(s));
+    s.expect("plru.access(r)}");
+    touch(r);
+    emit("}");
+    open();
+    s.expect("plru.access(OHToUInt(");
+    auto idx = expr(s);
+    s.expect("))}");
+    touch(plru.oneHot(idx, n));
+    emit("}");
+    open();
+    s.expect("valid:=");
+    assign(valid, expr(s));
+    s.expect("}");
+    emit("}");
+    s.expect("val lcount=if(s2)aux_count else count for");
+    env["lcount"] = stage2 ? "aux_count" : "count";
+    loop(s);
+    s.expect("(hit,Mux1H(hits,data))}");
+    target.clear();
+    auto conditions = unpack(hits);
+    vector<string> terms;
+    for (unsigned i = 0; i < n; i++)
+      terms.push_back(op("mux", conditions[i], index(data, i), zero));
+    auto value = terms.front();
+    for (unsigned i = 1; i < n; i++)
+      value = op("or", value, terms[i]);
+    wire(dataName, bits(ppn), value);
+    env = std::move(scope);
+  }
   void tlb(Scala &s) {
+    if (!entries) {
+      s.expect("val(l2_hit,l2_error,l2_pte,l2_tlb_ram)=if(coreParams."
+               "nL2TLBEntries==0)(");
+      env["l2_hit"] = expr(s);
+      s.expect(",");
+      env["l2_error"] = expr(s);
+      s.expect(",WireDefault(0.U.asTypeOf(new PTE)),None)else");
+      auto init = wire("_WIRE_1", "PTE");
+      for (auto &[field, width] : fields.at("PTE"))
+        assign(init + "." + field, lit(0, width));
+      wire("l2_pte", "PTE", init);
+      s.skipBlock();
+      until(s, "val pageGranularityPMPs");
+      return;
+    }
     s.expect(
         "val(l2_hit,l2_error,l2_pte,l2_tlb_ram)=if(coreParams.nL2TLBEntries==0)"
         "(false.B,false.B,WireDefault(0.U.asTypeOf(new PTE)),None)else{"

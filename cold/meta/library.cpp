@@ -26,6 +26,8 @@ unsigned logWidth(int count) {
   return std::bit_width(unsigned(count - 1));
 }
 
+} // namespace
+
 // Match chisel3.util.Arbiter: low indices have priority. The last input
 // supplies bits and chosen in the don't-care case of no valid requests.
 void arbiter(Program &p, const string &key, const string &payload, unsigned n) {
@@ -102,6 +104,7 @@ void fibonacci(Program &p, const string &key, unsigned n) {
   r.assign("io.out", "state");
 }
 
+namespace {
 unsigned tageTables(Scala &tage) {
   tage.seek(
       "case class BoomTageParams(tableInfo: Seq[Tuple3[Int,Int,Int]] = Seq(");

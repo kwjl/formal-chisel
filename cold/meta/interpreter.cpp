@@ -1,0 +1,2955 @@
+// Source-set elaboration. Only declarations reachable from the chosen top are
+// evaluated. Class and method bodies are spans into the original syntax tree.
+// Hardware is emitted at the point where a Scala expression constructs Data.
+#include "interpreter.h"
+#include "regfile.h"
+#include "rename_link.h"
+#include "rocket_tile.h"
+#include <cmath>
+#include <deque>
+
+namespace native::upstream {
+namespace {
+using namespace elab;
+using std::map;
+using std::pair;
+using std::set;
+
+const map<string, int> precedence = {
+    {"flatMap", 1}, {"contains", 1}, {"until", 1}, {"to", 1},  {"by", 1},
+    {"zip", 1},     {"max", 1},      {"min", 1},   {"map", 1}, {"filter", 1},
+    {"foreach", 1}, {"reduce", 1},   {"||", 2},    {"|", 2},   {"^", 3},
+    {"&&", 4},      {"&", 4},        {"==", 5},    {"!=", 5},  {"===", 5},
+    {"=/=", 5},     {"<", 6},        {"<=", 6},    {">", 6},   {">=", 6},
+    {">==", 6},     {"<<", 6},       {">>", 6},    {"->", 8},  {":+", 8},
+    {"+:", 8},      {"++", 8},       {"+", 8},     {"-", 8},   {"+&", 8},
+    {"-&", 8},      {"+%", 8},       {"-%", 8},    {"*", 9},   {"/", 9},
+    {"%", 9},       {"##", 10}};
+
+// The shared Scala lexer also serves simpler one-class compilers. Recover
+// composite operators used by this dialect before splitting statements.
+void operators(vector<Node> &nodes, unsigned depth = 0) {
+  require(depth <= 256, "nested Scala syntax exceeds expansion limit");
+  vector<Node> out;
+  for (auto &n : nodes) {
+    if (!n.args.empty())
+      operators(n.args, depth + 1);
+    if (!out.empty() && out.back().line == n.line) {
+      auto together = out.back().text + n.text;
+      if (together == "+&" || together == "-&" || together == "+%" ||
+          together == "-%" || together == ">==" || together == "::" ||
+          together == ":+" || together == "+=") {
+        out.back().text = together;
+        continue;
+      }
+    }
+    out.push_back(std::move(n));
+  }
+  nodes = std::move(out);
+}
+Code statementOf(Code &body) {
+  require(!body.empty(), "expected Scala statement");
+  size_t j = 1;
+  while (j < body.size()) {
+    auto &a = body[j - 1], &b = body[j];
+    if (b.text == ";")
+      break;
+    // Group nodes store the opening line. A curried call can continue
+    // directly after a multiline argument list.
+    if (a.text == "(" && b.text == "(" && !a.args.empty() &&
+        a.args.back().line > a.line && a.args.back().line + 1 == b.line) {
+      ++j;
+      continue;
+    }
+    if (b.line != a.line && b.text != "." && b.text != "else" &&
+        b.text != "{" && b.text != "with" && b.text != "extends" &&
+        a.text != "=" && a.text != "." && a.text != ":=" && a.text != "<>" &&
+        a.text != "=>" && a.text != "else" && !precedence.contains(a.text) &&
+        !precedence.contains(b.text) &&
+        !(j >= 2 && a.text == "(" &&
+          (body[j - 2].text == "if" || body[j - 2].text == "for" ||
+           body[j - 2].text == "when")))
+      break;
+    ++j;
+  }
+  auto part = body.first(j);
+  while (j < body.size() && body[j].text == ";")
+    ++j;
+  body = body.subspan(j);
+  return part;
+}
+string ident(const string &s) {
+  require(!s.empty() && !std::isdigit(static_cast<unsigned char>(s[0])),
+          "invalid identifier " + s);
+  return program_detail::name(s);
+}
+string vecType(int n, const string &t) {
+  return "Vec(" + to_string(n) + ", " + t + ")";
+}
+bool vectorType(const string &t) { return t.starts_with("Vec("); }
+string element(const string &t) {
+  require(vectorType(t), "expected Vec, got " + t);
+  auto n = t.find(", ") + 2;
+  return t.substr(n, t.size() - n - 1);
+}
+int length(const string &t) {
+  require(vectorType(t), "expected Vec, got " + t);
+  return number(t.substr(4, t.find(',') - 4));
+}
+
+struct Scope;
+// Values are Scala objects, collections, closures and constants, or Chisel
+// hardware and Data types. A signal's name is its path in the module, whereas
+// an object's members live in its lexical scope. Source spans and scopes are
+// owned by the Interpreter arena and remain stable throughout expansion.
+struct ValueRef {
+  enum Kind {
+    Unit,
+    Int,
+    Text,
+    Signal,
+    Data,
+    List,
+    Object,
+    Function,
+    Option,
+    Instance,
+    Memory,
+    Params,
+    Real,
+    Pattern
+  } kind = Unit;
+  int64_t i = 0;
+  double decimal = 0;
+  string name, ty;
+  bool flip = false, lazy = false, unforcedLiteral = false;
+  vector<ValueRef> items;
+  Scope *env = nullptr;
+  Code expr, pattern;
+  vector<Code> groups;
+  ValueRef() = default;
+  ValueRef(int64_t x) : kind(Int), i(x) {}
+  ValueRef(Kind k, string s = {}, string t = {})
+      : kind(k), name(std::move(s)), ty(std::move(t)) {}
+  int64_t host() const {
+    require(kind == Int, "expected Scala integer or Boolean, got " + name);
+    return i;
+  }
+  int count(int max = 65536) const {
+    require(host() >= 0 && i <= max, "Scala size out of range");
+    return int(i);
+  }
+  bool truth() const {
+    require(host() == 0 || i == 1, "expected Scala Boolean");
+    return i;
+  }
+  string ref() const {
+    require(kind == Signal, "expected hardware, got " + name);
+    return name;
+  }
+  string type() const {
+    require(kind == Data || kind == Signal,
+            "expected Chisel Data, got " + name);
+    return ty;
+  }
+  ValueRef asType() const {
+    ValueRef x(Data, "", type());
+    x.flip = flip;
+    return x;
+  }
+};
+using V = ValueRef;
+V real(double d) {
+  require(std::isfinite(d), "invalid floating point value");
+  V x(V::Real);
+  x.decimal = d;
+  return x;
+}
+double numeric(const V &x) {
+  return x.kind == V::Real ? x.decimal : double(x.host());
+}
+V hw(string name, string ty = "U1") {
+  return V(V::Signal, std::move(name), std::move(ty));
+}
+V data(string ty, bool flip = false) {
+  V x(V::Data, "", std::move(ty));
+  x.flip = flip;
+  return x;
+}
+V list(vector<V> xs) {
+  V x(V::List);
+  x.items = std::move(xs);
+  return x;
+}
+V lit(int64_t n, int w = 0, bool sign = false) {
+  require(sign || n >= 0, "negative UInt literal");
+  auto min =
+      std::max(1, int(std::bit_width(uint64_t(n < 0 ? ~n : n))) + int(sign));
+  if (w == 0)
+    w = min;
+  require(w >= min && w <= 65536, "literal width mismatch");
+  auto width = to_string(w);
+  return hw((sign ? "(" + to_string(n) + ").S(" : to_string(n) + ".U(") +
+                width + ".W)",
+            (sign ? "S" : "U") + width);
+}
+
+struct Scope {
+  size_t id = 0;
+  Scope *outer = nullptr;
+  map<string, V> vars;
+  set<string> mutableVars;
+  vector<pair<string, V>> fields;
+  bool bundle = false;
+  Scope *lookup(const string &key) {
+    for (auto *s = this; s; s = s->outer)
+      if (s->vars.contains(key))
+        return s;
+    return nullptr;
+  }
+};
+struct Decl {
+  string name, kind, path;
+  bool product = false;
+  Code constructor, context, parents, body;
+};
+using Args = vector<pair<string, V>>;
+struct Circuit {
+  Class *cls;
+  Scope *ports;
+  set<string> used;
+  map<string, int> serial;
+  string fresh(string base) {
+    if (base.empty())
+      base = "_T";
+    ident(base);
+    string s;
+    do {
+      s = numbered(base, serial[base]++);
+    } while (!used.insert(s).second);
+    return s;
+  }
+};
+
+struct Interpreter {
+  Program &program;
+  explicit Interpreter(Program &p) : program(p) {}
+  bool standalone = true;
+  map<string, string> links, typeLinks;
+  set<string> importedTraits, missingPaths;
+  map<string, std::function<bool(const Args &)>> linkedArguments;
+  std::function<void(const V &, const V &)> decoder;
+  map<Scope *, map<string, Decl>> localClasses;
+  Decl parseDecl(Code code, const string &path);
+  map<string, vector<int>> expectedArgs;
+  map<string, string> aliases;
+  std::function<void(Scope *)> beforeRoot;
+  string clock = "clock", reset = "reset";
+  using Initializers = vector<pair<const Decl *, vector<Code>>>;
+  // Install overriding methods before running constructor bodies. Each
+  // construction owns a separate list, even inside another parent's arguments.
+
+  map<string, Scope *> bundleScopes;
+  map<string, set<string>> optionalFields;
+  // External constructors are explicitly registered with their linked ABI.
+  // Only ports, never child implementations, are imported into Scala scope.
+  void import(const map<string, string> &modules) {
+    standalone = false;
+    links = modules;
+    LinkedTypes linked(program);
+    for (auto &[type, _] : program.bundles) {
+      auto &fields = layouts[type];
+      string shape;
+      for (auto &f : linked.fields(type)) {
+        fields.emplace_back(f.name, data(f.type, f.flip));
+        shape += (f.flip ? "flip " : "") + f.name + ": " + f.type + ";";
+      }
+      interned.emplace(shape, type);
+    }
+    for (auto &[name, key] : modules) {
+      auto *ports = scope(nullptr);
+      for (auto &field : linked.ports(key)) {
+        auto port = hw(field.name, field.type);
+        port.flip = !field.flip;
+        ports->fields.emplace_back(field.name, port);
+        ports->vars.emplace(field.name, port);
+      }
+      childPorts[key] = ports;
+    }
+  }
+  std::deque<Source> sources;
+  std::deque<Scope> scopes;
+  map<string, Decl> classes, objects;
+  map<string, Scope *> objectValues;
+  map<string, vector<pair<string, V>>> layouts;
+  map<string, string> interned, cache;
+  map<string, Scope *> childPorts;
+  map<string, int> variants;
+  set<string> building;
+  Scope global;
+  Circuit *circuit = nullptr;
+  int depth = 0;
+  size_t budget = 5000000;
+  struct Depth {
+    Interpreter &ctx;
+    explicit Depth(Interpreter &ctx) : ctx(ctx) {
+      require(++ctx.depth < 256 && ctx.budget--, "excessive Scala expansion");
+    }
+    ~Depth() { --ctx.depth; }
+  };
+  Scope *scope(Scope *parent) {
+    require(scopes.size() < 500000, "too many nested scopes");
+    auto &s = scopes.emplace_back();
+    s.id = scopes.size();
+    s.outer = parent;
+    return &s;
+  }
+  Circuit &module() {
+    require(circuit != nullptr, "hardware outside a module");
+    return *circuit;
+  }
+  void emit(string s) {
+    auto &body = module().cls->body;
+    require(body.size() < 1000000, "excessive module size");
+    body.push_back(std::move(s));
+  }
+  V define(const string &bind, const string &rhs, const string &t) {
+    auto name = module().fresh(bind);
+    emit("val " + name + " = " + rhs);
+    return hw(name, t);
+  }
+  V op(string name, vector<V> args, string t, vector<int> constants = {},
+       string bind = {}) {
+    string rhs = name + "(";
+    for (size_t j = 0; j < args.size(); ++j)
+      rhs += (j ? ", " : "") + args[j].ref();
+    for (auto i : constants)
+      rhs += ", " + to_string(i);
+    return define(bind, rhs + ")", t);
+  }
+  int widthOf(const V &x) const {
+    int w = parseType(x.type(), program.bundles).width;
+    require(w > 0 && w <= 65536,
+            "expected known nonzero width for " + x.name + " (" + x.ty + ")");
+    return w;
+  }
+  bool inferred(const V &a) const { return a.ty == "S" || a.ty == "U"; }
+  V slice(V a, int hi, int lo) {
+    require(lo >= 0 && lo <= hi && hi < 65536 &&
+                (inferred(a) || hi < widthOf(a)),
+            "invalid slice of " + a.name + " (" + a.ty + ")");
+    return op("bits", {a}, bits(hi - lo + 1), {hi, lo});
+  }
+  V joinBits(V hi, V lo) {
+    return op("cat", {hi, lo},
+              inferred(hi) || inferred(lo) ? "U"
+                                           : bits(widthOf(hi) + widthOf(lo)));
+  }
+  V pack(std::span<const V> xs) {
+    require(!xs.empty(), "empty Cat");
+    if (xs.size() == 1)
+      return xs[0];
+    size_t cut = (xs.size() + 1) / 2;
+    auto hi = pack(xs.first(cut));
+    auto lo = pack(xs.subspan(cut));
+    return joinBits(hi, lo);
+  }
+  V mux(V cond, V a, V b) {
+    require(widthOf(cond) == 1, "expected Bool selector");
+    auto type = a.ty;
+    if (a.ty != b.ty) {
+      require((a.ty.starts_with("U") && b.ty.starts_with("U")) ||
+                  (a.ty.starts_with("S") && b.ty.starts_with("S")),
+              "Mux type mismatch " + a.ty + " and " + b.ty);
+      type = type.substr(0, 1) +
+             (inferred(a) || inferred(b)
+                  ? ""
+                  : to_string(std::max(widthOf(a), widthOf(b))));
+    }
+    return op("mux", {cond, a, b}, type);
+  }
+  V recordType(const vector<pair<string, V>> &fields, Scope *source = nullptr);
+  V select(V x, const string &key);
+  vector<V> items(V x);
+  V subscript(V x, vector<V> args);
+  V asUInt(V v);
+  void connect(V dst, V src, bool bulk = false);
+  V binary(string key, V a, V b);
+  V primitive(string id, vector<V> args, string bind);
+  void read(const fs::path &path);
+  void inputs(const map<string, int> &args);
+  void bind(Scope *s, Code params, Args args, bool top = false);
+  V instantiate(string name, Args args, bool root = false);
+  V construct(string name, Args args, Scope *local = nullptr);
+  void init(const Decl &d, Scope *s, Args args, set<string> &seen,
+            bool root = false, Initializers *parents = nullptr);
+  void pattern(Scope *s, Code pat, V v);
+  V lookup(Scope *s, string key);
+  V call(V fn, Args args);
+  V evaluate(Scope *s, Code c, string bind = "");
+  V block(Scope *s, Code c, const Decl *owner = nullptr,
+          Initializers *defer = nullptr);
+  V statements(Scope *s, const vector<Code> &work);
+  V statement(Scope *s, Code c);
+  Args arguments(Scope *s, Code c);
+  V collection(Scope *s, V x, string key, Reader &r);
+  V lambda(Scope *s, Code c);
+  V build(const string &name, Args args, string bind);
+};
+
+V Interpreter::recordType(const vector<pair<string, V>> &fields,
+                          Scope *source) {
+  vector<string> decl;
+  string key;
+  // Identical layouts may have methods that capture different arguments.
+  // Keep the lexical environment with the type even through Vec and Input.
+  bool methods =
+      source && std::any_of(source->vars.begin(), source->vars.end(),
+                            [](const auto &entry) {
+                              return entry.second.kind == V::Function;
+                            });
+  if (methods)
+    key = "@scope:" + to_string(source->id) + ";";
+  vector<pair<string, V>> actual;
+  set<string> optional;
+  for (auto &[name, value] : fields) {
+    if (value.kind == V::Option) {
+      key += "optional(" + name + ");";
+      optional.insert(name);
+      if (value.items.empty())
+        continue;
+      require(value.items.size() == 1, "invalid optional bundle field");
+    }
+    const auto &x = value.kind == V::Option ? value.items.front() : value;
+    auto line = (x.flip ? "flip " : "") + ident(name) + ": " + x.type();
+    decl.push_back(line);
+    key += line + ";";
+    actual.emplace_back(name, x);
+  }
+  if (!interned.contains(key)) {
+    auto id = "Record" + to_string(layouts.size());
+    while (layouts.contains(id))
+      id += "_";
+    record(program, id, decl);
+    layouts[id] = std::move(actual);
+    interned[key] = id;
+    if (methods)
+      bundleScopes[id] = source;
+    if (!optional.empty())
+      optionalFields[id] = std::move(optional);
+  }
+  return data(interned.at(key));
+}
+
+V Interpreter::select(V x, const string &key) {
+  if (x.kind == V::Object || x.kind == V::Instance) {
+    require(x.env && x.env->vars.contains(key),
+            "unknown member " + x.name + "." + key);
+    auto m = x.env->vars.at(key);
+    if (x.kind == V::Instance) {
+      m.name = x.name + "." + key;
+      m.flip = !m.flip;
+    }
+    return m;
+  }
+  if (missingPaths.contains(x.name + "." + key))
+    return V(V::Option);
+  require(layouts.contains(x.ty),
+          "expected Bundle member " + x.name + "." + key);
+  for (auto &[name, v] : layouts.at(x.ty))
+    if (name == key) {
+      auto child = hw(x.ref() + "." + key, v.ty);
+      child.flip = x.flip != v.flip;
+      return child;
+    }
+  if (bundleScopes.contains(x.ty)) {
+    auto *source = bundleScopes.at(x.ty);
+    require(source->vars.contains(key),
+            "missing Bundle member " + key + " in " + x.name);
+    auto *env = scope(source->outer);
+    env->vars = source->vars;
+    for (auto &[name, _] : layouts.at(x.ty))
+      env->vars[name] = select(x, name);
+    for (auto &[_, v] : env->vars)
+      if (v.kind == V::Function && v.env == source)
+        v.env = env;
+    return env->vars.at(key);
+  }
+  reject("missing Bundle member " + key + " in " + x.name);
+}
+
+vector<V> Interpreter::items(V x) {
+  if (x.kind == V::List || x.kind == V::Option)
+    return x.items;
+  vector<V> result;
+  if (vectorType(x.ty)) {
+    for (int i = 0; i < length(x.ty); ++i) {
+      auto v = hw(index(x.ref(), i), element(x.ty));
+      v.flip = x.flip;
+      result.push_back(v);
+    }
+  } else {
+    auto w = widthOf(x);
+    for (int j = 0; j < w; ++j)
+      result.push_back(slice(x, j, j));
+  }
+  return result;
+}
+
+V Interpreter::subscript(V x, vector<V> args) {
+  require(args.size() == 1 || args.size() == 2, "wrong index count");
+  if (args.size() == 2)
+    return slice(x, args[0].count(), args[1].count());
+  auto i = args[0];
+  if (x.kind == V::List) {
+    if (i.kind == V::Int) {
+      require(size_t(i.count()) < x.items.size(),
+              "collection index out of range");
+      return x.items.at(i.count());
+    }
+    require(!x.items.empty(), "empty hardware selection");
+    V acc = x.items.back();
+    for (int j = int(x.items.size()) - 2; j >= 0; --j)
+      acc = mux(binary("===", i, lit(j)), x.items[j], acc);
+    return acc;
+  }
+  if (vectorType(x.ty)) {
+    auto n = length(x.ty);
+    require(n > 0, "empty Vec index");
+    string idx;
+    if (i.kind == V::Int) {
+      require(i.count() < n, "Vec index out of range");
+      idx = to_string(i.i);
+    } else {
+      if (n == 1)
+        idx = "0";
+      else {
+        if (widthOf(i) > width(n))
+          i = slice(i, width(n) - 1, 0);
+        idx = i.ref();
+      }
+    }
+    auto v = hw(x.ref() + "[" + idx + "]", element(x.ty));
+    v.flip = x.flip;
+    return v;
+  }
+  if (x.kind == V::Memory) {
+    if (i.kind == V::Int)
+      i = lit(i.count());
+    if (x.i == 1)
+      i = lit(0);
+    else if (widthOf(i) > width(x.i))
+      i = slice(i, width(x.i) - 1, 0);
+    return define(
+        "read",
+        "memPort(" + x.name + ", infer, " + i.ref() + ", " + clock + ")", x.ty);
+  }
+  if (i.kind == V::Int)
+    return slice(x, i.count(), i.count());
+  return slice(binary(">>", x, i), 0, 0);
+}
+V Interpreter::asUInt(V x) {
+  if (x.ty.starts_with("U"))
+    return x;
+  if (vectorType(x.ty) || x.kind == V::List) {
+    auto xs = items(x);
+    std::reverse(xs.begin(), xs.end());
+    for (auto &v : xs)
+      v = asUInt(v);
+    return pack(xs);
+  }
+  if (layouts.contains(x.ty)) {
+    vector<V> fields;
+    for (auto &[key, _] : layouts.at(x.ty))
+      fields.push_back(asUInt(select(x, key)));
+    return pack(fields);
+  }
+  return op("asUInt", {x}, inferred(x) ? "U" : bits(widthOf(x)));
+}
+void Interpreter::connect(V dst, V src, bool bulk) {
+  if (vectorType(dst.ty)) {
+    auto sinks = items(dst);
+    if (src.kind == V::Unit) {
+      for (auto d : sinks)
+        connect(d, src, bulk);
+      return;
+    }
+    auto sources = items(src);
+    require(sinks.size() == sources.size(), "Vec connect size mismatch");
+    for (size_t i = 0; i < sinks.size(); ++i)
+      connect(sinks[i], sources[i], bulk);
+    return;
+  }
+  if (layouts.contains(dst.ty)) {
+    if (src.kind != V::Unit) {
+      require(layouts.contains(src.ty),
+              "expected Bundle source for " + dst.name);
+      if (bulk)
+        require(layouts.at(dst.ty).size() == layouts.at(src.ty).size(),
+                "bulk connect shape mismatch");
+    }
+    for (auto &[key, _] : layouts.at(dst.ty)) {
+      auto lhs = select(dst, key);
+      auto rhs = src.kind == V::Unit ? src : select(src, key);
+      connect(lhs, rhs, bulk);
+    }
+    return;
+  }
+  if (bulk && dst.flip)
+    std::swap(dst, src);
+  if (src.kind == V::Unit)
+    require(src.name == "DontCare", "missing hardware value");
+  else
+    require(!layouts.contains(src.ty) && !vectorType(src.ty),
+            "expected scalar source for " + dst.name);
+  emit(dst.ref() + " := " + (src.kind == V::Unit ? src.name : src.ref()));
+}
+
+V Interpreter::binary(string k, V a, V b) {
+  if (k == "->")
+    return list({a, b});
+  if (k == "contains") {
+    for (auto &x : items(a))
+      if (x.host() == b.host())
+        return 1;
+    return 0;
+  }
+  if ((k == "|" || k == "&" || k == "^") &&
+      (vectorType(a.ty) || a.kind == V::List)) {
+    auto xs = items(a), ys = items(b);
+    require(xs.size() == ys.size(), "elementwise width mismatch");
+    for (size_t j = 0; j < xs.size(); ++j)
+      xs[j] = binary(k, xs[j], ys[j]);
+    return list(std::move(xs));
+  }
+  if (k == "+" && a.kind == V::Text && b.kind == V::Text)
+    return V(V::Text, a.name + b.name);
+  if (k == ":+") {
+    auto xs = items(a);
+    xs.push_back(b);
+    return list(std::move(xs));
+  }
+  if (a.kind == V::Pattern || b.kind == V::Pattern) {
+    if (a.kind == V::Pattern)
+      std::swap(a, b);
+    require((k == "===" || k == "=/=") && a.ty.starts_with("U"),
+            "invalid BitPat comparison");
+    return binary(k, binary("&", a, lit(std::stoll(b.ty))), lit(b.i));
+  }
+  if (k == "++" || k == "+:") {
+    auto xs = k == "++" ? items(a) : vector<V>{a};
+    auto ys = items(b);
+    require(xs.size() + ys.size() <= 65536, "collection too large");
+    xs.insert(xs.end(), ys.begin(), ys.end());
+    return list(std::move(xs));
+  }
+  if (k == "zip") {
+    auto xs = items(a), ys = items(b);
+    vector<V> out;
+    for (size_t j = 0; j < std::min(xs.size(), ys.size()); ++j)
+      out.push_back(list({xs[j], ys[j]}));
+    return list(std::move(out));
+  }
+  if (a.kind == V::Real || b.kind == V::Real) {
+    auto x = numeric(a), y = numeric(b);
+    if (k == "+")
+      return real(x + y);
+    if (k == "-")
+      return real(x - y);
+    if (k == "*")
+      return real(x * y);
+    if (k == "/")
+      return real(x / y);
+    reject("unsupported real arithmetic " + k);
+  }
+  if (a.kind == V::Int && b.kind == V::Int) {
+    int64_t x = a.i, y = b.i;
+    auto safe = [](__int128 value) {
+      require(value >= INT64_MIN && value <= INT64_MAX,
+              "host arithmetic overflow");
+      return int64_t(value);
+    };
+    if (k == "+")
+      return safe(__int128(x) + y);
+    if (k == "-")
+      return safe(__int128(x) - y);
+    if (k == "*")
+      return safe(__int128(x) * y);
+    if (k == "/" || k == "%") {
+      require(y && !(x == INT64_MIN && y == -1), "invalid integer division");
+      return k == "/" ? x / y : x % y;
+    }
+    if (k == "<<")
+      return safe(__int128(x) * (__int128(1) << b.count(62)));
+    if (k == ">>")
+      return x >> b.count(62);
+    if (k == "&")
+      return x & y;
+    if (k == "|")
+      return x | y;
+    if (k == "^")
+      return x ^ y;
+    if (k == "max")
+      return std::max(x, y);
+    if (k == "min")
+      return std::min(x, y);
+    if (k == "==")
+      return x == y;
+    if (k == "!=")
+      return x != y;
+    if (k == "<")
+      return x < y;
+    if (k == "<=")
+      return x <= y;
+    if (k == ">")
+      return x > y;
+    if (k == ">=")
+      return x >= y;
+    if (k == "||")
+      return a.truth() || b.truth();
+    if (k == "&&")
+      return a.truth() && b.truth();
+    reject("unknown Scala operator " + k);
+  }
+  if (k == "##")
+    return joinBits(asUInt(a), asUInt(b));
+  if (k == "<<" || k == ">>") {
+    bool left = k == "<<";
+    if ((a.ty == "U" || a.ty == "S") && b.kind == V::Int)
+      return op(left ? "shl" : "shr", {a}, a.ty, {b.count()});
+    if (inferred(a)) {
+      require(!left || widthOf(b) <= 15, "excessive dynamic shift");
+      return op(left ? "dshl" : "dshr", {a, b}, a.ty);
+    }
+    auto w = widthOf(a);
+    if (b.kind == V::Int) {
+      int n = b.count();
+      auto t = a.ty.substr(0, 1) + to_string(left ? w + n : std::max(1, w - n));
+      if (!left && n >= w && a.ty.starts_with("U"))
+        return lit(0);
+      return op(left ? "shl" : "shr", {a}, t, {n});
+    }
+    if (left)
+      require(widthOf(b) <= 15, "excessive dynamic left shift");
+    return op(left ? "dshl" : "dshr", {a, b},
+              left ? bits(w + (1 << widthOf(b)) - 1) : a.ty);
+  }
+  static const map<string, string> comparisons = {
+      {"===", "eq"}, {"=/=", "neq"}, {">=", "geq"}, {">==", "geq"},
+      {"<=", "leq"}, {">", "gt"},    {"<", "lt"}};
+  if (k == ">==") {
+    auto g = binary(">=", a, b);
+    return binary("||", g, binary("===", b, lit(0)));
+  }
+  if (comparisons.contains(k))
+    return op(comparisons.at(k), {a, b}, "U1");
+  if (inferred(a) || inferred(b)) {
+    require((k == "|" || k == "&" || k == "+" || k == "-" || k == "^") &&
+                a.ty[0] == b.ty[0],
+            "unsupported inferred-width operand " + k);
+    auto result = op(k == "|"   ? "or"
+                     : k == "&" ? "and"
+                     : k == "^" ? "xor"
+                     : k == "+" ? "add"
+                                : "sub",
+                     {a, b}, "U");
+    if (k == "+" || k == "-")
+      result = op("tail", {result}, "U", {1});
+    return a.ty == "S" || b.ty == "S" ? op("asSInt", {result}, "S") : result;
+  }
+  auto wa = widthOf(a), wb = widthOf(b);
+  int w = std::max(wa, wb);
+  if (k == "&&" || k == "||")
+    require(w == 1, "Boolean operator on non-Bool");
+  bool sign = a.ty.starts_with("S") && b.ty.starts_with("S");
+  auto t = [&](int n) { return (sign ? "S" : "U") + to_string(n); };
+  if (k == "*" || k == "/" || k == "%")
+    return op(k == "*"   ? "mul"
+              : k == "/" ? "div"
+                         : "rem",
+              {a, b},
+              t(k == "*"   ? wa + wb
+                : k == "/" ? wa + sign
+                           : std::min(wa, wb)));
+  if (k == "+" || k == "-" || k == "+&" || k == "-&" || k == "+%" ||
+      k == "-%") {
+    auto sum = op(k[0] == '+' ? "add" : "sub", {a, b}, t(w + 1));
+    if (k.ends_with("&"))
+      return sum;
+    auto truncated = op("tail", {sum}, bits(w), {1});
+    return sign ? op("asSInt", {truncated}, t(w)) : truncated;
+  }
+  if (k == "&" || k == "&&" || k == "|" || k == "||" || k == "^") {
+    auto z = op(k[0] == '&'   ? "and"
+                : k[0] == '|' ? "or"
+                              : "xor",
+                {a, b}, bits(w));
+    return sign ? op("asSInt", {z}, t(w)) : z;
+  }
+  reject("unsupported hardware operator " + k);
+}
+
+V Interpreter::primitive(string id, vector<V> args, string bind) {
+  auto arg = [&](size_t n) -> V {
+    require(args.size() == n, "wrong argument count for " + id);
+    return n ? args[0] : V{};
+  };
+  if (id == "IndexedSeq" || id == "Seq" || id == "List" || id == "Array" ||
+      id == "Vector")
+    return list(std::move(args));
+  if (id == "Some" || id == "Option") {
+    V opt(V::Option);
+    auto value = arg(1);
+    if (id == "Some" || value.name != "null")
+      opt.items = {value};
+    return opt;
+  }
+  if (id == "log2Ceil" || id == "log2Up" || id == "log2Floor") {
+    auto n = arg(1).count();
+    require(n > 0, "nonpositive log2");
+    return id == "log2Floor" ? int(std::bit_width(unsigned(n)) - 1)
+                             : std::max(int(id == "log2Up"), width(n));
+  }
+  if (id == "ArrayBuffer") {
+    auto v = list(std::move(args));
+    v.name = id;
+    return v;
+  }
+  if (id == "isPow2")
+    return int(std::has_single_bit(unsigned(arg(1).count())));
+  if (id == "BigInt")
+    return arg(1).host();
+  if (id == "BitPat") {
+    auto x = arg(1);
+    require(x.kind == V::Text && x.name.starts_with("b") && x.name.size() > 1 &&
+                x.name.size() <= 64,
+            "invalid BitPat");
+    V out(V::Pattern, x.name.substr(1));
+    int64_t mask = 0;
+    for (char c : out.name) {
+      require(c == '0' || c == '1' || c == '?', "invalid BitPat digit");
+      mask = mask * 2 + (c != '?');
+      out.i = out.i * 2 + (c == '1');
+    }
+    out.ty = to_string(mask);
+    return out;
+  }
+  if (id == "UInt" || id == "Bits" || id == "SInt") {
+    string t = id == "SInt" ? "S" : "U";
+    if (!args.empty())
+      t += to_string(arg(1).count());
+    return data(t);
+  }
+  if (id == "Bool" || id == "Clock" || id == "Reset" || id == "AsyncReset") {
+    arg(0);
+    return data(id == "Bool" ? "U1" : id);
+  }
+  if (id == "Input" || id == "Output" || id == "Flipped" ||
+      id == "chiselTypeOf") {
+    auto t = arg(1).asType();
+    // Input and Output recursively coerce directions. Flipped only reverses
+    // the aggregate's orientation and retains all internal relative flips.
+    if (id == "Input" || id == "Output") {
+      auto passive = [&](auto &self, const string &ty) -> string {
+        if (vectorType(ty))
+          return vecType(length(ty), self(self, element(ty)));
+        if (!layouts.contains(ty))
+          return ty;
+        vector<pair<string, V>> fields;
+        bool changed = false;
+        for (auto &[field, x] : layouts.at(ty)) {
+          auto t = self(self, x.ty);
+          changed |= x.flip || t != x.ty;
+          fields.emplace_back(field, data(t));
+        }
+        return changed ? recordType(fields, bundleScopes.contains(ty)
+                                                ? bundleScopes.at(ty)
+                                                : nullptr)
+                             .ty
+                       : ty;
+      };
+      t.ty = passive(passive, t.ty);
+    }
+    t.flip = id == "Flipped" ? !t.flip : id == "Input";
+    return t;
+  }
+  if (id == "Vec") {
+    int n = arg(2).count();
+    return data(vecType(n, args[1].type()), args[1].flip);
+  }
+  if (id == "Valid" || id == "ValidIO" || id == "Decoupled" ||
+      id == "DecoupledIO" || id == "Irrevocable") {
+    vector<pair<string, V>> fields;
+    if (!id.starts_with("Valid"))
+      fields.push_back({"ready", data("U1", true)});
+    fields.push_back({"valid", data("U1")});
+    fields.push_back({"bits", arg(1).asType()});
+    return recordType(fields);
+  }
+  if (id == "IO") {
+    auto v = arg(1);
+    require(v.kind == V::Data && !bind.empty(), "IO must bind a Chisel type");
+    auto &c = module();
+    auto name = c.fresh(bind);
+    auto port = hw(name, v.ty);
+    port.flip = v.flip;
+    c.ports->vars.emplace(name, port);
+    c.ports->fields.emplace_back(name, port);
+    return port;
+  }
+  if (id == "Mem" || id == "SyncReadMem") {
+    int n = arg(2).count();
+    require(n > 0, "empty memory");
+    auto x = define(bind, id + "(" + to_string(n) + ", " + args[1].type() + ")",
+                    args[1].ty);
+    x.i = n;
+    x.kind = V::Memory;
+    return x;
+  }
+  if (id == "Pipe") {
+    auto x = arg(1);
+    auto valid = select(x, "valid"), payload = select(x, "bits");
+    auto out = primitive("Wire", {x.asType()}, bind);
+    connect(select(out, "valid"), primitive("RegNext", {valid, lit(0)}, ""));
+    connect(select(out, "bits"), primitive("RegEnable", {payload, valid}, ""));
+    return out;
+  }
+  if (id == "Reg" || id == "RegNext" || id == "RegInit" || id == "RegEnable" ||
+      id == "Wire" || id == "WireDefault" || id == "WireInit") {
+    bool wire = id.starts_with("Wire"), next = id == "RegNext",
+         enable = id == "RegEnable";
+    bool reset = id == "RegInit" || (next && args.size() == 2) ||
+                 (enable && args.size() == 3);
+    require(!args.empty() && args.size() <= (enable ? 3u : 2u) &&
+                (!enable || args.size() >= 2),
+            "invalid register or wire arguments");
+    if (id == "Reg" || id == "Wire")
+      arg(1);
+    auto t = args.front().type();
+    // A literal with no .W supplies the reset value, not a type constraint.
+    if (args.size() == 1 && args.front().unforcedLiteral &&
+        (id == "RegInit" || id == "WireDefault" || id == "WireInit"))
+      t.resize(1);
+    auto name = bind.empty() ? (wire ? "_wire" : "_reg") : bind;
+    V out;
+    if (wire) {
+      out = define(name, "Wire(" + t + ")", t);
+      if (id != "Wire")
+        connect(out, args.back());
+    } else {
+      out = define(
+          name,
+          reset ? "RegInit(" + t + ", " + clock + ", " + this->reset + ", " +
+                      args[id == "RegInit" ? args.size() - 1 : 1].ref() + ")"
+                : "Reg(" + t + ", " + clock + ")",
+          t);
+      if (enable)
+        emit("when (" + args.back().ref() + ") {");
+      if (next || enable)
+        connect(out, args[0]);
+      if (enable)
+        emit("}");
+    }
+    return out;
+  }
+  if (id == "Mux") {
+    auto sel = arg(3);
+    return mux(sel, args[1], args[2]);
+  }
+  if (id == "Cat" || id == "VecInit") {
+    vector<V> xs = args;
+    if (xs.size() == 1 && (xs[0].kind == V::List || vectorType(xs[0].ty)))
+      xs = items(xs.at(0));
+    require(!xs.empty(), "empty " + id);
+    if (id == "Cat") {
+      for (auto &x : xs)
+        x = asUInt(x);
+      return pack(xs);
+    }
+    string t = xs.front().type();
+    for (auto &a : xs)
+      if (a.ty != t) {
+        require(a.ty.starts_with("U") && t.starts_with("U"),
+                "heterogeneous VecInit");
+        t = bits(std::max(widthOf(data(t)), widthOf(a)));
+      }
+    auto v = primitive("Wire", {data(vecType(xs.size(), t))}, bind);
+    connect(v, list(std::move(xs)));
+    return v;
+  }
+  if (id == "Fill" || id == "FillInterleaved") {
+    auto n = arg(2).count();
+    require(n > 0, "zero Fill count");
+    auto x = asUInt(args[1]);
+    if (id == "FillInterleaved") {
+      auto xs = items(x);
+      for (auto &a : xs)
+        a = primitive("Fill", {n, a}, "");
+      std::reverse(xs.begin(), xs.end());
+      return pack(xs);
+    }
+    require(n * int64_t(widthOf(x)) <= 65536, "Fill too wide");
+    vector<V> powers;
+    for (; n; n >>= 1) {
+      if (n & 1)
+        powers.push_back(x);
+      if (n > 1)
+        x = joinBits(x, x);
+    }
+    return pack(powers);
+  }
+  if (id == "OHToUInt") {
+    auto xs = items(arg(1));
+    require(!xs.empty(), "empty one-hot");
+    auto w = std::max(1, width(xs.size()));
+    V v = lit(0, w);
+    for (int j = 1; j < int(xs.size()); ++j)
+      v = binary("|", v, mux(xs[j], lit(j), lit(0)));
+    return v;
+  }
+  if (id == "PriorityEncoder" || id == "PriorityEncoderOH") {
+    auto xs = items(arg(1));
+    require(!xs.empty(), "empty Encoder input");
+    V v = lit(xs.size() - 1, std::max(1, width(xs.size())));
+    for (int j = int(xs.size()) - 2; j >= 0; --j)
+      v = mux(xs[j], lit(j), v);
+    if (id == "PriorityEncoderOH")
+      return mux(op("orr", {asUInt(args[0])}, "U1"),
+                 primitive("UIntToOH", {v, int(xs.size())}, ""), lit(0));
+    return v;
+  }
+  if (id == "UIntToOH") {
+    require(args.size() == 1 || args.size() == 2, "UIntToOH arity");
+    auto x = args[0];
+    if (args.size() == 2 && args[1].count() == 1)
+      return lit(1);
+    if (args.size() == 2 && widthOf(x) > width(args[1].count()))
+      x = slice(x, width(args[1].count()) - 1, 0);
+    auto result = binary("<<", lit(1), x);
+    if (args.size() == 2) {
+      int n = args[1].count();
+      if (widthOf(result) < n)
+        return op("pad", {result}, bits(n), {n});
+      return slice(result, n - 1, 0);
+    }
+    return result;
+  }
+  if (id == "PopCountAtLeast") {
+    auto n = arg(2);
+    return binary(">=", primitive("PopCount", {n}, ""), lit(args[1].count()));
+  }
+  if (id == "PopCount") {
+    auto xs = items(arg(1));
+    require(!xs.empty(), "empty PopCount");
+    int w = width(xs.size() + 1);
+    V result = lit(0, w);
+    for (auto &x : xs)
+      result = binary("+", result, x);
+    return result;
+  }
+  if (id == "PriorityMux" || id == "MuxCase" || id == "Mux1H") {
+    bool def = id == "MuxCase";
+    require(!args.empty() && args.size() <= 2 && (!def || args.size() == 2),
+            "mux arity");
+    vector<V> sel, xs;
+    if (def || args.size() == 1) {
+      for (auto &row : items(args.back())) {
+        require(row.kind == V::List && row.items.size() == 2, "expected pair");
+        sel.push_back(row.items[0]);
+        xs.push_back(row.items[1]);
+      }
+    } else {
+      sel = items(args[0]);
+      xs = items(args[1]);
+    }
+    require(!xs.empty() && sel.size() == xs.size(), "priority mux size");
+    if (id == "Mux1H") {
+      V result = lit(0);
+      for (size_t j = 0; j < xs.size(); ++j)
+        result = binary("|", result, mux(sel[j], xs[j], lit(0)));
+      return result;
+    }
+    auto result = def ? args.front() : xs.back();
+    for (int j = int(xs.size()) - (def ? 1 : 2); j >= 0; --j)
+      result = mux(sel[j], xs[j], result);
+    return result;
+  }
+  if (id == "dontTouch")
+    reject("dontTouch annotations require a supported annotation backend");
+  reject("unknown Scala or Chisel function " + id);
+}
+
+void Interpreter::read(const fs::path &path) {
+  auto &root = sources.emplace_back(path).root;
+  operators(root);
+  for (size_t j = 0; j < root.size(); ++j) {
+    auto &token = root[j];
+    if (token.text != "class" && token.text != "trait" &&
+        token.text != "object")
+      continue;
+    auto remaining = Code(root).subspan(j);
+    auto d = parseDecl(statementOf(remaining), path.string());
+    d.product = j && root[j - 1].text == "case";
+    if (d.kind == "object" && j && root[j - 1].text == "package")
+      d.kind = "package";
+    auto &table =
+        (d.kind == "object" || d.kind == "package") ? objects : classes;
+    require(table.emplace(d.name, d).second, "ambiguous declaration " + d.name);
+  }
+}
+Decl Interpreter::parseDecl(Code input, const string &path) {
+  Reader r{input};
+  Decl d;
+  d.kind = r.next().text;
+  d.name = ident(r.next().text);
+  d.path = path;
+  if (r.is("["))
+    r.need("[");
+  if (r.is("("))
+    d.constructor = r.need("(");
+  if (r.is("(")) {
+    d.context = r.need("(");
+    require(!d.context.empty() && d.context[0].text == "implicit",
+            "unsupported constructor currying for " + d.name);
+  }
+  if (r.take("extends")) {
+    auto i = find(r.code, "{");
+    d.parents = r.code.first(i);
+    r.code = r.code.subspan(i);
+  }
+  if (r.is("{"))
+    d.body = r.need("{");
+  r.done();
+  return d;
+}
+
+void Interpreter::inputs(const map<string, int> &params) {
+  for (auto &[key, n] : params) {
+    auto *s = &global;
+    size_t pos = 0;
+    for (;;) {
+      auto end = key.find('.', pos);
+      auto field = ident(key.substr(pos, end - pos));
+      if (end == string::npos) {
+        require(s->vars.emplace(field, n).second,
+                "conflicting parameter " + key);
+        break;
+      }
+      auto &value = s->vars[field];
+      pos = end + 1;
+      bool optional = key.compare(pos, 4, "get.") == 0;
+      if (value.kind == V::Unit) {
+        V obj(V::Object, field);
+        obj.env = scope(nullptr);
+        if (optional) {
+          value.kind = V::Option;
+          value.items = {obj};
+        } else
+          value = obj;
+      }
+      if (optional) {
+        require(value.kind == V::Option, "conflicting Option " + key);
+        s = value.items.at(0).env;
+        pos += 4;
+      } else {
+        require(value.kind == V::Object, "conflicting parameter " + key);
+        s = value.env;
+      }
+    }
+  }
+  for (auto &[_, d] : objects)
+    if (d.kind == "package") {
+      set<string> visited;
+      init(d, &global, {}, visited);
+    }
+}
+
+Args Interpreter::arguments(Scope *s, Code c) {
+  Args result;
+  for (auto a : split(c)) {
+    string key;
+    if (a.size() >= 2 && a[1].text == "=") {
+      key = ident(a.front().text);
+      a = a.subspan(2);
+    }
+    if (!a.empty() && a.front().text == "_" && !s->lookup("_"))
+      result.emplace_back(key, lambda(s, a));
+    else
+      result.emplace_back(key, evaluate(s, a));
+  }
+  return result;
+}
+void Interpreter::bind(Scope *s, Code params, Args args, bool top) {
+  if (!params.empty() && params[0].text == "implicit") {
+    for (auto param : split(params.subspan(1))) {
+      Reader r{param};
+      r.take("val");
+      auto id = ident(r.next().text);
+      r.need(":");
+      if (r.take("Parameters"))
+        s->vars[id] = V(V::Params, id);
+      else if (global.vars.contains(id))
+        s->vars[id] = global.vars.at(id);
+      else
+        reject("missing implicit parameter " + id);
+    }
+    require(args.empty(), "implicit argument list");
+    return;
+  }
+  size_t pos = 0;
+  map<string, V> named;
+  for (auto &[key, value] : args)
+    if (!key.empty())
+      require(named.emplace(key, value).second, "duplicate argument " + key);
+  for (auto c : split(params)) {
+    Reader field{c};
+    field.take("override");
+    field.take("private");
+    field.take("val");
+    bool mut = field.take("var");
+    auto key = ident(field.next().text);
+    field.need(":");
+    auto at = find(field.code, "=");
+    auto type = field.code.first(at);
+    require(!type.empty(), "missing parameter type");
+    V v;
+    if (pos < args.size() && args[pos].first.empty())
+      v = args[pos++].second;
+    else if (named.contains(key)) {
+      v = named.at(key);
+      named.erase(key);
+    } else if (top && global.vars.contains(key)) {
+      v = global.vars.at(key);
+      if (type.size() == 1 && (type[0].text == "T" || type[0].text == "Data" ||
+                               type[0].text == "UInt")) {
+        require(v.count() > 0, "type argument needs positive UInt width");
+        v = data(bits(v.count()));
+      }
+    } else {
+      require(at < field.code.size(),
+              "missing constructor or method argument " + key);
+      v = evaluate(s, field.code.subspan(at + 1));
+    }
+    if (type.size() == 1) {
+      auto &t = type[0].text;
+      if (t == "Boolean")
+        v.truth();
+      if (t == "Int" || t == "BigInt")
+        v.host();
+      if (t == "Bool")
+        require(v.ty == "U1", "expected Bool for " + key);
+      if (t == "UInt" || t == "SInt")
+        require(v.type().starts_with(t.substr(0, 1)),
+                "invalid " + t + " for " + key);
+    }
+    s->vars[key] = std::move(v);
+    if (mut)
+      s->mutableVars.insert(key);
+  }
+  require(named.empty() &&
+              (pos == args.size() ||
+               std::all_of(args.begin() + pos, args.end(),
+                           [](auto &a) { return !a.first.empty(); })),
+          "unknown or extra argument");
+}
+
+void Interpreter::init(const Decl &d, Scope *s, Args args, set<string> &seen,
+                       bool root, Initializers *defer) {
+  Depth limit(*this);
+  if (!seen.insert(d.name).second) {
+    require(d.kind == "trait", "cyclic or duplicate parent " + d.name);
+    return;
+  }
+  bind(s, d.constructor, std::move(args), root);
+  if (!d.context.empty())
+    bind(s, d.context, {});
+  Initializers initializers;
+  if (!defer)
+    defer = &initializers;
+  Reader parents{d.parents};
+  while (!parents.code.empty()) {
+    auto name = ident(parents.next().text);
+    while (parents.take("."))
+      name = ident(parents.next().text);
+    if (parents.is("["))
+      parents.need("[");
+    Args parentArgs;
+    if (parents.is("("))
+      parentArgs = arguments(s, parents.need("("));
+    if (parents.is("(")) {
+      Reader implicit{parents.need("(")};
+      if (implicit.take("outer"))
+        implicit.need(".");
+      implicit.need("p");
+      implicit.done();
+    }
+    if (importedTraits.contains(name))
+      seen.insert(name);
+    else if (classes.contains(name))
+      init(classes.at(name), s, std::move(parentArgs), seen, false, defer);
+    else if (name == "Bundle" || name == "CoreBundle" || name == "BoomBundle" ||
+             name == "ParameterizedBundle")
+      s->bundle = true;
+    else if (name == "Module" || name == "LazyModuleImp" ||
+             name == "BoomModule" || name == "CoreModule" ||
+             name == "MultiIOModule")
+      seen.insert("Module");
+    else
+      require(name == "HasCoreParameters" || name == "HasBoomCoreParameters" ||
+                  name == "HasTileParameters" ||
+                  name == "HasL1ICacheParameters",
+              "missing parent " + name + " for " + d.name);
+    if (!parents.code.empty())
+      parents.need("with");
+  }
+  Code body = d.body;
+  if (!body.empty() && body.front().text == "this") {
+    auto n = find(body, "=>");
+    require(n < body.size(), "invalid self type");
+    body = body.subspan(n + 1);
+  }
+  block(s, body, &d, defer);
+  for (auto &[owner, work] : initializers) {
+    try {
+      statements(s, work);
+    } catch (const std::exception &e) {
+      throw std::runtime_error(owner->path + " (" + owner->name + ") " +
+                               e.what());
+    }
+  }
+}
+V Interpreter::construct(string name, Args args, Scope *local) {
+  if (typeLinks.contains(name)) {
+    require(args.empty(), "unexpected linked type arguments for " + name);
+    return data(typeLinks.at(name));
+  }
+  auto *owner = local;
+  while (owner && (!localClasses.contains(owner) ||
+                   !localClasses.at(owner).contains(name)))
+    owner = owner->outer;
+  require(owner || classes.contains(name), "unknown class " + name);
+  auto *s = scope(owner ? owner : &global);
+  set<string> seen;
+  init(owner ? localClasses.at(owner).at(name) : classes.at(name), s,
+       std::move(args), seen);
+  require(!seen.contains("Module"),
+          "Module constructor must use Module(new " + name + "(...))");
+  if (s->bundle)
+    return recordType(s->fields, s);
+  V obj(V::Object, name);
+  obj.env = s;
+  return obj;
+}
+
+V Interpreter::instantiate(string name, Args args, bool root) {
+  if (!root && links.contains(name)) {
+    auto key = links.at(name);
+    V v(V::Instance, "", key);
+    v.env = childPorts.at(key);
+    if (linkedArguments.contains(name)) {
+      require(linkedArguments.at(name)(args),
+              "invalid arguments for linked " + name);
+    } else if (expectedArgs.contains(name)) {
+      vector<int> values;
+      for (auto &[key, a] : args) {
+        require(key.empty(), "linked module positional arguments only");
+        if (a.kind == V::Object) {
+          auto &decl = classes.at(a.name);
+          require(decl.product, "linked module expects case class");
+          for (auto param : split(decl.constructor))
+            values.push_back(a.env->vars.at(param.front().text).count());
+        } else
+          values.push_back(a.count());
+      }
+      require(values == expectedArgs.at(name),
+              "parameter mismatch for linked " + name);
+    } else
+      require(args.empty(), "linked module with explicit arguments " + name);
+    return v;
+  }
+  require(classes.contains(name), "unknown module " + name);
+  string signature = name;
+  for (auto &[key, a] : args) {
+    if (a.kind == V::Signal)
+      a = a.asType();
+    signature += ";" + key + "=" + to_string(a.kind) + ":" + a.name + ":" +
+                 a.ty + ":" + to_string(a.i) + ":" + to_string(a.flip);
+    if (a.kind != V::Int && a.kind != V::Data)
+      signature += "@" + to_string(scopes.size());
+  }
+  require(!building.contains(signature), "recursive instantiation " + name);
+  if (!cache.contains(signature)) {
+    require(cache.size() < 10000, "too many module specializations");
+    auto key = variant(name, ++variants[name]);
+    if (aliases.contains(key))
+      key = aliases.at(key);
+    require(!program.classes.contains(key) ||
+                (!standalone && program.classes.at(key).ports.empty() &&
+                 program.classes.at(key).body.empty()),
+            "module name collision " + key);
+    auto &cls = program.classes[key];
+    cls.name = key;
+    cls.base = key;
+    auto *env = scope(&global);
+    auto *ports = scope(nullptr);
+    auto *outer = circuit;
+    Circuit instance{&cls, ports, {"clock", "reset"}, {}};
+    circuit = &instance;
+    auto savedClock = clock, savedReset = reset;
+    clock = "clock";
+    reset = "reset";
+    env->vars["clock"] = hw("clock", "Clock");
+    env->vars["reset"] = hw("reset", root && standalone ? "U1" : "Reset");
+    building.insert(signature);
+    if (root && beforeRoot)
+      beforeRoot(env);
+    set<string> seen;
+    init(classes.at(name), env, std::move(args), seen, root);
+    require(seen.contains("Module"), name + " does not extend a module");
+    using namespace program_detail;
+    cls.ports = word(2 + ports->fields.size()) + field("clock", false) +
+                char(3) + field("reset", false) +
+                parseType(env->vars.at("reset").ty, program.bundles).encoded;
+    for (auto &[id, v] : ports->fields)
+      cls.ports +=
+          field(id, !v.flip) + parseType(v.ty, program.bundles).encoded;
+    clock = savedClock;
+    reset = savedReset;
+    circuit = outer;
+    building.erase(signature);
+    cache[signature] = key;
+    childPorts[key] = ports;
+  }
+  auto key = cache.at(signature);
+  V instance(V::Instance, "", key);
+  instance.env = childPorts.at(key);
+  return instance;
+}
+
+V Interpreter::build(const string &name, Args args, string bind) {
+  auto child = instantiate(name, std::move(args));
+  child.name = module().fresh(bind.empty() ? name : bind);
+  emit("val " + child.name + " = Module(" + child.ty + ")");
+  emit(child.name + ".clock := " + clock);
+  emit(child.name + ".reset := " + reset);
+  return child;
+}
+
+V Interpreter::lookup(Scope *s, string key) {
+  if (auto where = s->lookup(key))
+    return where->vars.at(key);
+  if (objects.contains(key)) {
+    if (!objectValues.contains(key)) {
+      auto *env = scope(&global);
+      objectValues[key] = env;
+      set<string> seen;
+      init(objects.at(key), env, {}, seen);
+    }
+    V v(V::Object, key);
+    v.env = objectValues.at(key);
+    return v;
+  }
+  reject("unknown Scala identifier " + key);
+}
+
+void Interpreter::pattern(Scope *s, Code pat, V v) {
+  Reader r{pat};
+  r.take("case");
+  auto key = r.next();
+  if (key.text == "(") {
+    auto parts = split(key.args);
+    if (parts.size() == 1) {
+      pattern(s, parts.front(), v);
+      return;
+    }
+    require(v.kind == V::List && v.items.size() == parts.size(),
+            "tuple pattern mismatch");
+    for (size_t i = 0; i < parts.size(); ++i)
+      pattern(s, parts[i], v.items[i]);
+  } else
+    s->vars[ident(key.text)] = std::move(v);
+  if (!r.take(":"))
+    r.done();
+}
+
+V Interpreter::lambda(Scope *s, Code c) {
+  require(!c.empty(), "missing lambda");
+  auto arrow = find(c, "=>");
+  V fn(V::Function);
+  fn.env = s;
+  if (arrow == c.size() && c.size() > 1 &&
+      !precedence.contains(c[c.size() - 2].text) && c.back().text == "_")
+    return evaluate(s, c.first(c.size() - 1));
+  if (arrow < c.size()) {
+    fn.pattern = c.first(arrow);
+    fn.expr = c.subspan(arrow + 1);
+  } else if (c.size() == 1 && s->lookup(c[0].text) &&
+             lookup(s, c[0].text).kind == V::Function)
+    return lookup(s, c[0].text);
+  else
+    fn.expr = c;
+  return fn;
+}
+
+V Interpreter::call(V fn, Args args) {
+  Depth limit(*this);
+  if (fn.kind == V::Object)
+    fn = select(fn, "apply");
+  require(fn.kind == V::Function, "not a method " + fn.name);
+  auto *s = scope(fn.env);
+  if (!fn.name.empty()) {
+    if (!fn.items.empty()) {
+      auto overloads = fn.items;
+      fn.items.clear();
+      overloads.push_back(fn);
+      bool found = false;
+      for (auto &cand : overloads) {
+        if (cand.groups.empty())
+          continue;
+        auto fields = split(cand.groups.front());
+        if (fields.size() != args.size())
+          continue;
+        bool match = true;
+        for (size_t i = 0; i < args.size(); ++i) {
+          auto t = fields[i];
+          auto colon = find(t, ":");
+          if (colon + 1 >= t.size())
+            continue;
+          auto kind = t[colon + 1].text;
+          auto &a = args[i].second;
+          if (kind == "Seq" || kind == "List")
+            match &= a.kind == V::List || vectorType(a.ty);
+          if (kind == "UInt" || kind == "Bool")
+            match &= a.ty.starts_with("U");
+          if (kind == "Int")
+            match &= a.kind == V::Int;
+        }
+        if (match) {
+          fn = cand;
+          found = true;
+          break;
+        }
+      }
+      require(found, "no applicable overload for " + fn.name);
+    }
+    if (!fn.groups.empty()) {
+      bind(s, fn.groups.front(), std::move(args));
+      fn.groups.erase(fn.groups.begin());
+      if (!fn.groups.empty() && !fn.groups.front().empty() &&
+          fn.groups.front().front().text == "implicit" &&
+          find(fn.groups.front(), "SourceInfo") < fn.groups.front().size())
+        fn.groups.erase(fn.groups.begin());
+      if (!fn.groups.empty()) {
+        fn.env = s;
+        return fn;
+      }
+    } else
+      require(args.empty(), "parameterless def " + fn.name);
+  } else {
+    vector<V> values;
+    for (auto &arg : args)
+      values.push_back(arg.second);
+    if (!fn.pattern.empty()) {
+      if (values.size() == 1)
+        pattern(s, fn.pattern, values.front());
+      else
+        pattern(s, fn.pattern, list(std::move(values)));
+    } else if (values.size() == 1)
+      s->vars["_"] = values.front();
+    else if (values.size() == 2 && fn.expr.size() == 3 &&
+             fn.expr.front().text == "_" && fn.expr.back().text == "_")
+      return binary(fn.expr[1].text, values[0], values[1]);
+    else
+      reject("unsupported placeholder expression");
+  }
+  return block(s, fn.expr);
+}
+
+V Interpreter::collection(Scope *s, V x, string key, Reader &r) {
+  bool option = x.kind == V::Option;
+  auto xs = items(x);
+  int n = xs.size();
+  if (key == "size" || key == "length")
+    return n;
+  if (key == "isEmpty" || key == "nonEmpty" || key == "isDefined")
+    return int(key == "isEmpty" ? n == 0 : n != 0);
+  if (key == "distinct") {
+    set<string> seen;
+    vector<V> result;
+    auto repr = [](auto &self, const V &v) -> string {
+      if (v.kind == V::Int)
+        return "i" + to_string(v.i);
+      if (v.kind == V::Text)
+        return "s" + to_string(v.name.size()) + ":" + v.name;
+      require(v.kind == V::List, "distinct requires Scala values");
+      string key = "(";
+      for (auto &x : v.items)
+        key += self(self, x) + ",";
+      return key + ")";
+    };
+    for (auto &x : xs)
+      if (seen.insert(repr(repr, x)).second)
+        result.push_back(x);
+    return list(std::move(result));
+  }
+  if (key == "indices") {
+    vector<V> out;
+    for (int i = 0; i < n; ++i)
+      out.emplace_back(i);
+    return list(std::move(out));
+  }
+  if (key == "reverse") {
+    std::reverse(xs.begin(), xs.end());
+    return list(std::move(xs));
+  }
+  if (key == "toSeq" || key == "toList" || key == "toVector" ||
+      key == "toArray")
+    return list(std::move(xs));
+  if (key == "head" || key == "last" || key == "tail" || key == "init") {
+    require(n > 0, "empty collection " + key);
+    if (key == "head")
+      return xs.front();
+    if (key == "last")
+      return xs.back();
+    if (key == "tail")
+      xs.erase(xs.begin());
+    else
+      xs.pop_back();
+    return list(std::move(xs));
+  }
+  if (key == "take" || key == "drop" || key == "takeRight" ||
+      key == "dropRight") {
+    int len = std::min(n, evaluate(s, r.need("(")).count());
+    if (key.ends_with("Right"))
+      len = n - len;
+    if (key == "take" || key == "dropRight")
+      xs.resize(len);
+    else
+      xs.erase(xs.begin(), xs.begin() + len);
+    return list(std::move(xs));
+  }
+  if (key == "zipWithIndex") {
+    for (int j = 0; j < n; ++j)
+      xs[j] = list({xs[j], j});
+    return list(std::move(xs));
+  }
+  if (key == "zip")
+    return binary("zip", x, evaluate(s, r.need("(")));
+  if (key == "sum" || key == "product") {
+    V result = key == "sum" ? 0 : 1;
+    for (auto &item : xs)
+      result = binary(key == "sum" ? "+" : "*", result, item);
+    return result;
+  }
+  if (key == "flatten") {
+    vector<V> result;
+    for (auto &item : xs)
+      for (auto &y : items(item))
+        result.push_back(y);
+    return list(std::move(result));
+  }
+  bool right = key.ends_with("Right"), scan = key.starts_with("scan"),
+       fold = key.starts_with("fold"), reduce = key.starts_with("reduce");
+  V state;
+  if (scan || fold)
+    state = evaluate(s, r.need("("));
+  if (reduce) {
+    require(!xs.empty(), "reduce on empty sequence");
+    state = right ? xs.back() : xs.front();
+  }
+  auto expr = r.is("{") ? r.need("{") : r.need("(");
+  auto fn = lambda(s, expr);
+  vector<V> result;
+  if (scan)
+    result.push_back(state);
+  for (int j = int(reduce); j < n; ++j) {
+    auto &item = xs[right ? n - j - 1 : j];
+    if (scan || fold || reduce) {
+      state =
+          call(fn, {{"", right ? item : state}, {"", right ? state : item}});
+      if (scan)
+        result.push_back(state);
+      continue;
+    }
+    auto v = call(fn, {{"", item}});
+    if (key == "indexWhere") {
+      if (v.truth())
+        return j;
+    } else if (key == "map")
+      result.push_back(v);
+    else if (key == "filter" || key == "filterNot") {
+      if (v.truth() == (key == "filter"))
+        result.push_back(item);
+    } else if (key == "flatMap") {
+      for (auto &q : items(v))
+        result.push_back(q);
+    } else if (key == "exists") {
+      if (v.truth())
+        return 1;
+    } else if (key == "forall") {
+      if (!v.truth())
+        return 0;
+    } else
+      require(key == "foreach", "unsupported sequence operation " + key);
+  }
+  if (key == "indexWhere")
+    return -1;
+  if (reduce || fold)
+    return state;
+  if (key == "foreach")
+    return {};
+  if (key == "exists" || key == "forall")
+    return int(key == "forall");
+  if (right)
+    std::reverse(result.begin(), result.end());
+  auto v = list(std::move(result));
+  if (option)
+    v.kind = V::Option;
+  return v;
+}
+
+V Interpreter::evaluate(Scope *s, Code c, string bindName) {
+  Depth limit(*this);
+  Reader r{c};
+  require(!c.empty(), "empty expression");
+  if (auto m = find(c, "match"); m < c.size()) {
+    require(m + 2 == c.size() && c[m + 1].text == "{", "expected match cases");
+    auto subject = evaluate(s, c.first(m));
+    Code cases = c[m + 1].args;
+    while (!cases.empty()) {
+      Reader arm{cases};
+      arm.need("case");
+      auto pred = arm.next().text;
+      arm.need("=>");
+      auto stop = find(arm.code, "case");
+      bool matches = pred == "_";
+      if (!matches) {
+        if (pred == "true" || pred == "false")
+          matches = subject.truth() == (pred == "true");
+        else if (pred.size() >= 2 && pred.front() == '"' &&
+                 pred.back() == '"') {
+          require(subject.kind == V::Text, "expected a string match subject");
+          matches = subject.name == pred.substr(1, pred.size() - 2);
+        } else {
+          require(!pred.empty() &&
+                      pred.find_first_not_of("0123456789") == string::npos,
+                  "unsupported Scala pattern " + pred);
+          matches = subject.host() == std::stoll(pred);
+        }
+      }
+      if (matches)
+        return block(scope(s), arm.code.first(stop));
+      cases = arm.code.subspan(stop);
+    }
+    reject("unmatched Scala value");
+  }
+  if (r.is("for"))
+    return statement(s, c);
+  if (c.size() > 1 && !precedence.contains(c[c.size() - 2].text) &&
+      c.back().text == "_")
+    return evaluate(s, c.first(c.size() - 1));
+  if (r.is("return"))
+    reject("unsupported nonlocal return");
+  if (find(c, "=>") < c.size())
+    return lambda(s, c);
+  if (r.take("if")) {
+    bool enabled = evaluate(s, r.need("(")).truth();
+    size_t alt = 0, nested = 0;
+    while (alt < r.code.size()) {
+      auto &token = r.code[alt].text;
+      if (token == "if")
+        ++nested;
+      else if (token == "else") {
+        if (!nested)
+          break;
+        --nested;
+      }
+      ++alt;
+    }
+    if (!enabled && alt == r.code.size())
+      return {};
+    auto arm = enabled ? r.code.first(alt) : r.code.subspan(alt + 1);
+    if (arm.size() == 1 && arm.front().text == "{")
+      return block(scope(s), arm[0].args);
+    return statement(scope(s), arm);
+  }
+
+  size_t pos = 0;
+  int best = 100;
+  for (size_t j = 1; j + 1 < c.size(); ++j) {
+    if (c[j - 1].text == ".")
+      continue;
+    auto it = precedence.find(c[j].text);
+    if (it == precedence.end())
+      continue;
+    if ((c[j].text == "-" || c[j].text == "+") &&
+        precedence.contains(c[j - 1].text))
+      continue;
+    if (it->second < best || (it->second == best && c[j].text != "+:")) {
+      pos = j;
+      best = it->second;
+    }
+  }
+  if (pos) {
+    auto key = c[pos].text;
+    auto left = evaluate(s, c.first(pos));
+    auto rhs = c.subspan(pos + 1);
+    if (key == "map" || key == "flatMap" || key == "filter" ||
+        key == "reduce" || key == "foreach") {
+      Reader after{rhs};
+      auto result = collection(s, left, key, after);
+      after.done();
+      return result;
+    }
+    if (key == "&&" && left.kind == V::Int && !left.truth())
+      return 0;
+    if (key == "||" && left.kind == V::Int && left.truth())
+      return 1;
+    if (key == "until" || key == "to" || key == "by") {
+      int64_t lo = 0, hi = 0, step = 1;
+      bool inclusive = key == "to";
+      if (key == "by") {
+        require(left.kind == V::List &&
+                    (left.name == "to" || left.name == "until"),
+                "by requires a range");
+        inclusive = left.name == "to";
+        lo = left.i;
+        hi = std::stoll(left.ty);
+        step = evaluate(s, rhs).host();
+      } else {
+        lo = left.host();
+        hi = evaluate(s, rhs).host();
+        require(hi <= INT32_MAX && hi >= INT32_MIN, "invalid range");
+      }
+      require(step != 0 && step <= INT32_MAX && step >= INT32_MIN &&
+                  lo <= INT32_MAX && lo >= INT32_MIN,
+              "invalid range step");
+      // Keep the endpoint until by supplies the signed stride. Exclusive
+      // bounds fit in Int64 even at the two limits of a Scala Int.
+      V out(V::List, inclusive ? "to" : "until", to_string(hi));
+      out.i = lo;
+      auto end = hi + (inclusive ? (step > 0 ? 1 : -1) : 0);
+      for (int64_t i = lo; step > 0 ? i < end : i > end; i += step) {
+        require(out.items.size() < 65536, "excessive range");
+        out.items.emplace_back(i);
+      }
+      return out;
+    }
+    return binary(key, left, evaluate(s, rhs));
+  }
+  if (r.take("!")) {
+    auto x = evaluate(s, r.code);
+    if (x.kind == V::Int)
+      return !x.truth();
+    require(widthOf(x) == 1, "expected Bool after !");
+    return binary("===", x, lit(0));
+  }
+  if (r.take("~")) {
+    auto x = evaluate(s, r.code);
+    if (x.kind == V::Int)
+      return ~x.i;
+    return op("not", {x}, x.ty);
+  }
+  if (r.take("-")) {
+    if (r.code.size() == 1)
+      return binary("-", 0, evaluate(s, r.code));
+    if (r.code.size() >= 3 && r.code[1].text == "." && r.code[2].text == "S") {
+      auto i = -evaluate(s, r.code.first(1)).host();
+      r.next();
+      r.need(".");
+      r.need("S");
+      auto w = r.is("(") ? evaluate(s, r.need("(")).count() : 0;
+      auto v = lit(i, w, true);
+      if (r.take(".")) {
+        r.need("asUInt");
+        v = asUInt(v);
+      }
+      r.done();
+      return v;
+    }
+    auto x = evaluate(s, r.code);
+    return op("neg", {x}, "S" + to_string(widthOf(x) + 1));
+  }
+  auto &first = r.next();
+  auto id = first.text;
+  V v;
+  if (id.size() == 3 && id[0] == '\'' && id[2] == '\'')
+    v = int(id[1]);
+  else if (id == "'") {
+    auto token = r.next().text;
+    require(token.size() == 1, "unsupported character literal");
+    r.need("'");
+    v = int(token[0]);
+  } else if (id == "Option" && r.take(".")) {
+    v = V(V::Option);
+    if (r.take("empty")) {
+      if (r.is("["))
+        r.need("[");
+    } else {
+      bool unless = r.take("unless");
+      if (!unless)
+        r.need("when");
+      bool enable = evaluate(s, r.need("(")).truth() != unless;
+      auto body = r.is("{") ? r.need("{") : r.need("(");
+      if (enable)
+        v.items.push_back(block(scope(s), body));
+    }
+  } else if (id == "PlusArg" && r.take(".")) {
+    r.need("timeout");
+    auto args = arguments(s, r.need("("));
+    auto count = evaluate(s, r.need("("));
+    require(args.size() == 2 && args.at(0).first == "name" &&
+                args.at(1).first == "docstring",
+            "timeout parameters");
+    auto module = build("PlusArgTimeout", {}, "");
+    connect(select(select(module, "io"), "count"), count);
+    return {};
+  } else if (id == "MuxLookup") {
+    auto args = arguments(s, r.need("("));
+    require(args.size() == 2, "MuxLookup arity");
+    auto pairs = items(evaluate(s, r.need("(")));
+    v = args[1].second;
+    for (auto it = pairs.rbegin(); it != pairs.rend(); ++it) {
+      require(it->items.size() == 2, "invalid MuxLookup case");
+      v = mux(binary("===", args[0].second, it->items.front()),
+              it->items.back(), v);
+    }
+  } else if (id == "property" && r.take(".")) {
+    // In the default release configuration Rocket has no active coverage
+    // backend. The arguments are still evaluated for their Chisel effects.
+    r.need("cover");
+    auto args = arguments(s, r.need("("));
+    r.done();
+    require((args.size() == 2 || args.size() == 3) &&
+                widthOf(args[0].second) == 1 &&
+                args[1].second.kind == V::Text &&
+                (args.size() == 2 || args[2].second.kind == V::Text),
+            "bad cover operands");
+    return {};
+  } else if (id == "s" && !r.code.empty() &&
+             r.code.front().text.starts_with('"')) {
+    string raw = r.next().text, text;
+    for (size_t j = 1; j + 1 < raw.size(); ++j) {
+      if (raw[j] != '$') {
+        text += raw[j];
+        continue;
+      }
+      bool braced = raw[j + 1] == '{';
+      if (braced)
+        ++j;
+      auto first = ++j;
+      while (
+          j + 1 < raw.size() &&
+          (std::isalnum(static_cast<unsigned char>(raw[j])) || raw[j] == '_'))
+        ++j;
+      auto x = lookup(s, ident(raw.substr(first, j - first)));
+      if (braced)
+        require(j < raw.size() && raw[j] == '}', "malformed interpolation");
+      else
+        --j;
+      text += x.kind == V::Text ? x.name : to_string(x.host());
+    }
+    v = V(V::Text, text);
+  } else if (id == "withReset" || id == "withClock") {
+    auto &target = id == "withReset" ? reset : clock;
+    auto previous = target;
+    target = evaluate(s, r.need("(")).ref();
+    auto expr = r.need("{");
+    if (expr.size() == 2 && expr.front().text == "Module")
+      v = evaluate(s, expr, bindName);
+    else
+      v = block(scope(s), expr);
+    target = previous;
+  } else if (id == "collection") {
+    r.need(".");
+    r.need("mutable");
+    r.need(".");
+    r.need("ArrayBuffer");
+    if (r.is("["))
+      r.need("[");
+    auto initial = r.need("(");
+    if (initial.empty())
+      v = list({});
+    else {
+      auto n = find(initial, ":");
+      require(n + 3 == initial.size() && initial[n + 1].text == "_" &&
+                  initial[n + 2].text == "*",
+              "expected varargs");
+      v = list(items(evaluate(s, initial.first(n))));
+    }
+    v.name = "ArrayBuffer";
+  } else if (id == "(") {
+    auto parts = split(first.args);
+    if (parts.size() == 1)
+      v = evaluate(s, parts[0], bindName);
+    else {
+      vector<V> values;
+      for (auto code : parts)
+        values.push_back(evaluate(s, code));
+      v = list(std::move(values));
+    }
+  } else if (id == "{")
+    v = block(scope(s), first.args);
+  else if (id == "false" || id == "true")
+    v = int(id == "true");
+  else if (id == "None")
+    v = V(V::Option);
+  else if (id == "Nil")
+    v = list({});
+  else if (id == "DontCare" || id == "null")
+    v = V(V::Unit, id);
+  else if (id.front() == '"') {
+    auto str = id.substr(1, id.size() - 2);
+    if (r.code.size() >= 2 && r.code[0].text == "." && r.code[1].text == "U") {
+      require(str.size() >= 2, "empty UInt literal");
+      int radix = str[0] == 'h'   ? 16
+                  : str[0] == 'b' ? 2
+                  : str[0] == 'o' ? 8
+                  : str[0] == 'd' ? 10
+                                  : 0;
+      require(radix, "missing UInt radix");
+      size_t used;
+      auto n = std::stoll(str.substr(1), &used, radix);
+      require(used + 1 == str.size(), "invalid UInt literal");
+      v = n;
+    } else
+      v = V(V::Text, str);
+  } else if (std::isdigit(static_cast<unsigned char>(id.front())))
+    v = std::stoll(id, nullptr, id.starts_with("0x") ? 16 : 10);
+  else if (id == "math") {
+    r.need(".");
+    auto method = r.next().text;
+    auto args = arguments(s, r.need("("));
+    if (method == "sqrt" && args.size() == 1)
+      v = real(std::sqrt(numeric(args[0].second)));
+    else if (method == "pow" && args.size() == 2)
+      v = real(std::pow(numeric(args[0].second), numeric(args[1].second)));
+    else
+      reject("unsupported math method " + method);
+  } else if (id == "BigDecimal")
+    v = real(numeric(evaluate(s, r.need("("))));
+  else if (id == "Module") {
+    Reader ctor{r.need("(")};
+    ctor.need("new");
+    auto target = ident(ctor.next().text);
+    if (ctor.is("["))
+      ctor.need("[");
+    auto args = ctor.is("(") ? arguments(s, ctor.need("(")) : Args{};
+    ctor.done();
+    v = build(target, std::move(args), bindName);
+  } else if (id == "new") {
+    auto name = ident(r.next().text);
+    if (r.is("["))
+      r.need("[");
+    auto args = r.is("(") ? arguments(s, r.need("(")) : Args{};
+    if (name == "Bundle") {
+      auto fields = scope(s);
+      fields->bundle = true;
+      block(fields, r.need("{"));
+      v = recordType(fields->fields, fields);
+    } else if (name == "QueueIO") {
+      require(args.size() == 2, "QueueIO arity");
+      auto dec = primitive("Decoupled", {args[0].second}, "");
+      auto fields = scope(s);
+      fields->bundle = true;
+      fields->fields = {
+          {"enq", data(dec.ty, true)},
+          {"deq", dec},
+          {"count", data(bits(width(args[1].second.count() + 1)))}};
+      if (r.is("{"))
+        block(fields, r.need("{"));
+      v = recordType(fields->fields, fields);
+    } else if (name == "DecoupledIO" || name == "ValidIO") {
+      require(args.size() == 1, "wrong IO constructor");
+      v = primitive(name, {args[0].second}, "");
+    } else
+      v = construct(name, std::move(args), s);
+  } else if ((id == "Seq" || id == "Array" || id == "List" || id == "Vector" ||
+              id == "VecInit") &&
+             r.is(".")) {
+    r.need(".");
+    auto mode = r.next().text;
+    require(mode == "fill" || mode == "tabulate" || mode == "range",
+            "unknown collection constructor " + mode);
+    auto sizes = arguments(s, r.need("("));
+    require(!sizes.empty() && sizes.size() <= 4,
+            "invalid collection dimensions");
+    vector<V> values;
+    if (mode == "range") {
+      require(sizes.size() == 2, "range arity");
+      for (int i = sizes[0].second.count(); i < sizes[1].second.count(); ++i)
+        values.emplace_back(i);
+      v = list(std::move(values));
+    } else {
+      size_t total = 1;
+      for (auto &[_, size] : sizes) {
+        total *= size.count();
+        require(total <= 65536, "excessive collection size");
+      }
+      auto expr = r.is("{") ? r.need("{") : r.need("(");
+      auto fn = mode == "tabulate" ? lambda(s, expr) : V{};
+      Args indices;
+      auto loop = [&](auto &self, size_t depth) -> V {
+        if (depth == sizes.size())
+          return mode == "tabulate" ? call(fn, indices) : block(scope(s), expr);
+        vector<V> out;
+        for (int j = 0; j < sizes[depth].second.count(); ++j) {
+          indices.emplace_back("", j);
+          out.push_back(self(self, depth + 1));
+          indices.pop_back();
+        }
+        if (id == "VecInit")
+          return primitive("VecInit", std::move(out),
+                           depth == 0 ? bindName : "");
+        return list(std::move(out));
+      };
+      v = loop(loop, 0);
+    }
+  } else {
+    if (r.is("["))
+      r.need("[");
+    if (!s->lookup(id) && classes.contains(id) && classes.at(id).product &&
+        r.is("(") &&
+        (!objects.contains(id) ||
+         find(objects.at(id).body, "apply") == objects.at(id).body.size()))
+      v = construct(id, arguments(s, r.need("(")));
+    else if (s->lookup(id) || objects.contains(id))
+      v = lookup(s, id);
+    else if (r.is("(")) {
+      auto args = arguments(s, r.need("("));
+      vector<V> values;
+      for (auto &[name, x] : args) {
+        require(name.empty() || (id == "UInt" && name == "width") ||
+                    (id.starts_with("Reg") && (name == "init" || name == "t")),
+                "named argument " + name + " unsupported for " + id);
+        values.push_back(x);
+      }
+      v = primitive(id, std::move(values), bindName);
+    } else
+      reject("unknown Scala identifier " + id);
+  }
+  static const set<string> collections = {
+      "map",       "flatMap",    "filter",      "filterNot",    "foreach",
+      "reduce",    "reduceLeft", "reduceRight", "scanLeft",     "scanRight",
+      "foldLeft",  "foldRight",  "zip",         "zipWithIndex", "flatten",
+      "size",      "length",     "indices",     "reverse",      "head",
+      "last",      "tail",       "init",        "take",         "drop",
+      "takeRight", "dropRight",  "isEmpty",     "nonEmpty",     "isDefined",
+      "forall",    "exists",     "sum",         "product",      "toSeq",
+      "toList",    "toVector",   "toArray",     "indexWhere",   "distinct"};
+  for (;;) {
+    if (v.kind == V::Function && !v.name.empty() && v.groups.empty()) {
+      auto fn = std::move(v);
+      v = call(fn, {});
+      if (fn.lazy)
+        fn.env->vars[fn.name] = v;
+    }
+    if (r.code.empty())
+      return v;
+    if (r.is("(") || r.is("{")) {
+      auto group = r.is("(") ? r.need("(") : r.need("{");
+      auto args = arguments(s, group);
+      if (v.kind == V::Params) {
+        require(args.size() == 1, "expected parameter key");
+        v = args[0].second;
+      } else if (v.kind == V::Object || v.kind == V::Function)
+        v = call(v, std::move(args));
+      else {
+        vector<V> indices;
+        for (auto &a : args)
+          indices.push_back(a.second);
+        v = subscript(v, std::move(indices));
+      }
+      continue;
+    }
+    r.need(".");
+    auto method = r.next().text;
+    if (r.is("["))
+      r.need("[");
+    if (v.kind == V::Object || v.kind == V::Instance)
+      require(v.env, "no members on " + v.name);
+    if ((v.kind == V::Object || v.kind == V::Instance) &&
+        v.env->vars.contains(method)) {
+      v = select(v, method);
+      continue;
+    }
+    if (optionalFields.contains(v.ty) &&
+        optionalFields.at(v.ty).contains(method)) {
+      V opt(V::Option);
+      for (auto &[key, _] : layouts.at(v.ty))
+        if (key == method)
+          opt.items.push_back(select(v, method));
+      v = std::move(opt);
+      continue;
+    }
+    if (method == "copy" && v.kind == V::Object && classes.contains(v.name) &&
+        classes.at(v.name).product) {
+      Args args;
+      auto supplied = arguments(s, r.need("("));
+      auto params = split(classes.at(v.name).constructor);
+      size_t pos = 0;
+      for (auto param : params) {
+        Reader field{param};
+        field.take("override");
+        field.take("private");
+        field.take("val");
+        field.take("var");
+        auto name = ident(field.next().text);
+        if (pos < supplied.size() && supplied[pos].first.empty()) {
+          args.emplace_back(name, supplied[pos++].second);
+          continue;
+        }
+        if (std::none_of(
+                supplied.begin() + pos, supplied.end(),
+                [&](const auto &entry) { return entry.first == name; }))
+          args.emplace_back(name, select(v, name));
+      }
+      for (; pos < supplied.size(); ++pos) {
+        require(!supplied[pos].first.empty(),
+                "extra positional argument to copy");
+        args.push_back(supplied[pos]);
+      }
+      v = construct(v.name, std::move(args), s);
+      continue;
+    }
+    if (method == "decode" && decoder && v.ty == "IntCtrlSigs") {
+      auto args = arguments(s, r.need("("));
+      require(args.size() == 2 && args.back().second.name == "decode_table",
+              "invalid decoder operands");
+      decoder(args[0].second, v);
+      continue;
+    }
+    if (method == "isOneOf") {
+      auto args = arguments(s, r.need("("));
+      V result = lit(0);
+      for (auto &[_, item] : args)
+        result = binary("||", result, binary("===", v, item));
+      v = result;
+      continue;
+    }
+    if (method == "value" && v.kind == V::Pattern) {
+      v = v.i;
+      continue;
+    }
+    if (method == "option") {
+      auto expr = r.is("{") ? r.need("{") : r.need("(");
+      V opt(V::Option);
+      if (v.truth())
+        opt.items.push_back(evaluate(s, expr));
+      v = opt;
+      continue;
+    }
+    if (method == "asInstanceOf") {
+      require(v.kind == V::Object || bundleScopes.contains(v.ty),
+              "unregistered cast target " + v.ty);
+      continue;
+    }
+    if (method == "sextTo") {
+      auto n = evaluate(s, r.need("(")).count();
+      int w = widthOf(v);
+      require(n >= w, "sextTo narrowing");
+      if (n > w) {
+        auto sign = slice(v, w - 1, w - 1);
+        v = joinBits(primitive("Fill", {n - w, sign}, ""), v);
+      }
+      continue;
+    }
+    if (method == "W") {
+      v.count();
+      continue;
+    }
+    if (method == "U" || method == "B" || method == "S") {
+      int w = r.is("(") ? evaluate(s, r.need("(")).count() : 0;
+      if (method == "B")
+        v.truth();
+      v = lit(v.host(), w, method == "S");
+      v.unforcedLiteral = !w && method != "B";
+      continue;
+    }
+    if (method == "toInt" || method == "toBigInt") {
+      if (v.kind == V::Real) {
+        require(v.decimal >= -0x1p63 && v.decimal < 0x1p63,
+                "conversion out of range");
+        v = int64_t(v.decimal);
+      } else
+        v.host();
+      continue;
+    }
+    if (method == "log2") {
+      v = primitive("log2Ceil", {v}, "");
+      continue;
+    }
+    if (method == "getWidth") {
+      v = widthOf(v);
+      continue;
+    }
+    if (method == "cloneType") {
+      v = v.asType();
+      continue;
+    }
+    if (method == "asUInt") {
+      v = asUInt(v);
+      continue;
+    }
+    if (method == "asSInt") {
+      if (!v.ty.starts_with("S"))
+        v = op("asSInt", {v}, inferred(v) ? "S" : "S" + to_string(widthOf(v)));
+      continue;
+    }
+    if (method == "asBool") {
+      require(widthOf(v) == 1, "asBool needs 1 bit");
+      v = asUInt(v);
+      continue;
+    }
+    if (method == "asBools") {
+      v = list(items(v));
+      continue;
+    }
+    if (method == "asTypeOf") {
+      auto t = evaluate(s, r.need("(")).asType();
+      auto out = primitive("Wire", {t}, r.code.empty() ? bindName : "");
+      auto src = asUInt(v);
+      int w = widthOf(t);
+      if (!inferred(src) && widthOf(src) < w)
+        src = op("pad", {src}, bits(w), {w});
+      int offset = 0;
+      auto unpack = [&](auto &self, V target) -> void {
+        if (vectorType(target.ty)) {
+          for (auto &x : items(target))
+            self(self, x);
+          return;
+        }
+        if (layouts.contains(target.ty)) {
+          auto &fields = layouts.at(target.ty);
+          for (auto it = fields.rbegin(); it != fields.rend(); ++it)
+            self(self, select(target, it->first));
+          return;
+        }
+        int n = widthOf(target);
+        auto field = slice(src, offset + n - 1, offset);
+        if (target.ty.starts_with("S"))
+          field = op("asSInt", {field}, target.ty);
+        connect(target, field);
+        offset += n;
+      };
+      unpack(unpack, out);
+      v = out;
+      continue;
+    }
+    if (method == "orR" || method == "andR" || method == "xorR") {
+      if (v.kind == V::List) {
+        if (v.items.empty()) {
+          v = lit(int(method == "andR"));
+          continue;
+        }
+        v = asUInt(v);
+      }
+      v = op(method == "orR"    ? "orr"
+             : method == "andR" ? "andr"
+                                : "xorr",
+             {v}, "U1");
+      continue;
+    }
+    if (method == "extract") {
+      auto args = arguments(s, r.need("("));
+      require(args.size() == 2, "extract arity");
+      auto hi = args[0].second.host();
+      auto lo = args[1].second.count();
+      require(hi >= lo - 1 && hi < 65536, "invalid extract");
+      v = hi == lo - 1 ? lit(0) : slice(v, hi, lo);
+      continue;
+    }
+    if (method == "pad") {
+      auto w = evaluate(s, r.need("(")).count();
+      if (inferred(v) || w > widthOf(v))
+        v = op("pad", {v}, v.ty.substr(0, 1) + to_string(w), {w});
+      continue;
+    }
+    if (method == "fire") {
+      auto ready = select(v, "ready");
+      v = binary("&&", ready, select(v, "valid"));
+      continue;
+    }
+    if (method == "get" || method == "getOrElse") {
+      require(v.kind == V::Option, "expected Option before " + method);
+      auto fallback = method == "getOrElse" ? r.need("(") : Code{};
+      require(!v.items.empty() || !fallback.empty(), "get on None");
+      v = v.items.empty() ? evaluate(s, fallback) : V(v.items.at(0));
+      continue;
+    }
+    if ((method == "_1" || method == "_2" || method == "_3") &&
+        v.kind == V::List) {
+      v = V(v.items.at(method[1] - '1'));
+      continue;
+    }
+    if (collections.contains(method) &&
+        (v.kind == V::List || v.kind == V::Option || vectorType(v.ty))) {
+      v = collection(s, v, method, r);
+      continue;
+    }
+    if (method == "apply" && r.is("("))
+      continue;
+    v = select(v, method);
+  }
+}
+
+V Interpreter::statement(Scope *s, Code code) {
+  Reader r{code};
+  while (r.take("private") || r.take("protected") || r.take("override") ||
+         r.take("final")) {
+  }
+  r.take("implicit");
+  if (r.take("@")) {
+    r.need("deprecated");
+    r.need("(");
+    if (!r.code.empty())
+      return statement(s, r.code);
+    return {};
+  }
+  if (r.take("import")) {
+    auto name = r.next().text;
+    r.need(".");
+    auto obj = lookup(s, name);
+    require(obj.kind == V::Object, "expected object import");
+    if (r.take("_"))
+      for (auto &[key, v] : obj.env->vars)
+        s->vars[key] = v;
+    else {
+      auto key = r.next().text;
+      s->vars[key] = select(obj, key);
+    }
+    r.done();
+    return {};
+  }
+  if (r.is("val") || r.is("var")) {
+    bool mut = r.next().text == "var";
+    auto name = r.next().text;
+    auto eq = find(r.code, "=");
+    if (eq == r.code.size()) {
+      require(s->lookup(name), "unbound abstract member " + name);
+      return {};
+    }
+    if (eq && r.code[0].text != ":")
+      reject("invalid value declaration " + name);
+    auto rhs = r.code.subspan(eq + 1);
+    if (name == "(") {
+      pattern(s, code.subspan(1, 1), evaluate(s, rhs));
+      return {};
+    }
+    if (name == "decode_table" && decoder) {
+      require(!rhs.empty() && rhs[0].text == "{", "expected decode table");
+      s->vars[name] = V(V::Object, name);
+      return {};
+    }
+    ident(name);
+    auto x = evaluate(s, rhs, name);
+    if (s->bundle && (x.kind == V::Data ||
+                      (x.kind == V::Option &&
+                       (x.items.empty() || x.items.front().kind == V::Data))))
+      s->fields.emplace_back(name, x);
+    if (mut)
+      s->mutableVars.insert(name);
+    s->vars[name] = std::move(x);
+    return {};
+  }
+  if (r.take("for")) {
+    auto group = r.need("(");
+    bool yield = r.take("yield");
+    bool braces = r.is("{");
+    auto body = braces ? r.need("{") : r.code;
+    if (braces)
+      r.done();
+    vector<V> outputs;
+    auto loop = [&](auto &self, Scope *outer, Code gens) -> void {
+      if (gens.empty()) {
+        auto v = block(outer, body);
+        if (yield)
+          outputs.push_back(v);
+        return;
+      }
+      auto end = find(gens, ";");
+      auto part = gens.first(end);
+      auto arrow = find(part, "<-");
+      require(arrow > 0 && arrow < part.size(), "invalid for binding");
+      auto condition = find(part, "if");
+      require(condition > arrow, "invalid generator guard");
+      auto sequence =
+          evaluate(outer, part.subspan(arrow + 1, condition - arrow - 1));
+      for (auto &item : items(sequence)) {
+        auto *iteration = scope(outer);
+        pattern(iteration, part.first(arrow), item);
+        if (condition < part.size() &&
+            !evaluate(iteration, part.subspan(condition + 1)).truth())
+          continue;
+        self(self, iteration, gens.subspan(std::min(end + 1, gens.size())));
+      }
+    };
+    loop(loop, s, group);
+    return yield ? list(std::move(outputs)) : V{};
+  }
+  if (r.take("when")) {
+    int levels = 0;
+    for (;;) {
+      auto pred = evaluate(s, r.need("("));
+      require(widthOf(pred) == 1, "when needs Bool");
+      emit("when (" + pred.ref() + ") {");
+      ++levels;
+      block(scope(s), r.need("{"));
+      if (!r.take("."))
+        break;
+      emit("} else {");
+      if (r.take("elsewhen"))
+        continue;
+      r.need("otherwise");
+      block(scope(s), r.need("{"));
+      break;
+    }
+    r.done();
+    while (levels--)
+      emit("}");
+    return {};
+  }
+  if (r.take("printf")) {
+    auto args = arguments(s, r.need("("));
+    r.done();
+    require(!args.empty() && args[0].second.kind == V::Text,
+            "printf format string");
+    auto active = binary(
+        "===",
+        asUInt(reset == "reset" ? lookup(s, "reset") : hw(reset, "Reset")),
+        lit(0));
+    emit("when (" + active.ref() + ") {");
+    string msg = "printf(" + clock + ", \"" + args[0].second.name + "\"";
+    for (size_t j = 1; j < args.size(); ++j)
+      msg += ", " + args[j].second.ref();
+    define("printf", msg + ")", "U1");
+    emit("}");
+    return {};
+  }
+  if (r.is("assert") || r.is("require")) {
+    bool assertion = r.next().text == "assert";
+    auto args = split(r.need("("));
+    r.done();
+    require(!args.empty() && args.size() <= 2, "assertion arity");
+    auto pred = evaluate(s, args[0]);
+    string msg = "\"\"";
+    if (args.size() == 2) {
+      auto arg = args[1];
+      if (!assertion && arg.size() == 2 && arg[0].text == "s")
+        arg = arg.subspan(1);
+      require(arg.size() == 1 && arg.front().text.starts_with('"'),
+              "unsupported assertion message");
+      msg = arg.front().text;
+    }
+    if (pred.kind == V::Int) {
+      require(pred.truth(), "failed Scala requirement " + msg);
+      return {};
+    }
+    require(assertion && widthOf(pred) == 1, "require needs a host predicate");
+    auto active = binary(
+        "===",
+        asUInt(reset == "reset" ? lookup(s, "reset") : hw(reset, "Reset")),
+        lit(0));
+    emit("when (" + active.ref() + ") {");
+    define("assert", "assert(" + clock + ", " + pred.ref() + ", " + msg + ")",
+           "U1");
+    emit("}");
+    return {};
+  }
+  if (r.is("if"))
+    return evaluate(s, r.code);
+  if (code.size() > 2 && code[1].text == "+=") {
+    auto name = code.front().text;
+    auto *owner = s->lookup(name);
+    require(owner && owner->vars.at(name).name == "ArrayBuffer",
+            "expected mutable ArrayBuffer");
+    auto &xs = owner->vars.at(name).items;
+    require(xs.size() < 65536, "array buffer too large");
+    xs.push_back(evaluate(s, code.subspan(2)));
+    return {};
+  }
+  if (code.size() > 2 && code[1].text == "=") {
+    auto name = code[0].text;
+    auto target = s->lookup(name);
+    require(target && target->mutableVars.contains(name),
+            "assignment to unbound or immutable " + name);
+    target->vars[name] = evaluate(s, code.subspan(2));
+    return {};
+  }
+  for (string key : {":=", "<>"}) {
+    auto i = find(code, key);
+    if (i < code.size()) {
+      auto dest = evaluate(s, code.first(i));
+      auto src = evaluate(s, code.subspan(i + 1));
+      connect(dest, src, key == "<>");
+      return {};
+    }
+  }
+  return evaluate(s, code);
+}
+
+V Interpreter::block(Scope *s, Code body, const Decl *owner,
+                     Initializers *defer) {
+  vector<Code> work;
+  // Scala local methods may be called before their textual definitions.
+  while (!body.empty()) {
+    auto code = statementOf(body);
+    Reader r{code};
+    while (r.take("private") || r.take("protected") || r.take("override") ||
+           r.take("final")) {
+    }
+    if (r.is("class")) {
+      auto d = parseDecl(r.code, owner ? owner->path : "local");
+      require(localClasses[s].emplace(d.name, d).second,
+              "duplicate local class " + d.name);
+      continue;
+    }
+    bool lazy = r.take("lazy");
+    if (lazy)
+      r.need("val");
+    else if (!r.take("def")) {
+      work.push_back(code);
+      continue;
+    }
+    auto id = ident(r.next().text);
+    V fn(V::Function, id);
+    fn.lazy = lazy;
+    fn.env = s;
+    if (r.is("["))
+      r.need("[");
+    while (r.is("("))
+      fn.groups.push_back(r.need("("));
+    if (r.take(":")) {
+      auto n = find(r.code, "=");
+      if (n == r.code.size())
+        continue;
+      r.code = r.code.subspan(n);
+    }
+    r.need("=");
+    fn.expr = r.code;
+    require(!fn.expr.empty(), "missing body for " + id);
+    if (s->vars.contains(id) && s->vars.at(id).kind == V::Function &&
+        find(code, "override") < code.size()) {
+      if (!s->vars.contains("super")) {
+        V parent(V::Object, "super");
+        parent.env = scope(nullptr);
+        s->vars["super"] = parent;
+      }
+      s->vars.at("super").env->vars[id] = s->vars.at(id);
+    } else if (s->vars.contains(id) && s->vars.at(id).kind == V::Function &&
+               !fn.groups.empty()) {
+      auto old = s->vars.at(id);
+      fn.items = std::move(old.items);
+      if (!old.groups.empty())
+        fn.items.push_back(std::move(old));
+    }
+    s->vars[id] = fn;
+  }
+  if (defer) {
+    defer->emplace_back(owner, std::move(work));
+    return {};
+  }
+  return statements(s, work);
+}
+V Interpreter::statements(Scope *s, const vector<Code> &work) {
+  V result;
+  for (auto c : work) {
+    try {
+      result = statement(s, c);
+    } catch (const std::exception &e) {
+      throw std::runtime_error("line " + to_string(c.front().line) + " (" +
+                               c.front().text + "): " + e.what());
+    }
+  }
+  return result;
+}
+} // namespace
+
+Program interpret(const vector<fs::path> &files, const string &top,
+                  const std::map<string, int> &params) {
+  Program p;
+  Interpreter i(p);
+  require(!files.empty(), "expected Scala source files");
+  i.program.top = ident(top);
+  i.program.annotations = "[]";
+  for (auto &file : files)
+    i.read(file);
+  i.inputs(params);
+  i.instantiate(top, {}, true);
+  return p;
+}
+void buildInterpreted(Program &p, const vector<fs::path> &files,
+                      const string &top, const map<string, int> &params,
+                      const map<string, string> &modules) {
+  Interpreter i(p);
+  i.import(modules);
+  for (auto &file : files)
+    i.read(file);
+  i.inputs(params);
+  i.instantiate(ident(top), {}, true);
+}
+void rocketFrontendClasses(set<string> &keys, const Boundary &) {
+  keys.insert({"IBuf", "BTB", "ShiftQueue", "Frontend"});
+}
+
+static void rocketParameters(Interpreter &i, const Tree &t, const Value &tile) {
+  const auto &core = tile.at("core"), &ic = tile.at("icache"),
+             &dc = tile.at("dcache");
+  require(tile.type == "RocketTileParams" &&
+              tile.at("btb").type == "BTBParams" &&
+              !core.at("clockGate").asBool() &&
+              core.at("fpu").type == "FPUParams" &&
+              core.at("mulDiv").type == "MulDivParams" &&
+              dc.at("scratch").type == "None",
+          "unsupported Rocket front-end configuration");
+  auto r = t.rocket / "rocket", u = t.rocket / "util";
+
+  for (auto &file : {"IBuf", "BTB", "RVC", "Frontend", "RocketCore", "Consts",
+                     "package", "Instructions", "Instructions32", "TLB"})
+    i.read(r / (string(file) + ".scala"));
+  i.read(t.rocket / "tile/CustomCSRs.scala");
+  i.read(u / "Replacement.scala");
+  i.read(u / "ShiftQueue.scala");
+  int xLen = core.at("xLen").asInt();
+  int inst = core.at("instBits").asInt(),
+      fetchBytes = ic.at("fetchBytes").asInt();
+  int va = 12 + core.at("pgLevels").asInt() * (xLen == 32 ? 10 : 9);
+  int nSets = ic.at("nTLBSets").asInt(), ways = ic.at("nTLBWays").asInt(),
+      sectors = ic.at("nTLBBasePageSectors").asInt(),
+      superpages = ic.at("nTLBSuperpages").asInt();
+  i.expectedArgs["TLB"] = {1,    width(fetchBytes), nSets,
+                           ways, sectors,           superpages};
+  Scala coreSource(readSource(r / "RocketCore.scala"));
+  coreSource.seek("val haveFSDirty =");
+  bool dirty = coreSource.take("true");
+  if (!dirty)
+    coreSource.expect("false");
+  i.inputs({{"xLen", xLen},
+            {"fLen", core.at("fpu").at("fLen").asInt()},
+            {"usingCompressed", core.at("useCompressed").asBool()},
+            {"usingBTB", 1},
+            {"coreInstBits", inst},
+            {"coreInstBytes", inst / 8},
+            {"fetchWidth", core.at("fetchWidth").asInt()},
+            {"retireWidth", core.at("retireWidth").asInt()},
+            {"decodeWidth", core.at("decodeWidth").asInt()},
+            {"vaddrBits", va},
+            {"vaddrBitsExtended", va + 1},
+            {"CacheBlockBytes", ic.at("blockBytes").asInt()},
+            {"fetchBytes", fetchBytes},
+            {"nTLBSets", nSets},
+            {"nTLBWays", ways},
+            {"asIdBits", 0},
+            {"tileParams.icache.get.fetchBytes", fetchBytes},
+            {"tileParams.icache.get.nSets", ic.at("nSets").asInt()},
+            {"tileParams.icache.get.prefetch", ic.at("prefetch").asBool()},
+            {"tileParams.icache.get.nTLBBasePageSectors", sectors},
+            {"tileParams.icache.get.nTLBSuperpages", superpages},
+            {"tileParams.dcache.get.clockGate", dc.at("clockGate").asBool()},
+            {"tileParams.core.fastLoadWord", core.at("fastLoadWord").asBool()},
+            {"tileParams.core.fastLoadByte", core.at("fastLoadByte").asBool()},
+            {"tileParams.core.clockGate", core.at("clockGate").asBool()},
+            {"tileParams.core.haveFSDirty", dirty},
+            {"tileParams.core.branchPredictionModeCSR",
+             core.at("branchPredictionModeCSR").asBool()},
+            {"tileParams.core.mvendorid", core.at("mvendorid").asInt()},
+            {"tileParams.core.mimpid", core.at("mimpid").asInt()},
+            {"tileParams.core.mulDiv.get.mulUnroll",
+             core.at("mulDiv").at("mulUnroll").asInt()}});
+  auto &root = i.global.vars.at("tileParams").env->vars;
+  root.at("dcache").items.at(0).env->vars["scratch"] = V(V::Option);
+  Args args;
+  for (auto &[key, value] : tile.at("btb").fields) {
+    if (key == "updatesOutOfOrder")
+      args.emplace_back(key, value.asBool());
+    else
+      args.emplace_back(key, value.asInt());
+  }
+  root["btb"] =
+      i.primitive("Some", {i.construct("BTBParams", std::move(args))}, "");
+}
+void buildRocketFrontend(Program &p, const Tree &t, const Boundary &b,
+                         const Value &tile) {
+  Interpreter i(p);
+  i.import(
+      {{"RVCExpander", "RVCExpander"}, {"TLB", "ITLB"}, {"ICache", "ICache"}});
+  i.aliases["FrontendModule"] = "Frontend";
+  i.typeLinks = {{"TLBPTWIO", "TLBPTWIO"},
+                 {"ICacheErrors", "RocketICacheErrors"}};
+  rocketParameters(i, t, tile);
+  auto &root = i.global.vars.at("tileParams").env->vars;
+  i.instantiate("IBuf", {}, true);
+  // Import the negotiated lazy-module endpoints before evaluating the original
+  // FrontendModule. Port fields and widths come from the linked children.
+  i.beforeRoot = [&](Scope *env) {
+    auto cache = i.build("ICache", {}, "icache");
+    auto cachePort = i.select(i.select(cache, "auto"), "master_out");
+    auto autoType = i.recordType(
+        {{"icache_master_out", data(cachePort.ty)},
+         {"reset_vector_sink_in", data(bits(b.resetVectorBits), true)}});
+    auto port = i.primitive("IO", {autoType}, "auto");
+    i.connect(i.select(port, "icache_master_out"), cachePort, true);
+    auto reset = i.select(port, "reset_vector_sink_in");
+    auto host = [&](map<string, V> fields) {
+      V obj(V::Object);
+      obj.env = i.scope(nullptr);
+      obj.env->vars = std::move(fields);
+      return obj;
+    };
+    auto outer =
+        host({{"p", V(V::Params, "p")},
+              {"icache", host({{"module", cache}})},
+              {"icacheParams", root.at("icache").items.at(0)},
+              {"resetVectorSinkNode", host({{"bundle", reset}})},
+              {"masterNode",
+               host({{"edges",
+                      host({{"out", list({V(V::Object, "TLEdgeOut")})}})}})}});
+    i.global.vars["outer"] = outer;
+    env->vars["outer"] = outer;
+    auto csr = i.construct("RocketCustomCSRs", {});
+    auto ptw = i.typeLinks.at("TLBPTWIO");
+    auto linked = i.select(hw("ptw", ptw), "customCSRs");
+    require(p.bundles.at(linked.ty).encoded == p.bundles.at(csr.ty).encoded,
+            "Rocket CSR port mismatch");
+    i.bundleScopes[linked.ty] = i.bundleScopes.at(csr.ty);
+  };
+  i.global.vars["outer"] = V(V::Object, "outer");
+  i.instantiate("FrontendModule", {}, true);
+  auto exportType = [&](const string &alias, const V &v) {
+    require(p.bundles.emplace(alias, p.bundles.at(v.ty)).second,
+            "duplicate Rocket front-end type " + alias);
+  };
+  auto front = i.childPorts.at("Frontend")->vars.at("io");
+  exportType("RocketFrontendBundle", front);
+  exportType("RocketFrontendIO", i.select(front, "cpu"));
+  exportType("RocketIBufIO", i.childPorts.at("IBuf")->vars.at("io"));
+}
+
+void buildRocketCore(Program &p, const Tree &t, const Boundary &b,
+                     const Value &tile) {
+  Interpreter i(p);
+  const auto &core = tile.at("core"), &dc = tile.at("dcache");
+  require(core.at("vector").type == "None" &&
+              core.at("debugROB").type == "None" &&
+              dc.at("dataECC").type == "None" &&
+              tile.at("beuAddr").type == "None" &&
+              !core.at("useHypervisor").asBool() &&
+              core.at("nPerfCounters").asInt() == 0,
+          "unsupported Rocket core configuration");
+  map<string, string> children = {{"IBuf", "IBuf"},
+                                  {"CSRFile", "CSRFile"},
+                                  {"BreakpointUnit", "BreakpointUnit"},
+                                  {"MulDiv", "MulDiv"},
+                                  {"Arbiter", "Arbiter3_LLWB"}};
+  if (core.at("haveSimTimeout").asBool())
+    children["PlusArgTimeout"] = "PlusArgTimeout";
+  i.import(children);
+  rocketParameters(i, t, tile);
+  for (auto &file : {"CSR", "ALU", "Events", "AMOALU"})
+    i.read(t.rocket / "rocket" / (string(file) + ".scala"));
+  i.read(t.rocket / "util/CoreMonitor.scala");
+  i.read(t.rocket / "util/Misc.scala");
+  i.read(t.rocket / "tile/LazyRoCC.scala");
+  auto &root = i.global.vars.at("tileParams").env->vars;
+  auto &coreParams = root.at("core").env->vars;
+  int xLen = core.at("xLen").asInt(),
+      nBreakpoints = core.at("nBreakpoints").asInt();
+  require(core.at("mulDiv").at("mulUnroll").asInt() != xLen,
+          "pipelined multiplier");
+  for (auto key : {"useZba", "useZbs", "useRVE", "useHypervisor",
+                   "enableTraceCoreIngress", "haveSimTimeout"})
+    coreParams[key] = core.at(key).asBool();
+  Scala base(readSource(t.rocket / "tile/Core.scala"));
+  base.seek("def dcacheReqTagBits: Int =");
+  coreParams["dcacheReqTagBits"] = number(base.next());
+  base.seek("val enableCommitLog =");
+  bool commit = base.take("true");
+  if (!commit)
+    base.expect("false");
+  Scala pipeline(readSource(t.rocket / "rocket/RocketCore.scala"));
+  pipeline.seek("val lgPauseCycles =");
+  coreParams["lgPauseCycles"] = number(pipeline.next());
+  coreParams["debugROB"] = V(V::Option);
+  coreParams["fpu"] = i.primitive("Some", {1}, "");
+  root.at("dcache").items.at(0).env->vars["dataECC"] = V(V::Option);
+  auto &globals = i.global.vars;
+  globals["coreParams"] = root.at("core");
+  globals["coreDataBytes"] = xLen / 8;
+  globals["coreDataBits"] = xLen;
+  globals["enableCommitLog"] = commit;
+  globals["nBreakpoints"] = nBreakpoints;
+  globals["usingAtomics"] = core.at("useAtomics").asBool();
+  globals["usingMulDiv"] = 1;
+  globals["usingVM"] = core.at("useVM").asBool();
+  globals["usingHypervisor"] = 0;
+  globals["usingRoCC"] = 0;
+  globals["usingVector"] = 0;
+  globals["usingFPU"] = 1;
+  globals["minFLen"] = core.at("fpu").at("minFLen").asInt();
+  globals["hypervisorExtraAddrBits"] = 0;
+  auto host = [&](map<string, V> fields) {
+    V obj(V::Object);
+    obj.env = i.scope(nullptr);
+    obj.env->vars = std::move(fields);
+    return obj;
+  };
+  bool flush = false;
+  for (auto &region : b.regions)
+    flush |= region.acquireB.max > 0 && region.executable &&
+             region.kind == "UNCACHED";
+  globals["tile"] = host({{"roccCSRs", list({})},
+                          {"rocketParams", host({{"beuAddr", V(V::Option)}})},
+                          {"dcache", host({{"flushOnFenceI", flush}})}});
+  auto csr = i.construct("RocketCustomCSRs", {});
+  auto linked = i.select(hw("ptw", "TLBPTWIO"), "customCSRs");
+  require(p.bundles.at(linked.ty).encoded == p.bundles.at(csr.ty).encoded,
+          "Rocket CSR port mismatch");
+  i.bundleScopes[linked.ty] = i.bundleScopes.at(csr.ty);
+  V custom(V::Object, "RocketCustomCSRs");
+  custom.env = i.bundleScopes.at(csr.ty);
+  coreParams["customCSRs"] = custom;
+
+  // Specialized Scala lowering of the ALU owns its definition. Evaluate the
+  // same abstract Scala IO declaration here for the parent-side references.
+  auto alu = i.lookup(&i.global, "ALU");
+  globals.insert(alu.env->vars.begin(), alu.env->vars.end());
+  i.instantiate("AbstractALU", {});
+  i.childPorts["RocketALU"] = i.childPorts.at("AbstractALU");
+  i.links["ALU"] = "RocketALU";
+  p.classes.erase("AbstractALU");
+  i.typeLinks["IntCtrlSigs"] = "IntCtrlSigs";
+  // HasRocketCoreIO and the decode table are elaborated by their source
+  // readers. Optional ports absent in this configuration still have a Scala
+  // value (None), but do not appear in the flattened child ABI.
+  i.importedTraits.insert("HasRocketCoreIO");
+  i.missingPaths = {"io.vector", "csr.io.vector", "io.dmem.req.bits.idx"};
+  i.expectedArgs["BreakpointUnit"] = {nBreakpoints};
+  i.linkedArguments["Arbiter"] = [&](const Args &a) {
+    return a.size() == 2 &&
+           p.bundles.at(a[0].second.ty).encoded ==
+               p.bundles.at("LLWB").encoded &&
+           a[1].second.count() == 3;
+  };
+  i.linkedArguments["CSRFile"] = [&](const Args &a) {
+    return a.size() == 4 && a[0].second.name == "EventSets" &&
+           a[1].second.items.size() == 4 && a[2].second.kind == V::List &&
+           a[2].second.items.empty() && !a[3].second.truth();
+  };
+  i.linkedArguments["MulDiv"] = [&](const Args &a) {
+    return a.size() == 2 &&
+           a[0].second.env == coreParams.at("mulDiv").items.at(0).env &&
+           a[1].first == "width" && a[1].second.count() == xLen;
+  };
+  i.beforeRoot = [&](Scope *s) {
+    s->vars["io"] = i.primitive("IO", {data("RocketCoreIO")}, "io");
+  };
+  // The original .decode call dispatches to DecodeLogic's native PLA
+  // minimizer. It reads the enabled decode-table mixins in RocketCore.scala.
+  i.decoder = [&](const V &inst, const V &dest) {
+    Module module(p, "Rocket", "Rocket", "io", "RocketCoreIO");
+    rocketDecode(module, t, tile, inst.ref(), dest.ref());
+  };
+  i.instantiate("Rocket", {}, true);
+  native::expandPLA(p.classes.at("Rocket").body);
+}
+} // namespace native::upstream

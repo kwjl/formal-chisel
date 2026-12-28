@@ -1,4 +1,5 @@
 #include "cache_units.h"
+#include <optional>
 // Elaborate the rename pipeline from BOOM's Scala sources. The expression
 // evaluator keeps host sequences separate from hardware Vecs, including when
 // the same Scala map/zip/scan operates on both.
@@ -141,6 +142,11 @@ struct Inputs {
   std::map<string, int> serial;
   std::map<string, Code> functions;
   Vars shared;
+  // A Rocket-only generator imports its own Scala definitions. Leave the
+  // BOOM factories unbound so Rocket doesn't require an unrelated checkout.
+  explicit Inputs(Program &p)
+      : p(p), stage(p), busy(p), map(p), free(p), fetch(p), ftq(p), rob(p),
+        front(p), cpu(p) {}
   Inputs(Program &p, const Tree &t)
       : p(p), stage(p, t.boom / "exu/rename/rename-stage.scala"),
         busy(p, t.boom / "exu/rename/rename-busytable.scala"),
@@ -224,10 +230,13 @@ struct Inputs {
     reject("unknown rename module " + family);
   }
   const Factory *lsuSource = nullptr;
+  const Factory *blockingSource = nullptr;
   const Factory *dcacheSource = nullptr;
   string filename(Factory &f) {
     if (&f == lsuSource)
       return "lsu.scala";
+    if (&f == blockingSource)
+      return "DCache.scala";
     if (&f == dcacheSource)
       return "dcache.scala";
     if (&f == &rob)
@@ -293,6 +302,10 @@ struct Run : Eval {
   void lsu(const Tree &, const Boundary &, const Value &);
   V lsuInstance(Reader &, const string &, const string &);
   void dcache(const Tree &, const Boundary &, const Value &);
+  bool rocketCacheImpl = false;
+  void rocketCache(const Tree &, const Boundary &, const Value &, const string &);
+  bool cacheStatement(Code);
+  std::optional<V> cacheExpression(Code, const string &, const string &);
   Inputs &input;
   Vars vars;
   // A call or loop shadows just its parameters and local declarations. Move
@@ -1646,6 +1659,7 @@ V Run::make(const string &id, Code args, const string &sc, const string &bind,
       reject("unknown type in " + id);
     auto key =
         fresh(!bind.empty()     ? bind
+              : rocketCacheImpl && enable ? join(sc, "r")
               : isLsu() && wire ? sc.empty() ? "_WIRE" : "_" + sc + "_WIRE"
                                 : join(sc, wire ? "WIRE" : "REG"));
     if (key == "debug_sc_fail_addr")
@@ -1756,6 +1770,9 @@ V Run::make(const string &id, Code args, const string &sc, const string &bind,
 }
 
 V Run::value(Code c, const string &sc, const string &bind) {
+  if (rocketCacheImpl)
+    if (auto result = cacheExpression(c, sc, bind))
+      return *result;
   Reader r{c};
   if (r.is("-") && r.code.size() == 4 && r.code[3].text == "S") {
     r.need("-");
@@ -2475,6 +2492,8 @@ V Run::value(Code c, const string &sc, const string &bind) {
       v = int(v.ty.size() > 1);
     else if (method == "getWidth")
       v = v.width();
+    else if (method == "andR")
+      v = node(sc, "andr(" + v.ref() + ")", final);
     else if (method == "orR" && v.kind == V::List)
       v = reduce(v.seq, "||", sc, final);
     else if (method == "orR")
@@ -2500,6 +2519,15 @@ V Run::value(Code c, const string &sc, const string &bind) {
 }
 
 void Run::connect(const V &dst, const V &src) {
+  if (rocketCacheImpl && input.p.bundles.contains(dst.ty)) {
+    if (src.name == "DontCare")
+      m().emit("invalidate(" + dst.ty + ", " + dst.ref() + ")");
+    else if (dst.name.find(".io.") != string::npos)
+      m().connect(dst.ty, dst.ref(), src.ref());
+    else
+      m().assign(dst.ref(), src.ref());
+    return;
+  }
   if (linked && src.kind != V::List) {
     bool child =
         instanceParams.contains(dst.name.substr(0, dst.name.find('.')));
@@ -2665,6 +2693,8 @@ V Run::block(Code c, bool returns, const string &bind) {
 }
 
 void Run::execute(Code s) {
+  if (rocketCacheImpl && cacheStatement(s))
+    return;
   if (cache && s[0].text == "replacer") {
     require(s.back().text == "miss", "invalid replacement method");
     m().assign("replace", uintLit(1).ref());
@@ -2790,7 +2820,7 @@ void Run::execute(Code s) {
         m().assign(a.ref(), b.ref());
       return;
     }
-    if (cache) {
+    if (cache && !rocketCacheImpl) {
       if (a.name.starts_with("nodeOut.") || a.name.starts_with("io.lsu."))
         m().connect("DecoupledIO_U5", a.ref(), b.ref());
       else
@@ -2994,15 +3024,16 @@ void Run::execute(Code s) {
     r.done();
     if (args.empty() || args.size() > 2)
       reject("malformed assertion");
-    auto pred = value(args[0]);
+    const auto scope = rocketCacheImpl ? prefix : "";
+    auto pred = value(args[0], scope);
     if (pred.kind == V::Int) {
       require(pred.host(), "host assertion");
       return;
     }
-    auto reset = node("", "asUInt(reset)");
-    auto active = node("", "eq(" + reset.name + ", " + literal(0) + ")");
+    auto reset = node(scope, "asUInt(reset)");
+    auto active = node(scope, "eq(" + reset.name + ", " + literal(0) + ")");
     m().emit("when (" + active.name + ") {");
-    auto failed = node("", "eq(" + pred.ref() + ", " + literal(0) + ")");
+    auto failed = node(scope, "eq(" + pred.ref() + ", " + literal(0) + ")");
     m().emit("when (" + failed.name + ") {");
     string msg = "Assertion failed";
     if (args.size() == 2) {
@@ -3037,9 +3068,9 @@ void Run::execute(Code s) {
         msg += '\\';
       msg += ch;
     }
-    m().def(fresh("printf"), "printf(clock, \"" + msg + "\\n\")");
+    m().def(fresh(join(scope, "printf")), "printf(clock, \"" + msg + "\\n\")");
     m().emit("}");
-    m().def(fresh("assert"), "assert(clock, " + pred.ref() + ", \"\")");
+    m().def(fresh(join(scope, "assert")), "assert(clock, " + pred.ref() + ", \"\")");
     m().emit("}");
     return;
   }
@@ -4237,6 +4268,8 @@ void buildDCache(Program &p, const Tree &t, const Boundary &boundary,
   Run run(in, f);
   run.dcache(t, boundary, tile);
 }
+#include "rocket_cache.inc"
+
 void renameClasses(std::set<string> &out, const Boundary &) {
   for (auto &[family, n] : counts)
     for (int i = 1; i <= n; ++i)

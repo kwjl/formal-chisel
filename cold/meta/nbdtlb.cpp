@@ -1,8 +1,10 @@
 #include "execution.h"
+#include "plru.h"
+#include "rocket_tile.h"
 #include <bit>
 
-// Rocket's instruction TLB and BOOM's non-blocking data TLB share Entry
-// construction. Each Entry carries Scala-only flags for
+// Rocket's instruction and data TLBs and BOOM's non-blocking data TLB share
+// Entry construction. Each Entry carries Scala-only flags for
 // sector, superpage and special-page handling. Entry methods are elaborated
 // once per receiver, with the same scopes as the calling Chisel expression.
 namespace native::upstream {
@@ -40,7 +42,7 @@ struct Entry {
   bool superpage, superOnly;
 };
 struct TLB : Module {
-  bool instruction;
+  bool blocking, instruction;
   string dataType;
   std::map<string, vector<string>> sequences;
   string badVABody;
@@ -59,18 +61,42 @@ struct TLB : Module {
   string target, assertion;
   unsigned line = 0;
   TLB(Program &p, const Tree &t, const Boundary &b, const Value &tile,
-      bool isInstruction)
-      : Module(p, isInstruction ? "ITLB" : "NBDTLB",
-               isInstruction ? "ITLB" : "NBDTLB", "io",
-               isInstruction ? "Bundle_26" : "Bundle_108"),
-        instruction(isInstruction),
-        dataType(isInstruction ? "TLBEntryData" : "EntryData"), tree(t),
-        boundary(b), core(tile.at("core")) {
-    if (instruction) {
-      Scala front(readSource(t.boom / "ifu/frontend.scala"));
-      front.seek(
-          "val tlb=Module(new "
-          "TLB(true,log2Ceil(fetchBytes),TLBConfig(nTLBSets,nTLBWays)))");
+      const string &key)
+      : Module(p, key, key.starts_with("DTLB") ? "DTLB" : key, "io",
+               tile.type == "RocketTileParams" ? "RocketTLBIO"
+               : key == "ITLB"                 ? "Bundle_26"
+                                               : "Bundle_108"),
+        blocking(key != "NBDTLB"), instruction(key == "ITLB"),
+        dataType(blocking ? "TLBEntryData" : "EntryData"), tree(t), boundary(b),
+        core(tile.at("core")) {
+    bool rocket = tile.type == "RocketTileParams";
+    if (blocking) {
+      if (rocket) {
+        if (instruction) {
+          Scala front(readSource(t.rocket / "rocket/Frontend.scala"));
+          front.seek(
+              "val tlb=Module(new "
+              "TLB(true,log2Ceil(fetchBytes),TLBConfig(nTLBSets,nTLBWays,"
+              "outer.icacheParams.nTLBBasePageSectors,outer.icacheParams."
+              "nTLBSuperpages)))");
+        } else {
+          Scala dc(readSource(t.rocket / "rocket/DCache.scala"));
+          dc.seek(key == "DTLB" ? "val tlb=Module("
+                                : "val pma_checker=Module(");
+          dc.expect(
+              "new "
+              "TLB(false,log2Ceil(coreDataBytes),TLBConfig(nTLBSets,nTLBWays,"
+              "cacheParams.nTLBBasePageSectors,cacheParams.nTLBSuperpages))");
+          if (key != "DTLB")
+            dc.expect("with InlineInstance");
+          dc.expect(")");
+        }
+      } else {
+        Scala front(readSource(t.boom / "ifu/frontend.scala"));
+        front.seek(
+            "val tlb=Module(new "
+            "TLB(true,log2Ceil(fetchBytes),TLBConfig(nTLBSets,nTLBWays)))");
+      }
       Scala debug(readSource(t.rocket / "devices/debug/Debug.scala"));
       debug.seek("case class DebugModuleParams(baseAddress:BigInt=BigInt(");
       debugBase = num(debug.next());
@@ -95,6 +121,10 @@ struct TLB : Module {
     tlb.expect(")");
     auto &dcache = tile.at("dcache");
     auto &cache = tile.at(instruction ? "icache" : "dcache");
+    if (rocket) {
+      nsector = cache.at("nTLBBasePageSectors").asInt();
+      nsuper = cache.at("nTLBSuperpages").asInt();
+    }
     auto sets = cache.at("nTLBSets").asInt(),
          ways = cache.at("nTLBWays").asInt();
     require(sets > 0 && sets <= 1024 && ways > 0 && ways <= 1024 && nsector > 0,
@@ -103,7 +133,7 @@ struct TLB : Module {
     nordinary = nsmall + nsuper;
     nall = nordinary + 1;
     levels = core.at("pgLevels").asInt();
-    width = core.at("lsuWidth").asInt();
+    width = rocket ? 1 : core.at("lsuWidth").asInt();
     nbytes = instruction ? cache.at("fetchBytes").asInt()
                          : core.at("xLen").asInt() / 8;
     nPMP = core.at("nPMPs").asInt();
@@ -111,23 +141,30 @@ struct TLB : Module {
     ppn = paddr - page;
     vpn = levelBits * levels;
     vaddr = vpn + page;
-    require((instruction
-                 ? (nsmall == 8 && sets == 1 && ways == 32 && nbytes == 16)
-                 : (nsmall == 4 && sets * ways == 16 && nbytes == 8)) &&
+    require((blocking ? (nsmall == 8 && sets == 1 && ways == 32 &&
+                         nbytes == (rocket ? (instruction ? 4u : 8u) : 16u))
+                      : (nsmall == 4 && sets * ways == 16 && nbytes == 8)) &&
                 nsector == 4 && nsuper == 4 && levels == 3 && width == 1 &&
                 nPMP == 8 && paddr == 32 && core.at("useVM").asBool() &&
                 dcache.at("scratch").type == "None",
             "unsupported linked TLB geometry");
     for (unsigned i = 0; i < nsmall; ++i)
       entries.push_back(
-          {index(instruction ? "sectored_entries[0]" : "sectored_entries", i),
+          {index(blocking ? "sectored_entries[0]" : "sectored_entries", i),
            nsector, false, false});
     for (unsigned i = 0; i < nsuper; ++i)
       entries.push_back({index("superpage_entries", i), 1, true, true});
     entries.push_back({"special_entry", 1, true, false});
-    Scala params(readSource(t.boom / "common/parameters.scala"));
-    params.seek("val pmpGranularity:Int=4");
-    params.seek("val useHypervisor=false");
+    if (rocket) {
+      Scala params(readSource(t.rocket / "rocket/RocketCore.scala"));
+      params.seek("val pmpGranularity:Int=if(useHypervisor)4096 else 4");
+      require(!core.at("useHypervisor").asBool(),
+              "Rocket hypervisor not enabled");
+    } else {
+      Scala params(readSource(t.boom / "common/parameters.scala"));
+      params.seek("val pmpGranularity:Int=4");
+      params.seek("val useHypervisor=false");
+    }
     env["usingHypervisor"] = zero;
     Scala csr(readSource(t.rocket / "rocket/CSR.scala"));
     csr.seek("object PRV { val SZ=2 val U=0 val S=");
@@ -279,7 +316,7 @@ struct TLB : Module {
   const Entry *receiver = nullptr;
   unsigned receiverDepth = 0;
   void sectorMethods(Scala &s) {
-    string args = instruction ? "(vpn:UInt,virtual:Bool)=" : "(vpn:UInt)=";
+    string args = blocking ? "(vpn:UInt,virtual:Bool)=" : "(vpn:UInt)=";
     s.expect("def sectorHit" + args);
     sectorHitBody = s.before("def");
     s.expect("def sectorTagMatch" + args);
@@ -369,7 +406,7 @@ struct TLB : Module {
   string pageNumber(const Entry &e, const string &address, string data = "") {
     if (data.empty()) {
       auto outer = target;
-      if (!instruction)
+      if (!blocking)
         target = prefix("data");
       data = getData(e, address);
       target = outer;
@@ -396,7 +433,7 @@ struct TLB : Module {
     env["vpn"] = address;
     env["virtual"] = virt;
     env["valid"] = e.path + ".valid";
-    if (instruction) {
+    if (blocking) {
       env["tag_vpn"] = e.path + ".tag_vpn";
       env["tag_v"] = e.path + ".tag_v";
     } else
@@ -422,7 +459,7 @@ struct TLB : Module {
       return op("and", valid, sectorTag(e, address, virt));
     }
     auto match = index(e.path + ".valid", 0);
-    if (instruction) {
+    if (blocking) {
       auto outer = target;
       target = prefix("tagMatch");
       match =
@@ -433,7 +470,7 @@ struct TLB : Module {
       auto skip = ignore(e, j);
       auto base = vpn - (j + 1) * levelBits;
       string same;
-      if (instruction)
+      if (blocking)
         same = negate(slice(op("xor", e.path + ".tag_vpn", address),
                             base + levelBits - 1, base));
       else {
@@ -448,7 +485,7 @@ struct TLB : Module {
   void insert(const Entry &e, const string &tag, const string &level,
               const string &value, const string &virt) {
     auto base = flat(e.path);
-    if (instruction) {
+    if (blocking) {
       assign(e.path + ".tag_vpn", tag);
       assign(e.path + ".tag_v", virt);
     } else
@@ -482,7 +519,7 @@ struct TLB : Module {
       data.push_back(unpack(index(e.path + ".data", j)));
     for (unsigned j = 0; j < e.sectors; ++j) {
       string match;
-      if (instruction)
+      if (blocking)
         match = op("eq", e.path + ".tag_v", virt);
       string test;
       switch (kind) {
@@ -513,7 +550,7 @@ struct TLB : Module {
       emit("}");
     } else {
       when(sectorTag(e, address, virt));
-      if (instruction)
+      if (blocking)
         invalidateData(e, Invalidate::Index, virt, address);
       else {
         auto idx = slice(address, lg(e.sectors) - 1, 0);
@@ -521,8 +558,8 @@ struct TLB : Module {
       }
       emit("}");
     }
-    if (instruction || !e.superpage) {
-      auto tag = e.path + (instruction ? ".tag_vpn" : ".tag");
+    if (blocking || !e.superpage) {
+      auto tag = e.path + (blocking ? ".tag_vpn" : ".tag");
       when(negate(op("shr", op("xor", tag, address),
                      to_string(levelBits * (levels - 1)))));
       invalidateData(e, Invalidate::Fragment, virt);
@@ -550,7 +587,7 @@ struct TLB : Module {
     auto home =
         op("or", zero,
            contains(address, low.base, ~int64_t(high.base | high.mask)));
-    if (instruction)
+    if (blocking)
       home = named(target, home);
     for (unsigned i = 0; i < 3; ++i)
       negate(zero);
@@ -589,47 +626,18 @@ struct TLB : Module {
     }
     return op("and", index("legal_address", lane), result);
   }
-  // Rocket's binary pseudo-LRU. Each internal node identifies its older
-  // subtree. Accesses update the selected path down to the touched leaf.
-  string nextState(const string &state, const string &touch, unsigned n) {
-    if (n == 2)
-      return negate(slice(touch, 0));
-    auto outer = target;
-    target = prefix("set_left_older");
-    auto left = named(target, negate(slice(touch, lg(n) - 1)));
-    target = outer;
-    auto a =
-        named(prefix("left_subtree_state"), slice(state, n - 3, n / 2 - 1));
-    auto b = named(prefix("right_subtree_state"), slice(state, n / 2 - 2, 0));
-    auto hi =
-        op("mux", left, a, nextState(a, slice(touch, lg(n / 2) - 1, 0), n / 2));
-    auto lo =
-        op("mux", left, nextState(b, slice(touch, lg(n / 2) - 1, 0), n / 2), b);
-    return op("cat", named(prefix("hi"), op("cat", left, hi)), lo);
-  }
   void touch(const string &state, const string &index) {
     auto old = target;
     bool banked = state.starts_with("state_vec");
     auto n = banked ? nsmall : nsuper;
     target = banked ? flat(state) : "state_reg";
     auto touched = named(prefix("touch_way_sized"), slice(index, lg(n) - 1, 0));
-    assign(state, nextState(state, touched, n));
+    assign(state, PseudoLRU{*this}.nextState(state, touched, n));
     target = old;
-  }
-  string olderWay(const string &state, unsigned n) {
-    if (n == 2)
-      return slice(state, 0);
-    auto older = named(prefix("left_subtree_older"), slice(state, n - 2));
-    auto a =
-        named(prefix("left_subtree_state"), slice(state, n - 3, n / 2 - 1));
-    auto b = named(prefix("right_subtree_state"), slice(state, n / 2 - 2, 0));
-    auto left = olderWay(a, n / 2);
-    auto right = olderWay(b, n / 2);
-    return op("cat", older, op("mux", older, left, right));
   }
   string replacement(const string &set, const string &state) {
     auto n = set == "sectored_entries" ? nsmall : nsuper;
-    auto alt = olderWay(state, n);
+    auto alt = PseudoLRU{*this}.olderWay(state, n);
     auto outer = target;
     target = prefix("valids");
     vector<string> flags;
@@ -648,14 +656,6 @@ struct TLB : Module {
     for (int i = int(flags.size()) - 2; i >= 0; --i)
       chosen = op("mux", mask[i], lit(i), chosen);
     return op("mux", full, alt, chosen);
-  }
-  string oneHot(const string &v, unsigned n) {
-    if (n == 2)
-      return slice(v, 1);
-    auto hi = named(prefix("hi"), slice(v, n - 1, n / 2));
-    auto lo = named(prefix("lo"), slice(v, n / 2 - 1, 0));
-    auto top = op("orr", hi);
-    return op("cat", top, oneHot(op("or", hi, lo), n / 2));
   }
   std::pair<string, string> popAtLeastTwo(const string &v, unsigned n,
                                           const string &side = "") {
@@ -748,7 +748,7 @@ struct TLB : Module {
         s.expect("(");
         auto address = expr(s);
         string virt;
-        if (instruction) {
+        if (blocking) {
           s.expect(",");
           virt = expr(s);
         }
@@ -758,9 +758,9 @@ struct TLB : Module {
         return result;
       }
       require(key == "valid" || key == "vpn" ||
-                  (instruction ? (key == "virtual" || key == "tag_vpn" ||
-                                  key == "tag_v")
-                               : key == "tag"),
+                  (blocking ? (key == "virtual" || key == "tag_vpn" ||
+                               key == "tag_v")
+                            : key == "tag"),
               "unknown TLB entry member " + key);
     }
     if (methods.contains(key)) {
@@ -795,7 +795,7 @@ struct TLB : Module {
         if (receiver && key == "valid")
           return reduce(lanes(value, receiver->sectors));
         if (key == "sector_hits" || key == "superpage_hits")
-          return reduce(instruction ? sequences.at(key) : lanes(value, 4));
+          return reduce(blocking ? sequences.at(key) : lanes(value, 4));
         if (key == "multipleHits")
           return reduce(lanes(value, width));
         return op("orr", value);
@@ -803,14 +803,14 @@ struct TLB : Module {
       if (field == "asBool" && key == "reset")
         return op("asUInt", "reset");
       if (field == "asUInt" && key == "hitsVec")
-        return pack(instruction ? sequences.at(key) : lanes(value, nall));
+        return pack(blocking ? sequences.at(key) : lanes(value, nall));
       if (field == "map") {
         s.expect("(_.");
         auto member = s.id();
         s.expect(").asUInt");
         require(key == "entries" || key == "normal_entries",
                 "unsupported TLB entry collection " + key);
-        auto values = instruction
+        auto values = blocking
                           ? sequences.at(key)
                           : lanes(value, key == "entries" ? nall : nordinary);
         for (auto &v : values)
@@ -834,8 +834,7 @@ struct TLB : Module {
         s.expect("()");
         return method(field, value);
       }
-      if (!instruction && value == "io" &&
-          (field == "req" || field == "resp")) {
+      if (!blocking && value == "io" && (field == "req" || field == "resp")) {
         s.expect("(");
         value = index(value + "." + field, integer(s));
         s.expect(")");
@@ -857,20 +856,20 @@ struct TLB : Module {
   }
   string vecMap(Scala &s) {
     auto group = s.id();
-    if (instruction && group == "sectored_entries")
+    if (blocking && group == "sectored_entries")
       s.expect("(memIdx)");
     s.expect(".map(");
-    bool enabled = s.take(instruction ? "vm_enabled &&" : "vm_enabled(w)&&");
+    bool enabled = s.take(blocking ? "vm_enabled &&" : "vm_enabled(w)&&");
     s.expect("_.");
     auto fn = s.id();
     s.expect("(");
     auto addr = ref(s);
     string virt;
-    if (instruction && fn != "getData") {
+    if (blocking && fn != "getData") {
       s.expect(",");
       virt = expr(s);
     }
-    s.expect(instruction ? "))" : ")))");
+    s.expect(blocking ? "))" : ")))");
     vector<string> results;
     for (const auto &e : entries) {
       if (group == "sectored_entries" && e.superpage)
@@ -887,15 +886,15 @@ struct TLB : Module {
         auto matches = hit(e, addr, fn == "sectorHit", virt);
         if (enabled)
           matches = op("and",
-                       instruction ? "vm_enabled"
-                                   : index("vm_enabled", num(lookup("w"))),
+                       blocking ? "vm_enabled"
+                                : index("vm_enabled", num(lookup("w"))),
                        matches);
-        if (instruction)
+        if (blocking)
           matches = named(target + "_" + to_string(results.size()), matches);
         results.push_back(matches);
       }
     }
-    if (instruction) {
+    if (blocking) {
       sequences[target] = std::move(results);
       return target;
     }
@@ -906,7 +905,7 @@ struct TLB : Module {
     s.expect(":+");
     auto extra = expr(s);
     vector<string> data;
-    if (instruction) {
+    if (blocking) {
       s.expect(",(all_entries zip entries).map{case(entry,data)=>entry.ppn(");
       auto vpn = expr(s);
       s.expect(",data)}:+");
@@ -922,13 +921,12 @@ struct TLB : Module {
     }
     data.push_back(expr(s));
     s.expect(")");
-    vector<string> select =
-        instruction ? sequences.at(mask) : lanes(mask, nall);
+    vector<string> select = blocking ? sequences.at(mask) : lanes(mask, nall);
     select.push_back(extra);
     vector<string> pieces;
     for (unsigned i = 0; i < data.size(); ++i)
       pieces.push_back(op("mux", select[i], data[i], zero));
-    return wire(instruction ? target : wireStem(), bits(ppn), reduce(pieces));
+    return wire(blocking ? target : wireStem(), bits(ppn), reduce(pieces));
   }
   string badAddress(Scala &s) {
     s.expect("val nPgLevelChoices=pgLevels-minPgLevels+1 val "
@@ -951,7 +949,7 @@ struct TLB : Module {
   }
   // Rocket TLBEntry's virtual bit participates in both hit detection and
   // targeted invalidation. The ordinary entry encodes its sector in the VPN.
-  void instructionEntries(Scala &s) {
+  void blockingEntries(Scala &s) {
     s.seek(
         "class TLBEntryData(implicit p:Parameters) extends CoreBundle()(p){");
     entryLayout(s);
@@ -1011,8 +1009,8 @@ struct TLB : Module {
         "entry_data)"
         "when(tag_v===virtual && !e.g){v:=false.B}}}");
   }
-  void instructionBegin(Scala &s) {
-    instructionEntries(s);
+  void blockingBegin(Scala &s) {
+    blockingEntries(s);
     s.seek(
         "class TLB(instruction:Boolean,lgMaxSize:Int,cfg:TLBConfig)(implicit "
         "edge:TLEdgeOut,p:Parameters)extends CoreModule()(p){"
@@ -1123,7 +1121,7 @@ struct TLB : Module {
     env = std::move(save);
     return value;
   }
-  bool instructionDeclaration(Scala &s, const string &id) {
+  bool blockingDeclaration(Scala &s, const string &id) {
     if (id == "sector_hits" || id == "superpage_hits" || id == "hitsVec" ||
         id == "entries") {
       vecMap(s);
@@ -1159,13 +1157,17 @@ struct TLB : Module {
     return true;
   }
   string atom(Scala &s) {
-    if (instruction) {
+    if (blocking) {
       if (s.take("if(usingVM)")) {
         auto value = expr(s);
         s.expect("else 0.U");
         return value;
       }
       if (s.take("if(instruction)")) {
+        if (!instruction) {
+          s.expect("gf_inst_array else");
+          return expr(s);
+        }
         auto value = expr(s);
         s.expect("else gf_ld_array | gf_st_array");
         return value;
@@ -1228,7 +1230,7 @@ struct TLB : Module {
     if (s.take("if(special_entry.isEmpty) true.B else"))
       return expr(s);
     if (s.take("{"))
-      return instruction ? localExpr(s) : badAddress(s);
+      return blocking ? localExpr(s) : badAddress(s);
     if (s.take("UIntToOH(")) {
       auto arg = expr(s);
       s.expect(")");
@@ -1293,17 +1295,17 @@ struct TLB : Module {
     if (s.take("OHToUInt(")) {
       auto src = ref(s);
       s.expect(")");
-      auto values = instruction ? sequences.at(src) : lanes(src, 4);
-      return oneHot(pack(values), values.size());
+      auto values = blocking ? sequences.at(src) : lanes(src, 4);
+      return PseudoLRU{*this}.oneHot(pack(values), values.size());
     }
     if (s.take("replacementEntry(")) {
       auto set = s.id();
-      if (instruction && set == "sectored_entries")
+      if (blocking && set == "sectored_entries")
         s.expect("(memIdx)");
       s.expect(",");
       auto state = lookup(s.id());
       s.expect(".way");
-      if (instruction && set == "sectored_entries")
+      if (blocking && set == "sectored_entries")
         s.expect("(memIdx)");
       s.expect(")");
       return replacement(set, state);
@@ -1362,7 +1364,7 @@ struct TLB : Module {
     auto id = s.id();
     s.expect("=");
     target = id;
-    if (instruction && instructionDeclaration(s, id))
+    if (blocking && blockingDeclaration(s, id))
       return;
     if (s.take("widthMap(w=>")) {
       env["w"] = "0";
@@ -1390,7 +1392,7 @@ struct TLB : Module {
     auto tag = expr(s);
     s.expect(",");
     string virt;
-    if (instruction) {
+    if (blocking) {
       virt = expr(s);
       s.expect(",");
     }
@@ -1421,15 +1423,15 @@ struct TLB : Module {
     bool single = false;
     if (s.take("(w <- 0 until lsuWidth){"))
       mode = "lane";
-    else if (s.take(instruction ? "(e <- all_real_entries){"
-                                : "(e <- all_entries){"))
+    else if (s.take(blocking ? "(e <- all_real_entries){"
+                             : "(e <- all_entries){"))
       mode = "all";
     else {
       s.expect("((e,i)<-");
       mode = s.id();
       require(mode == "sectored_entries" || mode == "superpage_entries",
               "unknown TLB collection");
-      if (instruction && mode == "sectored_entries")
+      if (blocking && mode == "sectored_entries")
         s.expect("(r_memIdx)");
       s.expect(".zipWithIndex)");
       single = true;
@@ -1490,7 +1492,7 @@ struct TLB : Module {
     when(negate(op("asUInt", "reset")));
     when(negate(test));
     def("printf", "printf(clock, \"Assertion failed\\n    at " +
-                      string(instruction ? "TLB.scala" : "tlb.scala") + ":" +
+                      string(blocking ? "TLB.scala" : "tlb.scala") + ":" +
                       to_string(line) + " " + assertion + "\\n\")");
     emit("}");
     def("assert", "assert(clock, " + test + ", \"\")");
@@ -1502,7 +1504,7 @@ struct TLB : Module {
         return;
       if (s.take("val"))
         declaration(s);
-      else if (instruction && s.peek() == "def")
+      else if (blocking && s.peek() == "def")
         badVADefinition(s);
       else if (s.take("ccover(")) {
         target.clear();
@@ -1527,19 +1529,19 @@ struct TLB : Module {
         if (s.take("invalidate()"))
           invalidate(*entry);
         else if (s.take("invalidateNonGlobal(")) {
-          auto virt = instruction ? expr(s) : "";
+          auto virt = blocking ? expr(s) : "";
           s.expect(")");
           invalidateData(*entry, Invalidate::Global, virt);
         } else if (s.take("invalidateVPN(")) {
           auto v = expr(s);
           string virt;
-          if (instruction) {
+          if (blocking) {
             s.expect(",");
             virt = expr(s);
           }
           s.expect(")");
           invalidateVPN(*entry, v, virt);
-        } else if (instruction && s.take("invalidate(")) {
+        } else if (blocking && s.take("invalidate(")) {
           auto virt = expr(s);
           s.expect(")");
           invalidateData(*entry, Invalidate::Virtual, virt);
@@ -1549,20 +1551,20 @@ struct TLB : Module {
         assertions(s);
       else if (s.take("if(usingVM){"))
         statements(s, true);
-      else if (instruction &&
+      else if (blocking &&
                s.take("all_real_entries.foreach(_.invalidate(true.B))")) {
         target.clear();
         for (auto &e : entries)
           invalidateData(e, Invalidate::Virtual, one);
-      } else if (s.take(instruction ? "all_real_entries.foreach(_.invalidate())"
-                                    : "all_entries.foreach(_.invalidate())")) {
+      } else if (s.take(blocking ? "all_real_entries.foreach(_.invalidate())"
+                                 : "all_entries.foreach(_.invalidate())")) {
         for (auto &e : entries)
           invalidate(e);
       } else if (s.peek() == "sectored_plru" || s.peek() == "superpage_plru") {
         target.clear();
         auto state = lookup(s.id());
         s.expect(".access(");
-        if (instruction && state.starts_with("state_vec"))
+        if (blocking && state.starts_with("state_vec"))
           s.expect("memIdx,");
         auto idx = expr(s);
         s.expect(")");
@@ -1628,33 +1630,25 @@ struct TLB : Module {
         "edge.manager.fastProperty(mpu_physaddr(w),member,(b:Boolean)=>b.B)");
   }
   void run() {
-    Scala plru(readSource(tree.rocket / "util/Replacement.scala"));
-    plru.seek("class PseudoLRU(n_ways:Int)");
-    plru.seek("private val state_reg=if(nBits==0) Reg(UInt(0.W)) else "
-              "RegInit(0.U(nBits.W))");
-    plru.seek("val set_left_older= !touch_way(log2Ceil(tree_nways)-1)"
-              "val left_subtree_state=state.extract(tree_nways-3,right_nways-1)"
-              "val right_subtree_state=state(right_nways-2,0)");
-    plru.seek("else if(tree_nways==2){!touch_way(0)}");
-    plru.seek("val left_subtree_older=state(tree_nways-2)");
-    auto source = readSource(instruction ? tree.rocket / "rocket/TLB.scala"
-                                         : tree.boom / "lsu/tlb.scala");
+    checkPLRU(tree);
+    auto source = readSource(blocking ? tree.rocket / "rocket/TLB.scala"
+                                      : tree.boom / "lsu/tlb.scala");
     auto pos = source.find("assert(!io.sfence");
     require(pos != string::npos, "missing TLB fence assertion");
     assertion = string(
         program_detail::trim(source.substr(pos, source.find('\n', pos) - pos)));
     line = 1 + std::count(source.begin(), source.begin() + pos, '\n');
     Scala s(source);
-    if (instruction)
-      instructionBegin(s);
+    if (blocking)
+      blockingBegin(s);
     else
       begin(s);
-    Scala body(s.before(instruction ? "def ccover" : "def replacementEntry"));
+    Scala body(s.before(blocking ? "def ccover" : "def replacementEntry"));
     statements(body);
-    if (instruction)
+    if (blocking)
       s.before("def replacementEntry");
     s.expect("def replacementEntry(set:Seq[" +
-             string(instruction ? "TLBEntry" : "Entry") +
+             string(blocking ? "TLBEntry" : "Entry") +
              "],alt:UInt)={"
              "val valids=set.map(_.valid.orR).asUInt "
              "Mux(valids.andR,alt,PriorityEncoder(~valids))}}");
@@ -1663,10 +1657,19 @@ struct TLB : Module {
 } // namespace
 void buildNBDTLB(Program &p, const Tree &tree, const Boundary &b,
                  const Value &tile) {
-  TLB(p, tree, b, tile, false).run();
+  TLB(p, tree, b, tile, "NBDTLB").run();
 }
 void buildITLB(Program &p, const Tree &tree, const Boundary &b,
                const Value &tile) {
-  TLB(p, tree, b, tile, true).run();
+  TLB(p, tree, b, tile, "ITLB").run();
+}
+void rocketTranslationClasses(std::set<string> &keys, const Boundary &) {
+  keys.insert({"DTLB", "DTLB_Variant2", "ITLB"});
+}
+void buildRocketTranslation(Program &p, const Tree &tree, const Boundary &b,
+                            const Value &tile) {
+  require(tile.type == "RocketTileParams", "expected RocketTileParams");
+  for (auto key : {"DTLB", "DTLB_Variant2", "ITLB"})
+    TLB(p, tree, b, tile, key).run();
 }
 } // namespace native::upstream

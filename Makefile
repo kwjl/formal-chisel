@@ -47,7 +47,7 @@ direct-tools: .tools/cold/direct
 
 native-tools: .tools/cold/chisel
 
-.tools/cold/chisel: $(wildcard cold/native/*.cpp cold/native/*.h cold/meta/*.cpp cold/meta/*.h) cold/native/build.sh
+.tools/cold/chisel: $(wildcard cold/native/*.cpp cold/native/*.h cold/meta/*.cpp cold/meta/*.h cold/meta/*.inc) cold/native/build.sh
 	cold/native/build.sh
 
 cold-tools: compiler direct-tools native-tools
@@ -68,6 +68,16 @@ check-hybrid: hybrid
 
 bench-hybrid: hybrid-tools
 	python3 cold/bench.py --hybrid --from-source --match-backend --runs 3 --json build/cold/hybrid-source.json
+
+.PHONY: rocket check-rocket verify-rocket-scala
+rocket: hybrid-tools
+	$(FC) cold --frontend hybrid --design examples/RocketBoundary.scala --out build/rocket64
+
+check-rocket: rocket
+	python3 tests/boom.py --tile rocket --cores 64 --sv build/rocket64/RocketCluster.sv
+
+verify-rocket-scala: hybrid-tools scala-tools
+	python3 tests/verify_rocket.py $(if $(filter 1,$(PROVE)),--prove)
 
 verify-config: hybrid-tools scala-tools
 	python3 tests/config_oracle.py
@@ -93,7 +103,7 @@ build/meta/test-scala: tests/scala.cpp cold/native/scala.cpp cold/native/scala.h
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror -I cold/native tests/scala.cpp cold/native/scala.cpp -o $@
 
 # Share compiled objects across generator unit tests.
-META_HEADERS := $(wildcard cold/meta/*.h cold/native/*.h)
+META_HEADERS := $(wildcard cold/meta/*.h cold/meta/*.inc cold/native/*.h)
 build/meta/%.o: cold/meta/%.cpp $(META_HEADERS)
 	mkdir -p build/meta
 	$(CXX) $(METAFLAGS) -c $< -o $@
@@ -114,12 +124,18 @@ build/meta/test-prediction: build/meta/prediction.o build/meta/predictor.o build
 EXECUTION_OBJECTS := build/meta/execution.o build/meta/divider.o build/meta/ptw.o build/meta/nbdtlb.o build/meta/icache.o build/meta/diplomacy.o
 RENAME_OBJECTS := $(EXECUTION_OBJECTS) build/meta/cache_units.o build/meta/regfile.o build/meta/rename.o build/meta/rename_decode.o
 build/meta/test-rename: $(RENAME_OBJECTS)
-build/meta/test-decoder: tests/decoder.cpp build/meta/csr.o build/meta/csr_decode.o $(RENAME_OBJECTS) build/meta/config.o build/meta/scala.o
+build/meta/generic.o: cold/native/generic.cpp $(META_HEADERS)
+	mkdir -p build/meta
+	$(CXX) $(METAFLAGS) -c $< -o $@
+
+build/meta/test-decoder: tests/decoder.cpp build/meta/rocket_decode.o build/meta/rocket.o build/meta/generic.o build/meta/library.o build/meta/queue.o build/meta/csr.o build/meta/csr_decode.o $(RENAME_OBJECTS) build/meta/config.o build/meta/scala.o
 	$(CXX) $(METAFLAGS) $^ -o $@
 build/meta/test-execution: $(EXECUTION_OBJECTS)
 build/meta/test-csr: build/meta/csr.o build/meta/csr_decode.o build/meta/rename_decode.o build/meta/diplomacy.o
 
-GENERATOR_TESTS := $(addprefix build/meta/test-,network library regfile branch multiply collapsing arrays prediction rename execution csr)
+build/meta/test-interpreter: build/meta/interpreter.o build/meta/rocket_decode.o build/meta/csr_decode.o build/meta/rename_decode.o
+build/meta/test-rocket_cache: $(RENAME_OBJECTS) build/meta/rocket_cache.o build/meta/rocket_tile.o build/meta/buffer.o build/meta/queue.o build/meta/library.o build/meta/tile.o build/meta/network.o
+GENERATOR_TESTS := $(addprefix build/meta/test-,rocket_cache interpreter network library regfile branch multiply collapsing arrays prediction rename execution csr)
 $(GENERATOR_TESTS): build/meta/test-%: tests/%.cpp build/meta/config.o build/meta/scala.o
 	$(CXX) $(METAFLAGS) $^ -o $@
 

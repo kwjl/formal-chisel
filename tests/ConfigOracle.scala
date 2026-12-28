@@ -142,5 +142,11 @@ object ConfigOracle {
     rocketBoundary()
     amos(java.nio.file.Paths.get(args.head))
     alus(java.nio.file.Paths.get(args.head))
+
+    val phase = new chisel3.stage.phases.Elaborate
+    val result = phase.transform(Seq(ChiselGeneratorAnnotation(() =>
+      new example.RotatingXor(n = 3, width = 4))))
+    val circuit = result.collectFirst { case c: ChiselCircuitAnnotation => c.elaboratedCircuit }.get
+    DirectEvents.write(circuit, "[]", java.nio.file.Paths.get(args.head, "lanes.fcb"))
   }
 }

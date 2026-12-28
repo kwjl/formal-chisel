@@ -35,6 +35,9 @@ using Fields = vector<std::pair<string, unsigned>>;
 // Elaborate CSRFileIO from its own declarations and check the linked core.
 string csrPort(Program &p, const Tree &tree, const Value &core,
                const Boundary &b) {
+  bool rocket = core.type == "RocketCoreParams";
+  if (rocket)
+    record(p, "RocketPerfCounterIO", {"eventSel: U64", "flip inc: U1"});
   Scala src(readSource(tree.rocket / "rocket/CSR.scala"));
   src.seek("class CSRFileIO(");
   src.seek("with HasCoreParameters {");
@@ -87,7 +90,7 @@ string csrPort(Program &p, const Tree &tree, const Value &core,
         src.expect("(hasBeu)");
       else
         src.take("()");
-      return name;
+      return rocket && name == "PerfCounterIO" ? "RocketPerfCounterIO" : name;
     }
     if (!src.take("UInt("))
       src.expect("Bits(");
@@ -119,6 +122,10 @@ string csrPort(Program &p, const Tree &tree, const Value &core,
   while (src.take("val")) {
     auto id = src.id();
     src.expect("=");
+    if (rocket && id == "set_fs_dirty") {
+      ty(ty);
+      continue;
+    }
     if (id == "vector") {
       src.expect("usingVector.option(new Bundle");
       src.skipBlock();
@@ -147,9 +154,10 @@ string csrPort(Program &p, const Tree &tree, const Value &core,
                      ", CustomCSRIO)");
   }
   record(p, "CSRFileIO", fields);
-  require(p.bundles.at("CSRFileIO").encoded ==
-              p.bundles.at("Bundle_103").encoded,
-          "incompatible linked CSRFileIO");
+  if (!rocket)
+    require(p.bundles.at("CSRFileIO").encoded ==
+                p.bundles.at("Bundle_103").encoded,
+            "incompatible linked CSRFileIO");
   return "CSRFileIO";
 }
 
@@ -160,24 +168,29 @@ struct Csr {
   const Value &core;
   string source;
   Scala s;
+  bool rocket;
+  int perf;
+  uint64_t isaMask = 0;
   Index ids, ints;
   std::map<string, string> vars, typ;
   std::map<string, Fields> structs;
   Csr(Module &mod, const Tree &t, const Value &params)
       : m(mod), tree(t), core(params),
-        source(readSource(t.rocket / "rocket/CSR.scala")), s(source) {
+        source(readSource(t.rocket / "rocket/CSR.scala")), s(source),
+        rocket(params.type == "RocketCoreParams"),
+        perf(params.at("nPerfCounters").asInt()) {
     require(core.at("xLen").asInt() == 64 &&
-                core.at("retireWidth").asInt() == 3 &&
-                core.at("nPMPs").asInt() == 8 &&
-                core.at("nPerfCounters").asInt() == 2,
+                core.at("retireWidth").asInt() == (rocket ? 1 : 3) &&
+                core.at("nPMPs").asInt() == 8 && perf == (rocket ? 0 : 2),
             "incompatible CSR port");
-    require(core.at("nBreakpoints").asInt() == 0 &&
-                core.at("decodeWidth").asInt() == 3 &&
+    require(core.at("nBreakpoints").asInt() == int(rocket) &&
+                core.at("decodeWidth").asInt() == (rocket ? 1 : 3) &&
                 core.at("pgLevels").asInt() == 3 &&
                 core.at("nLocalInterrupts").asInt() == 0 &&
                 core.at("mcontextWidth").asInt() == 0 &&
                 core.at("scontextWidth").asInt() == 0 &&
-                core.at("useVM").asBool() && core.at("useUser").asBool() &&
+                core.at("useVM").asBool() &&
+                (core.at("useUser").asBool() || core.at("useVM").asBool()) &&
                 core.at("useDebug").asBool() && !core.at("useNMI").asBool() &&
                 core.at("haveBasicCounters").asBool() &&
                 !core.at("clockGate").asBool(),
@@ -701,8 +714,8 @@ struct Csr {
     s.expect(
         "val "
         "delegable_counters=((BigInt(1)<<(nPerfCounters+CSR.firstHPM))-1).U");
-    vars["delegable_counters"] = u(31);
-    vars["hs_delegable_counters"] = u(31);
+    vars["delegable_counters"] = u((1u << (3 + perf)) - 1);
+    vars["hs_delegable_counters"] = u((1u << (3 + perf)) - 1);
     pair();
     pair();
     pair();
@@ -757,7 +770,7 @@ struct Csr {
     };
     s.expect(
         "val reg_mcountinhibit=RegInit(0.U((CSR.firstHPM+nPerfCounters).W))");
-    init("reg_mcountinhibit", "U5", u(0, 5));
+    init("reg_mcountinhibit", bits(3 + perf), u(0, 3 + perf));
     assignment();
     s.expect(
         "val "
@@ -771,14 +784,14 @@ struct Csr {
     vars["reg_cycle"] = wide(64, inc, bit("x11", "reg_mcountinhibit", 0), true,
                              "io.ungated_clock");
     s.expect("val reg_hpmevent=io.counters.map(c=>RegInit(0.U(xLen.W)))");
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < perf; ++i)
       init("reg_hpmevent_" + to_string(i), "U64", u(0, 64));
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < perf; ++i)
       m.assign(index("io.counters", i) + ".eventSel",
                "reg_hpmevent_" + to_string(i));
     s.seek("WideCounter(CSR.hpmWidth,c.inc,reset=false,inhibit=reg_"
            "mcountinhibit(CSR.firstHPM+i))}");
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < perf; ++i)
       wide(40, index("io.counters", i) + ".inc",
            bit("_T", "reg_mcountinhibit", 3 + i), false);
   }
@@ -873,6 +886,9 @@ struct Csr {
     op("interruptCause", "tail", sum, "1");
     assignment();
     assignment();
+    s.expect("io.bp:=reg_bp take nBreakpoints");
+    for (int i = 0; i < core.at("nBreakpoints").asInt(); ++i)
+      m.assign(index("io.bp", i), index("reg_bp", i));
     s.seek("io.scontext:=reg_scontext.getOrElse(0.U)");
     m.assign("io.mcontext", zero);
     m.assign("io.scontext", zero);
@@ -905,13 +921,17 @@ struct Csr {
     isa += "M";
     if (core.at("useAtomics").asBool())
       isa += "A";
-    if (core.at("usingFPU").asBool())
+    if ((rocket ? core.at("fpu").type != "None" : core.at("usingFPU").asBool()))
       isa += "FD";
     if (core.at("useCompressed").asBool())
       isa += "C";
+    for (auto ch : isa.substr(1))
+      isaMask |= 1u << (ch - 'A');
+    if (rocket && core.at("haveCease").asBool())
+      isa += "X";
     if (core.at("useVM").asBool())
       isa += "S";
-    if (core.at("useUser").asBool())
+    if ((core.at("useUser").asBool() || core.at("useVM").asBool()))
       isa += "U";
     uint64_t misa = uint64_t{2} << 62;
     for (auto ch : isa)
@@ -997,8 +1017,9 @@ struct Csr {
         "read_mapping+=(i+CSR.firstHPE)->e read_mapping+=(i+CSR.firstMHPC)->c "
         "read_mapping+=(i+CSR.firstHPC)->c");
     for (unsigned i = 0; i < 29; ++i) {
-      auto count = i < 2 ? "value_" + to_string(i + 2) : zero;
-      add(csr("mhpmevent3") + i, i < 2 ? "reg_hpmevent_" + to_string(i) : zero);
+      auto count = i < unsigned(perf) ? "value_" + to_string(i + 2) : zero;
+      add(csr("mhpmevent3") + i,
+          i < unsigned(perf) ? "reg_hpmevent_" + to_string(i) : zero);
       add(csr("mhpmcounter3") + i, count);
       add(csr("hpmcounter3") + i, count);
     }
@@ -1042,21 +1063,47 @@ struct Csr {
     }
     for (unsigned i = 0; i < 16; ++i)
       add(csr("pmpaddr0") + i, pmp(i) + ".addr");
-    Scala coreParams(readSource(tree.boom / "common/parameters.scala"));
-    coreParams.seek("class BoomCustomCSRs");
+    vector<unsigned> initial;
     Scala customBase(readSource(tree.rocket / "tile/CustomCSRs.scala"));
     customBase.seek("def chickenCSRId=");
-    for (string field : {"enableOOOCSR", "enableBPDCSR"}) {
-      coreParams.seek("val " + field + "Id=");
-      custom.push_back(std::stoul(coreParams.next(), nullptr, 0));
+    if (rocket) {
+      Scala params(readSource(tree.rocket / "rocket/RocketCore.scala"));
+      params.seek("class RocketCustomCSRs");
+      params.seek("val mask=BigInt(tileParams.dcache.get.clockGate.toInt<<0 | "
+                  "rocketParams.clockGate.toInt<<1 | "
+                  "rocketParams.clockGate.toInt<<2 |");
+      auto mask = std::stoul(params.next());
+      params.expect("<<");
+      mask <<= std::stoul(params.next());
+      params.expect("| haveDCache.toInt <<");
+      mask |= 1u << std::stoul(params.next());
+      params.expect("| tileParams.icache.get.prefetch.toInt << 17) "
+                    "Some(CustomCSR(chickenCSRId,mask,Some(mask)))");
+      custom.push_back(std::stoul(customBase.next(), nullptr, 0));
+      initial.push_back(mask);
+      customMask.push_back(mask);
+      params.seek("override def decls=super.decls");
+      while (params.take(":+")) {
+        auto name = params.id();
+        custom.push_back(csr(name));
+        initial.push_back(name == "marchid" ? 1 : core.at(name).asInt());
+        customMask.push_back(0);
+      }
+    } else {
+      Scala coreParams(readSource(tree.boom / "common/parameters.scala"));
+      coreParams.seek("class BoomCustomCSRs");
+      for (string field : {"enableOOOCSR", "enableBPDCSR"}) {
+        coreParams.seek("val " + field + "Id=");
+        custom.push_back(std::stoul(coreParams.next(), nullptr, 0));
+      }
+      custom.push_back(std::stoul(customBase.next(), nullptr, 0));
+      custom.push_back(csr("marchid"));
+      coreParams.seek(
+          "override def decls=enableOOOCSR.toSeq ++ enableBPDCSR.toSeq ++ "
+          "bpmCSR.toSeq ++ chickenCSR ++ Seq(marchid)");
+      customMask = {1, 1, 8, 0};
+      initial = {1, 1, 0, 2};
     }
-    custom.push_back(std::stoul(customBase.next(), nullptr, 0));
-    custom.push_back(csr("marchid"));
-    coreParams.seek(
-        "override def decls=enableOOOCSR.toSeq ++ enableBPDCSR.toSeq ++ "
-        "bpmCSR.toSeq ++ chickenCSR ++ Seq(marchid)");
-    customMask = {1, 1, 8, 0};
-    vector<unsigned> initial = {1, 1, 0, 2};
     s.seek("val read=io.rw.cmd =/= CSR.N && io.rw.addr === csr.id.U "
            "csr_io.ren:=read when(read && csr_io.stall){io.rw_stall:=true.B}");
     for (unsigned i = 0; i < custom.size(); ++i) {
@@ -1182,7 +1229,8 @@ struct Csr {
     auto low = range(t, "io.rw.addr", csr("mcycle"));
     auto counters = op(t, "or", low, range(t, "io.rw.addr", csr("mcycleh")));
     auto wen = op(t, "and", enabled, counters);
-    auto idx = slice(t, "io.rw.addr", 5, 0);
+    auto idx =
+        slice(t, "io.rw.addr", std::bit_width(unsigned(31 + perf)) - 1, 0);
     m.assign("io.csrw_counter",
              op(t, "mux", wen, op(t, "dshl", one, idx), zero));
   }
@@ -1336,7 +1384,7 @@ struct Csr {
     while (s.take("|(if(")) {
       auto cond = ints.at(s.id());
       if (s.take("&& !coreParams.misaWritable"))
-        require(cond, "uncompressed core unsupported");
+        cond = cond && !(rocket && core.at("misaWritable").asBool());
       s.expect(")");
       auto positive = std::stoull(s.next(), nullptr, 0);
       s.expect("else");
@@ -1500,9 +1548,12 @@ struct Csr {
     s.skipBlock();
     s.expect(
         "val set_fs_dirty=WireDefault(io.set_fs_dirty.getOrElse(false.B))");
-    wire("set_fs_dirty", "U1", "io.set_fs_dirty");
+    wire("set_fs_dirty", "U1", rocket ? zero : "io.set_fs_dirty");
     s.expect("if(coreParams.haveFSDirty)");
-    trapBody();
+    if (rocket)
+      s.skipBlock();
+    else
+      trapBody();
     trapAssignment();
     trapWhen();
     s.expect("io.vector.foreach");
@@ -1511,13 +1562,15 @@ struct Csr {
 
   // CSRFile write logic, evaluated with the same expression scope as CSR reads.
   // Scala's optional features prune entire blocks at elaboration time.
-  string writeCast(string id, string type, string input) {
+  string writeCast(string id, string type, string input,
+                   bool temporary = false) {
     const auto &fs = fields(type);
     unsigned width = 0;
     for (const auto &field : fs)
       width += field.second;
-    auto out = wire(id, type);
-    auto data = wire("_" + id + "_WIRE", bits(width), input);
+    auto w = "_" + id + "_WIRE";
+    auto out = wire(temporary ? w : id, type);
+    auto data = wire(w, bits(width), input);
     unsigned lo = 0;
     for (const auto &[field, n] : fs) {
       m.assign(out + field, slice(tmp(id), data, lo + n - 1, lo));
@@ -1575,8 +1628,10 @@ struct Csr {
   void writeValue() {
     auto id = s.id();
     s.expect("=");
-    if (s.take("isaStringToMask(isaMaskString).U(xLen.W)"))
-      return; // misaWritable is false
+    if (s.take("isaStringToMask(isaMaskString).U(xLen.W)")) {
+      vars[id] = u(isaMask, 64);
+      return;
+    }
     if (id == "f") {
       vars[id] = finish(id, expr(id), id);
       return;
@@ -1585,7 +1640,11 @@ struct Csr {
     if (s.take("readModifyWriteCSR(")) {
       auto cmd = expr(id);
       s.expect(",");
-      auto read = expr(id);
+      string read;
+      if (s.take("bp.control.asUInt"))
+        read = asUInt(id, get("bp.control"), "", "BPControl");
+      else
+        read = expr(id);
       s.expect(",");
       auto wd = expr(id);
       s.expect(")");
@@ -1609,6 +1668,10 @@ struct Csr {
     } else {
       s.expect("wdata");
       x = get("wdata");
+    }
+    if (s.take(".asTypeOf(bp.control)")) {
+      writeCast(id, "BPControl", x);
+      return;
     }
     s.expect(".asTypeOf(new");
     auto type = s.id();
@@ -1636,7 +1699,16 @@ struct Csr {
     auto dest = get(ref), name = flat(dest), t = tmp(name);
     s.expect(":=");
     string x;
-    if (s.take("legalizePrivilege(")) {
+    if (s.take("~(~wdata | (!f << ('d' - 'a'))) & mask | reg_misa & ~mask")) {
+      auto inv = op(t, "not", "wdata");
+      auto force = op(t, "shl", neg(t, get("f")), to_string('d' - 'a'));
+      auto masked =
+          op(t, "and", op(t, "not", op(t, "or", inv, force)), get("mask"));
+      x = op(t, "or", masked,
+             op(t, "and", "reg_misa", op(t, "not", get("mask"))));
+    } else if (s.take("wdata.asTypeOf(bp.control)")) {
+      x = writeCast(name, "BPControl", "wdata", true);
+    } else if (s.take("legalizePrivilege(")) {
       auto p = expr(name);
       s.expect(")");
       x = op(t, "mux", op(t, "eq", p, u(ints.at("PRV.H"))), u(ints.at("PRV.U")),
@@ -1647,6 +1719,8 @@ struct Csr {
       x = op(t, "not", op(t, "or", op(t, "not", x), one));
     } else if (s.take("formFS(")) {
       x = expr(name);
+      if (rocket)
+        x = op(t, "mux", op(t, "orr", x), u(3, 2), u(0, 2));
       s.expect(")");
     } else if (s.take("formVS(")) {
       expr(name);
@@ -1671,16 +1745,82 @@ struct Csr {
       x = expr(name);
     m.assign(dest, x);
   }
+  void breakpointWrites() {
+    s.expect("{");
+    writeStatement();
+    s.expect("for((bp,i)<-reg_bp.zipWithIndex){");
+    auto loop = s;
+    auto count = core.at("nBreakpoints").asInt();
+    const int slots =
+        1 << std::max(1, int(std::bit_width(unsigned(count - 1))));
+    for (int i = 0; i < slots; ++i) {
+      s = loop;
+      auto prev = index("reg_bp", i - 1) + ".control.",
+           next = index("reg_bp", i + 1) + ".control.";
+      ints["i"] = i;
+      vars["bp"] = index("reg_bp", i);
+      s.expect("when(");
+      when(expr(""));
+      s.expect("){");
+      writeStatement();
+      s.expect("when(decoded_addr(CSRs.tdata3))");
+      when(decoded.at(csr("tdata3")));
+      s.skipBlock();
+      end();
+      s.expect("when(decoded_addr(CSRs.tdata1)){");
+      when(decoded.at(csr("tdata1")));
+      writeAssignment();
+      for (string field : {"Chain", "DMode"}) {
+        auto key = field == "Chain" ? string("chain") : string("dmode");
+        s.expect("val prev" + field +
+                 "=if(i==0)false.B else reg_bp(i-1).control." + key);
+        vars["prev" + field] = i ? prev + key : zero;
+      }
+      for (string field : {"Chain", "DMode"}) {
+        auto key = field == "Chain" ? string("chain") : string("dmode");
+        s.expect("val next" + field +
+                 "=if(i>=nBreakpoints-1)true.B else reg_bp(i+1).control." +
+                 key);
+        vars["next" + field] = i >= count - 1 ? one : next + key;
+      }
+      s.expect("val");
+      writeValue();
+      s.expect("val dMode=");
+      vars["dMode"] = finish("dMode", expr("dMode"), "dMode");
+      writeAssignment();
+      s.expect("when(");
+      when(expr(""));
+      s.expect("){");
+      writeAssignment();
+      s.expect("}.otherwise{");
+      otherwise();
+      writeAssignment();
+      s.expect("}");
+      end();
+      writeAssignment();
+      s.expect("}}");
+      end();
+      end();
+    }
+    ints.erase("i");
+    vars.erase("bp");
+    s.expect("}}");
+  }
   void writeStatement() {
     if (s.take(";"))
       return;
+    if (rocket && s.take("if(nBreakpoints>0)")) {
+      breakpointWrites();
+      return;
+    }
     if (s.take("if(")) {
       bool enabled;
       if (s.take("usingSupervisor || usingFPU"))
         enabled = true;
-      else if (s.take("asIdBits>0") || s.take("nBreakpoints>0") ||
-               s.take("coreParams.misaWritable"))
+      else if (s.take("asIdBits>0") || s.take("nBreakpoints>0"))
         enabled = false;
+      else if (s.take("coreParams.misaWritable"))
+        enabled = rocket && core.at("misaWritable").asBool();
       else if (s.take("coreParams.haveBasicCounters") || s.take("usingFPU") ||
                s.take("mtvecWritable"))
         enabled = true;
@@ -1720,7 +1860,7 @@ struct Csr {
       s.expect("writeCounter(i+CSR.firstMHPC,c,wdata) "
                "when(decoded_addr(i+CSR.firstHPE)){e:=perfEventSets."
                "maskEventSelector(wdata)}}");
-      auto mask = eventMask();
+      auto mask = perf ? eventMask() : zero;
       for (unsigned i = 0; i < unsigned(core.at("nPerfCounters").asInt());
            ++i) {
         counterWrite(csr("mhpmcounter3") + i, 2 + i, 40);
@@ -1947,11 +2087,24 @@ void csrClasses(std::set<string> &keys, const Boundary &) {
 }
 void buildCsr(Program &p, const Tree &tree, const Boundary &b,
               const Value &tile, vector<CsrProof> *proofs) {
-  b.requireLargeBoom();
-  Scala boot(readSource(tree.boom / "exu/core.scala"));
-  boot.seek("val csr=Module(new "
-            "freechips.rocketchip.rocket.CSRFile(perfEvents,boomParams."
-            "customCSRs.decls,roccCSRs.flatten))");
+  if (tile.at("core").type == "RocketCoreParams") {
+    b.requireManagers();
+    require(!tile.at("icache").at("prefetch").asBool() &&
+                !tile.at("dcache").at("clockGate").asBool() &&
+                tile.at("dcache").at("scratch").type == "None" &&
+                !tile.at("core").at("branchPredictionModeCSR").asBool(),
+            "unsupported Rocket custom CSRs");
+    Scala boot(readSource(tree.rocket / "rocket/RocketCore.scala"));
+    boot.seek("val csr=Module(new "
+              "CSRFile(perfEvents,coreParams.customCSRs.decls,tile.roccCSRs."
+              "flatten,tile.rocketParams.beuAddr.isDefined))");
+  } else {
+    b.requireLargeBoom();
+    Scala boot(readSource(tree.boom / "exu/core.scala"));
+    boot.seek("val csr=Module(new "
+              "freechips.rocketchip.rocket.CSRFile(perfEvents,boomParams."
+              "customCSRs.decls,roccCSRs.flatten))");
+  }
   Module m(p, csrName, csrName, "io", csrPort(p, tree, tile.at("core"), b));
   Csr x(m, tree, tile.at("core"));
   x.proofs = proofs;

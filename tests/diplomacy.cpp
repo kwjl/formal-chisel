@@ -97,6 +97,78 @@ void graphs() {
   rejected([&] { bad.resolve(); }, "ambiguous star");
 }
 
+void expressions() {
+  const Transfer ram{1, 64};
+  const Region low{0, 0xfff, "UNCACHED", false, {}, {}, ram, ram, ram, 0};
+  const Manager m{{low}, 16, 0, 1};
+  Graph g;
+  g.client("cpu.i", {{1}});
+  g.client("cpu.d", {{5}});
+  g.manager("out", {m});
+  Environment env;
+  env.aliases["dataPort"] = "cpu.d";
+  env.parameters["rowBits"] = 64;
+  env.conditions["adapt"] = true;
+  elaborate(g, R"(
+    class Path(bytes: Int)(implicit p: Parameters) extends LazyModule {
+      lazy val node = if (adapt) TLWidthWidget(bytes) else TLIdentityNode()
+      lazy val unreachable = TLWidthWidget(0)
+      override lazy val module = new LazyModuleImp(this)
+    }
+    def connect(port: TLNode, mk: Int => TLNode) = {
+      val resized = mk(rowBits / 8)
+      resized := port
+    }
+    val fabric = LazyModule(new TLXbar)
+    val make = (bytes: Int) => LazyModule(new Path(bytes)).node
+    val ports = Seq(cpu.i, dataPort).map(p => connect(p, make))
+    ports.foreach { p => fabric.node :=* p }
+    val maybe = Some(fabric.node).map { n => TLBuffer() := n }
+    out := maybe.getOrElse(TLWidthWidget(0))
+  )",
+            env);
+  auto edges = g.resolve();
+  check(edges.size() == 6 && edges.at(0).source == "cpu.i" &&
+            edges.at(1).source == "cpu.d" && edges[0].dataBits == 64 &&
+            edges[1].dataBits == 64 && edges[0].sink != edges[1].sink &&
+            edges[2].sourceOffset == 8 && edges[3].sourceOffset == 0 &&
+            edges.back().endSourceId == 9 && edges.back().dataBits == 128,
+        "captured constructor and composed node handles");
+  Graph star;
+  star.client("source", {{1}, {3}});
+  star.manager("target", {m, m});
+  elaborate(star, R"(
+    def pipeline(count: Int) = {
+      val stages = Seq.fill(count)(TLBuffer())
+      stages.foldRight(TLWidthWidget(4)) { (buffer, tail) => buffer :=* tail }
+    }
+    val path = pipeline(3)
+    target :*= path :=* source
+  )");
+  auto multiple = star.resolve();
+  check(multiple.size() == 10 && multiple.front().minLatency == 7 &&
+            multiple[6].minLatency == 1 && multiple.back().dataBits == 32 &&
+            multiple.back().sourceBits == 2,
+        "curried by-name stages and star expansion");
+  Graph atomic;
+  atomic.client("a", {{2}});
+  atomic.manager("b", {m});
+  rejected(
+      [&] {
+        elaborate(atomic, "val bus = TLIdentityNode(); b := bus := missing");
+      },
+      "unknown TL");
+  check(!atomic.contains("bus"), "failed elaboration leaked partial bindings");
+  rejected([&] { elaborate(atomic, "lazy val cycle = cycle; b := cycle"); },
+           "recursive lazy");
+  rejected([&] { elaborate(atomic, "b := TLWidthWidget(3) := a"); },
+           "invalid adapter width");
+  rejected([&] { elaborate(atomic, "b := TLBuffer() := 5"); },
+           "binding expects");
+  elaborate(atomic, "val bus = TLIdentityNode(); b := bus := a");
+  check(atomic.resolve().size() == 2, "recovery after failed elaboration");
+}
+
 void test(const path &root) {
   auto boom = root / "boom/src/main/scala/v4";
   string tile = load(boom / "common/tile.scala"),
@@ -104,6 +176,9 @@ void test(const path &root) {
          d = load(boom / "lsu/dcache.scala");
   auto scala = load("cold/src/main/scala/Elaborate.scala");
   Parameters p;
+  auto base = load(
+      root / "rocket-chip/src/main/scala/subsystem/HierarchicalElement.scala");
+  p.hierarchyScala = base;
   p.tileIds.resize(64);
   std::iota(p.tileIds.begin(), p.tileIds.end(), 0);
   p.tileScala = tile;
@@ -135,6 +210,35 @@ void test(const path &root) {
   check(b.json().find("\"shortName\":\"a32d128s4k4z4c\"") != string::npos,
         "JSON");
   b.requireLargeBoom();
+  // Move real tile subgraphs across function and LazyModule boundaries.
+  auto adapted = edit(tile, "val dCacheTap = TLIdentityNode()", R"(
+    def tap(n: TLNode) = n
+    val renamedTap = tap(TLIdentityNode())
+  )");
+  adapted = edit(adapted, ":= dCacheTap :=", ":= renamedTap :=");
+  adapted = edit(adapted, "TLWidthWidget(tileParams.icache.get.fetchBytes)",
+                 "TLWidthWidget(tileParams.icache.get.fetchBytes / 2)");
+  auto params = p;
+  params.tileScala = adapted;
+  auto widened = negotiate(scala, params);
+  check(widened.from("frontend.masterNode").beatBytes == 8 &&
+            widened.from("dcache.node").beatBytes == 16 &&
+            widened.from("buffer_1").sink != "dCacheTap",
+        "renamed graph dependencies");
+  auto composed = edit(scala, "manager := boundary :=* tile.masterNode", R"(
+    def wrap(edge: TLNode) = TLBuffer() := edge
+    manager := wrap(boundary) :=* tile.masterNode
+  )");
+  auto wrapped = negotiate(composed, p);
+  check(wrapped.edges.size() == b.edges.size() + 1 &&
+            wrapped.from("masterNode").minLatency == 3,
+        "inline boundary composition");
+  auto changedBase = edit(base, "val tlOtherMastersNode = TLIdentityNode()",
+                          "val tlOtherMastersNode = TLBuffer()");
+  params = p;
+  params.hierarchyScala = changedBase;
+  check(negotiate(scala, params).from("dcache.node").minLatency == 7,
+        "inherited base node declaration");
   auto variant = negotiate(edit(scala, "endSinkId = 16", "endSinkId = 32"), p);
   check(variant.sinkBits == 5 && variant.from("dcache.node").sinkBits == 5,
         "reverse sink propagation");
@@ -210,6 +314,8 @@ void test(const path &root) {
   auto rb = negotiate(edit(entry, "first.lookup",
                            "PriorityMuxHartIdFromSeq(Seq(first.tileParams))"),
                       p);
+  check(rb.json() == negotiate(load("examples/RocketBoundary.scala"), p).json(),
+        "standalone RocketBoundary.scala");
   check(rb.endSourceId == 3 && rb.shortName() == "a32d128s2k4z4c",
         "Rocket widths");
 }
@@ -218,6 +324,7 @@ int main(int argc, char **argv) {
   try {
     check(argc == 2, "usage: test-diplomacy .tools/cold/sources/<revision>");
     graphs();
+    expressions();
     test(argv[1]);
     std::cout << "PASS: native Diplomacy and upstream BOOM and Rocket TileLink "
                  "bindings\n";

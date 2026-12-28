@@ -52,6 +52,7 @@ public:
                unsigned latency = 0);
   void crossbar(std::string name);
   void bind(std::string sink, std::string_view op, std::string source);
+  bool contains(const std::string &name) const { return nodes.contains(name); }
   std::vector<Edge> resolve() const;
 
 private:
@@ -73,6 +74,15 @@ private:
   void add(std::string name, Node node);
 };
 
+// External values in scope when evaluating a Scala graph. Nodes already
+// registered with the graph are visible by their own (possibly dotted) name.
+struct Environment {
+  std::map<std::string, uint64_t> parameters;
+  std::map<std::string, bool> conditions;
+  std::map<std::string, std::string> aliases;
+};
+void elaborate(Graph &, std::string_view scala, const Environment & = {});
+
 struct Parameters {
   std::vector<unsigned> tileIds;
   unsigned hartIdBits = 10, beatBytes = 16, blockBytes = 64, nMSHRs = 4,
@@ -83,6 +93,7 @@ struct Parameters {
   std::string_view
       frontendScala; // Rocket separates front-end bindings into its own trait
   unsigned icacheRowBits = 128;
+  std::string_view hierarchyScala;
 };
 struct Boundary : Bundle {
   unsigned hartIdBits = 0, resetVectorBits = 0, interruptBits = 0;
@@ -92,6 +103,7 @@ struct Boundary : Bundle {
   const Edge &from(std::string_view source) const;
   std::string json() const;
   // Check compatibility before connecting to the fixed, ported downstream RTL.
+  void requireManagers() const;
   void requireLargeBoom() const;
 };
 

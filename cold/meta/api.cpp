@@ -7,6 +7,7 @@
 #include "execution.h"
 #include "fp.h"
 #include "generator.h"
+#include "interpreter.h"
 #include "issue.h"
 #include "library.h"
 #include "multiply.h"
@@ -15,6 +16,9 @@
 #include "protection.h"
 #include "regfile.h"
 #include "rename.h"
+#include "rocket.h"
+#include "rocket_cache.h"
+#include "rocket_tile.h"
 #include <fstream>
 #include <sstream>
 
@@ -77,6 +81,9 @@ struct Design {
                                    : tree.rocket / "rocket/HellaCache.scala");
     const auto f =
         boom ? string() : readSource(tree.rocket / "rocket/Frontend.scala");
+    auto hierarchy =
+        readSource(tree.rocket / "subsystem/HierarchicalElement.scala");
+    p.hierarchyScala = hierarchy;
     p.tileScala = t;
     p.icacheScala = i;
     p.dcacheScala = d;
@@ -153,8 +160,114 @@ Program hybrid(const fs::path &sources, const fs::path &design,
                const fs::path &schema, const fs::path &spec,
                const fs::path &report) {
   Design d(sources, design);
+  Program p;
+  auto &tree = d.tree;
+  auto &b = d.boundary;
+  const auto &tile = d.cfg.tiles.front().at("tileParams");
+  const auto &core = tile.at("core");
+  std::set<string> generated;
+  auto declare = [&] {
+    for (auto &key : generated) {
+      auto &cls = p.classes[key];
+      cls.name = cls.base = key;
+    }
+  };
+  auto finish = [&] {
+    // Barrier payloads are inferred from their call sites in the generated
+    // TLBs.
+    for (auto &cls :
+         compileBarriers(p, readSource(tree.rocket / "util/package.scala")))
+      p.classes.at(cls.name) = std::move(cls);
+    require(p.classes.size() == generated.size(),
+            "unexpected generator definition");
+    std::ofstream out(report);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out << R"({"frontend":"hybrid","portedClassCount":0,"portedClasses":[],"generatedClasses":[)";
+    for (auto &key : generated) {
+      auto &cls = p.classes.at(key);
+      require(!cls.ports.empty() || !cls.scala.empty(),
+              "module was not materialized: " + key);
+      out << (key == *generated.begin() ? "" : ",") << "\"" << key << "\"";
+    }
+    out << "],\"design\":" << d.report() << "}";
+    out.close();
+
+    return std::move(p);
+  };
+
+  if (tile.type == "RocketTileParams") {
+    require(!d.cfg.monitorsEnabled && d.cfg.numTiles == 64 &&
+                d.cfg.hartBits == 10 && d.cfg.beatBytes == 16 &&
+                d.cfg.cacheBlockBytes == 64,
+            "unsupported Rocket cluster parameters");
+    auto normalized = tile;
+    normalized.fields.erase("tileId");
+    for (int i = 0; i < d.cfg.numTiles; ++i) {
+      auto current = d.cfg.tiles.at(i).at("tileParams");
+      require(current.at("tileId").asInt() == i,
+              "non-contiguous Rocket tile IDs");
+      current.fields.erase("tileId");
+      require(current.json() == normalized.json(),
+              "heterogeneous Rocket cluster");
+    }
+    b.requireManagers();
+    p.top = "RocketTile";
+    program_detail::loadBundles(
+        program_detail::lines(readSource(schema / "Bundles.nch")), p.bundles);
+    generated = {"Rocket",
+                 "DCache",
+                 "DCacheDataArray",
+                 "Arbiter8_DCacheMetadataReq",
+                 "Arbiter4_DCacheDataReq",
+                 "ICache",
+                 "FPU",
+                 "FPToInt",
+                 "RVCExpander",
+                 "MulDiv",
+                 "RocketALU",
+                 "PTW",
+                 "CSRFile",
+                 "PMAChecker",
+                 "OptimizationBarrier_PTE",
+                 "OptimizationBarrier_UInt",
+                 "OptimizationBarrier_TLBEntryData",
+                 "Arbiter2_Valid_PTWReq",
+                 "Arbiter3_LLWB",
+                 "BreakpointUnit",
+                 "PlusArgTimeout",
+                 "plusarg_reader",
+                 "MaxPeriodFibonacciLFSR",
+                 "AMOALU",
+                 "FPUDecoder"};
+    rocketFrontendClasses(generated, b);
+    rocketTileClasses(generated, b);
+    rocketTranslationClasses(generated, b);
+    fpClasses(generated, core);
+    protectionClasses(generated, core);
+    declare();
+    rocketFPUTypes(p, tree, b, core);
+    buildRocketTile(p, tree, b, tile);
+    buildRocketTranslation(p, tree, b, tile);
+    buildRocketShared(p, tree, core);
+    buildPMA(p, tree, b);
+    buildFP(p, tree, core);
+    buildFloatUnits(p, tree, core);
+    buildProtection(p, tree, b, core);
+    buildCompressed(p, tree, core);
+    buildDivider(p, tree, core);
+    buildRocketICache(p, tree, b, tile);
+    buildBreakpointUnit(p, tree, b, tile);
+    buildRocketFrontend(p, tree, b, tile);
+    buildRocketCache(p, tree, b, tile);
+    buildPTW(p, tree, b, tile);
+    buildCsr(p, tree, b, tile);
+    rocketCoreTypes(p, tree, b, tile);
+    rocketDecodeTypes(p, tree, tile);
+    buildRocketCore(p, tree, b, tile);
+    return finish();
+  }
   d.checkConfig(spec);
-  auto generated = fixedClasses;
+  generated = fixedClasses;
   bufferClasses(generated, d.boundary);
   networkClasses(generated, d.boundary);
   branchClasses(generated, d.boundary);
@@ -174,17 +287,9 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   generated.insert("FPToInt");
   fpClasses(generated, d.cfg.tiles.front().at("tileParams").at("core"));
   protectionClasses(generated, d.cfg.tiles.front().at("tileParams").at("core"));
-  Program p;
   p.top = "BoomTile";
   program_detail::loadSchema(p, schema);
-  for (auto &key : generated) {
-    Class cls;
-    cls.name = cls.base = key;
-    p.classes.emplace(key, std::move(cls));
-  }
-  auto &tree = d.tree;
-  const auto &tile = d.cfg.tiles.front().at("tileParams");
-  const auto &core = tile.at("core");
+  declare();
   // These members are inherited vals in BoomCoreParams, outside its
   // case-class constructor. Resolve the same values as CoreModule.
   Scala params(readSource(tree.boom / "common/parameters.scala"));
@@ -248,23 +353,6 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   buildCsr(p, tree, d.boundary, tile);
   buildRename(p, tree, d.boundary, tile);
   buildTile(p, tree, d.boundary, tile);
-  // Barrier payloads are inferred from their call sites in the generated TLBs.
-  for (auto &cls :
-       compileBarriers(p, readSource(tree.rocket / "util/package.scala")))
-    p.classes.at(cls.name) = std::move(cls);
-  require(p.classes.size() == generated.size(),
-          "unexpected generator definition");
-  std::ofstream out(report);
-  out.exceptions(std::ios::badbit | std::ios::failbit);
-  out << R"({"frontend":"hybrid","portedClassCount":0,"portedClasses":[],"generatedClasses":[)";
-  for (auto &key : generated) {
-    auto &cls = p.classes.at(key);
-    require(!cls.ports.empty() || !cls.scala.empty(),
-            "module was not materialized: " + key);
-    out << (key == *generated.begin() ? "" : ",") << "\"" << key << "\"";
-  }
-  out << "],\"design\":" << d.report() << "}";
-  out.close();
-  return p;
+  return finish();
 }
 } // namespace native::upstream

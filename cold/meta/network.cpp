@@ -1,4 +1,5 @@
 #include "network.h"
+#include "rocket_tile.h"
 #include <bit>
 
 namespace native::upstream {
@@ -7,7 +8,9 @@ using diplomacy::Edge;
 
 const string unused = "BundleBridgeNexus_NoOutput";
 const string trace = "BundleBridgeNexus_TraceAux";
-const string slave = "TLXbar_SlaveXbar_BoomTile_i0_o0_a1d8s1k1z1u";
+string slave(const string &tile) {
+  return "TLXbar_SlaveXbar_" + tile + "_i0_o0_a1d8s1k1z1u";
+}
 
 string boolExpr(Scala &s) {
   bool bit = s.take("true");
@@ -58,8 +61,11 @@ void bridges(Program &p, Scala s, const Value &params) {
   s.seek("BundleBridgeNameNode(\"bpwatch\") :*= bpwatchNexusNode := "
          "bpwatchSourceNode");
   auto count = params.at("core").at("nBreakpoints").asInt();
-  require(count == 0, "linked BOOM core has no watchpoints");
-  string watch = "Vec(" + to_string(count) + ", BPWatch)";
+  bool rocket = params.type == "RocketTileParams";
+  require(count == (rocket ? 1 : 0), rocket ? "expected one Rocket watchpoint"
+                                            : "BOOM requires no watchpoints");
+  string watch =
+      "Vec(" + to_string(count) + (rocket ? ", BPWatch_2)" : ", BPWatch)");
   record(p, "WatchBridgeInput", {"flip in: " + watch});
   Module bp(p, unused + "_Variant2", unused, "auto", "WatchBridgeInput", false);
   bp.wire("nodeIn", watch);
@@ -213,8 +219,8 @@ void widget(Program &p, Scala s, const Width &w) {
   }
 }
 
-string master(const Boundary &b) {
-  return "TLXbar_MasterXbar_BoomTile_i2_o1_" +
+string master(const Boundary &b, const string &tile) {
+  return "TLXbar_MasterXbar_" + tile + "_i2_o1_" +
          b.from("tlMasterXbar.node").shortName();
 }
 
@@ -435,10 +441,12 @@ void roundRobin(Network &g, const Tree &tree, const Edge &edge,
   }
   m.connect(data, sink + ".bits", wire);
 }
-void masterXbar(Program &p, const Tree &tree, const Boundary &b) {
+void masterXbar(Program &p, const Tree &tree, const Boundary &b,
+                const string &tile) {
   // The two-client, one-manager case has one reachable address route.
   // Only the cache supporting probes participates in channels B,C,E.
-  b.requireLargeBoom();
+  if (tile == "BoomTile")
+    b.requireLargeBoom();
   Scala edges(readSource(tree.rocket / "tilelink/Edges.scala"));
   edges.seek("def hasData(x: TLChannel): Bool = { val opdata = x match {");
   edges.expect(
@@ -470,7 +478,7 @@ void masterXbar(Program &p, const Tree &tree, const Boundary &b) {
   record(p, io,
          {"flip anon_in_1: Bus_" + ins[1]->shortName(),
           "flip anon_in_0: Bus_" + ins[0]->shortName(), "anon_out: " + bus});
-  Module m(p, master(b), master(b), "auto", io);
+  Module m(p, master(b, tile), master(b, tile), "auto", io);
   for (unsigned i = 0; i < 2; ++i)
     m.wire(numbered("anonIn", i), "Bus_" + ins[i]->shortName());
   m.wire("anonOut", bus);
@@ -652,7 +660,7 @@ void masterXbar(Program &p, const Tree &tree, const Boundary &b) {
       m.assign(ports['B'][i] + ".ready", zero);
   }
 }
-void slaveXbar(Program &p, const Tree &tree) {
+void slaveXbar(Program &p, const Tree &tree, const string &tile) {
   Scala hierarchy(
       readSource(tree.rocket / "subsystem/HierarchicalElement.scala"));
   hierarchy.seek("val tlSlaveXbar = LazyModule(new TLXbar(nameSuffix = "
@@ -666,27 +674,43 @@ void slaveXbar(Program &p, const Tree &tree) {
   x.seek("val wide_bundle = TLBundleParameters.union((node.in ++ "
          "node.out).map(_._2.bundle))");
   x.seek("TLXbar.circuit(policy, node.in, node.out)");
-  Module m(p, slave, slave, "auto", "BundleMap");
+  Module m(p, slave(tile), slave(tile), "auto", "BundleMap");
   for (string side : {"in", "out"}) {
     x.seek("val " + side + " = Wire(Vec(io_" + side +
            ".size, TLBundle(wide_bundle)))");
     m.def(side, "Wire(Vec(0, TLBundle_4))");
   }
 }
-} // namespace
-
-void networkClasses(std::set<string> &generated, const Boundary &b) {
-  generated.insert({unused, trace, unused + "_Variant2", slave, master(b)});
+void addNetwork(std::set<string> &generated, const Boundary &b,
+                const string &tile) {
+  generated.insert(
+      {unused, trace, unused + "_Variant2", slave(tile), master(b, tile)});
   for (auto w : widgets(b))
     generated.insert(w.key());
 }
-void buildNetwork(Program &p, const Tree &tree, const Boundary &b,
-                  const Value &params) {
+void emitNetwork(Program &p, const Tree &tree, const Boundary &b,
+                 const Value &params, const string &tile) {
   bridges(p, Scala(readSource(tree.rocket / "tile/BaseTile.scala")), params);
   Scala s(readSource(tree.rocket / "tilelink/WidthWidget.scala"));
   for (auto w : widgets(b))
     widget(p, s, w);
-  slaveXbar(p, tree);
-  masterXbar(p, tree, b);
+  slaveXbar(p, tree, tile);
+  masterXbar(p, tree, b, tile);
+}
+} // namespace
+
+void networkClasses(std::set<string> &keys, const Boundary &b) {
+  addNetwork(keys, b, "BoomTile");
+}
+void buildNetwork(Program &p, const Tree &tree, const Boundary &b,
+                  const Value &params) {
+  emitNetwork(p, tree, b, params, "BoomTile");
+}
+void rocketNetworkClasses(std::set<string> &keys, const Boundary &b) {
+  addNetwork(keys, b, "RocketTile");
+}
+void buildRocketNetwork(Program &p, const Tree &tree, const Boundary &b,
+                        const Value &params) {
+  emitNetwork(p, tree, b, params, "RocketTile");
 }
 } // namespace native::upstream

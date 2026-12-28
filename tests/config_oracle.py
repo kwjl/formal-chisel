@@ -39,12 +39,59 @@ def compare(path, expected, actual):
     raise SystemExit(f"{path}: Scala {str(expected)[:100]}, native {str(actual)[:100]}")
 
 
+def compare_lanes(work, files):
+    # Three four-bit lanes allow an exhaustive combinational comparison.
+    bench = work / "test.sv"
+    bench.write_text("""module test;
+  reg [11:0] in;
+  wire [3:0] result;
+  RotatingXor dut(.clock(1'b0), .reset(1'b0), .io_in_0(in[3:0]),
+                  .io_in_1(in[7:4]), .io_in_2(in[11:8]), .io_out(result));
+  integer i;
+  initial for (i=0; i<4096; i=i+1) begin
+    in = i; #1; $display("%h", result);
+  end
+endmodule
+""")
+    out = work / "reference"
+    out.mkdir()
+    subprocess.run([ROOT / ".tools/cold/direct", work / "lanes.fcb", "icarus"], cwd=out, check=True)
+    subprocess.run(
+        [
+            FC,
+            "module",
+            "--class",
+            "RotatingXor",
+            "--param",
+            "n=3",
+            "--param",
+            "width=4",
+            "--out",
+            work,
+            *files,
+        ],
+        check=True,
+    )
+
+    def trace(rtl):
+        subprocess.run(["iverilog", "-g2012", "-s", "test", "-o", work / "sim", bench, *rtl], check=True)
+        return subprocess.check_output(["vvp", work / "sim"], text=True).splitlines()
+
+    oracle = trace(sorted(out.glob("*.sv")))
+    observed = trace([work / "RotatingXor.sv"])
+    if len(oracle) != 4096 or any(x not in "0123456789abcdef" for x in oracle) or oracle != observed:
+        raise SystemExit("RotatingXor differs from Scala Chisel")
+    print("PASS: multi-file generator matches Scala Chisel over all 4096 input combinations")
+
+
 def main():
     java = (prepare.GEN / "java").read_text().strip()
     cp = (prepare.GEN / "classpath").read_text().strip()
     jars = prepare.classpath(
         prepare.MAVEN / row.split()[1] for row in (prepare.HERE / "maven.lock").read_text().splitlines()
     )
+    plugin = next(j for j in jars.split(os.pathsep) if Path(j).name.startswith("chisel-plugin_"))
+    files = [ROOT / "examples/Lane.scala", ROOT / "examples/RotatingXor.scala"]
     with tempfile.TemporaryDirectory(prefix="fc-oracle-") as tmp:
         path = ROOT / "examples/RocketBoundary.scala"
         boundaries = {"boom": boundary(DESIGN), "rocket": boundary(path)}
@@ -56,16 +103,19 @@ def main():
                 "scala.tools.nsc.Main",
                 "-classpath",
                 cp,
+                f"-Xplugin:{plugin}",
                 "-d",
                 tmp,
                 path,
                 ROOT / "tests/ConfigOracle.scala",
+                *files,
             ],
             check=True,
         )
         rows = subprocess.check_output(
             [java, "-cp", tmp + os.pathsep + cp, "cold.ConfigOracle", tmp], text=True
         ).splitlines()
+        compare_lanes(Path(tmp), files)
         rocket_src = ROOT / ".tools/upstream/rocket-chip/src/main/scala/rocket"
         for bits in [32, 64, 128]:
             events = Path(tmp) / f"native-{bits}.fcb"

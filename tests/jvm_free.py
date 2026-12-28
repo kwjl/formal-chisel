@@ -16,6 +16,7 @@ def main():
         work = Path(temp)
         for name in (
             "Makefile",
+            "examples/RocketBoundary.scala",
             "Cargo.toml",
             "Cargo.lock",
             "cold/sdk.sh",
@@ -80,6 +81,43 @@ def main():
         )
         if not reuse.returncode or b"hybrid verification files" not in reuse.stderr:
             raise SystemExit("Allowed a stale proof alongside unrelated RTL")
+        # Check that Rocket can stand alone without even BOOM source files
+        # or the BOOM annotation set. Both designs use the shared type schema.
+        shutil.rmtree(work / ".tools/upstream/boom")
+        (work / "cold/boom/annotations.json").unlink()
+        rocket = work / "build/rocket64"
+        subprocess.run(
+            [
+                work / "target/release/fc",
+                "cold",
+                "--frontend",
+                "hybrid",
+                "--design",
+                "examples/RocketBoundary.scala",
+                "--out",
+                rocket,
+            ],
+            cwd=work,
+            env=env,
+            check=True,
+        )
+        info = json.loads((rocket / "metrics.json").read_text())
+        if info["tile"] != "RocketTile" or not info["diplomacy_lean_ms"] or info["heap_args"]:
+            raise SystemExit("Missing native RocketTile or Lean verification")
+        subprocess.run(
+            [
+                "python3",
+                ROOT / "tests/boom.py",
+                "--tile",
+                "rocket",
+                "--cores",
+                "64",
+                "--sv",
+                rocket / "RocketCluster.sv",
+            ],
+            cwd=ROOT,
+            check=True,
+        )
         if log.exists():
             raise SystemExit("Unexpected tool invocation " + log.read_text())
         out = work / "build/cold64"
@@ -97,7 +135,7 @@ def main():
             cwd=ROOT,
             check=True,
         )
-    print("PASS: rebuilt fc and both C++ tools and compiled the 64-hart program without a JVM")
+    print("PASS: rebuilt fc and both C++ tools and compiled both 64-hart designs without a JVM")
 
 
 if __name__ == "__main__":

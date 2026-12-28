@@ -97,6 +97,18 @@ string quote(string_view text) {
 }
 } // namespace
 
+void appendBlackBoxResource(Program &p, string_view name,
+                            string_view resource) {
+  if (p.annotations.empty() || p.annotations.back() != ']')
+    throw std::runtime_error("expected annotations array");
+  p.annotations.pop_back();
+  if (p.annotations != "[")
+    p.annotations += ",";
+  p.annotations +=
+      R"({"class":"firrtl.transforms.BlackBoxInlineAnno","target":)" +
+      quote(p.top + "." + string(name)) + R"(,"name":)" +
+      quote(string(name) + ".v") + R"(,"text":)" + quote(resource) + "}]";
+}
 Class compileGenericModule(const Program &program, string_view source,
                            string_view method, string_view parameter) {
   Scala s(source);
@@ -130,11 +142,13 @@ vector<Class> compileBarriers(const Program &program, string_view source) {
 }
 
 Class compilePlusArg(const Program &program, string_view plusArgSource,
-                     string_view coreSource, string_view resource) {
+                     string_view coreSource, string_view resource,
+                     int *timeoutWidth) {
+  bool timeout = timeoutWidth != nullptr;
   // Resolve positional and named call arguments against the defaults in
   // Scala's apply method. Preserve strings with quotes while lowering them.
   Scala wrapper(plusArgSource), caller(coreSource), box(plusArgSource);
-  wrapper.seek("object PlusArg { def apply(");
+  wrapper.seek(timeout ? "def timeout(" : "object PlusArg { def apply(");
   std::map<string, string> values;
   vector<string> formals;
   do {
@@ -147,13 +161,22 @@ Class compilePlusArg(const Program &program, string_view plusArgSource,
     if (wrapper.take("="))
       values[key] = wrapper.next();
   } while (wrapper.take(","));
-  wrapper.expect("): UInt = { PlusArgArtefacts.append(name, Some(default), "
+  wrapper.expect(timeout ? ")(count: UInt): Unit" : "): UInt");
+  wrapper.expect("= { PlusArgArtefacts.append(name, Some(default), "
                  "docstring) Module(new");
   auto name = wrapper.id();
   wrapper.expect("(name +");
   auto suffix = unquote(wrapper, wrapper.next());
-  wrapper.expect(", default, docstring, width)).io.out }");
-  caller.seek("PlusArg(");
+  if (timeout) {
+    wrapper.expect(",default,docstring,width)).io.count := count }");
+    wrapper = Scala(plusArgSource);
+    wrapper.seek("class " + name + "(");
+    wrapper.seek("val max = Module(new");
+    name = wrapper.id();
+    wrapper.expect("(format,default,docstring,width)).io.out");
+  } else
+    wrapper.expect(", default, docstring, width)).io.out }");
+  caller.seek(timeout ? "PlusArg.timeout(" : "PlusArg(");
   size_t index = 0;
   bool named = false;
   std::set<string> bound;
@@ -215,6 +238,8 @@ Class compilePlusArg(const Program &program, string_view plusArgSource,
   int width = program_detail::integer(values.at("width"));
   if (width < 1 || width > 65536)
     box.fail("invalid PlusArg width");
+  if (timeout)
+    *timeoutWidth = width;
   Class c;
   c.name = c.base = name;
   c.ports = word(1) + field(output, true) + char(1) + word(width);

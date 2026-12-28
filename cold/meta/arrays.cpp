@@ -233,7 +233,7 @@ void metadata(Program &p, const Tree &tree, const Cache &c, unsigned tag) {
 // by both regions have an empty routing mask and use a one-element Mux1H.
 void permissions(Program &p, const Tree &tree, const Boundary &b) {
   const string key = "PMAChecker";
-  b.requireLargeBoom();
+  b.requireManagers();
   Scala tl(readSource(tree.rocket / "tilelink/Parameters.scala"));
   tl.seek("def findSafe(address: UInt) = "
           "VecInit(sortedSlaves.map(_.address.map(_.contains(address)).reduce(_"
@@ -327,6 +327,9 @@ void permissions(Program &p, const Tree &tree, const Boundary &b) {
   require(seen.size() == fields.size(), "incomplete PMA fields");
 }
 } // namespace
+void buildPMA(Program &p, const Tree &t, const Boundary &b) {
+  permissions(p, t, b);
+}
 
 void arraysClasses(std::set<string> &keys, const Boundary &) {
   keys.insert({data, meta, "PMAChecker"});

@@ -6,6 +6,7 @@
 #include <bit>
 #include <cctype>
 #include <charconv>
+#include <deque>
 #include <limits>
 #include <numeric>
 #include <optional>
@@ -393,8 +394,8 @@ struct Scala {
         require(n < s.size(), "unterminated Scala string");
         n += quote.size();
       } else
-        for (string_view op :
-             {":=*=", ":=*", ":*=", ":=", "=>", "==", "&&", "++", "<<"})
+        for (string_view op : {":*=*", ":=*", ":*=", ":=", "=>",
+                               "==", "!=", "||", "&&", "++", "<<"})
           if (s.starts_with(op)) {
             n = op.size();
             break;
@@ -561,95 +562,761 @@ void clients(Graph &g, const Parameters &p) {
   g.client("dcache.node", {{mmioHi, probes.max, d.number()}});
 }
 
-string fresh(const string &base, unsigned &count) {
-  auto n = count++;
-  return n ? base + "_" + std::to_string(n) : base;
-}
+// Expressions are retained only while elaborating the lazy graph. In
+// particular, a by-name argument, unselected branch or an unforced lazy val
+// creates no node.
+struct Term {
+  string op;
+  vector<Term> args;
+  Term(string name, vector<Term> xs = {})
+      : op(std::move(name)), args(std::move(xs)) {}
+};
 
-// The supported configurations have no RoCC or tile master blocker. Evaluate
-// the getOrElse arm and bind cache clients from the actual Scala chains.
-struct Tile {
-  Graph graph;
-  unsigned buffers = 0, widgets = 0;
-  string buffer(unsigned latency) {
-    auto name = fresh("buffer", buffers);
-    graph.adapter(name, 0, latency);
+bool bindOp(string_view x) { return x == ":=" || x == ":=*" || x == ":*="; }
+
+struct Syntax {
+  Scala &s;
+  void group(string_view end) {
+    while (!s.eat(end)) {
+      if (s.eat("("))
+        group(")");
+      else if (s.eat("["))
+        group("]");
+      else if (s.eat("{"))
+        group("}");
+      else {
+        require(s.peek() != ")" && s.peek() != "}" && s.peek() != "]",
+                "mismatched delimiter");
+        s.next();
+      }
+    }
+  }
+  void type() {
+    if (!s.eat(":"))
+      return;
+    if (s.eat("("))
+      group(")");
+    else {
+      s.path();
+      if (s.eat("["))
+        group("]");
+    }
+    if (s.eat("=>")) {
+      s.path();
+      if (s.eat("["))
+        group("]");
+    }
+  }
+  vector<Term> parameters() {
+    vector<Term> args;
+    if (s.eat("(") && !s.eat(")")) {
+      if (s.eat("implicit")) {
+        group(")");
+        return {};
+      }
+      do {
+        s.eat("val");
+        args.emplace_back(s.id());
+        type();
+      } while (s.eat(","));
+      s.need(")");
+    }
+    return args;
+  }
+  Term statement() {
+    s.eat("override");
+    s.eat("protected");
+    s.eat("private");
+    s.eat("final");
+    bool lazy = s.eat("lazy");
+    if (s.eat("val")) {
+      Term name(s.id());
+      type();
+      s.need("=");
+      return {lazy ? "@lazy" : "@val", {name, expr()}};
+    }
+    require(!lazy, "expected lazy val");
+    if (s.peek() == "def" || s.peek() == "class") {
+      bool cls = s.next() == "class";
+      auto name = s.id();
+      auto args = parameters();
+      if (s.peek() == "(" && s.peek(1) == "implicit") {
+        s.next();
+        group(")");
+      }
+      if (cls) {
+        s.match({"extends", "LazyModule"});
+        if (s.eat("with"))
+          s.need("BindingScope");
+        s.need("{");
+        args.push_back(block());
+      } else {
+        type();
+        s.need("=");
+        args.push_back(expr());
+      }
+      return {"@val",
+              {Term(name), Term(cls ? "@class" : "@fn", std::move(args))}};
+    }
+    return expr();
+  }
+  Term block() {
+    Term body("@block");
+    while (!s.eat("}")) {
+      body.args.push_back(statement());
+      s.eat(";");
+    }
+    return body;
+  }
+  Term atom() {
+    if (s.eat("{"))
+      return block();
+    if (s.eat("!"))
+      return {"!", {expr(9)}};
+    if (s.eat("if")) {
+      s.need("(");
+      auto test = expr();
+      s.need(")");
+      auto yes = expr();
+      return {"@if", {test, yes, s.eat("else") ? expr() : Term("@unit")}};
+    }
+    if (s.eat("(")) {
+      auto first = expr();
+      if (s.peek() == "," || s.peek() == ":") {
+        type();
+        vector<Term> args{first};
+        while (s.eat(",")) {
+          args.emplace_back(s.id());
+          type();
+        }
+        s.match({")", "=>"});
+        args.push_back(expr());
+        return {"@fn", std::move(args)};
+      }
+      s.need(")");
+      return first;
+    }
+    if (s.eat("new")) {
+      Term name(s.id());
+      return s.peek() == "(" ? call(std::move(name), "@new")
+                             : Term("@new", {name});
+    }
+    auto token = s.next();
+    if (token == "s" && s.peek().starts_with('"'))
+      token = s.next();
+    require(!token.empty() &&
+                (token[0] == '"' || token[0] == '_' ||
+                 std::isalnum(static_cast<unsigned char>(token[0]))),
+            "expected graph expression, got " + token);
+    return Term(token);
+  }
+  static unsigned placeholders(Term &x, unsigned n = 0) {
+    if (x.op == "@fn")
+      return n;
+    if (x.op == "_")
+      x.op = "@arg" + std::to_string(n++);
+    for (auto &a : x.args)
+      n = placeholders(a, n);
+    return n;
+  }
+  static Term closure(Term arg) {
+    if (arg.op == "_")
+      return arg;
+    if (arg.op == "@block" && arg.args.size() == 1 &&
+        arg.args.front().op == "@fn")
+      return arg.args.front();
+    auto count = placeholders(arg);
+    if (!count)
+      return arg;
+    Term fn("@fn");
+    for (unsigned i = 0; i < count; ++i)
+      fn.args.emplace_back("@arg" + std::to_string(i));
+    fn.args.push_back(std::move(arg));
+    return fn;
+  }
+  Term call(Term target, string op = "@call") {
+    Term result(std::move(op), {std::move(target)});
+    if (s.eat("{"))
+      result.args.push_back(closure(block()));
+    else {
+      s.need("(");
+      if (!s.eat(")")) {
+        do {
+          if (s.peek(1) == "=") {
+            auto key = s.id();
+            s.need("=");
+            result.args.emplace_back("@named", vector<Term>{Term(key), expr()});
+          } else
+            result.args.push_back(closure(expr()));
+        } while (s.eat(",") && s.peek() != ")");
+        s.need(")");
+      }
+    }
+    return result;
+  }
+  Term expr(unsigned level = 0) {
+    Term x = atom();
+    for (;;) {
+      if (s.eat(".")) {
+        x = Term("@select", {x, Term(s.id())});
+        continue;
+      }
+      if (s.peek() == "(" || s.peek() == "{") {
+        x = call(std::move(x));
+        continue;
+      }
+      auto op = s.peek();
+      unsigned precedence = bindOp(op) ? 1
+                            : op == "getOrElse" || op == "until" || op == "max"
+                                ? 2
+                            : op == "||"                           ? 3
+                            : op == "&&"                           ? 4
+                            : op == "==" || op == "!="             ? 5
+                            : op == "<" || op == ">" || op == "<<" ? 6
+                            : op == "+" || op == "-" || op == "++" ? 7
+                            : op == "*" || op == "/"               ? 8
+                                                                   : 0;
+      if (precedence <= level)
+        break;
+      s.next();
+      x = Term(string(op), {x, expr(precedence)});
+    }
+    if (!level && s.eat("=>"))
+      return {"@fn", {x, expr()}};
+    return x;
+  }
+};
+// A full NodeHandle preserves both free ends of the composed path. A handle
+// returned by a function can therefore be bound from either side.
+struct Val {
+  enum Kind {
+    Unit,
+    Handle,
+    Nat,
+    Flag,
+    Seq,
+    Option,
+    Fn,
+    Lazy,
+    Forcing,
+    Module,
+    Buffer
+  } kind;
+  string in, out;
+  uint64_t n = 0;
+  vector<Val> items;
+  Term body{""};
+  Val(Kind k = Unit, uint64_t x = 0) : kind(k), n(x) {}
+  static Val node(string name) {
+    Val v(Handle);
+    v.in = v.out = std::move(name);
+    return v;
+  }
+  unsigned number() const {
+    require(kind == Nat && n <= std::numeric_limits<unsigned>::max(),
+            "expected unsigned integer");
+    return unsigned(n);
+  }
+  bool condition() const {
+    require(kind == Flag, "expected Boolean");
+    return n;
+  }
+};
+struct Scope {
+  size_t parent;
+  string prefix;
+  std::map<string, Val> vars;
+};
+
+struct Interpreter {
+  Graph &graph;
+  std::deque<Scope> scopes{{0, "", {}}};
+  std::map<string, unsigned> counters;
+  unsigned depth = 0;
+  explicit Interpreter(Graph &g, const Environment &env = {}) : graph(g) {
+    auto &root = scopes.front().vars;
+    root["None"] = Val(Val::Option);
+    root["Nil"] = Val(Val::Seq);
+    root["BufferParams.none"] = Val(Val::Buffer, 0);
+    root["BufferParams.flow"] = Val(Val::Buffer, 0);
+    root["BufferParams.default"] = Val(Val::Buffer, 1);
+    for (auto &[name, n] : env.parameters)
+      root[name] = Val(Val::Nat, n);
+    for (auto &[name, flag] : env.conditions)
+      root[name] = Val(Val::Flag, flag);
+    for (auto &[name, node] : env.aliases) {
+      require(g.contains(node), "unknown TL alias " + node);
+      root[name] = Val::node(node);
+    }
+  }
+  size_t child(size_t scope, string prefix = {}) {
+    scopes.push_back(
+        {scope, prefix.empty() ? scopes[scope].prefix : prefix, {}});
+    return scopes.size() - 1;
+  }
+  string fresh(string prefix) {
+    auto &count = counters[prefix];
+    string name;
+    do {
+      name = !count ? prefix : prefix + "_" + std::to_string(count);
+      ++count;
+    } while (graph.contains(name));
     return name;
   }
-  void chain(Scala &s, string sink) {
-    do {
-      auto op = s.next();
-      string next;
-      if (s.eat("TLBuffer")) {
-        s.need("(");
-        bool none = s.eat("BufferParams");
-        if (none)
-          s.match({".", "none"});
-        s.need(")");
-        next = buffer(none ? 0 : 2);
-      } else if (s.eat("TLWidthWidget")) {
-        s.need("(");
-        auto bytes = s.number();
-        s.need(")");
-        require(bytes, "zero width widget");
-        next = fresh("widget", widgets);
-        graph.adapter(next, bytes);
-      } else if (s.eat("tile_master_blocker")) {
-        s.match({".", "map", "{", "_", ".", "node", ":=", "tlMasterXbar", ".",
-                 "node", "}", "getOrElse", "{"});
-        next = s.path();
-        s.need("}");
+  Val lookup(size_t scope, const string &name, bool local = false) {
+    for (;; scope = scopes[scope].parent) {
+      auto &vars = scopes[scope].vars;
+      if (auto it = vars.find(name); it != vars.end()) {
+        auto &v = it->second;
+        if (v.kind == Val::Lazy) {
+          v.kind = Val::Forcing;
+          v = eval(v.body, scope, name);
+        }
+        require(v.kind != Val::Forcing, "recursive lazy val " + name);
+        return v;
+      }
+      if (!scope || local)
+        break;
+    }
+    require(!local && graph.contains(name), "unknown TL node or value " + name);
+    return Val::node(name);
+  }
+  static string path(const Term &x) {
+    if (x.op == "@select") {
+      auto left = path(x.args[0]);
+      if (!left.empty())
+        return left + "." + x.args[1].op;
+    }
+    return x.args.empty() ? x.op : "";
+  }
+  Val invoke(const Val &fn, const vector<Val> &args, const string &hint = {}) {
+    require(fn.kind == Val::Fn && fn.body.args.size() == args.size() + 1,
+            "graph function arity mismatch");
+    bool cls = fn.body.op == "@class";
+    auto scope = child(fn.n, cls ? fresh(scopes[fn.n].prefix +
+                                         (hint.empty() ? "module" : hint)) +
+                                       "."
+                                 : "");
+    auto &vars = scopes[scope].vars;
+    for (size_t i = 0; i < args.size(); ++i)
+      require(vars.emplace(fn.body.args[i].op, args[i]).second,
+              "duplicate graph argument");
+    const auto &body = fn.body.args.back();
+    if (cls) {
+      for (const auto &stmt : body.args)
+        eval(stmt, scope);
+      return Val(Val::Module, scope);
+    }
+    return eval(body, scope, hint);
+  }
+  Val call(const Term &x, size_t scope, const string &hint) {
+    auto &fn = x.args.front();
+    auto name = path(fn);
+    size_t count = x.args.size() - 1;
+    auto arity = [&](size_t n) {
+      require(count == n, "wrong argument count for " + name);
+    };
+    auto arg = [&](size_t i) { return eval(x.args.at(1 + i), scope); };
+    if (name == "LazyModule") {
+      arity(1);
+      auto v = eval(x.args[1], scope, hint);
+      require(v.kind == Val::Module, "expected a LazyModule");
+      return v;
+    }
+    if (name == "TLIdentityNode" || name == "TLBuffer" ||
+        name == "TLWidthWidget" || name == "TLXbar") {
+      auto base = !hint.empty()             ? hint
+                  : name == "TLBuffer"      ? "buffer"
+                  : name == "TLWidthWidget" ? "widget"
+                  : name == "TLXbar"        ? "xbar"
+                                            : "identity";
+      auto node = fresh(scopes[scope].prefix + base);
+      bool module = x.op == "@new";
+      if (module)
+        node += ".node";
+      if (name == "TLXbar") {
+        if (count) {
+          arity(1);
+          auto &a = x.args[1];
+          require(a.op == "@named" && a.args[0].op == "nameSuffix",
+                  "unsupported TLXbar option");
+        }
+        graph.crossbar(node);
+      } else {
+        unsigned width = 0, latency = 0;
+        if (name == "TLBuffer") {
+          latency = 2;
+          if (count) {
+            arity(1);
+            auto param = arg(0);
+            require(param.kind == Val::Buffer, "expected BufferParams");
+            latency = param.n * 2;
+          }
+        } else if (name == "TLWidthWidget") {
+          arity(1);
+          width = arg(0).number();
+          require(width, "zero width widget");
+        } else
+          arity(0);
+        graph.adapter(node, width, latency);
+      }
+      if (!module)
+        return Val::node(node);
+      auto id = child(scope);
+      scopes[id].vars["node"] = Val::node(node);
+      return Val(Val::Module, id);
+    }
+    if (name == "Seq" || name == "List" || name == "Vector" || name == "Some") {
+      Val seq(name == "Some" ? Val::Option : Val::Seq);
+      if (name == "Some")
+        arity(1);
+      for (size_t i = 0; i < count; ++i)
+        seq.items.push_back(arg(i));
+      return seq;
+    }
+    if (name == "BufferParams") {
+      arity(1);
+      return Val(Val::Buffer, arg(0).number() > 0);
+    }
+    if (fn.op == "@call" && fn.args.size() == 2) {
+      auto &first = fn.args[0];
+      auto method = path(first);
+      if (method == "Seq.fill" || method == "Seq.tabulate") {
+        arity(1);
+        unsigned n = eval(fn.args[1], scope).number();
+        require(n <= 65536, "excessive graph replication");
+        Val seq(Val::Seq);
+        if (method == "Seq.fill")
+          for (unsigned i = 0; i < n; ++i)
+            seq.items.push_back(arg(0));
+        else {
+          auto f = arg(0);
+          for (unsigned i = 0; i < n; ++i)
+            seq.items.push_back(invoke(f, {Val(Val::Nat, i)}));
+        }
+        return seq;
+      }
+      if (first.op == "@select" &&
+          (first.args[1].op == "foldLeft" || first.args[1].op == "foldRight")) {
+        arity(1);
+        auto seq = eval(first.args[0], scope);
+        require(seq.kind == Val::Seq, "expected sequence to fold");
+        auto acc = eval(fn.args[1], scope);
+        auto f = arg(0);
+        if (first.args[1].op == "foldLeft")
+          for (auto &e : seq.items)
+            acc = invoke(f, {acc, e});
+        else
+          for (auto e = seq.items.rbegin(); e != seq.items.rend(); ++e)
+            acc = invoke(f, {*e, acc});
+        return acc;
+      }
+    }
+    if (fn.op == "@select") {
+      auto &method = fn.args[1].op;
+      if (method == "map" || method == "foreach" || method == "getOrElse") {
+        arity(1);
+        auto seq = eval(fn.args[0], scope);
+        require(seq.kind == Val::Seq || seq.kind == Val::Option,
+                "expected Seq or Option");
+        if (method == "getOrElse") {
+          require(seq.kind == Val::Option, "expected Option");
+          return seq.items.empty() ? arg(0) : seq.items[0];
+        }
+        auto f = arg(0);
+        require(f.kind == Val::Fn, "expected graph lambda");
+        for (auto &e : seq.items)
+          e = invoke(f, {e});
+        return method == "map" ? seq : Val();
+      }
+    }
+    auto f = eval(fn, scope);
+    if (f.kind == Val::Module && count == 1 && x.args[1].op == "@block")
+      return arg(0);
+    if (f.kind == Val::Seq) {
+      arity(1);
+      auto idx = arg(0).number();
+      require(idx < f.items.size(), "sequence index out of bounds");
+      return f.items[idx];
+    }
+    vector<Val> args;
+    for (size_t i = 0; i < count; ++i)
+      args.push_back(arg(i));
+    return invoke(f, args, hint);
+  }
+  Val eval(const Term &x, size_t scope = 0, const string &hint = {}) {
+    struct Depth {
+      unsigned &n;
+      ~Depth() { --n; }
+    } guard{depth};
+    require(++depth <= 128, "recursive graph expression");
+    auto &op = x.op;
+    auto &args = x.args;
+    if (op == "@unit")
+      return {};
+    if (op == "@block") {
+      auto sub = child(scope);
+      Val result;
+      for (auto &stmt : args)
+        result = eval(stmt, sub);
+      return result;
+    }
+    if (op == "@fn" || op == "@class") {
+      Val v(Val::Fn, scope);
+      v.body = x;
+      return v;
+    }
+    if (op == "@val" || op == "@lazy") {
+      auto &name = args[0].op;
+      auto &vars = scopes[scope].vars;
+      require(!vars.contains(name), "duplicate val " + name);
+      if (op == "@lazy") {
+        auto &v = vars[name];
+        v.kind = Val::Lazy;
+        v.body = args[1];
       } else
-        next = s.path();
-      graph.bind(sink, op, next);
-      sink = next;
-    } while (s.peek() == ":=" || s.peek() == ":=*" || s.peek() == ":*=");
+        vars[name] = eval(args[1], scope, name);
+      return {};
+    }
+    if (op == "@if")
+      return eval(args[eval(args[0], scope).condition() ? 1 : 2], scope, hint);
+    if (op == "@new" || op == "@call")
+      return call(x, scope, hint);
+    if (op == "@select") {
+      auto p = path(x);
+      if (!p.empty() && (scopes[0].vars.contains(p) || graph.contains(p)))
+        return lookup(scope, p);
+      auto receiver = eval(args[0], scope);
+      auto &member = args[1].op;
+      if (receiver.kind == Val::Module)
+        return lookup(receiver.n, member, true);
+      if (receiver.kind == Val::Seq || receiver.kind == Val::Option) {
+        if (member == "size")
+          return Val(Val::Nat, receiver.items.size());
+        if (member == "nonEmpty" || member == "isDefined")
+          return Val(Val::Flag, !receiver.items.empty());
+        if (member == "head" || member == "get" || member == "last") {
+          require(!receiver.items.empty(), "empty collection");
+          return member == "last" ? receiver.items.back()
+                                  : receiver.items.front();
+        }
+      }
+      require(false, "unsupported graph selector " + member);
+    }
+    if (args.empty()) {
+      if (op == "true" || op == "false")
+        return Val(Val::Flag, op == "true");
+      if (!op.empty() && std::isdigit(static_cast<unsigned char>(op[0])))
+        return Val(Val::Nat, Scala(op).expr());
+      return lookup(scope, op);
+    }
+    auto a = eval(args[0], scope);
+    if (op == "!")
+      return Val(Val::Flag, !a.condition());
+    if (op == "getOrElse") {
+      require(a.kind == Val::Option, "expected Option");
+      return a.items.empty() ? eval(args[1], scope, hint) : a.items.front();
+    }
+    if ((op == "&&" && !a.condition()) || (op == "||" && a.condition()))
+      return a;
+    require(args.size() == 2, "invalid graph operator " + op);
+    auto b = eval(args[1], scope);
+    if (bindOp(op)) {
+      require(a.kind == Val::Handle && b.kind == Val::Handle,
+              "binding expects TL nodes");
+      graph.bind(a.in, op, b.out);
+      a.in = b.in;
+      return a;
+    }
+    if (op == "++") {
+      require(a.kind == Val::Seq && b.kind == Val::Seq,
+              "expected two sequences");
+      a.items.insert(a.items.end(), b.items.begin(), b.items.end());
+      return a;
+    }
+    if (op == "&&" || op == "||")
+      return Val(Val::Flag, b.condition());
+    if (op == "==" || op == "!=") {
+      require(a.kind == b.kind && (a.kind == Val::Nat || a.kind == Val::Flag),
+              "incompatible comparison");
+      return Val(Val::Flag, (a.n == b.n) == (op == "=="));
+    }
+    if (op == "until") {
+      unsigned lo = a.number(), hi = b.number();
+      require(hi <= lo || hi - lo <= 65536, "excessive graph range");
+      Val seq(Val::Seq);
+      for (unsigned i = lo; i < hi; ++i)
+        seq.items.emplace_back(Val::Nat, i);
+      return seq;
+    }
+    if (op == "<")
+      return Val(Val::Flag, a.number() < b.number());
+    if (op == ">")
+      return Val(Val::Flag, a.number() > b.number());
+    require(a.kind == Val::Nat && b.kind == Val::Nat,
+            "expected numeric graph parameters");
+    Scala arithmetic("");
+    arithmetic.tokens = {"a", op, "b"};
+    arithmetic.env = {{"a", a.n}, {"b", b.n}};
+    auto n = arithmetic.expr();
+    require(arithmetic.peek().empty(), "unsupported arithmetic " + op);
+    return Val(Val::Nat, n);
+  }
+  void run(Scala &s) {
+    while (!s.peek().empty()) {
+      eval(Syntax{s}.statement());
+      s.eat(";");
+    }
+  }
+};
+
+// Select complete class-level Scala statements, preserving nested blocks,
+// multiline argument lists, infix continuations and source order. Tile code
+// also contains unrelated device, interrupt, debug and RawModule definitions.
+vector<Scala> members(string_view source, string_view name) {
+  Scala s(source);
+  s.seek({name.starts_with("Has") ? "trait" : "class", name});
+  s.seek({"{"});
+  vector<Scala> result;
+  while (!s.eat("}")) {
+    auto start = s.pos;
+    do {
+      if (s.eat("("))
+        Syntax{s}.group(")");
+      else if (s.eat("{"))
+        Syntax{s}.group("}");
+      else if (s.eat("["))
+        Syntax{s}.group("]");
+      else
+        s.next();
+      auto before = s.tokens[s.pos - 1];
+      auto after = s.peek();
+      if (after == "}" || after == ";" || after.empty())
+        break;
+      if (after == "." || after == "{" || after == "else" || before == "." ||
+          before == "=" || bindOp(before) || bindOp(after) || before == "+" ||
+          before == "++")
+        continue;
+      auto end = before.data() + before.size();
+      if (string_view(end, size_t(after.data() - end)).find('\n') !=
+          string_view::npos)
+        break;
+    } while (true);
+    auto &line = result.emplace_back("");
+    line.tokens.assign(s.tokens.begin() + start, s.tokens.begin() + s.pos);
+    s.eat(";");
+  }
+  return result;
+}
+
+// Resolve the local definitions used by the TL statements. External client
+// modules, the reset-vector bridge and the implementation body are elaborated
+// separately. Definitions of arbitrary local names may feed a connection.
+struct Tile {
+  Graph graph;
+  Interpreter vm{graph};
+  Term boundaryBuffer{"@unit"};
+  void bindings(string_view source, string_view name) {
+    auto lines = members(source, name);
+    std::map<string_view, size_t> defs;
+    std::set<size_t> selected;
+    for (size_t i = 0; i < lines.size(); ++i) {
+      auto &s = lines[i];
+      size_t k = 0;
+      while (s.peek(k) == "protected" || s.peek(k) == "private" ||
+             s.peek(k) == "override" || s.peek(k) == "lazy")
+        ++k;
+      if (s.peek(k) == "def" || s.peek(k) == "val" || s.peek(k) == "class") {
+        auto id = s.peek(k + 1);
+        if (id == "makeMasterBoundaryBuffers" &&
+            name != "BaseHierarchicalElement") {
+          // The supported tiles use a synchronous crossing, without optional
+          // Rocket boundary-buffer parameters. Evaluate the default case.
+          s.seek({"case", "_", "=>"});
+          boundaryBuffer = Syntax{s}.expr();
+          s.need("}");
+        } else if (id != "(" && id != "frontend" && id != "dcache" &&
+                   id != "roccs" && id != "vector_unit")
+          defs[id] = i;
+        continue;
+      }
+      if (s.peek() == "require" && s.peek(2) == "tileParams") {
+        s.match({"require", "("});
+        require(vm.eval(Syntax{s}.expr()).condition(),
+                "DCache rowBits and ICache fetchBytes disagree");
+        s.need(",");
+        continue;
+      }
+      if (s.peek() == "frontend" || s.peek() == "dcache" ||
+          s.peek() == "DisableMonitors" || s.peek() == "InModuleBody" ||
+          s.peek() == "ResourceBinding")
+        continue;
+      if (s.peek() == "tile_master_blocker" ||
+          std::any_of(s.tokens.begin(), s.tokens.end(), bindOp))
+        selected.insert(i);
+    }
+    if (name == "BaseHierarchicalElement") {
+      for (auto id : {"tlMasterXbar", "tlOtherMastersNode"}) {
+        require(defs.contains(id), "missing base node " + string(id));
+        selected.insert(defs.at(id));
+      }
+    }
+    // Demand transitive dependencies before executing in declaration order.
+    vector<size_t> pending(selected.begin(), selected.end());
+    while (!pending.empty()) {
+      auto i = pending.back();
+      pending.pop_back();
+      const auto &tokens = lines[i].tokens;
+      for (size_t j = 0; j < tokens.size(); ++j) {
+        if (j && tokens[j - 1] == ".")
+          continue;
+        auto it = defs.find(tokens[j]);
+        if (it != defs.end() && selected.insert(it->second).second)
+          pending.push_back(it->second);
+      }
+    }
+    for (auto i : selected) {
+      auto &s = lines[i];
+      try {
+        vm.run(s);
+      } catch (const std::runtime_error &e) {
+        string near;
+        for (size_t j = 0; j < std::min(s.tokens.size(), s.pos + 5); ++j)
+          near += " " + string(s.tokens[j]);
+        require(false, string(name) + " near" + near + ": " + e.what());
+      }
+    }
   }
   explicit Tile(const Parameters &p, bool boom) {
     clients(graph, p);
-    graph.crossbar("tlMasterXbar.node");
-    graph.adapter("tlOtherMastersNode");
-    graph.adapter("masterNode");
-    Scala tile(p.tileScala);
-    tile.seek({"class", boom ? "BoomTile" : "RocketTile"});
-    tile.seek({"val", "masterNode", "="});
-    if (boom)
-      tile.match({"TLIdentityNode", "(", ")"});
-    else
-      tile.need("visibilityNode");
-    tile.seek({"tlOtherMastersNode"});
-    chain(tile, "tlOtherMastersNode");
-    tile.need("masterNode");
-    chain(tile, "masterNode");
-    tile.seek({"def", "makeMasterBoundaryBuffers"});
-    tile.seek(
-        {"case", "_", "=>", "TLBuffer", "(", "BufferParams", ".", "none", ")"});
-    // Both tile types put the DCache connection before the frontend.
-    if (boom) {
-      graph.adapter("visibilityNode");
-      tile.seek({"val", "dCacheTap", "=", "TLIdentityNode", "(", ")"});
-      graph.adapter("dCacheTap");
-      tile.env = {{"tileParams.dcache.get.rowBits", p.dcacheRowBits},
-                  {"tileParams.icache.get.fetchBytes", p.fetchBytes}};
-      for (int i = 0; i < 2; ++i) {
-        tile.seek({"tlMasterXbar", ".", "node"});
-        chain(tile, "tlMasterXbar.node");
-      }
-      tile.match({"require", "("});
-      auto rowBits = tile.number();
-      tile.need("==");
-      require(rowBits == tile.number(),
-              "DCache rowBits and ICache fetchBytes disagree");
-      tile.need(",");
-    } else {
-      Scala d(p.dcacheScala), f(p.frontendScala);
-      d.env["tileParams.dcache.get.rowBits"] = p.dcacheRowBits;
-      f.env["tileParams.icache.get.rowBits"] = p.icacheRowBits;
-      for (Scala *c : {&d, &f}) {
-        c->seek({"tlMasterXbar", ".", "node"});
-        chain(*c, "tlMasterXbar.node");
-      }
+    auto &env = vm.scopes[0].vars;
+    env["tileParams.dcache.get.rowBits"] = Val(Val::Nat, p.dcacheRowBits);
+    env["tileParams.icache.get.rowBits"] = Val(Val::Nat, p.icacheRowBits);
+    env["tileParams.icache.get.fetchBytes"] = Val(Val::Nat, p.fetchBytes);
+    env["tileParams.blockerCtrlAddr"] = Val(Val::Option);
+    env["roccs"] = Val(Val::Seq);
+    env["vector_unit"] = Val(Val::Option);
+    if (p.hierarchyScala.empty()) {
+      graph.crossbar("tlMasterXbar.node");
+      graph.adapter("tlOtherMastersNode");
+    } else
+      bindings(p.hierarchyScala, "BaseHierarchicalElement");
+    graph.adapter(boom ? "visibilityNode" : "masterNode");
+    if (!boom)
+      env["visibilityNode"] = Val::node("masterNode");
+    bindings(p.tileScala, boom ? "BoomTile" : "RocketTile");
+    require(boundaryBuffer.op != "@unit", "missing master boundary buffers");
+    if (!boom) {
+      bindings(p.dcacheScala, "HasHellaCache");
+      bindings(p.frontendScala, "HasICacheFrontend");
     }
+    auto instance = vm.child(0);
+    auto &ports = vm.scopes[instance].vars;
+    ports["masterNode"] = vm.lookup(0, "masterNode");
+    ports["makeMasterBoundaryBuffers"] =
+        vm.eval(Term("@fn", {Term("crossing"), boundaryBuffer}));
+    env["first.crossingParams.crossingType"] = Val();
+    env["tile"] = Val(Val::Module, instance);
   }
 };
 
@@ -658,9 +1325,9 @@ struct BoundaryParser {
   const Parameters &params;
   Boundary b;
   std::optional<Tile> tile;
+  size_t scope = 0;
   std::map<string, Transfer> sizes;
   std::map<string, Region> regions;
-  std::map<string, string> tlNodes;
   std::map<string, unsigned> bundles, interrupts;
   std::set<string> sinks, outputs, names, bridges, traces;
   string manager;
@@ -764,7 +1431,6 @@ struct BoundaryParser {
     require(port.beatBytes == params.beatBytes,
             "manager and system bus beat widths disagree");
     b.regions = port.regions;
-    tlNodes[name] = name;
     tile->graph.manager(name, {std::move(port)});
   }
 
@@ -778,18 +1444,7 @@ struct BoundaryParser {
       regions[name] = slave();
     else if (s.eat("TLManagerNode"))
       managerNode(name);
-    else if (s.peek() == "tile" && s.peek(1) == "{") {
-      s.match({"tile", "{", "tile", ".", "makeMasterBoundaryBuffers", "(",
-               "first", ".", "crossingParams", ".", "crossingType", ")", "}"});
-      tlNodes[name] = tile->buffer(0);
-    } else if (s.eat("TLBuffer")) {
-      s.need("(");
-      bool none = s.eat("BufferParams");
-      if (none)
-        s.match({".", "none"});
-      s.need(")");
-      tlNodes[name] = tile->buffer(none ? 0 : 2);
-    } else if (s.eat("BundleBridgeSource")) {
+    else if (s.eat("BundleBridgeSource")) {
       s.match({"(", "(", ")", "=>", "UInt", "("});
       unsigned width;
       if (s.eat("p")) {
@@ -813,32 +1468,32 @@ struct BoundaryParser {
     } else if (s.eat("IntSinkNode")) {
       s.match({"(", "IntSinkPortSimple", "(", ")", ")"});
       sinks.insert(name);
-    } else if (s.eat("tile")) {
-      s.need(".");
+    } else if (s.peek() == "tile" && s.peek(3) == "." &&
+               s.peek(4) == "makeSink") {
+      s.match({"tile", "."});
       auto node = s.next();
       s.match({".", "makeSink", "(", ")"});
       require(traces.insert(node).second, "repeated trace sink " + node);
     } else {
-      // Scala vals may refer to constants earlier in the same block.
-      if (!s.peek().empty() &&
-          (std::isdigit(static_cast<unsigned char>(s.peek().front())) ||
-           s.env.contains(string(s.peek()))))
-        s.env[name] = s.expr();
-      else
-        require(false, "unsupported boundary declaration " + name);
+      s.pos -= 3;
+      try {
+        tile->vm.eval(Syntax{s}.statement(), scope);
+        auto v = tile->vm.lookup(scope, name);
+        if (v.kind == Val::Nat)
+          s.env[name] = v.n;
+      } catch (const std::runtime_error &e) {
+        require(false,
+                "unsupported boundary declaration " + name + ": " + e.what());
+      }
     }
   }
-
   void binding() {
+    auto start = s.pos;
     auto sink = s.path();
-    if (tlNodes.contains(sink)) {
-      do {
-        auto op = s.next();
-        auto source = s.path();
-        require(tlNodes.contains(source), "unknown TL boundary node " + source);
-        tile->graph.bind(tlNodes.at(sink), op, tlNodes.at(source));
-        sink = source;
-      } while (s.peek() == ":=" || s.peek() == ":=*" || s.peek() == ":*=");
+    if (!sinks.contains(sink) && sink != "tile.hartIdNode" &&
+        sink != "tile.resetVectorNode" && sink != "tile.intInwardNode") {
+      s.pos = start;
+      tile->vm.eval(Syntax{s}.statement(), scope);
       return;
     }
     s.need(":=");
@@ -903,11 +1558,12 @@ struct BoundaryParser {
       s.match({"first", ".", "lookup"});
     s.match({")", ")"});
     tile.emplace(params, !params.rocket);
-    tlNodes["tile.masterNode"] = "masterNode";
+    scope = tile->vm.child(0);
     while (s.peek() != "override") {
-      if (s.eat("val"))
+      if (s.peek() == "val" && s.peek(2) == "=") {
+        s.need("val");
         declaration();
-      else
+      } else
         binding();
       s.eat(";");
     }
@@ -936,6 +1592,13 @@ struct BoundaryParser {
 };
 } // namespace
 
+void elaborate(Graph &graph, string_view scala, const Environment &env) {
+  Scala source(scala);
+  Graph staged = graph;
+  Interpreter(staged, env).run(source);
+  graph = std::move(staged);
+}
+
 Boundary negotiate(string_view scala, const Parameters &params) {
   return BoundaryParser(scala, params).run();
 }
@@ -949,7 +1612,7 @@ const Edge &Boundary::from(string_view source) const {
   require(found, "missing source " + string(source));
   return *found;
 }
-void Boundary::requireLargeBoom() const {
+void Boundary::requireManagers() const {
   // Width equality alone is insufficient. Address decoding, FIFO assumptions,
   // source remapping and buffer placement also affect the linked modules.
   Transfer block{64, 64}, ram{1, 64}, io{1, 4096};
@@ -957,8 +1620,11 @@ void Boundary::requireLargeBoom() const {
       {0x80000000, 0x7fffffff, "TRACKED", true, block, block, ram, ram, ram,
        -1},
       {0, 0x7fffffff, "UNCACHED", true, {}, {}, io, io, io, 0}};
-  require(regions == expected && endSinkId == 16 && minLatency == 1 &&
-              shortName() == "a32d128s4k4z4c" && endSourceId == 9,
+  require(regions == expected && endSinkId == 16 && minLatency == 1,"manager incompatible with supported address map or transfer capabilities");
+}
+void Boundary::requireLargeBoom() const {
+  requireManagers();
+  require(shortName() == "a32d128s4k4z4c" && endSourceId == 9,
           "manager incompatible with linked Large BOOM port");
   require(
       hartIdBits == 10 && resetVectorBits == 32 &&

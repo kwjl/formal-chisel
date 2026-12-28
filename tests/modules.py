@@ -53,6 +53,14 @@ def main():
             alu = run(work, "AMOALU", [ROCKET / "AMOALU.scala", ROCKET / "Consts.scala"], operandBits=bits)
             width(alu, "io_lhs", bits)
             width(alu, "io_out", bits)
+        # User-defined names, cross-file inheritance, closures and child links.
+        fabric = [ROOT / "examples/RotatingXor.scala", ROOT / "examples/Lane.scala"]
+        for count, size in ((3, 12), (6, 5)):
+            rtl = run(work, "RotatingXor", fabric, n=count, width=size)
+            width(rtl, f"io_in_{count - 1}", size)
+            width(rtl, "io_out", size)
+            if rtl.count("module Lane(") != 1 or len(re.findall(r"^  Lane lane", rtl, re.MULTILINE)) != count:
+                raise SystemExit("Missing child module or incorrect instance count")
         rejected = subprocess.run(
             [FC, "module", "--class", "BoomCore", "--out", work, BOOM / "exu/core.scala"],
             capture_output=True,

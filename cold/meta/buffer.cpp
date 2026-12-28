@@ -1,5 +1,6 @@
 #include "generator.h"
 #include "queue.h"
+#include "rocket_tile.h"
 
 // Execute the TileLink bundle and buffer generators on the negotiated edges.
 // Only the pinned, single-port Queue and bypass policies are supported here.
@@ -23,7 +24,7 @@ struct Channel {
 using Channels = std::map<string, Channel>;
 
 Channels types(Program &p, const string &source, const Edge &edge,
-               const string &bus) {
+               const string &bus, bool checkLinked) {
   Scala s(source);
   const auto variable = [&](const string &name) {
     s.seek("val " + name + " =");
@@ -136,8 +137,9 @@ Channels types(Program &p, const string &source, const Edge &edge,
   const auto linked = edge.hasBCE
                           ? (edge.sourceBits == 4 ? "TLBundle_3" : "TLBundle")
                           : "TLBundle_2";
-  require(p.bundles.at(bus).encoded == p.bundles.at(linked).encoded,
-          "negotiated TLBundle is incompatible with the linked tile");
+  if (checkLinked)
+    require(p.bundles.at(bus).encoded == p.bundles.at(linked).encoded,
+            "negotiated TLBundle is incompatible with the linked tile");
   return channels;
 }
 
@@ -198,7 +200,8 @@ void bufferClasses(std::set<string> &generated, const Boundary &b) {
   }
 }
 
-void buildBuffers(Program &p, const Tree &tree, const Boundary &b) {
+namespace {
+void emitBuffers(Program &p, const Tree &tree, const Boundary &b, bool rocket) {
   const auto bundles = readSource(tree.rocket / "tilelink/Bundles.scala");
   Scala parameters(readSource(tree.rocket / "diplomacy/Parameters.scala"));
   parameters.seek("case class BufferParams(");
@@ -218,14 +221,27 @@ void buildBuffers(Program &p, const Tree &tree, const Boundary &b) {
   impl.expect("(node.in zip node.out) foreach { case ((in, edgeIn), (out, "
               "edgeOut)) =>");
   std::map<string, Channels> layouts;
+  if (rocket) {
+    // Rocket connects both cache ports directly through width widgets.
+    // There is no intermediate TLBuffer to materialize their bundle types.
+    for (auto &e : b.edges)
+      if (e.source.starts_with("widget")) {
+        auto bus = "Bus_" + e.shortName();
+        if (!layouts.contains(bus))
+          layouts[bus] = types(p, bundles, e, bus, false);
+      }
+  }
   for (auto &a : adapters(b)) {
     string bus = "Bus_" + a.out.shortName();
     if (!layouts.contains(bus)) {
-      layouts[bus] = types(p, bundles, a.out, bus);
-      record(p, bus + "_IO", {"flip in: " + bus, "out: " + bus});
+      layouts[bus] = types(p, bundles, a.out, bus, !rocket);
     }
+    if (!p.bundles.contains(bus + "_IO"))
+      record(p, bus + "_IO", {"flip in: " + bus, "out: " + bus});
     const auto &channels = layouts.at(bus);
-    Module m(p, a.key(), a.name(), "auto", bus + "_IO");
+    if (rocket)
+      require(a.bypass, "Rocket boundary requires a bypass TLBuffer");
+    Module m(p, rocket ? a.name() : a.key(), a.name(), "auto", bus + "_IO");
     m.wire(a.bypass ? "nodeOut" : "nodeIn", bus);
     m.wire(a.bypass ? "nodeIn" : "nodeOut", bus);
     m.assign("auto.out", "nodeOut");
@@ -282,5 +298,13 @@ void buildBuffers(Program &p, const Tree &tree, const Boundary &b) {
     require(connected.size() == (a.out.hasBCE ? 5 : 2),
             "incomplete TLBuffer binding");
   }
+}
+} // namespace
+
+void buildBuffers(Program &p, const Tree &tree, const Boundary &b) {
+  emitBuffers(p, tree, b, false);
+}
+void buildRocketBuffers(Program &p, const Tree &tree, const Boundary &b) {
+  emitBuffers(p, tree, b, true);
 }
 } // namespace native::upstream

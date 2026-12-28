@@ -1100,7 +1100,7 @@ void compile(Program &p, const Sources &src, const string &type,
 string pipeStage(Module &m, const string &dst, const string &valid,
                  const string &input, const string &payload, int stages = 1,
                  bool named = false) {
-  require(stages > 0 && stages <= 64, "invalid Pipe latency");
+  require(stages >= 0 && stages <= 64, "invalid Pipe latency");
   string pipe = compactName(dst) + "_";
   auto v = valid, b = input;
   for (int i = 0; i < stages; ++i) {
@@ -1119,8 +1119,8 @@ string pipeStage(Module &m, const string &dst, const string &valid,
   if (!m.program.bundles.contains(wrapper))
     record(m.program, wrapper, {"valid: U1", "bits: " + payload});
   m.def(out, "Wire(" + wrapper + ")");
-  m.assign(out + ".valid", pipe + "v");
-  m.assign(out + ".bits", pipe + "b");
+  m.assign(out + ".valid", v);
+  m.assign(out + ".bits", b);
   return out;
 }
 
@@ -1231,7 +1231,7 @@ string fmaName(Format f, int latency) {
 
 int fmaLatency(const Value &core, Format f) {
   int n = core.at("fpu").at(f.exp == 8 ? "sfmaLatency" : "dfmaLatency").asInt();
-  require(n == 4, "unsupported FPU pipeline latency");
+  require(n >= 3 && n <= 64, "unsupported FPU pipeline latency");
   return n;
 }
 
@@ -1335,9 +1335,6 @@ string sanitize(Expr &e, const string &input, Format f, const string &prefix,
 
 void intToFP(Program &p, const Sources &src, Scala s, const vector<Format> &fs,
              int latency) {
-  Scala wrapper(
-      readSource(src.tree.boom / "exu/execution-units/functional-unit.scala"));
-  wrapper.seek("val ifpu = Module(new tile.IntToFP(intToFpLatency))");
   s.seek("def recode(x: UInt) = hardfloat.recFNFromFN(exp, sig, x)");
   s.seek("private def box(x:UInt,xt:FType,y:UInt,yt:FType):UInt = { "
          "require(xt.ieeeWidth == 2 * yt.ieeeWidth) "
@@ -1532,15 +1529,12 @@ void fmaPipe(Program &p, const Sources &src, Scala s, Format f, int latency,
   s.expect(",");
   auto payload = s.ref();
   s.expect(",(latency-3) max 0) }");
-  m.assign("io.out", pipeStage(m, "io.out", valid, payload, "FPResult"));
+  m.assign("io.out",
+           pipeStage(m, "io.out", valid, payload, "FPResult", latency - 3));
 }
 // The BOOM wrapper pads all FP units to dfmaLatency. Rocket's FPToFP
 // implements sign injection, min/max and both directions of S/D conversion.
-void fpToFP(Program &p, const Sources &src, Scala s, Format from, Format to,
-            int latency) {
-  Scala wrapper(readSource(src.tree.boom / "exu/execution-units/fpu.scala"));
-  wrapper.seek("val fpu_latency = dfmaLatency");
-  wrapper.seek("val fpmu = Module(new tile.FPToFP(fpu_latency))");
+void fpToFP(Program &p, Scala s, Format from, Format to, int latency) {
   s.seek("def qNaN = ((BigInt(7) << (exp + sig - 3)) + (BigInt(1) << (sig - "
          "2))).U(recodedWidth.W)"
          "def isNaN(x: UInt) = x(sig + exp - 1, sig + exp - 3).andR "
@@ -1724,7 +1718,21 @@ void buildFP(Program &p, const Tree &tree, const Value &core) {
   fpu.seek("new hardfloat.INToRecFN(xLen, t.exp, t.sig)");
   fpu.seek("new hardfloat.RecFNToRecFN(maxType.exp, maxType.sig, outType.exp, "
            "outType.sig)");
-  Scala fdiv(readSource(tree.boom / "exu/execution-units/fdiv.scala"));
+  const bool rocket = core.type == "RocketCoreParams";
+  auto fdiv = fpu;
+  if (rocket) {
+    auto units = fpu;
+    units.seek("val ifpu = Module(new IntToFP(cfg.ifpuLatency))");
+    units.seek("val fpmu = Module(new FPToFP(cfg.fpmuLatency))");
+  } else {
+    Scala functional(
+        readSource(tree.boom / "exu/execution-units/functional-unit.scala"));
+    functional.seek("val ifpu = Module(new tile.IntToFP(intToFpLatency))");
+    Scala wrapper(readSource(tree.boom / "exu/execution-units/fpu.scala"));
+    wrapper.seek("val fpu_latency = dfmaLatency");
+    wrapper.seek("val fpmu = Module(new tile.FPToFP(fpu_latency))");
+    fdiv = Scala(readSource(tree.boom / "exu/execution-units/fdiv.scala"));
+  }
   fdiv.seek("new hardfloat.DivSqrtRecFN_small(t.exp, t.sig, 0)");
   fpu.seek("new FPUFMAPipe(cfg.sfmaLatency, FType.S)");
   fpu.seek("new FPUFMAPipe(cfg.dfmaLatency, FType.D)");
@@ -1746,8 +1754,12 @@ void buildFP(Program &p, const Tree &tree, const Value &core) {
     compile(p, src, "RecFNToIN", {fs.back().exp, fs.back().sig, width});
   compile(p, src, "RecFNToRecFN",
           {fs.back().exp, fs.back().sig, fs.front().exp, fs.front().sig});
-  intToFP(p, src, fpConvert, fs, core.at("intToFpLatency").asInt());
-  fpToFP(p, src, fpConvert, fs.back(), fs.front(), fmaLatency(core, fs.back()));
+  intToFP(p, src, fpConvert, fs,
+          rocket ? core.at("fpu").at("ifpuLatency").asInt()
+                 : core.at("intToFpLatency").asInt());
+  fpToFP(p, fpConvert, fs.back(), fs.front(),
+         rocket ? core.at("fpu").at("fpmuLatency").asInt()
+                : fmaLatency(core, fs.back()));
   compile(p, src, "CompareRecFN", {fs.back().exp, fs.back().sig});
 }
 } // namespace native::upstream

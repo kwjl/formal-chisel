@@ -32,8 +32,11 @@ enum Action {
         #[command(flatten)]
         upstream: cold::Upstream,
     },
-    /// Compile one supported upstream Scala Chisel class directly to SystemVerilog.
+    /// Compile a Scala Chisel generator and its children directly to SystemVerilog.
     Module {
+        /// Use the multi-file Scala interpreter even for a built-in class name.
+        #[arg(long)]
+        interpret: bool,
         #[arg(long)]
         class: String,
         /// Constructor argument or inherited integer member, for example operandBits=64.
@@ -44,9 +47,9 @@ enum Action {
         #[arg(required = true, value_name = "FILE.scala")]
         files: Vec<PathBuf>,
     },
-    /// Freshly elaborate 64 Large BOOM v4 harts, lower through CIRCT and check Lean.
+    /// Elaborate 64 Large BOOM v4 or Rocket harts, lower through CIRCT and check Lean.
     Cold {
-        /// Choose the native port, hybrid Scala/port frontend, or JVM reference.
+        /// Choose the native port, upstream generator frontend, or JVM reference.
         #[arg(long, value_enum, default_value_t = cold::Frontend::Native)]
         frontend: cold::Frontend,
         /// Native Chisel source directory, defaulting to cold/boom.
@@ -307,11 +310,12 @@ fn main() -> Result<()> {
             upstream,
         } => return cold::configure(expression.as_deref(), &upstream),
         Action::Module {
+            interpret,
             class,
             params,
             out,
             files,
-        } => return cold::module(&class, &files, &params, &out),
+        } => return cold::module(&class, &files, &params, &out, interpret),
         Action::Cold {
             frontend,
             upstream,

@@ -30,17 +30,22 @@ struct Cache {
   const Boundary &b;
   const diplomacy::Edge &edge;
   unsigned rows, ways, block, rowBits, mshrs, cycles;
-  Cache(const Boundary &boundary, const Value &dc)
+  Cache(const Boundary &boundary, const Value &dc, bool rocket = false)
       : b(boundary), edge(b.from("dcache.node")), rows(dc.at("nSets").asInt()),
         ways(dc.at("nWays").asInt()), block(dc.at("blockBytes").asInt()),
         rowBits(dc.at("rowBits").asInt()), mshrs(dc.at("nMSHRs").asInt()),
         cycles(0) {
-    b.requireLargeBoom();
+    if (rocket)
+      b.requireManagers();
+    else
+      b.requireLargeBoom();
+    require(edge.beatBytes && block % edge.beatBytes == 0,
+            "invalid cache beat size");
     cycles = block / edge.beatBytes;
     require(block == edge.probeBytes && rowBits == edge.dataBits &&
-                rows == 64 && ways == 8 && dc.at("nMMIOs").asInt() == 1 &&
-                mshrs + 2 == edge.endSourceId,
-            "incompatible BOOM writeback shape");
+                rows == 64 && ways == (rocket ? 4u : 8u) &&
+                dc.at("nMMIOs").asInt() == 1 && mshrs + 2 == edge.endSourceId,
+            "incompatible cache writeback shape");
   }
 };
 
@@ -184,12 +189,13 @@ struct TileLink {
   }
   void reply(Module &m, const string &name, const string &op,
              const string &param, const string &size, const string &from,
-             const string &address, const string &data) const {
+             const string &address, const string &data,
+             const string &ty = "TLBundleC") const {
     Scala s(edges);
-    bool release = op == "ReleaseData";
+    bool release = op == "ReleaseData" || op == "Release";
     auto prefix = release ? "shrinkPermissions" : "reportPermissions";
     s.seek("val c=Wire(new TLBundleC(bundle)) c.opcode:=TLMessages." + op);
-    m.def(name, "Wire(TLBundleC)");
+    m.def(name, "Wire(" + ty + ")");
     m.assign(name + ".opcode", opcode(op));
     std::map<string, string> args = {
         {prefix, param},         {"lgSize", size}, {"fromSource", from},
@@ -491,7 +497,8 @@ string tlBeats(Machine &g, const string &port, char channel,
   return g.op(name.empty() ? "_T" : name, "mux", has, size, zero);
 }
 string beats(Machine &fsm, const string &port = "io.release",
-             char channel = 'C', const string &scope = "") {
+             char channel = 'C', const string &scope = "",
+             const vector<string> &results = {}) {
   auto &e = fsm.cache.edge;
   Scala count(fsm.tl.edges);
   count.seek("def numBeats1(x: TLChannel)");
@@ -508,26 +515,36 @@ string beats(Machine &fsm, const string &port = "io.release",
   auto n = tlBeats(fsm, port, channel, prefix + "_beats1");
   auto width = logBits(e.maxTransfer / e.beatBytes);
   string counter = prefix + "_counter", dec = prefix + "_counter1";
-  fsm.init(counter, width, literal(0, width));
-  auto next = fsm.op(dec, "tail", fsm.op(temp(dec), "sub", counter, one), "1");
-  auto first = fsm.neg(scope.empty() ? "r_1" : prefix + "_first", counter);
+  auto reg = numbered(counter, fsm.next[counter]++);
+  fsm.init(reg, width, literal(0, width));
+  auto next = fsm.op(dec, "tail", fsm.op(temp(dec), "sub", reg, one), "1");
+  auto first = fsm.neg(!results.empty() ? results.at(1)
+                       : scope.empty()  ? "r_1"
+                                        : prefix + "_first",
+                       reg);
   auto t = temp(prefix + "_last");
-  auto single = fsm.op(t, "eq", counter, one);
-  auto last = fsm.op(!scope.empty()   ? prefix + "_last"
+  auto single = fsm.op(t, "eq", reg, one);
+  auto last = fsm.op(!results.empty() ? results.at(2)
+                     : !scope.empty() ? prefix + "_last"
                      : channel == 'D' ? "r_2"
                                       : "last_beat",
                      "or", single, fsm.neg(t, n));
-  auto done = fsm.op(!scope.empty()   ? prefix + "_done"
+  auto done = fsm.op(!results.empty() ? results.at(3)
+                     : !scope.empty() ? prefix + "_done"
                      : channel == 'D' ? "refill_done"
                                       : "all_beats_done",
                      "and", last, fired);
-  fsm.op(!scope.empty()   ? prefix + "_count"
-         : channel == 'D' ? "r_4"
-                          : "beat_count",
-         "and", n, fsm.op(temp(prefix + "_count"), "not", next));
+  auto countBits =
+      fsm.op(!results.empty() ? (channel == 'C' ? results.at(4) : "r_4")
+             : !scope.empty() ? prefix + "_count"
+             : channel == 'D' ? "r_4"
+                              : "beat_count",
+             "and", n, fsm.op(temp(prefix + "_count"), "not", next));
   fsm.when(fired);
-  fsm.m.assign(counter, fsm.op(temp(counter), "mux", first, n, next));
+  fsm.m.assign(reg, fsm.op(temp(counter), "mux", first, n, next));
   fsm.end();
+  if (!results.empty() && channel == 'D')
+    fsm.op(results.at(4), "shl", countBits, to_string(logBits(e.beatBytes)));
   return done;
 }
 void legalRelease(Machine &g, const Tree &tree, const string &lgSize,
@@ -809,20 +826,24 @@ void checkMaskGenerator(const Tree &tree) {
 // Both operation types are legal in both regions on this boundary, with
 // different maximum transaction sizes. The legality node is generated even
 // when the caller only selects tuple field _2 (the A-channel payload).
-void legalAccess(Machine &g, const string &name, bool put) {
+void legalAccess(Machine &g, const string &name, bool put,
+                 const string &addr = "req.addr",
+                 const string &size = "req.uop.mem_size",
+                 bool partial = false) {
   vector<string> matches;
   string p = name + "_legal", t = temp(p);
   auto &regions = g.cache.b.regions;
   auto mask = regions[0].base ^ regions[1].base;
   for (auto &region : regions) {
-    auto sizes = put ? region.putFull : region.get;
+    auto sizes = partial ? region.putPartial
+                 : put   ? region.putFull
+                         : region.get;
     require(sizes.min == 1 && sizes.max > 1,
             "requires full-width manager accesses");
-    string size = "req.uop.mem_size";
     auto ge = g.op(t, "leq", literal(logBits(sizes.min)), size);
     auto le = g.op(t, "leq", size, literal(logBits(sizes.max)));
     auto legal = g.op(t, "or", zero, g.op(t, "and", ge, le));
-    auto x = g.op(t, "xor", "req.addr", literal(region.base));
+    auto x = g.op(t, "xor", addr, literal(region.base));
     auto signedMask = "(" + to_string(mask) + ").S(" +
                       to_string(std::bit_width(mask) + 1) + ".W)";
     auto selected = g.op(t, "and", g.op(t, "cvt", x), signedMask);
@@ -834,17 +855,39 @@ void legalAccess(Machine &g, const string &name, bool put) {
     any = g.op(i + 1 == matches.size() ? p : t, "or", any, matches[i]);
 }
 
-void accessPayload(Machine &g, const string &name, unsigned id, bool put) {
+void accessPayload(Machine &g, const string &name, unsigned id, bool put,
+                   const vector<string> &args = {},
+                   const Tree *acquire = nullptr) {
   Scala s(g.tl.edges);
-  string fn = put ? "Put" : "Get";
-  s.seek("val legal=manager.supports" + string(put ? "PutFull" : "Get") +
+  string fn = acquire ? "AcquireBlock" : put ? "Put" : "Get";
+  bool partial = args.size() == 6;
+  auto kind = acquire   ? "AcquireB"
+              : partial ? "PutPartial"
+              : put     ? "PutFull"
+                        : "Get";
+  s.seek("val legal=manager.supports" + string(kind) +
          "Fast(toAddress,lgSize) val a=Wire(new TLBundleA(bundle))");
-  legalAccess(g, name, put);
-  g.m.def(name, "Wire(TLBundleA)");
+  string address = args.empty() ? "req.addr" : args.at(2);
+  string size = args.empty() ? "req.uop.mem_size" : args.at(3);
+  string wire = acquire ? name + "_a" : name;
+  if (acquire)
+    legalRelease(g, *acquire, size, name + "_legal", address);
+  else
+    legalAccess(g, name, put, address, size, partial);
+  g.m.def(wire, "Wire(" + (args.empty() ? string("TLBundleA") : args[0]) + ")");
   std::map<string, string> bindings = {
-      {"toAddress", "req.addr"},   {"lgSize", "req.uop.mem_size"},
-      {"fromSource", literal(id)}, {"data", "a_data"},
-      {"corrupt", zero},           {"DontCare", "DontCare"}};
+      {"toAddress", address},
+      {"lgSize", size},
+      {"fromSource", args.empty() ? literal(id) : args.at(1)},
+      {"data", args.empty() ? "a_data"
+               : put        ? args.at(4)
+                            : ""},
+      {"corrupt", zero},
+      {"DontCare", "DontCare"}};
+  if (partial)
+    bindings["mask"] = args.at(5);
+  if (acquire)
+    bindings["growPermissions"] = args.at(4);
   std::set<string> fields{"opcode", "param", "size", "source", "address",
                           "user",   "echo",  "mask", "data",   "corrupt"};
   while (s.take("a.")) {
@@ -857,14 +900,15 @@ void accessPayload(Machine &g, const string &name, unsigned id, bool put) {
     else if (s.take("0.U") || s.take("false.B"))
       value = zero;
     else if (s.take("mask(toAddress,lgSize)"))
-      value = byteMask(g, name + "_a_mask", g.cache.edge.beatBytes);
+      value =
+          byteMask(g, name + "_a_mask", g.cache.edge.beatBytes, address, size);
     else
       value = bindings.at(s.id());
     if (key == "user" || key == "echo") {
       require(value == "DontCare", "unexpected A-channel metadata");
       continue;
     }
-    g.m.assign(name + "." + key, value);
+    g.m.assign(wire + "." + key, value);
   }
   require(fields.empty(), "missing A-channel field");
   s.expect("(legal,a)");
@@ -890,9 +934,10 @@ void checkLoadGen(const Tree &tree) {
 string loadData(Machine &g, unsigned bytes, string res = "grant_word",
                 string addr = "req.addr", string signBit = "req.uop.mem_signed",
                 const string &size = "size", const string &zeroBit = zero,
-                const string &name = "io_resp_bits_data") {
+                const string &name = "io_resp_bits_data",
+                unsigned logMinSize = 0) {
   string t = temp(name);
-  for (unsigned i = logBits(bytes); i-- > 0;) {
+  for (unsigned i = logBits(bytes); i-- > logMinSize;) {
     auto pos = 8u << i;
     auto st = temp(name + "_shifted");
     auto upper = g.slice(st, addr, i, i);
@@ -1868,19 +1913,13 @@ struct Metadata : Machine {
              param ? "grow_param" : "");
     return {hit, client(prefix + (param ? "meta" : "coh_on_hit"), result)};
   }
-};
-struct Miss : Metadata {
-  const string &source;
-  Miss(Module &mod, Scala &src, const Cache &c, const TileLink &tl,
-       const Tree &files, const string &text)
-      : Metadata(mod, src, c, tl, files), source(text) {}
-  void grant() {
+  string finishGrant(const string &scope, const string &cmd,
+                     const string &permission, const string &result) {
     Scala meta(metadata);
     meta.seek("private def growFinisher");
     meta.seek("val c=categorize(cmd) MuxLookup(Cat(c,param),Nothing)(Seq(");
-    auto t = "_coh_on_grant_T";
-    auto key = op(t, "cat", category("coh_on_grant_c", request),
-                  "io.mem_grant.bits.param");
+    auto t = temp(scope);
+    auto key = op(t, "cat", category(scope + "_c", cmd), permission);
     vector<Pair> rules;
     do {
       meta.expect("Cat(");
@@ -1898,7 +1937,17 @@ struct Miss : Metadata {
     auto state = values.at("Nothing");
     for (auto &[tag, value] : rules)
       state = op(t, "mux", op(t, "eq", tag, key), value, state);
-    client("coh_on_grant", state);
+    return client(result, state);
+  }
+};
+struct Miss : Metadata {
+  const string &source;
+  Miss(Module &mod, Scala &src, const Cache &c, const TileLink &tl,
+       const Tree &files, const string &text)
+      : Metadata(mod, src, c, tl, files), source(text) {}
+  void grant() {
+    finishGrant("coh_on_grant", request, "io.mem_grant.bits.param",
+                "coh_on_grant");
   }
   void secondaryAccess() {
     Scala meta(metadata);
@@ -2260,7 +2309,7 @@ string cacheIntrinsic(Module &m, const Tree &tree, const Boundary &b,
                       const Value &tile, std::map<string, unsigned> &names,
                       const string &fn, const string &sc,
                       const vector<string> &args, const string &bind) {
-  Cache c(b, tile.at("dcache"));
+  Cache c(b, tile.at("dcache"), tile.type == "RocketTileParams");
   TileLink tl(tree);
   Scala s("");
   string scope;
@@ -2268,6 +2317,64 @@ string cacheIntrinsic(Module &m, const Tree &tree, const Boundary &b,
     if (ch != ']')
       scope += ch == '.' || ch == '[' ? '_' : ch;
   string result;
+  if (fn == "tlCount" || fn == "tlAddress") {
+    Machine g(m, s, c, tl);
+    g.next.swap(names);
+    beats(g, args.at(0), fn == "tlCount" ? 'C' : 'D', "", args);
+    g.next.swap(names);
+    return {};
+  }
+  if (fn == "ProbeAck" || fn == "Release") {
+    Machine g(m, s, c, tl);
+    g.next.swap(names);
+    bool release = fn == "Release";
+    if (release)
+      legalRelease(g, tree, args.at(2), scope + "_legal", args.at(4));
+    auto base = scope + (release ? "_c" : "");
+    auto wire = numbered(base, g.next[base]++);
+    tl.reply(m, wire, fn + (args.size() == 6 ? "Data" : ""), args.at(1),
+             args.at(2), args.at(3), args.at(4),
+             args.size() == 6 ? args.at(5) : "DontCare", args.at(0));
+    g.next.swap(names);
+    return wire;
+  }
+  if (fn == "Get" || fn == "Put" || fn == "AcquireBlock") {
+    Machine g(m, s, c, tl);
+    g.next.swap(names);
+    checkMaskGenerator(tree);
+    accessPayload(g, scope, 0, fn == "Put", args,
+                  fn == "AcquireBlock" ? &tree : nullptr);
+    g.next.swap(names);
+    return fn == "AcquireBlock" ? scope + "_a" : scope;
+  }
+  if (fn == "onGrant") {
+    Metadata g(m, s, c, tl, tree);
+    Commands cmd(tree);
+    g.commands = &cmd;
+    g.next.swap(names);
+    auto meta = g.finishGrant(scope, args.at(0), args.at(1), scope + "_meta");
+    g.next.swap(names);
+    return meta;
+  }
+  if (fn == "onAccess" || fn == "onProbe" || fn == "onCacheControl") {
+    Metadata g(m, s, c, tl, tree);
+    Commands cmd(tree);
+    g.commands = &cmd;
+    g.next.swap(names);
+    const auto &state = args.at(0), &param = args.at(1);
+    const auto &flag = args.at(2), &perm = args.at(3), &meta = args.at(4);
+    if (fn == "onAccess") {
+      auto pair = g.grow("r", state, param, flag, perm);
+      g.client(meta, pair.second);
+    } else if (fn == "onProbe")
+      shrink(g, tree, state + ".state", param, "r", {flag, perm, "r_3"}, meta);
+    else {
+      require(param == cmd.codes.at("M_FLUSH"), "unsupported control command");
+      g.control(state, "r", flag, perm, meta);
+    }
+    g.next.swap(names);
+    return {};
+  }
   if (fn == "onAccess1" || fn == "onAccess3") {
     Metadata g(m, s, c, tl, tree);
     Commands cmd(tree);
@@ -2319,13 +2426,14 @@ string cacheIntrinsic(Module &m, const Tree &tree, const Boundary &b,
         auto lower =
             g.op(bottom, "mux", g.slice(temp(bottom), args.at(1), i, i), zero,
                  result);
-        result = g.op(temp(scope), "cat", upper, lower);
+        result = g.op(i + 1 == logBits(8) && !bind.empty() ? bind : temp(scope),
+                      "cat", upper, lower);
       }
     }
-  } else if (fn == "loadData") {
+  } else if (fn == "loadData" || fn == "wordData") {
     checkLoadGen(tree);
     result = loadData(g, 8, args.at(3), args.at(2), args.at(1), args.at(0),
-                      args.at(4), scope);
+                      args.at(4), scope, fn == "wordData" ? 2 : 0);
   } else
     throw std::runtime_error("unsupported cache intrinsic " + fn);
   g.next.swap(names);

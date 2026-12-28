@@ -36,14 +36,16 @@ struct Matrix {
                 "cat(" + hi + ", " + lo + ")");
   }
   string build(const string &scope, const string &input, unsigned width,
-               unsigned outputs, const Patterns &rows) {
+               unsigned outputs, const Patterns &rows, string defaults = {}) {
     auto pin = emit(scope + "_plaInput", "Wire(" + bits(width) + ")");
     auto neg = emit(scope + "_invInputs", "not(" + pin + ")");
     auto dst = emit(outputs == 1 ? scope + "_plaOutput" : scope,
                     "Wire(" + bits(outputs) + ")");
-    auto terms = rename_decode::minimizeWide(rows, string(outputs, '?'), width);
+    if (defaults.empty())
+      defaults.assign(outputs, '?');
+    auto terms = rename_decode::minimizeWide(rows, defaults, width);
     if (proofs)
-      proofs->push_back({rows, terms});
+      proofs->push_back({rows, terms, defaults});
     vector<string> products;
     for (auto &term : terms) {
       auto name = scope + "_andMatrixOutputs_" + to_string(term.index) + "_2";
@@ -71,9 +73,13 @@ struct Matrix {
         }
       }
       auto word = pack(ors, 0, outputs, plane);
-      for (unsigned i = 0; i < outputs; i++)
-        results.push_back(
-            extract(outputs == 1 ? inv : "_" + inv + "_T", word, i));
+      for (unsigned i = 0; i < outputs; i++) {
+        auto key = outputs == 1 ? inv : "_" + inv + "_T";
+        auto signal = extract(key, word, i);
+        if (defaults[outputs - i - 1] == '1')
+          signal = emit(key, "not(" + signal + ")");
+        results.push_back(signal);
+      }
       m.assign(dst, pack(results, 0, outputs, inv));
     }
     m.assign(pin, input);
@@ -158,6 +164,30 @@ Patterns instructions(const Tree &tree) {
 }
 } // namespace
 
+string emitPLA(Module &m, Names &names, const string &scope,
+               const string &input, const Patterns &rows,
+               const string &defaults, vector<CsrProof> *proofs) {
+  require(!rows.empty(), "empty decoder");
+  return Matrix{m, names, proofs}.build(scope, input,
+                                        rows.begin()->first.size(),
+                                        defaults.size(), rows, defaults);
+}
+Patterns instructionPatterns(const Tree &tree) {
+  Patterns result;
+  for (auto file : {"Instructions.scala", "CustomInstructions.scala"}) {
+    auto tokens = scalaTokens(readSource(tree.rocket / "rocket" / file));
+    for (size_t i = 0; i + 6 < tokens.size(); ++i) {
+      if (tokens[i] != "def" || tokens[i + 2] != "=" ||
+          tokens[i + 3] != "BitPat" || tokens[i + 4] != "(" ||
+          tokens[i + 6] != ")")
+        continue;
+      auto &bits = tokens[i + 5];
+      if (bits.size() == 35 && bits.starts_with("\"b") && bits.ends_with('"'))
+        result.emplace(tokens[i + 1], bits.substr(2, 32));
+    }
+  }
+  return result;
+}
 void csrDecode(Module &m, Names &names, const Tree &tree,
                const vector<unsigned> &addresses,
                std::map<unsigned, string> &decoded, vector<CsrProof> *proofs) {

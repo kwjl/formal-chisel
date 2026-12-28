@@ -324,7 +324,9 @@ struct Decoder {
 void buildCompressed(Program &p, const Tree &tree, const Value &core) {
   require(core.at("useCompressed").asBool(),
           "compressed instructions disabled");
-  Scala caller(readSource(tree.boom / "common/consts.scala"));
+  Scala caller(readSource(core.type == "RocketCoreParams"
+                              ? tree.rocket / "rocket/IBuf.scala"
+                              : tree.boom / "common/consts.scala"));
   caller.seek("new RVCExpander)");
   auto file = tree.rocket / "rocket/RVC.scala";
   Source source(file);

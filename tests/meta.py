@@ -88,7 +88,7 @@ def test(path, work):
     def inspect():
         return json.loads(run("--inspect", src, design))
 
-    def hybrid(reject=False):
+    def hybrid(reject=False, rocket=False):
         fcb.unlink(missing_ok=True)
         report.unlink(missing_ok=True)
         run("--hybrid", src, design, port, SPEC, report, fcb, reject=reject)
@@ -97,7 +97,13 @@ def test(path, work):
             return None
         data = json.loads(report.read_text())
         check(
-            data["frontend"] == "hybrid" and sorted(data["generatedClasses"]) == sorted(MANIFEST),
+            data["frontend"] == "hybrid"
+            and (
+                set(data["generatedClasses"])
+                >= {"RocketTile", "Rocket", "IBuf", "DCache", "FPU", "CSRFile", "PTW"}
+                if rocket
+                else sorted(data["generatedClasses"]) == sorted(MANIFEST)
+            ),
             "Incorrect source-generated class set",
         )
         check(
@@ -130,7 +136,11 @@ def test(path, work):
         and rocket["boundary"]["sourceBits"] == 2,
         "Rocket port negotiation did not reflect the new client set",
     )
-    hybrid(reject=True)
+    rocket_hash, assembled = hybrid(rocket=True)
+    check(assembled == rocket, "Rocket generator used different negotiated parameters")
+    rocket_source = src / "rocket-chip/src/main/scala/rocket/RocketCore.scala"
+    with edit(rocket_source, "val clock_en_reg = RegInit(true.B)", "val clock_en_reg = RegInit(false.B)"):
+        check(hybrid(rocket=True)[0] != rocket_hash, "Rocket core register edit was ignored")
     shutil.copy2(DESIGN, design)
 
     run(port, fcb)

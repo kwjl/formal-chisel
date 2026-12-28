@@ -1,5 +1,7 @@
 // Export both sides of minimization from one run of the native generator.
 #include "csr.h"
+#include "rocket.h"
+#include "rocket_tile.h"
 #include <iostream>
 #include <numeric>
 
@@ -38,8 +40,18 @@ int main(int argc, char **argv) {
     for (auto &term : table.terms)
       std::cout << "term " << term.pattern << " " << term.outputs << "\n";
   }
-  for (auto &[rows, terms] : csr) {
-    std::cout << "table " << string(rows.begin()->second.size(), '?') << "\n";
+  auto rocket = meta::evaluate(argv[1], "new WithNBigCores(64)");
+  auto &tile = rocket.tiles.front().at("tileParams");
+  Program rp;
+  program_detail::loadSchema(rp, "cold/boom");
+  for (auto key : {"FPUDecoder", "Rocket"})
+    rp.classes[key].name = key;
+  fpuDecode(rp, tree, tile.at("core"), &csr);
+  rocketDecodeTypes(rp, tree, tile);
+  Module decoder(rp, "Rocket", "Rocket", "inst", "U32");
+  rocketDecode(decoder, tree, tile, "inst", "id_ctrl", &csr);
+  for (auto &[rows, terms, defaults] : csr) {
+    std::cout << "table " << defaults << "\n";
     for (auto &[pattern, flags] : rows)
       std::cout << "row " << pattern << " " << flags << "\n";
     for (auto &t : terms)

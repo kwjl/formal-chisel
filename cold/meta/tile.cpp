@@ -1,4 +1,5 @@
 #include "generator.h"
+#include "rocket_tile.h"
 #include <numeric>
 
 namespace native::upstream {
@@ -248,10 +249,9 @@ void linkTL(Module &m, const string &dst, const string &src) {
 string local(const string &dir, unsigned i) {
   return i == 0 ? "int_local" + dir : numbered("x1_int_local" + dir, i - 1);
 }
-} // namespace
 
-void buildTile(Program &p, const Tree &tree, const Boundary &b,
-               const Value &params) {
+Module tileBoundary(Program &p, const Tree &tree, const Boundary &b,
+                    const Value &params, bool rocket) {
   string xbar = "IntXbar_i" + to_string(b.interrupts.size()) + "_o1";
   interruptXbar(p, tree, b, xbar);
   string id = broadcast(p, b.hartIdBits, 1);
@@ -259,53 +259,69 @@ void buildTile(Program &p, const Tree &tree, const Boundary &b,
   auto clkWidth = to_string(b.beatBytes);
   auto outer = b.shortName(), d = b.from("dcache.node").shortName(),
        i = b.from("frontend.masterNode").shortName();
-  require(outer == "a32d128s4k4z4c" && d == "a32d128s3k4z4c" &&
+  string name = rocket ? "RocketTile" : "BoomTile",
+         bus = rocket ? "Bus_" + outer : "TLBundle_3";
+  string trace = rocket ? "RocketTraceBundle" : "TraceBundle";
+  require(outer == (rocket ? "a32d128s2k4z4c" : "a32d128s4k4z4c") &&
+              d == (rocket ? "a32d128s1k4z4c" : "a32d128s3k4z4c") &&
               i == "a32d128s1k4z4u",
-          "negotiated TileLink bundle is incompatible with the ported cache "
-          "and crossbar");
-  require(params.at("core").at("nBreakpoints").asInt() == 0,
-          "breakpoint watches require additional ports");
+          "unsupported cache and crossbar interfaces");
+  auto count = params.at("core").at("nBreakpoints").asInt();
+  require(count == (rocket ? 1 : 0), "unsupported breakpoint count");
 
-  vector<string> fields = {"buffer_out: TLBundle_3", "wfi_out: Vec(1, U1)",
+  vector<string> fields = {"buffer_out: " + bus, "wfi_out: Vec(1, U1)",
                            "cease_out: Vec(1, U1)", "halt_out: Vec(1, U1)"};
   for (size_t n = b.interrupts.size(); n--;)
     fields.push_back("flip int_local_in_" + to_string(n) + ": " +
                      vec(b.interrupts[n]));
   fields.insert(fields.end(),
                 {"trace_core_source_out: TraceCoreInterface",
-                 "trace_source_out: TraceBundle",
+                 "trace_source_out: " + trace,
                  "flip reset_vector_in: " + bits(b.resetVectorBits),
                  "flip hartid_in: " + bits(b.hartIdBits)});
   record(p, "TileBoundary", fields);
-  Module m(p, "BoomTile", "BoomTile", "auto", "TileBoundary", true, true);
-  m.instantiate("tlMasterXbar", "TLXbar_MasterXbar_BoomTile_i2_o1_" + outer);
-  m.instantiate("tlSlaveXbar", "TLXbar_SlaveXbar_BoomTile_i0_o0_a1d8s1k1z1u");
+  Module m(p, name, name, "auto", "TileBoundary", true, true);
+  m.instantiate("tlMasterXbar",
+                "TLXbar_MasterXbar_" + name + "_i2_o1_" + outer);
+  m.instantiate("tlSlaveXbar",
+                "TLXbar_SlaveXbar_" + name + "_i0_o0_a1d8s1k1z1u");
   m.instantiate("intXbar", xbar, false);
   m.instantiate("broadcast", id, false);
   m.instantiate("broadcast_1", reset, false);
   m.instantiate("nexus", "BundleBridgeNexus_NoOutput", false);
   m.instantiate("nexus_1", "BundleBridgeNexus_TraceAux", false);
   m.instantiate("broadcast_2", "BundleBridgeNexus_NoOutput_Variant2", false);
-  m.instantiate("buffer", "TLBuffer_" + outer);
-  m.instantiate("buffer_1", "TLBuffer_" + d);
+  if (!rocket) {
+    m.instantiate("buffer", "TLBuffer_" + outer);
+    m.instantiate("buffer_1", "TLBuffer_" + d);
+  }
   m.instantiate("widget", "TLWidthWidget" + clkWidth);
-  m.instantiate("dcache", "BoomNonBlockingDCache");
-  m.instantiate("frontend", "BoomFrontend");
-  m.instantiate("buffer_2", "TLBuffer_" + i);
+  m.instantiate("dcache", rocket ? "DCache" : "BoomNonBlockingDCache");
+  m.instantiate("frontend", rocket ? "Frontend" : "BoomFrontend");
+  if (!rocket)
+    m.instantiate("buffer_2", "TLBuffer_" + i);
   m.instantiate("widget_1", "TLWidthWidget" + clkWidth + "_Variant2");
-  m.instantiate("buffer_3", "TLBuffer_" + outer + "_Variant2");
-  m.identity("tlOtherMastersNode", "TLBundle_3");
+  if (rocket) {
+    m.instantiate("fragmenter", "TLFragmenter");
+    m.instantiate("widget_2",
+                  "TLWidthWidget" +
+                      to_string(params.at("core").at("xLen").asInt() / 8));
+    m.instantiate("buffer", "TLBuffer_" + outer);
+  } else
+    m.instantiate("buffer_3", "TLBuffer_" + outer + "_Variant2");
+  m.identity("tlOtherMastersNode", bus);
   for (auto &[sink, bridge, t] : vector<std::tuple<string, string, string>>{
            {"hartId", "hartid", bits(b.hartIdBits)},
            {"resetVector", "reset_vector", bits(b.resetVectorBits)}}) {
     m.wire(sink + "SinkNodeIn", t);
     m.identity(bridge, t);
   }
-  m.wire("traceSourceNodeOut", "TraceBundle");
+  m.wire("traceSourceNodeOut", trace);
   m.wire("traceCoreSourceNodeOut", "TraceCoreInterface");
   m.wire("bundleIn_x_sourceOpt", "TraceAux", "0.U(1.W)");
   m.wire("traceAuxSinkNodeIn", "TraceAux");
-  m.wire("bpwatchSourceNodeOut", "Vec(0, BPWatch)");
+  m.wire("bpwatchSourceNodeOut",
+         rocket ? "Vec(1, BPWatch_2)" : "Vec(0, BPWatch)");
   for (auto dir : {"Out", "In"})
     for (unsigned n = 0; n < b.interrupts.size(); ++n)
       m.wire(local(dir, n), vec(b.interrupts[n]));
@@ -314,10 +330,15 @@ void buildTile(Program &p, const Tree &tree, const Boundary &b,
   m.wire("intSinkNodeIn", vec(b.interruptBits));
   for (auto pin : {"halt", "cease", "wfi"})
     m.wire(string(pin) + "NodeOut", vec(1));
-  m.identity("masterNode", "TLBundle_3");
-  m.identity("dCacheTap", "TLBundle");
-  m.assign("masterNodeIn", "tlOtherMastersNodeOut");
-  m.assign("buffer.auto.in", "tlMasterXbar.auto.anon_out");
+  if (rocket) {
+    m.assign("buffer.auto.in", "tlOtherMastersNodeOut");
+    linkTL(m, "tlOtherMastersNodeIn", "tlMasterXbar.auto.anon_out");
+  } else {
+    m.identity("masterNode", "TLBundle_3");
+    m.identity("dCacheTap", "TLBundle");
+    m.assign("masterNodeIn", "tlOtherMastersNodeOut");
+    m.assign("buffer.auto.in", "tlMasterXbar.auto.anon_out");
+  }
   m.assign("intSinkNodeIn", "intXbar.auto.anon_out");
   m.assign("hartIdSinkNodeIn", "broadcast.auto.out");
   m.assign("broadcast.auto.in", "hartidOut");
@@ -325,19 +346,29 @@ void buildTile(Program &p, const Tree &tree, const Boundary &b,
   m.assign("frontend.auto.reset_vector_sink_in", "broadcast_1.auto.out_1");
   m.assign("broadcast_1.auto.in", "reset_vectorOut");
   m.assign("traceAuxSinkNodeIn", "nexus_1.auto.out");
+  for (int n = 0; n < count; ++n)
+    m.assign(index("broadcast_2.auto.in", n), index("bpwatchSourceNodeOut", n));
   for (unsigned n = 0; n < b.interrupts.size(); ++n)
     for (unsigned j = 0; j < b.interrupts[n]; ++j)
       m.assign(index("intXbar.auto.anon_in_" + to_string(n), j),
                index(local("Out", n), j));
-  m.assign("buffer_3.auto.in", "masterNodeOut");
-  linkTL(m, "tlOtherMastersNodeIn", "buffer.auto.out");
-  m.assign("tlMasterXbar.auto.anon_in_0", "dCacheTapOut");
-  linkTL(m, "dCacheTapIn", "buffer_1.auto.out");
-  m.assign("buffer_1.auto.in", "widget.auto.anon_out");
+  if (rocket)
+    m.assign("tlMasterXbar.auto.anon_in_0", "widget.auto.anon_out");
+  else {
+    m.assign("buffer_3.auto.in", "masterNodeOut");
+    linkTL(m, "tlOtherMastersNodeIn", "buffer.auto.out");
+    m.assign("tlMasterXbar.auto.anon_in_0", "dCacheTapOut");
+    linkTL(m, "dCacheTapIn", "buffer_1.auto.out");
+    m.assign("buffer_1.auto.in", "widget.auto.anon_out");
+  }
   m.assign("widget.auto.anon_in", "dcache.auto.out");
   m.assign("widget_1.auto.anon_in", "frontend.auto.icache_master_out");
-  m.assign("tlMasterXbar.auto.anon_in_1", "buffer_2.auto.out");
-  m.assign("buffer_2.auto.in", "widget_1.auto.anon_out");
+  if (rocket)
+    m.assign("tlMasterXbar.auto.anon_in_1", "widget_1.auto.anon_out");
+  else {
+    m.assign("tlMasterXbar.auto.anon_in_1", "buffer_2.auto.out");
+    m.assign("buffer_2.auto.in", "widget_1.auto.anon_out");
+  }
   m.assign("hartidIn", "auto.hartid_in");
   m.assign("reset_vectorIn", "auto.reset_vector_in");
   m.assign("auto.trace_source_out", "traceSourceNodeOut");
@@ -346,7 +377,23 @@ void buildTile(Program &p, const Tree &tree, const Boundary &b,
     m.assign(local("In", n), "auto.int_local_in_" + to_string(n));
   for (auto pin : {"halt", "cease", "wfi"})
     m.assign("auto." + string(pin) + "_out", string(pin) + "NodeOut");
-  linkTL(m, "auto.buffer_out", "buffer_3.auto.out");
+  linkTL(m, "auto.buffer_out",
+         rocket ? "buffer.auto.out" : "buffer_3.auto.out");
+  return m;
+}
+} // namespace
+
+void buildTile(Program &p, const Tree &tree, const Boundary &b,
+               const Value &params) {
+  auto m = tileBoundary(p, tree, b, params, false);
   implementation(m, tree, b);
+}
+Module buildRocketBoundary(Program &p, const Tree &tree, const Boundary &b,
+                           const Value &params) {
+  return tileBoundary(p, tree, b, params, true);
+}
+void rocketInterrupts(Module &m, const Tree &tree, const Boundary &b,
+                      const string &port) {
+  interrupts(m, tree, b, port);
 }
 } // namespace native::upstream

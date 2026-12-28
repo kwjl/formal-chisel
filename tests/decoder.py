@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove that the minimized BOOM decode tables respect all cared-for bits."""
+"""Prove that the minimized BOOM and Rocket decode tables respect all cared-for bits."""
 
 import argparse
 import re
@@ -26,8 +26,8 @@ def export(data):
             terms.append((pattern, int(value, 0)))
         else:
             raise ValueError(f"Malformed decoder entry {line}")
-    if [len(t[0]) for t in tables] != [5, 57, 152, 9] or not all(r and t for _, r, t in tables):
-        raise ValueError("Missing BOOM decoder")
+    if [len(t[0]) for t in tables] != [5, 57, 152, 9, 19, 42] or not all(r and t for _, r, t in tables):
+        raise ValueError("Missing BOOM or Rocket decoder")
     return tables
 
 
@@ -98,7 +98,7 @@ def main():
     path = Path("build/meta/Decoders.lean")
     path.write_text("\n".join(obligations(tables)))
     subprocess.run([args.lean, "-DwarningAsError=true", path], check=True)
-    print("Lean verified 71 minimized instruction outputs and all 152 mapped CSR addresses")
+    print("Lean verified 132 minimized instruction outputs and all 152 mapped CSR addresses")
 
 
 if __name__ == "__main__":

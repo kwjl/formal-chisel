@@ -22,6 +22,8 @@ struct Checker {
     return key;
   }
   string bind(const string &label, const string &value) {
+    if (value == literal(1))
+      return value;
     auto base = "_" + prefix + "_T";
     auto &counter = counts[base];
     require(counter && numbered(base, counter - 1) == value &&
@@ -85,8 +87,15 @@ struct Checker {
       s.expect("if");
     if (id == "pow2Match" || id == "boundMatch" || id == "aligned") {
       s.expect("(lgMaxSize <= pmpGranularity.log2)");
-      require(lg > int(std::bit_width(unsigned(granularity - 1))),
-              "unsupported coarse PMP");
+      if (lg <= int(std::bit_width(unsigned(granularity - 1)))) {
+        --depth;
+        if (id == "aligned") {
+          s.expect("true.B");
+          return literal(1);
+        }
+        s.expect("{");
+        return vals(s, local);
+      }
       if (id == "aligned")
         s.expect("true.B");
       else
@@ -337,18 +346,32 @@ void buildProtection(Program &p, const Tree &tree, const Boundary &b,
   auto properties = defs;
   properties.seek("object PMP { def lgAlign =");
   int align = program_detail::integer(properties.next());
-  Scala params(readSource(tree.boom / "common/parameters.scala"));
-  params.seek("val pmpGranularity:Int =");
-  int gran = program_detail::integer(params.next());
+  bool rocket = core.type == "RocketCoreParams";
+  int gran;
+  if (rocket) {
+    Scala params(readSource(tree.rocket / "rocket/RocketCore.scala"));
+    params.seek("val pmpGranularity:Int=if(useHypervisor)4096 else");
+    require(!core.at("useHypervisor").asBool(), "hypervisor PMP unsupported");
+    gran = program_detail::integer(params.next());
+  } else {
+    Scala params(readSource(tree.boom / "common/parameters.scala"));
+    params.seek("val pmpGranularity:Int=");
+    gran = program_detail::integer(params.next());
+  }
   int n = core.at("nPMPs").asInt();
   require(n > 0 && n <= 64 && gran == 4 && align == 2 && b.addressBits == 32,
           "unsupported PMP configuration");
-  Scala lsu(readSource(tree.boom / "lsu/lsu.scala"));
-  lsu.seek("new NBDTLB(instruction=false,lgMaxSize=log2Ceil(coreDataBytes),");
-  Scala fetch(readSource(tree.boom / "ifu/frontend.scala"));
+  Scala lsu(readSource(rocket ? tree.rocket / "rocket/DCache.scala"
+                              : tree.boom / "lsu/lsu.scala"));
+  lsu.seek(
+      rocket
+          ? "new TLB(false,log2Ceil(coreDataBytes),"
+          : "new NBDTLB(instruction=false,lgMaxSize=log2Ceil(coreDataBytes),");
+  Scala fetch(readSource(rocket ? tree.rocket / "rocket/Frontend.scala"
+                                : tree.boom / "ifu/frontend.scala"));
   fetch.seek("new TLB(true,log2Ceil(fetchBytes),");
   for (int size : sizes(core)) {
-    require(size >= 3 && size < 16, "unsupported PMP transfer size");
+    require(size >= 2 && size < 16, "unsupported PMP transfer size");
     auto name = "PMPChecker_s" + to_string(size);
     record(p, name + "_IO",
            {"flip prv: U2", "flip pmp: Vec(" + to_string(n) + ", PMP)",

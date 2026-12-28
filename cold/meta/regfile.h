@@ -31,6 +31,7 @@ using Code = std::span<const Node>;
 struct Source {
   vector<string> lines;
   vector<Node> root;
+  Source() = default;
   explicit Source(const fs::path &path) {
     auto text = readSource(path);
     std::istringstream input(text);
@@ -271,6 +272,7 @@ struct Factory {
   int addr = 0;
   std::map<string, string> specializations;
   std::map<string, int> counts;
+  explicit Factory(Program &p) : p(p) {}
   Factory(Program &p, const fs::path &file) : p(p), source(file) {}
   Factory(Program &p, const Tree &t)
       : p(p), source(t.boom / "exu/register-read/regfile.scala") {}

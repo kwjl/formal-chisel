@@ -67,6 +67,14 @@ struct Context {
   Ints sizes;
   vector<string> branches;
   string kill, resolve;
+  struct FloatingPoint {};
+  Context(const Tree &t, const Value &c, FloatingPoint)
+      : tree(t), core(c), src(readSource(t.rocket / "tile/FPU.scala")), fn(""),
+        fp(""), units(""), imm("") {
+    sizes = {{"xLen", c.at("xLen").asInt()},
+             {"fLen", c.at("fpu").at("fLen").asInt()},
+             {"tile.FPConstants.RM_SZ", 3}};
+  }
   explicit Context(const Tree &tree, const Value &core)
       : tree(tree), core(core),
         src(readSource(tree.boom / "exu/execution-units/execution-unit.scala")),
@@ -222,7 +230,8 @@ struct Engine : Module {
       : Module(p, variant(type, id), type, "io", "U1"), ctx(ctx),
         ints(ctx.sizes), names(ctx.constants), source("execution-unit.scala") {
     ints["id"] = id;
-    ints["enableAgenStage"] = ctx.core.at("enableAgenStage").asBool();
+    ints["enableAgenStage"] = ctx.core.type != "RocketCoreParams" &&
+                              ctx.core.at("enableAgenStage").asBool();
     port("clock", "Clock", false);
     port("reset", "Reset", false);
   }
@@ -445,6 +454,8 @@ struct Engine : Module {
     };
     return cat(cat, 0, args.size(), outer);
   }
+  bool rocketFP = false;
+  std::map<string, vector<string>> sequences;
   string ref(Scala &s) {
     string key = s.id(), v = symbol(key);
     if (key == "exe_units")
@@ -452,6 +463,10 @@ struct Engine : Module {
     if (key == "CSR") {
       s.expect(".N");
       return symbol("CSR.N");
+    }
+    if (sequences.contains(key) && s.take("(")) {
+      v = sequences.at(key).at(numberExpr(s));
+      s.expect(")");
     }
     if (arrays.contains(v) && s.take("(")) {
       v = index(v, numberExpr(s));
@@ -484,7 +499,9 @@ struct Engine : Module {
         } while (s.take(","));
         s.expect(")");
         v = oneOf(v, choices);
-      } else if (field == "andR")
+      } else if (field == "orR")
+        v = op("orr", v);
+      else if (field == "andR")
         v = op("andr", v);
       else if (field == "asSInt")
         v = op("asSInt", v);
@@ -505,7 +522,7 @@ struct Engine : Module {
       } else
         v += "." + field;
     }
-    if ((cls.base == "FPToInt" || v == "req.in1" || key == "ip" ||
+    if ((rocketFP || cls.base == "FPToInt" || v == "req.in1" || key == "ip" ||
          key == "sum" || key == "rs1" || key == "rs2" || key == "imm_xprlen" ||
          key == "ea" || v.ends_with(".rs1_data") || v.ends_with(".prs1") ||
          v.ends_with(".op2_sel") || v.ends_with(".fu_code") ||
@@ -519,7 +536,14 @@ struct Engine : Module {
         v = index(v, hi);
       else
         v = select(v, hi, lo);
-      if (s.take(".asSInt"))
+      if (s.take(".isOneOf(")) {
+        vector<string> choices;
+        do {
+          choices.push_back(expr(s));
+        } while (s.take(","));
+        s.expect(")");
+        v = oneOf(v, choices);
+      } else if (s.take(".asSInt"))
         v = op("asSInt", v);
       else if (s.take(".orR"))
         v = op("orr", v);
@@ -909,7 +933,8 @@ struct Engine : Module {
              "(Mux(rawIn.isZero,0.U(3.W),rawIn.sExp(expWidth,expWidth-2)) | "
              "Mux(rawIn.isNaN,1.U,0.U)) ##"
              "rawIn.sExp(expWidth-3,0) ## rawIn.sig(sigWidth-2,0)");
-    auto boxes = op("mux", op("eq", tag, one), zero, lit(~uint64_t(0) << 32));
+    auto boxes = op("mux", op("eq", rocketFP ? truncIndex(tag) : tag, one),
+                    zero, lit(~uint64_t(0) << 32));
     auto input = op("or", boxes, x);
     auto wide = recoded(input, 11, 53, sub, normal);
     auto narrow = recoded(input, 8, 24, sub, normal);
@@ -925,6 +950,14 @@ struct Engine : Module {
   }
   string atom(Scala &s) {
     auto first = s.peek();
+    if (rocketFP) {
+      if (first == "latencyMask" || first == "pipeid" ||
+          first == "useScoreboard" || first == "consistent" ||
+          first == "pipes" || first == "useClockGating")
+        return pipeExpr(s);
+      if (first == "(" && s.take("(pipes.map(_.res."))
+        return pipeResult(s);
+    }
     if (first == "!" || first == "~") {
       auto unary = s.next();
       auto v = atom(s);
@@ -1300,8 +1333,18 @@ struct Engine : Module {
     auto cond = expr(s);
     string message;
     if (s.take(",")) {
-      auto msg = s.next();
-      message = ": " + msg.substr(1, msg.size() - 2);
+      if (rocketFP && s.take("s")) {
+        auto text = s.next();
+        auto k = text.find("${pipes.map(_.lat)}");
+        require(k != string::npos, "unsupported interpolated FPU assertion");
+        message = ": " + text.substr(1, k - 1) + "List(";
+        for (auto &pipe : pipes)
+          message += (pipe.id ? ", " : string()) + to_string(pipe.lat);
+        message += ")";
+      } else {
+        auto msg = s.next();
+        message = ": " + msg.substr(1, msg.size() - 2);
+      }
     }
     s.expect(")");
     auto reset = op("asUInt", "reset");
@@ -1859,6 +1902,7 @@ struct Engine : Module {
     s.expect("}");
     finish();
   }
+#include "rocket_fpu.inc"
   void fpu() {
     Scala s(readSource(ctx.tree.boom / "exu/execution-units/fpu.scala"));
     s.seek("class FPU(implicit p:Parameters) extends BoomModule with "
@@ -2147,6 +2191,12 @@ struct Engine : Module {
 };
 } // namespace
 void buildFloatUnits(Program &p, const Tree &tree, const Value &core) {
+  if (core.type == "RocketCoreParams") {
+    Context ctx(tree, core, Context::FloatingPoint{});
+    Engine(p, ctx, "FPToInt").fpToInt();
+    Engine(p, ctx, "FPU").rocketFpu();
+    return;
+  }
   Context ctx(tree, core);
   Engine(p, ctx, "FPU").fpu();
   Engine(p, ctx, "FPToInt").fpToInt();

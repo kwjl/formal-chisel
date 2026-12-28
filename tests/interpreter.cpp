@@ -1,0 +1,339 @@
+#include "../cold/meta/interpreter.h"
+#include "../cold/meta/generator.h"
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <iostream>
+
+using namespace native;
+using namespace native::upstream;
+
+namespace {
+struct TemporarySources {
+  fs::path directory =
+      fs::temp_directory_path() /
+      ("chisel-interpreter-" +
+       std::to_string(
+           std::chrono::steady_clock::now().time_since_epoch().count()));
+  TemporarySources() {
+    require(fs::create_directory(directory), "temporary source directory");
+  }
+  ~TemporarySources() {
+    std::error_code ec;
+    fs::remove_all(directory, ec);
+  }
+  fs::path write(const string &name, const string &source) {
+    auto path = directory / name;
+    require(bool(std::ofstream(path) << source), "writing test source");
+    return path;
+  }
+};
+bool contains(const Program &p, const string &cls, const string &snippet) {
+  auto &body = p.classes.at(cls).body;
+  return std::any_of(body.begin(), body.end(), [&](const string &s) {
+    return s.find(snippet) != string::npos;
+  });
+}
+template <typename F> void rejects(F f, const string &expected) {
+  try {
+    f();
+  } catch (const std::exception &e) {
+    require(string(e.what()).find(expected) != string::npos, e.what());
+    return;
+  }
+  throw std::runtime_error("unexpected success: " + expected);
+}
+void custom(TemporarySources &src) {
+  auto infer = src.write("Infer.scala", R"(
+    class Tagged(k: Int) extends Bundle {
+      val x = UInt(8.W)
+      def result = x + k.U
+    }
+    class Infer extends Module {
+      val a = IO(Input(new Tagged(1)))
+      val b = IO(Input(new Tagged(2)))
+      val y = IO(Output(UInt(8.W)))
+      val r = RegInit(0.U)
+      val fixed = RegInit(0.U(1.W))
+      val flag = RegInit(false.B)
+      r := a.result
+      y := r + b.result
+    }
+  )");
+  auto inferred = interpret({infer}, "Infer");
+  require(contains(inferred, "Infer", "RegInit(U, ") &&
+              contains(inferred, "Infer", "fixed = RegInit(U1, ") &&
+              contains(inferred, "Infer", "flag = RegInit(U1, "),
+          "inferred and explicit register widths");
+  require(contains(inferred, "Infer", "add(a.x, 1.U") &&
+              contains(inferred, "Infer", "add(b.x, 2.U"),
+          "per-instance bundle method captures");
+  auto helper = src.write("Utils.scala", R"(
+    trait LaneOps {
+      def rotate(x: UInt, w: Int) = Cat(x(w-2,0), x(w-1))
+    }
+    object Functional {
+      def transform(xs: Seq[UInt])(f: UInt => UInt) = xs.map(f)
+    }
+    class Lane(w: Int = 8) extends Module with LaneOps {
+      require(w > 1)
+      val io = IO(new Bundle {
+        val in = Input(UInt(w.W))
+        val out = Output(UInt(w.W))
+      })
+      io.out := rotate(io.in, w)
+    }
+  )");
+  auto top = src.write("CrossFile.scala", R"(
+    class FoldedFabric(n: Int, w: Int = 8) extends Module {
+      require(n > 0)
+      val io = IO(new Bundle {
+        val in = Input(Vec(n, UInt(w.W)))
+        val out = Output(UInt(w.W))
+      })
+      val lanes = Seq.tabulate(n) { i =>
+        val m = Module(new Lane(w = w))
+        m.io.in := io.in(i)
+        m.io.out
+      }
+      val values = Functional.transform(lanes)(x => x ^ 3.U)
+      io.out := values.reduce(_ ^ _)
+    }
+  )");
+  auto p = interpret({top, helper}, "FoldedFabric", {{"n", 3}});
+  require(p.classes.size() == 2 &&
+              contains(p, "FoldedFabric", "m_2.io.in := io.in[2]") &&
+              contains(p, "FoldedFabric", "xor(m.io.out, 3.U") &&
+              contains(p, "Lane", "bits(io.in, 6, 0)"),
+          "multi-file elaboration");
+  auto q = interpret({helper, top}, "FoldedFabric", {{"n", 4}, {"w", 11}});
+  require(contains(q, "Lane", "bits(io.in, 9, 0)") &&
+              contains(q, "FoldedFabric", "m_3.io.out"),
+          "constructor parameters");
+  rejects([&] { interpret({top, helper}, "FoldedFabric", {{"n", 0}}); },
+          "failed Scala requirement");
+  rejects([&] { interpret({top}, "FoldedFabric", {{"n", 2}}); },
+          "unknown module Lane");
+  auto ranges = src.write("Descending.scala", R"(
+    class Descending extends Module {
+      require((3 to 0 by -1).size == 4)
+      require((3 to 3 by -1).size == 1)
+      require((3 until 0 by -1).size == 3)
+      require((0 to 3 by -1).size == 0)
+      val y = IO(Output(UInt(8.W)))
+      val indices = (5 to 1 by -2)
+      y := indices(2).U
+    }
+  )");
+  require(
+      contains(interpret({ranges}, "Descending", {}), "Descending", "y := 1.U"),
+      "inclusive descending range");
+  auto scoped = src.write("Scoped.scala", R"(
+    class Scoped extends Module {
+      val enabled = true
+      val n = enabled match {
+        case true => 1
+        case _ => 2
+      }
+      require(n == 1)
+      val rst = IO(Input(Bool()))
+      val other = IO(Input(Clock()))
+      val x = IO(Input(Bool()))
+      withClock(other) {
+        withReset(rst) {
+          assert(x)
+          printf("active")
+        }
+      }
+    }
+  )");
+  auto domains = interpret({scoped}, "Scoped", {});
+  require(contains(domains, "Scoped", "asUInt(rst)") &&
+              contains(domains, "Scoped", "assert(other, x,") &&
+              contains(domains, "Scoped", "printf(other,"),
+          "scoped assertion and printf");
+  auto m = src.write("Client.scala", R"(
+    class Client extends Module {
+      val io = IO(new Bundle {
+        val input = Input(UInt(8.W))
+        val output = Output(UInt(8.W))
+      })
+      val node = Module(new Preexisting())
+      node.io.in := io.input
+      io.output := node.io.out
+    }
+  )");
+  buildInterpreted(p, {m}, "Client", {}, {{"Preexisting", "Lane"}});
+  require(contains(p, "Client", "node = Module(Lane)") &&
+              contains(p, "Client", "io.output := node.io.out"),
+          "typed child linkage");
+}
+void parameters(TemporarySources &src) {
+  auto file = src.write("Params.scala", R"(
+    case class Tap(width: Int, bit: Int = 0) {
+      require(bit >= 0 && bit < width)
+    }
+    trait SharedFilter {
+      def combine(a: Bool, b: Bool) = a || b
+    }
+    trait ModifiedFilter extends SharedFilter {
+      override def combine(a: Bool, b: Bool) = !super.combine(a, b)
+    }
+    class Sampling(w: Int)(implicit p: Parameters) extends Module with ModifiedFilter {
+      val width = w + p(ExtraBits)
+      val left = Tap(width)
+      val right = left.copy(bit = width - 1)
+      val in = IO(Input(UInt(width.W)))
+      val out = IO(Output(Bool()))
+      val selected = IO(Output(UInt(2.W)))
+      lazy val sampled = RegNext(in)
+      out := combine(sampled(left.bit), sampled(right.bit))
+      selected := PriorityEncoder(in(3,0))
+    }
+  )");
+  auto p = interpret({file}, "Sampling", {{"w", 5}, {"ExtraBits", 3}});
+  const auto &body = p.classes.at("Sampling").body;
+  require(std::count_if(body.begin(), body.end(),
+                        [](const string &s) {
+                          return s.find("Reg(U8, clock)") != string::npos;
+                        }) == 1,
+          "lazy register should be shared");
+  require(contains(p, "Sampling", ", 7, 7)") &&
+              contains(p, "Sampling", "or(") && contains(p, "Sampling", "eq("),
+          "case class copying, implicit argument and super dispatch");
+  require(contains(p, "Sampling", ", 2.U(2.W), 3.U(2.W))"),
+          "empty priority selector uses the last index");
+  rejects([&] { interpret({file}, "Sampling", {{"w", 5}}); },
+          "unknown Scala identifier ExtraBits");
+  auto optional = src.write("Optional.scala", R"(
+    class Optional(enabled: Boolean) extends Module {
+      val io = IO(new Bundle {
+        val a = Option.when(enabled)(Input(UInt(8.W)))
+        val out = Output(UInt(8.W))
+      })
+      io.out := io.a.map(x => x + 1.U).getOrElse(0.U)
+    }
+  )");
+  auto enabled = interpret({optional}, "Optional", {{"enabled", 1}});
+  auto disabled = interpret({optional}, "Optional", {{"enabled", 0}});
+  require(enabled.classes.at("Optional").ports !=
+                  disabled.classes.at("Optional").ports &&
+              contains(enabled, "Optional", "add(io.a") &&
+              contains(disabled, "Optional", "io.out := 0.U"),
+          "optional IO follows Scala configuration");
+  rejects([&] { interpret({optional}, "Optional", {{"enabled", 2}}); },
+          "expected Scala Boolean");
+  auto recursive = src.write("Recursive.scala", R"(
+    class Recursive extends Module {
+      val child = Module(new Recursive())
+    }
+  )");
+  rejects([&] { interpret({recursive}, "Recursive"); },
+          "recursive instantiation");
+  auto invalid = src.write("Invalid.scala", R"(
+    class Invalid extends Module {
+      val lane = Module(new Sampling(unknown = 3))
+    }
+  )");
+  rejects([&] { interpret({file, invalid}, "Invalid"); },
+          "missing constructor or method argument w");
+  auto badCall = src.write("Unsafe.scala", R"(
+    class Unsafe extends Module {
+      val inputs = Seq.fill(65536,65536)(true.B)
+    }
+  )");
+  rejects([&] { interpret({badCall}, "Unsafe"); }, "excessive collection size");
+}
+void examples(const Tree &tree, TemporarySources &src) {
+  auto r = tree.rocket / "rocket", u = tree.rocket / "util";
+  auto file = tree.boom / "ifu/bpd/ras.scala";
+  auto boom = interpret({file}, "BoomRAS",
+                        {{"nRasEntries", 16}, {"vaddrBitsExtended", 40}});
+  require(contains(boom, "BoomRAS", "Reg("), "BOOM RAS");
+  auto age = interpret({tree.boom / "lsu/lsu.scala"}, "ForwardingAgeLogic",
+                       {{"n", 24}});
+  require(contains(age, "ForwardingAgeLogic", "found_idx := 23.U"),
+          "BOOM age logic");
+  auto timer = interpret({u / "Timer.scala"}, "Timer",
+                         {{"initCount", 62}, {"maxInflight", 8}});
+  require(contains(timer, "Timer", "RegInit("), "Rocket timer");
+  auto lcg = interpret({u / "LCG.scala"}, "LCG", {{"w", 37}});
+  require(lcg.classes.contains("LCG16"), "LCG child module");
+  auto alu =
+      interpret({r / "AMOALU.scala", r / "Consts.scala", r / "package.scala"},
+                "AMOALU", {{"operandBits", 64}});
+  require(contains(alu, "AMOALU", "add("), "Rocket AMOALU");
+  std::map<string, int> params = {
+      {"xLen", 64},
+      {"fLen", 64},
+      {"usingCompressed", 1},
+      {"coreInstBits", 16},
+      {"coreInstBytes", 2},
+      {"decodeWidth", 1},
+      {"fetchWidth", 2},
+      {"fetchBytes", 4},
+      {"retireWidth", 1},
+      {"vaddrBitsExtended", 40},
+      {"vaddrBits", 39},
+      {"CacheBlockBytes", 64},
+      {"tileParams.btb.get.nEntries", 28},
+      {"tileParams.btb.get.nMatchBits", 14},
+      {"tileParams.btb.get.nPages", 6},
+      {"tileParams.btb.get.updatesOutOfOrder", 0},
+      {"tileParams.btb.get.bhtParams.get.historyLength", 8},
+      {"tileParams.btb.get.bhtParams.get.counterLength", 1},
+      {"tileParams.icache.get.nSets", 64},
+      {"tileParams.btb.get.nRAS", 6},
+      {"tileParams.btb.get.bhtParams.get.nEntries", 512},
+      {"tileParams.btb.get.bhtParams.get.historyBits", 3}};
+  vector<fs::path> files = {r / "IBuf.scala",        r / "RVC.scala",
+                            r / "Frontend.scala",    r / "BTB.scala",
+                            u / "Replacement.scala", u / "ShiftQueue.scala"};
+  auto ib = interpret(files, "IBuf", params);
+  require(contains(ib, "IBuf", "Module(RVCExpander)") &&
+              contains(ib, "RVCExpander", "io.out.bits :="),
+          "IBuf with RVCExpander");
+  auto btb = interpret(files, "BTB", params);
+  require(contains(btb, "BTB", "Mem(512, U1)") &&
+              contains(btb, "BTB", "Reg(Vec(28, U13)") &&
+              contains(btb, "BTB", "mul(221.U"),
+          "BTB + BHT + PLRU");
+  params["tileParams.btb.get.nEntries"] = 16;
+  auto small = interpret(files, "BTB", params);
+  require(contains(small, "BTB", "Reg(Vec(16, U13)") &&
+              small.classes.at("BTB").body != btb.classes.at("BTB").body,
+          "BTB customization");
+  auto queue = interpret({u / "ShiftQueue.scala"}, "ShiftQueue",
+                         {{"gen", 32}, {"entries", 5}, {"flow", 1}});
+  require(contains(queue, "ShiftQueue", "Reg(Vec(5, U32)") &&
+              contains(queue, "ShiftQueue", "io.mask :="),
+          "ShiftQueue");
+  auto source = readSource(r / "BTB.scala");
+  auto pos = source.find("math.sqrt(3)");
+  require(pos != string::npos, "BHT mutation site");
+  source.replace(pos, 12, "math.sqrt(2)");
+  files[3] = src.write("Altered.scala", source);
+  auto edited = interpret(files, "BTB", params);
+  require(contains(edited, "BTB", "mul(181.U") &&
+              edited.classes.at("BTB").body != small.classes.at("BTB").body,
+          "changed upstream math");
+  source.replace(pos, 12, "unknown(123)");
+  src.write("Altered.scala", source);
+  rejects([&] { interpret(files, "BTB", params); },
+          "unknown Scala or Chisel function unknown");
+}
+} // namespace
+int main(int argc, char **argv) {
+  try {
+    require(argc == 2, "expected Rocket + BOOM source root");
+    TemporarySources files;
+    custom(files);
+    parameters(files);
+    examples(Tree(argv[1]), files);
+    std::cout << "Native Scala source-set, higher-order, child and mutation "
+                 "tests passed\n";
+  } catch (const std::exception &e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+  }
+}

@@ -11,5 +11,8 @@ std::vector<Class> compileBarriers(const Program &program,
 
 // Evaluate the PlusArg invocation and specialize its resource-backed BlackBox.
 Class compilePlusArg(const Program &program, std::string_view plusArgSource,
-                     std::string_view coreSource, std::string_view resource);
+                     std::string_view coreSource, std::string_view resource,
+                     int *timeoutWidth = nullptr);
+void appendBlackBoxResource(Program &, std::string_view name,
+                            std::string_view resource);
 } // namespace native

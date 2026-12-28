@@ -553,15 +553,23 @@ struct Divider : Module {
       }
     }
   }
-  void run(const Tree &tree) {
-    Scala params(readSource(tree.boom / "common/parameters.scala"));
-    params.seek("val mulDivParams=boomParams.mulDiv.getOrElse(MulDivParams())");
-    Scala units(
-        readSource(tree.boom / "exu/execution-units/functional-unit.scala"));
-    units.seek("class DivUnit(dataWidth:Int)");
-    units.seek(
-        "val div=Module(new "
-        "freechips.rocketchip.rocket.MulDiv(mulDivParams,width=dataWidth))");
+  void run(const Tree &tree, bool rocket) {
+    if (rocket) {
+      Scala core(readSource(tree.rocket / "rocket/RocketCore.scala"));
+      core.seek(
+          "val div=Module(new MulDiv(if(pipelinedMul) "
+          "mulDivParams.copy(mulUnroll=0) else mulDivParams,width=xLen))");
+    } else {
+      Scala params(readSource(tree.boom / "common/parameters.scala"));
+      params.seek(
+          "val mulDivParams=boomParams.mulDiv.getOrElse(MulDivParams())");
+      Scala units(
+          readSource(tree.boom / "exu/execution-units/functional-unit.scala"));
+      units.seek("class DivUnit(dataWidth:Int)");
+      units.seek(
+          "val div=Module(new "
+          "freechips.rocketchip.rocket.MulDiv(mulDivParams,width=dataWidth))");
+    }
     Scala constants(readSource(tree.rocket / "rocket/Consts.scala"));
     constants.seek("def DW_32 =");
     if (constants.take("false.B"))
@@ -631,6 +639,6 @@ struct Divider : Module {
 };
 } // namespace
 void buildDivider(Program &p, const Tree &tree, const Value &core) {
-  Divider(p, core).run(tree);
+  Divider(p, core).run(tree, core.type == "RocketCoreParams");
 }
 } // namespace native::upstream
