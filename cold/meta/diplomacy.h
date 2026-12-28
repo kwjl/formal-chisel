@@ -105,8 +105,11 @@ struct Boundary : Bundle {
   std::string json() const;
   // Check compatibility before connecting to the fixed, ported downstream RTL.
   void requireManagers() const;
-  void requireLargeBoom() const;
+  void requireLargeBoom(bool buffered = true) const;
 };
 
+// Evaluate the selected Scala cache classes into a caller-owned graph.
+void addCacheClients(Graph &, const Parameters &, std::string_view icache,
+                     std::string_view dcache);
 Boundary negotiate(std::string_view scala, const Parameters &params);
 } // namespace native::diplomacy

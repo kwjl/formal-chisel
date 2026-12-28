@@ -20,18 +20,11 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from sources import ROOT, source
+from vexii_sources import VEXII, WRAPPER
 
 sys.path.insert(0, str(ROOT / "cold"))
 import prepare
 
-WRAPPER = (
-    "vexiiriscv", "ucb-bar/vexiiriscv-tile", "c82fcfcd5cad4a416987ed12aef75b45a7892b5c",
-    "b0305cc830c9e12a371f422d1d52d57b0091279aa19c8cbf3f5cf3fc90046c17",
-)
-VEXII = (
-    "VexiiRiscv", "SpinalHDL/VexiiRiscv", "b9f015acde910a75612e6598f56567fb549e4604",
-    "759110dd3b944d3d2d5c9df12146c0e3cb8a48f4c4e55aeb39d27df1d025e885",
-)
 SPINAL = (
     "SpinalHDL", "SpinalHDL/SpinalHDL", "fc89224e30e9122905da5b706fd5d1ee02332489",
     "d6fad7a407cde13e35a6093b0bbe8d62fa737989ae0c395caeaded5308030faf",
@@ -64,11 +57,11 @@ def launcher(bin_dir: Path) -> None:
     exe.chmod(0o755)
 
 
-def generate(out: Path, args: list[str]) -> None:
+def generate(out: Path, args: list[str], *, migration=None) -> None:
     fixed = command()
     regions = args[len(fixed):]
     if args[:len(fixed)] != fixed or len(regions) % 2 or any(
-        opt != "--region" or not re.fullmatch(r"base=[\da-fA-F]+,size=[\da-fA-F]+,main=[01],exe=1", region)
+        opt != "--region" or not re.fullmatch(r"base=[\da-fA-F]+,size=[\da-fA-F]+,main=[01],exe=[01]", region)
         for opt, region in zip(regions[::2], regions[1::2])
     ):
         raise ValueError("Expected the Chipyard GenerateTilelink command with negotiated PMA regions")
@@ -122,8 +115,16 @@ def generate(out: Path, args: list[str]) -> None:
         compile_scala("sim", *sources("scala", project("sim")))
         compile_scala("core", info, *sources("scala", project("core")))
         compile_scala("lib", *sources("scala", project("lib")))
-        compile_scala("vex", *sources("scala", vex / "src/main", rvls / "spinal"))
+        files = sources("scala", vex / "src/main", rvls / "spinal")
+        if migration:
+            # Optional offline source port. Production and the unmodified
+            # Scala reference do not import or run the migration phase.
+            files, args = migration(work, vex, files, args)
+        compile_scala("vex", *files)
         run(*jvm, *args[1:])
+        if migration:
+            shutil.copytree(work / "port", out / "port")
+            return
         rtl = work / f"{TOP}.v"
         if not rtl.is_file() or not re.search(rf"\bmodule\s+{TOP}\b", rtl.read_text()):
             raise RuntimeError("Missing Vexii TileLink module")

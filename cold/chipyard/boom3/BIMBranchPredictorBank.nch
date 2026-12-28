@@ -1,0 +1,287 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/ifu/bpd/bim.scala 26:7
+class BIMBranchPredictorBank as BIMBranchPredictorBank {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_17
+  io.resp := io.resp_in[0]
+  io.f3_meta := 0.U(1.W)
+  val s0_idx = shr(io.f0_pc, 4)
+  val s1_idx = Reg(U, clock)
+  s1_idx := s0_idx
+  val s2_idx = Reg(U, clock)
+  s2_idx := s1_idx
+  val s3_idx = Reg(U, clock)
+  s3_idx := s2_idx
+  val s1_valid = Reg(U1, clock)
+  s1_valid := io.f0_valid
+  val s2_valid = Reg(U1, clock)
+  s2_valid := s1_valid
+  val s3_valid = Reg(U1, clock)
+  s3_valid := s2_valid
+  val s1_mask = Reg(U, clock)
+  s1_mask := io.f0_mask
+  val s2_mask = Reg(U, clock)
+  s2_mask := s1_mask
+  val s3_mask = Reg(U, clock)
+  s3_mask := s2_mask
+  val s1_pc = Reg(U, clock)
+  s1_pc := io.f0_pc
+  val s0_update_idx = shr(io.update.bits.pc, 4)
+  val s1_update = Reg(Valid_BranchPredictionBankUpdate, clock)
+  connect(Valid_BranchPredictionBankUpdate, s1_update, io.update)
+  val s1_update_idx = Reg(U, clock)
+  s1_update_idx := s0_update_idx
+  val s1_update_valid = Reg(U1, clock)
+  s1_update_valid := io.update.valid
+  val s2_meta = Wire(BIMMeta)
+  val lo = cat(s2_meta.bims[1], s2_meta.bims[0])
+  val hi = cat(s2_meta.bims[3], s2_meta.bims[2])
+  val _T = cat(hi, lo)
+  val doing_reset = RegInit(U1, clock, reset, 1.U(1.W))
+  val reset_idx = RegInit(U11, clock, reset, 0.U(11.W))
+  val _reset_idx_T = add(reset_idx, doing_reset)
+  val _reset_idx_T_1 = tail(_reset_idx_T, 1)
+  reset_idx := _reset_idx_T_1
+  val _T_1 = eq(reset_idx, 2047.U(11.W))
+  when (_T_1) {
+    doing_reset := 0.U(1.W)
+  }
+  val data = SyncReadMem(2048, Vec(4, U2))
+  val _s2_req_rdata_WIRE = Wire(U36)
+  _s2_req_rdata_WIRE := DontCare
+  when (io.f0_valid) {
+    _s2_req_rdata_WIRE := s0_idx
+    val _s2_req_rdata_T = bits(_s2_req_rdata_WIRE, 10, 0)
+    val s2_req_rdata_MPORT = memPort(data, read, _s2_req_rdata_T, clock)
+  }
+  val s2_req_rdata = Reg(Vec(4, U2), clock)
+  s2_req_rdata := s2_req_rdata_MPORT
+  val s2_resp = Wire(Vec(4, U1))
+  for i in 0 until 4 {
+    val _s2_resp_${i}_T = bits(s2_req_rdata[${i}], 1, 1)
+    val _s2_resp_${i}_T_1 = and(s2_valid, _s2_resp_${i}_T)
+    val _s2_resp_${i}_T_2 = eq(doing_reset, 0.U(1.W))
+    val _s2_resp_${i}_T_3 = and(_s2_resp_${i}_T_1, _s2_resp_${i}_T_2)
+    s2_resp[${i}] := _s2_resp_${i}_T_3
+    s2_meta.bims[${i}] := s2_req_rdata[${i}]
+  }
+  val s1_update_wdata = Wire(Vec(4, U2))
+  val s1_update_wmask = Wire(Vec(4, U1))
+  val s1_update_meta = Wire(BIMMeta)
+  val _s1_update_meta_WIRE = Wire(U8)
+  _s1_update_meta_WIRE := s1_update.bits.meta
+  val _s1_update_meta_T = bits(_s1_update_meta_WIRE, 1, 0)
+  s1_update_meta.bims[0] := _s1_update_meta_T
+  for i in 0 until 3 {
+    val _s1_update_meta_T_${i+1} = bits(_s1_update_meta_WIRE, ${i*2+3}, ${i*2+2})
+    s1_update_meta.bims[${i+1}] := _s1_update_meta_T_${i+1}
+  }
+  val wrbypass_idxs = Reg(Vec(2, U11), clock)
+  val wrbypass = Reg(Vec(2, Vec(4, U2)), clock)
+  val wrbypass_enq_idx = RegInit(U1, clock, reset, 0.U(1.W))
+  val _wrbypass_hits_T = eq(doing_reset, 0.U(1.W))
+  val _wrbypass_hits_T_1 = bits(s1_update_idx, 10, 0)
+  val _wrbypass_hits_T_2 = eq(wrbypass_idxs[0], _wrbypass_hits_T_1)
+  val _wrbypass_hits_T_3 = and(_wrbypass_hits_T, _wrbypass_hits_T_2)
+  val _wrbypass_hits_T_4 = eq(doing_reset, 0.U(1.W))
+  val _wrbypass_hits_T_5 = bits(s1_update_idx, 10, 0)
+  val _wrbypass_hits_T_6 = eq(wrbypass_idxs[1], _wrbypass_hits_T_5)
+  val _wrbypass_hits_T_7 = and(_wrbypass_hits_T_4, _wrbypass_hits_T_6)
+  val wrbypass_hits = Wire(Vec(2, U1))
+  wrbypass_hits[0] := _wrbypass_hits_T_3
+  wrbypass_hits[1] := _wrbypass_hits_T_7
+  val wrbypass_hit = or(wrbypass_hits[0], wrbypass_hits[1])
+  val wrbypass_hit_idx = mux(wrbypass_hits[0], 0.U(1.W), 1.U(1.W))
+  s1_update_wmask[0] := 0.U(1.W)
+  s1_update_wdata[0] := DontCare
+  val _update_pc_T = add(s1_update.bits.pc, 0.U(1.W))
+  val update_pc = tail(_update_pc_T, 1)
+  val _T_2 = bits(s1_update.bits.br_mask, 0, 0)
+  val _T_3 = eq(s1_update.bits.cfi_idx.bits, 0.U(1.W))
+  val _T_4 = and(s1_update.bits.cfi_idx.valid, _T_3)
+  val _T_5 = or(_T_2, _T_4)
+  when (_T_5) {
+    val _was_taken_T = eq(s1_update.bits.cfi_idx.bits, 0.U(1.W))
+    val _was_taken_T_1 = and(s1_update.bits.cfi_idx.valid, _was_taken_T)
+    val _was_taken_T_2 = bits(s1_update.bits.br_mask, 0, 0)
+    val _was_taken_T_3 = and(s1_update.bits.cfi_is_br, _was_taken_T_2)
+    val _was_taken_T_4 = and(_was_taken_T_3, s1_update.bits.cfi_taken)
+    val _was_taken_T_5 = or(_was_taken_T_4, s1_update.bits.cfi_is_jal)
+    val was_taken = and(_was_taken_T_1, _was_taken_T_5)
+    val old_bim_value = mux(wrbypass_hit, wrbypass[wrbypass_hit_idx][0], s1_update_meta.bims[0])
+    s1_update_wmask[0] := 1.U(1.W)
+    val s1_update_wdata_0_old_bim_sat_taken = eq(old_bim_value, 3.U(2.W))
+    val s1_update_wdata_0_old_bim_sat_ntaken = eq(old_bim_value, 0.U(1.W))
+    val _s1_update_wdata_0_T = and(s1_update_wdata_0_old_bim_sat_taken, was_taken)
+    val _s1_update_wdata_0_T_1 = eq(was_taken, 0.U(1.W))
+    val _s1_update_wdata_0_T_2 = and(s1_update_wdata_0_old_bim_sat_ntaken, _s1_update_wdata_0_T_1)
+    val _s1_update_wdata_0_T_3 = add(old_bim_value, 1.U(1.W))
+    val _s1_update_wdata_0_T_4 = tail(_s1_update_wdata_0_T_3, 1)
+    val _s1_update_wdata_0_T_5 = sub(old_bim_value, 1.U(1.W))
+    val _s1_update_wdata_0_T_6 = tail(_s1_update_wdata_0_T_5, 1)
+    val _s1_update_wdata_0_T_7 = mux(was_taken, _s1_update_wdata_0_T_4, _s1_update_wdata_0_T_6)
+    val _s1_update_wdata_0_T_8 = mux(_s1_update_wdata_0_T_2, 0.U(1.W), _s1_update_wdata_0_T_7)
+    val _s1_update_wdata_0_T_9 = mux(_s1_update_wdata_0_T, 3.U(2.W), _s1_update_wdata_0_T_8)
+    s1_update_wdata[0] := _s1_update_wdata_0_T_9
+  }
+  s1_update_wmask[1] := 0.U(1.W)
+  s1_update_wdata[1] := DontCare
+  val _update_pc_T_1 = add(s1_update.bits.pc, 2.U(2.W))
+  val update_pc_1 = tail(_update_pc_T_1, 1)
+  val _T_6 = bits(s1_update.bits.br_mask, 1, 1)
+  val _T_7 = eq(s1_update.bits.cfi_idx.bits, 1.U(1.W))
+  val _T_8 = and(s1_update.bits.cfi_idx.valid, _T_7)
+  val _T_9 = or(_T_6, _T_8)
+  when (_T_9) {
+    val _was_taken_T_6 = eq(s1_update.bits.cfi_idx.bits, 1.U(1.W))
+    val _was_taken_T_7 = and(s1_update.bits.cfi_idx.valid, _was_taken_T_6)
+    val _was_taken_T_8 = bits(s1_update.bits.br_mask, 1, 1)
+    val _was_taken_T_9 = and(s1_update.bits.cfi_is_br, _was_taken_T_8)
+    val _was_taken_T_10 = and(_was_taken_T_9, s1_update.bits.cfi_taken)
+    val _was_taken_T_11 = or(_was_taken_T_10, s1_update.bits.cfi_is_jal)
+    val was_taken_1 = and(_was_taken_T_7, _was_taken_T_11)
+    val old_bim_value_1 = mux(wrbypass_hit, wrbypass[wrbypass_hit_idx][1], s1_update_meta.bims[1])
+    s1_update_wmask[1] := 1.U(1.W)
+    val s1_update_wdata_1_old_bim_sat_taken = eq(old_bim_value_1, 3.U(2.W))
+    val s1_update_wdata_1_old_bim_sat_ntaken = eq(old_bim_value_1, 0.U(1.W))
+    val _s1_update_wdata_1_T = and(s1_update_wdata_1_old_bim_sat_taken, was_taken_1)
+    val _s1_update_wdata_1_T_1 = eq(was_taken_1, 0.U(1.W))
+    val _s1_update_wdata_1_T_2 = and(s1_update_wdata_1_old_bim_sat_ntaken, _s1_update_wdata_1_T_1)
+    val _s1_update_wdata_1_T_3 = add(old_bim_value_1, 1.U(1.W))
+    val _s1_update_wdata_1_T_4 = tail(_s1_update_wdata_1_T_3, 1)
+    val _s1_update_wdata_1_T_5 = sub(old_bim_value_1, 1.U(1.W))
+    val _s1_update_wdata_1_T_6 = tail(_s1_update_wdata_1_T_5, 1)
+    val _s1_update_wdata_1_T_7 = mux(was_taken_1, _s1_update_wdata_1_T_4, _s1_update_wdata_1_T_6)
+    val _s1_update_wdata_1_T_8 = mux(_s1_update_wdata_1_T_2, 0.U(1.W), _s1_update_wdata_1_T_7)
+    val _s1_update_wdata_1_T_9 = mux(_s1_update_wdata_1_T, 3.U(2.W), _s1_update_wdata_1_T_8)
+    s1_update_wdata[1] := _s1_update_wdata_1_T_9
+  }
+  s1_update_wmask[2] := 0.U(1.W)
+  s1_update_wdata[2] := DontCare
+  val _update_pc_T_2 = add(s1_update.bits.pc, 4.U(3.W))
+  val update_pc_2 = tail(_update_pc_T_2, 1)
+  val _T_10 = bits(s1_update.bits.br_mask, 2, 2)
+  val _T_11 = eq(s1_update.bits.cfi_idx.bits, 2.U(2.W))
+  val _T_12 = and(s1_update.bits.cfi_idx.valid, _T_11)
+  val _T_13 = or(_T_10, _T_12)
+  when (_T_13) {
+    val _was_taken_T_12 = eq(s1_update.bits.cfi_idx.bits, 2.U(2.W))
+    val _was_taken_T_13 = and(s1_update.bits.cfi_idx.valid, _was_taken_T_12)
+    val _was_taken_T_14 = bits(s1_update.bits.br_mask, 2, 2)
+    val _was_taken_T_15 = and(s1_update.bits.cfi_is_br, _was_taken_T_14)
+    val _was_taken_T_16 = and(_was_taken_T_15, s1_update.bits.cfi_taken)
+    val _was_taken_T_17 = or(_was_taken_T_16, s1_update.bits.cfi_is_jal)
+    val was_taken_2 = and(_was_taken_T_13, _was_taken_T_17)
+    val old_bim_value_2 = mux(wrbypass_hit, wrbypass[wrbypass_hit_idx][2], s1_update_meta.bims[2])
+    s1_update_wmask[2] := 1.U(1.W)
+    val s1_update_wdata_2_old_bim_sat_taken = eq(old_bim_value_2, 3.U(2.W))
+    val s1_update_wdata_2_old_bim_sat_ntaken = eq(old_bim_value_2, 0.U(1.W))
+    val _s1_update_wdata_2_T = and(s1_update_wdata_2_old_bim_sat_taken, was_taken_2)
+    val _s1_update_wdata_2_T_1 = eq(was_taken_2, 0.U(1.W))
+    val _s1_update_wdata_2_T_2 = and(s1_update_wdata_2_old_bim_sat_ntaken, _s1_update_wdata_2_T_1)
+    val _s1_update_wdata_2_T_3 = add(old_bim_value_2, 1.U(1.W))
+    val _s1_update_wdata_2_T_4 = tail(_s1_update_wdata_2_T_3, 1)
+    val _s1_update_wdata_2_T_5 = sub(old_bim_value_2, 1.U(1.W))
+    val _s1_update_wdata_2_T_6 = tail(_s1_update_wdata_2_T_5, 1)
+    val _s1_update_wdata_2_T_7 = mux(was_taken_2, _s1_update_wdata_2_T_4, _s1_update_wdata_2_T_6)
+    val _s1_update_wdata_2_T_8 = mux(_s1_update_wdata_2_T_2, 0.U(1.W), _s1_update_wdata_2_T_7)
+    val _s1_update_wdata_2_T_9 = mux(_s1_update_wdata_2_T, 3.U(2.W), _s1_update_wdata_2_T_8)
+    s1_update_wdata[2] := _s1_update_wdata_2_T_9
+  }
+  s1_update_wmask[3] := 0.U(1.W)
+  s1_update_wdata[3] := DontCare
+  val _update_pc_T_3 = add(s1_update.bits.pc, 6.U(3.W))
+  val update_pc_3 = tail(_update_pc_T_3, 1)
+  val _T_14 = bits(s1_update.bits.br_mask, 3, 3)
+  val _T_15 = eq(s1_update.bits.cfi_idx.bits, 3.U(2.W))
+  val _T_16 = and(s1_update.bits.cfi_idx.valid, _T_15)
+  val _T_17 = or(_T_14, _T_16)
+  when (_T_17) {
+    val _was_taken_T_18 = eq(s1_update.bits.cfi_idx.bits, 3.U(2.W))
+    val _was_taken_T_19 = and(s1_update.bits.cfi_idx.valid, _was_taken_T_18)
+    val _was_taken_T_20 = bits(s1_update.bits.br_mask, 3, 3)
+    val _was_taken_T_21 = and(s1_update.bits.cfi_is_br, _was_taken_T_20)
+    val _was_taken_T_22 = and(_was_taken_T_21, s1_update.bits.cfi_taken)
+    val _was_taken_T_23 = or(_was_taken_T_22, s1_update.bits.cfi_is_jal)
+    val was_taken_3 = and(_was_taken_T_19, _was_taken_T_23)
+    val old_bim_value_3 = mux(wrbypass_hit, wrbypass[wrbypass_hit_idx][3], s1_update_meta.bims[3])
+    s1_update_wmask[3] := 1.U(1.W)
+    val s1_update_wdata_3_old_bim_sat_taken = eq(old_bim_value_3, 3.U(2.W))
+    val s1_update_wdata_3_old_bim_sat_ntaken = eq(old_bim_value_3, 0.U(1.W))
+    val _s1_update_wdata_3_T = and(s1_update_wdata_3_old_bim_sat_taken, was_taken_3)
+    val _s1_update_wdata_3_T_1 = eq(was_taken_3, 0.U(1.W))
+    val _s1_update_wdata_3_T_2 = and(s1_update_wdata_3_old_bim_sat_ntaken, _s1_update_wdata_3_T_1)
+    val _s1_update_wdata_3_T_3 = add(old_bim_value_3, 1.U(1.W))
+    val _s1_update_wdata_3_T_4 = tail(_s1_update_wdata_3_T_3, 1)
+    val _s1_update_wdata_3_T_5 = sub(old_bim_value_3, 1.U(1.W))
+    val _s1_update_wdata_3_T_6 = tail(_s1_update_wdata_3_T_5, 1)
+    val _s1_update_wdata_3_T_7 = mux(was_taken_3, _s1_update_wdata_3_T_4, _s1_update_wdata_3_T_6)
+    val _s1_update_wdata_3_T_8 = mux(_s1_update_wdata_3_T_2, 0.U(1.W), _s1_update_wdata_3_T_7)
+    val _s1_update_wdata_3_T_9 = mux(_s1_update_wdata_3_T, 3.U(2.W), _s1_update_wdata_3_T_8)
+    s1_update_wdata[3] := _s1_update_wdata_3_T_9
+  }
+  val _T_18 = or(s1_update.bits.is_mispredict_update, s1_update.bits.is_repair_update)
+  val _T_19 = neq(s1_update.bits.btb_mispredicts, 0.U(1.W))
+  val _T_20 = or(_T_18, _T_19)
+  val _T_21 = eq(_T_20, 0.U(1.W))
+  val _T_22 = and(s1_update.valid, _T_21)
+  val _T_23 = or(doing_reset, _T_22)
+  when (_T_23) {
+    val _T_24 = mux(doing_reset, reset_idx, s1_update_idx)
+    val _WIRE = Wire(Vec(4, U2))
+    for i in 0 until 4 {
+      _WIRE[${i}] := 2.U(2.W)
+    }
+    val _T_25 = mux(doing_reset, _WIRE, s1_update_wdata)
+    val _T_26 = not(0.U(4.W))
+    val lo_1 = cat(s1_update_wmask[1], s1_update_wmask[0])
+    val hi_1 = cat(s1_update_wmask[3], s1_update_wmask[2])
+    val _T_27 = cat(hi_1, lo_1)
+    val _T_28 = mux(doing_reset, _T_26, _T_27)
+    for i in 0 until 4 {
+      val _T_${i+29} = bits(_T_28, ${i}, ${i})
+    }
+    val _T_33 = or(_T_24, 0.U(11.W))
+    val _T_34 = bits(_T_33, 10, 0)
+    val MPORT = memPort(data, write, _T_34, clock)
+    for i in 0 until 4 {
+      when (_T_${i+29}) {
+        MPORT[${i}] := _T_25[${i}]
+      }
+    }
+  }
+  val _T_35 = or(s1_update_wmask[0], s1_update_wmask[1])
+  val _T_36 = or(_T_35, s1_update_wmask[2])
+  val _T_37 = or(_T_36, s1_update_wmask[3])
+  val _T_38 = and(_T_37, s1_update.valid)
+  val _T_39 = or(s1_update.bits.is_mispredict_update, s1_update.bits.is_repair_update)
+  val _T_40 = neq(s1_update.bits.btb_mispredicts, 0.U(1.W))
+  val _T_41 = or(_T_39, _T_40)
+  val _T_42 = eq(_T_41, 0.U(1.W))
+  val _T_43 = and(_T_38, _T_42)
+  when (_T_43) {
+    when (wrbypass_hit) {
+      wrbypass[wrbypass_hit_idx] := s1_update_wdata
+    } else {
+      wrbypass[wrbypass_enq_idx] := s1_update_wdata
+      wrbypass_idxs[wrbypass_enq_idx] := s1_update_idx
+      val _wrbypass_enq_idx_T = add(wrbypass_enq_idx, 1.U(1.W))
+      val _wrbypass_enq_idx_T_1 = tail(_wrbypass_enq_idx_T, 1)
+      val _wrbypass_enq_idx_T_2 = bits(_wrbypass_enq_idx_T_1, 0, 0)
+      wrbypass_enq_idx := _wrbypass_enq_idx_T_2
+    }
+  }
+  for i in 0 until 4 {
+    io.resp.f2[${i}].taken := s2_resp[${i}]
+    val io_resp_f3_${i}_taken_REG = Reg(U1, clock)
+    io_resp_f3_${i}_taken_REG := io.resp.f2[${i}].taken
+    io.resp.f3[${i}].taken := io_resp_f3_${i}_taken_REG
+  }
+  val io_f3_meta_lo = cat(s2_meta.bims[1], s2_meta.bims[0])
+  val io_f3_meta_hi = cat(s2_meta.bims[3], s2_meta.bims[2])
+  val _io_f3_meta_T = cat(io_f3_meta_hi, io_f3_meta_lo)
+  val io_f3_meta_REG = Reg(U, clock)
+  io_f3_meta_REG := _io_f3_meta_T
+  io.f3_meta := io_f3_meta_REG
+}

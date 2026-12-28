@@ -1,0 +1,127 @@
+// VexiiRiscv and SpinalHDL library. See LICENSE.vexii and LICENSE.spinal-lib.
+class StreamArbiter_1 as StreamArbiter_1 {
+  input io_inputs_0_valid: U1
+  output io_inputs_0_ready: U1
+  input io_inputs_0_payload_pcOnLastSlice: U39
+  input io_inputs_0_payload_pcTarget: U39
+  input io_inputs_0_payload_taken: U1
+  input io_inputs_0_payload_isBranch: U1
+  input io_inputs_0_payload_isPush: U1
+  input io_inputs_0_payload_isPop: U1
+  input io_inputs_0_payload_wasWrong: U1
+  input io_inputs_0_payload_badPredictedTarget: U1
+  input io_inputs_0_payload_history: U12
+  input io_inputs_0_payload_uopId: U16
+  input io_inputs_0_payload_ctx_GSharePlugin_GSHARE_COUNTER_0: U2
+  input io_inputs_0_payload_ctx_GSharePlugin_GSHARE_COUNTER_1: U2
+  input io_inputs_0_payload_ctx_GSharePlugin_GSHARE_COUNTER_2: U2
+  input io_inputs_0_payload_ctx_GSharePlugin_GSHARE_COUNTER_3: U2
+  input io_inputs_1_valid: U1
+  output io_inputs_1_ready: U1
+  input io_inputs_1_payload_pcOnLastSlice: U39
+  input io_inputs_1_payload_pcTarget: U39
+  input io_inputs_1_payload_taken: U1
+  input io_inputs_1_payload_isBranch: U1
+  input io_inputs_1_payload_isPush: U1
+  input io_inputs_1_payload_isPop: U1
+  input io_inputs_1_payload_wasWrong: U1
+  input io_inputs_1_payload_badPredictedTarget: U1
+  input io_inputs_1_payload_history: U12
+  input io_inputs_1_payload_uopId: U16
+  input io_inputs_1_payload_ctx_GSharePlugin_GSHARE_COUNTER_0: U2
+  input io_inputs_1_payload_ctx_GSharePlugin_GSHARE_COUNTER_1: U2
+  input io_inputs_1_payload_ctx_GSharePlugin_GSHARE_COUNTER_2: U2
+  input io_inputs_1_payload_ctx_GSharePlugin_GSHARE_COUNTER_3: U2
+  output io_output_valid: U1
+  input io_output_ready: U1
+  output io_output_payload_pcOnLastSlice: U39
+  output io_output_payload_pcTarget: U39
+  output io_output_payload_taken: U1
+  output io_output_payload_isBranch: U1
+  output io_output_payload_isPush: U1
+  output io_output_payload_isPop: U1
+  output io_output_payload_wasWrong: U1
+  output io_output_payload_badPredictedTarget: U1
+  output io_output_payload_history: U12
+  output io_output_payload_uopId: U16
+  output io_output_payload_ctx_GSharePlugin_GSHARE_COUNTER_0: U2
+  output io_output_payload_ctx_GSharePlugin_GSHARE_COUNTER_1: U2
+  output io_output_payload_ctx_GSharePlugin_GSHARE_COUNTER_2: U2
+  output io_output_payload_ctx_GSharePlugin_GSHARE_COUNTER_3: U2
+  output io_chosen: U1
+  output io_chosenOH: U2
+  input clk: Clock
+  input reset: U1
+  io_inputs_0_ready := DontCare
+  io_inputs_1_ready := DontCare
+  io_output_valid := DontCare
+  io_output_payload_pcOnLastSlice := DontCare
+  io_output_payload_pcTarget := DontCare
+  io_output_payload_taken := DontCare
+  io_output_payload_isBranch := DontCare
+  io_output_payload_isPush := DontCare
+  io_output_payload_isPop := DontCare
+  io_output_payload_wasWrong := DontCare
+  io_output_payload_badPredictedTarget := DontCare
+  io_output_payload_history := DontCare
+  io_output_payload_uopId := DontCare
+  for i in 0 until 4 {
+    io_output_payload_ctx_GSharePlugin_GSHARE_COUNTER_${i} := DontCare
+  }
+  io_chosen := DontCare
+  io_chosenOH := DontCare
+  val locked = Wire(U1)
+  locked := DontCare
+  val maskProposal_0 = Wire(U1)
+  maskProposal_0 := DontCare
+  val maskProposal_1 = Wire(U1)
+  maskProposal_1 := DontCare
+  val maskLocked_0 = RegInit(U1, clk, asAsyncReset(reset), 0.U(1.W))
+  val maskLocked_1 = RegInit(U1, clk, asAsyncReset(reset), 1.U(1.W))
+  val maskRouted_0 = Wire(U1)
+  maskRouted_0 := DontCare
+  val maskRouted_1 = Wire(U1)
+  maskRouted_1 := DontCare
+  val _zz_maskProposal_0 = Wire(U2)
+  _zz_maskProposal_0 := DontCare
+  val _zz_maskProposal_0_1 = Wire(U4)
+  _zz_maskProposal_0_1 := DontCare
+  val _zz_maskProposal_0_2 = Wire(U4)
+  _zz_maskProposal_0_2 := DontCare
+  val _zz_maskProposal_0_3 = Wire(U2)
+  _zz_maskProposal_0_3 := DontCare
+  val _zz_io_chosen = Wire(U1)
+  _zz_io_chosen := DontCare
+  locked := 0.U(1.W)
+  maskRouted_0 := mux(locked, maskLocked_0, maskProposal_0)
+  maskRouted_1 := mux(locked, maskLocked_1, maskProposal_1)
+  when (io_output_valid) {
+    maskLocked_0 := maskRouted_0
+    maskLocked_1 := maskRouted_1
+  }
+  _zz_maskProposal_0 := cat(io_inputs_1_valid, io_inputs_0_valid)
+  _zz_maskProposal_0_1 := cat(_zz_maskProposal_0, _zz_maskProposal_0)
+  _zz_maskProposal_0_2 := and(_zz_maskProposal_0_1, not(bits(sub(_zz_maskProposal_0_1, pad(cat(maskLocked_0, maskLocked_1), 4)), 3, 0)))
+  _zz_maskProposal_0_3 := or(bits(_zz_maskProposal_0_2, 3, 2), bits(_zz_maskProposal_0_2, 1, 0))
+  maskProposal_0 := bits(_zz_maskProposal_0_3, 0, 0)
+  maskProposal_1 := bits(_zz_maskProposal_0_3, 1, 1)
+  io_output_valid := or(and(io_inputs_0_valid, maskRouted_0), and(io_inputs_1_valid, maskRouted_1))
+  io_output_payload_pcOnLastSlice := mux(maskRouted_0, io_inputs_0_payload_pcOnLastSlice, io_inputs_1_payload_pcOnLastSlice)
+  io_output_payload_pcTarget := mux(maskRouted_0, io_inputs_0_payload_pcTarget, io_inputs_1_payload_pcTarget)
+  io_output_payload_taken := mux(maskRouted_0, io_inputs_0_payload_taken, io_inputs_1_payload_taken)
+  io_output_payload_isBranch := mux(maskRouted_0, io_inputs_0_payload_isBranch, io_inputs_1_payload_isBranch)
+  io_output_payload_isPush := mux(maskRouted_0, io_inputs_0_payload_isPush, io_inputs_1_payload_isPush)
+  io_output_payload_isPop := mux(maskRouted_0, io_inputs_0_payload_isPop, io_inputs_1_payload_isPop)
+  io_output_payload_wasWrong := mux(maskRouted_0, io_inputs_0_payload_wasWrong, io_inputs_1_payload_wasWrong)
+  io_output_payload_badPredictedTarget := mux(maskRouted_0, io_inputs_0_payload_badPredictedTarget, io_inputs_1_payload_badPredictedTarget)
+  io_output_payload_history := mux(maskRouted_0, io_inputs_0_payload_history, io_inputs_1_payload_history)
+  io_output_payload_uopId := mux(maskRouted_0, io_inputs_0_payload_uopId, io_inputs_1_payload_uopId)
+  for i in 0 until 4 {
+    io_output_payload_ctx_GSharePlugin_GSHARE_COUNTER_${i} := mux(maskRouted_0, io_inputs_0_payload_ctx_GSharePlugin_GSHARE_COUNTER_${i}, io_inputs_1_payload_ctx_GSharePlugin_GSHARE_COUNTER_${i})
+  }
+  io_inputs_0_ready := and(maskRouted_0, io_output_ready)
+  io_inputs_1_ready := and(maskRouted_1, io_output_ready)
+  io_chosenOH := cat(maskRouted_1, maskRouted_0)
+  _zz_io_chosen := bits(io_chosenOH, 1, 1)
+  io_chosen := _zz_io_chosen
+}

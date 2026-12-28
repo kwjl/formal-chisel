@@ -1,0 +1,178 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// rocket-chip/src/main/scala/tile/FPU.scala 573:7
+class FPToFP as FPToFP {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_53
+  val in_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  in_pipe_v := io.in.valid
+  val in_pipe_b = Reg(FPInput, clock)
+  when (io.in.valid) {
+    in_pipe_b := io.in.bits
+  }
+  val in = Wire(Valid_FPInput)
+  in.valid := in_pipe_v
+  in.bits := in_pipe_b
+  val _signNum_T = bits(in.bits.rm, 1, 1)
+  val _signNum_T_1 = xor(in.bits.in1, in.bits.in2)
+  val _signNum_T_2 = bits(in.bits.rm, 0, 0)
+  val _signNum_T_3 = not(in.bits.in2)
+  val _signNum_T_4 = mux(_signNum_T_2, _signNum_T_3, in.bits.in2)
+  val signNum = mux(_signNum_T, _signNum_T_1, _signNum_T_4)
+  val _fsgnj_T = bits(signNum, 64, 64)
+  val _fsgnj_T_1 = bits(in.bits.in1, 63, 0)
+  val fsgnj = cat(_fsgnj_T, _fsgnj_T_1)
+  val fsgnjMux = Wire(FPResult)
+  fsgnjMux.exc := 0.U(1.W)
+  fsgnjMux.data := fsgnj
+  when (in.bits.wflags) {
+    val _isnan1_T = bits(in.bits.in1, 63, 61)
+    val isnan1 = andr(_isnan1_T)
+    val _isnan2_T = bits(in.bits.in2, 63, 61)
+    val isnan2 = andr(_isnan2_T)
+    val _isInvalid_T = bits(in.bits.in1, 63, 61)
+    val _isInvalid_T_1 = andr(_isInvalid_T)
+    val _isInvalid_T_2 = bits(in.bits.in1, 51, 51)
+    val _isInvalid_T_3 = eq(_isInvalid_T_2, 0.U(1.W))
+    val _isInvalid_T_4 = and(_isInvalid_T_1, _isInvalid_T_3)
+    val _isInvalid_T_5 = bits(in.bits.in2, 63, 61)
+    val _isInvalid_T_6 = andr(_isInvalid_T_5)
+    val _isInvalid_T_7 = bits(in.bits.in2, 51, 51)
+    val _isInvalid_T_8 = eq(_isInvalid_T_7, 0.U(1.W))
+    val _isInvalid_T_9 = and(_isInvalid_T_6, _isInvalid_T_8)
+    val isInvalid = or(_isInvalid_T_4, _isInvalid_T_9)
+    val isNaNOut = and(isnan1, isnan2)
+    val _isLHS_T = bits(in.bits.rm, 0, 0)
+    val _isLHS_T_1 = neq(_isLHS_T, io.lt)
+    val _isLHS_T_2 = eq(isnan1, 0.U(1.W))
+    val _isLHS_T_3 = and(_isLHS_T_1, _isLHS_T_2)
+    val isLHS = or(isnan2, _isLHS_T_3)
+    val _fsgnjMux_exc_T = shl(isInvalid, 4)
+    fsgnjMux.exc := _fsgnjMux_exc_T
+    val _fsgnjMux_data_T = mux(isLHS, in.bits.in1, in.bits.in2)
+    val _fsgnjMux_data_T_1 = mux(isNaNOut, 16143152864309542912.U(65.W), _fsgnjMux_data_T)
+    fsgnjMux.data := _fsgnjMux_data_T_1
+  }
+  val mux = Wire(FPResult)
+  mux := fsgnjMux
+  val _T = eq(in.bits.typeTagOut, 0.U(1.W))
+  when (_T) {
+    val _mux_data_T = shr(fsgnjMux.data, 17)
+    val mux_data_sign = bits(fsgnjMux.data, 64, 64)
+    val mux_data_fractIn = bits(fsgnjMux.data, 51, 0)
+    val mux_data_expIn = bits(fsgnjMux.data, 63, 52)
+    val _mux_data_fractOut_T = shl(mux_data_fractIn, 11)
+    val mux_data_fractOut = shr(_mux_data_fractOut_T, 53)
+    val mux_data_expOut_expCode = bits(mux_data_expIn, 11, 9)
+    val _mux_data_expOut_commonCase_T = add(mux_data_expIn, 32.U(6.W))
+    val _mux_data_expOut_commonCase_T_1 = tail(_mux_data_expOut_commonCase_T, 1)
+    val _mux_data_expOut_commonCase_T_2 = sub(_mux_data_expOut_commonCase_T_1, 2048.U(12.W))
+    val mux_data_expOut_commonCase = tail(_mux_data_expOut_commonCase_T_2, 1)
+    val _mux_data_expOut_T = eq(mux_data_expOut_expCode, 0.U(1.W))
+    val _mux_data_expOut_T_1 = geq(mux_data_expOut_expCode, 6.U(3.W))
+    val _mux_data_expOut_T_2 = or(_mux_data_expOut_T, _mux_data_expOut_T_1)
+    val _mux_data_expOut_T_3 = bits(mux_data_expOut_commonCase, 2, 0)
+    val _mux_data_expOut_T_4 = cat(mux_data_expOut_expCode, _mux_data_expOut_T_3)
+    val _mux_data_expOut_T_5 = bits(mux_data_expOut_commonCase, 5, 0)
+    val mux_data_expOut = mux(_mux_data_expOut_T_2, _mux_data_expOut_T_4, _mux_data_expOut_T_5)
+    val mux_data_hi = cat(mux_data_sign, mux_data_expOut)
+    val _mux_data_T_1 = cat(mux_data_hi, mux_data_fractOut)
+    val _mux_data_T_2 = cat(_mux_data_T, _mux_data_T_1)
+    mux.data := _mux_data_T_2
+  }
+  val _T_1 = eq(in.bits.typeTagOut, 1.U(1.W))
+  when (_T_1) {
+    val _mux_data_T_3 = shr(fsgnjMux.data, 33)
+    val mux_data_sign_1 = bits(fsgnjMux.data, 64, 64)
+    val mux_data_fractIn_1 = bits(fsgnjMux.data, 51, 0)
+    val mux_data_expIn_1 = bits(fsgnjMux.data, 63, 52)
+    val _mux_data_fractOut_T_1 = shl(mux_data_fractIn_1, 24)
+    val mux_data_fractOut_1 = shr(_mux_data_fractOut_T_1, 53)
+    val mux_data_expOut_expCode_1 = bits(mux_data_expIn_1, 11, 9)
+    val _mux_data_expOut_commonCase_T_3 = add(mux_data_expIn_1, 256.U(9.W))
+    val _mux_data_expOut_commonCase_T_4 = tail(_mux_data_expOut_commonCase_T_3, 1)
+    val _mux_data_expOut_commonCase_T_5 = sub(_mux_data_expOut_commonCase_T_4, 2048.U(12.W))
+    val mux_data_expOut_commonCase_1 = tail(_mux_data_expOut_commonCase_T_5, 1)
+    val _mux_data_expOut_T_6 = eq(mux_data_expOut_expCode_1, 0.U(1.W))
+    val _mux_data_expOut_T_7 = geq(mux_data_expOut_expCode_1, 6.U(3.W))
+    val _mux_data_expOut_T_8 = or(_mux_data_expOut_T_6, _mux_data_expOut_T_7)
+    val _mux_data_expOut_T_9 = bits(mux_data_expOut_commonCase_1, 5, 0)
+    val _mux_data_expOut_T_10 = cat(mux_data_expOut_expCode_1, _mux_data_expOut_T_9)
+    val _mux_data_expOut_T_11 = bits(mux_data_expOut_commonCase_1, 8, 0)
+    val mux_data_expOut_1 = mux(_mux_data_expOut_T_8, _mux_data_expOut_T_10, _mux_data_expOut_T_11)
+    val mux_data_hi_1 = cat(mux_data_sign_1, mux_data_expOut_1)
+    val _mux_data_T_4 = cat(mux_data_hi_1, mux_data_fractOut_1)
+    val _mux_data_T_5 = cat(_mux_data_T_3, _mux_data_T_4)
+    mux.data := _mux_data_T_5
+  }
+  val _T_2 = eq(in.bits.ren2, 0.U(1.W))
+  val _T_3 = and(in.bits.wflags, _T_2)
+  when (_T_3) {
+    val _widened_T = bits(in.bits.in1, 63, 61)
+    val _widened_T_1 = andr(_widened_T)
+    val widened = mux(_widened_T_1, 16143152864309542912.U(65.W), in.bits.in1)
+    fsgnjMux.data := widened
+    val _fsgnjMux_exc_T_1 = bits(in.bits.in1, 63, 61)
+    val _fsgnjMux_exc_T_2 = andr(_fsgnjMux_exc_T_1)
+    val _fsgnjMux_exc_T_3 = bits(in.bits.in1, 51, 51)
+    val _fsgnjMux_exc_T_4 = eq(_fsgnjMux_exc_T_3, 0.U(1.W))
+    val _fsgnjMux_exc_T_5 = and(_fsgnjMux_exc_T_2, _fsgnjMux_exc_T_4)
+    val _fsgnjMux_exc_T_6 = shl(_fsgnjMux_exc_T_5, 4)
+    fsgnjMux.exc := _fsgnjMux_exc_T_6
+    val _T_4 = eq(in.bits.typeTagOut, 0.U(1.W))
+    val _T_5 = lt(in.bits.typeTagOut, in.bits.typeTagIn)
+    val _T_6 = or(1.U(1.W), _T_5)
+    val _T_7 = and(_T_4, _T_6)
+    when (_T_7) {
+      val narrower = Module(RecFNToRecFN)
+      narrower.io.in := in.bits.in1
+      narrower.io.roundingMode := in.bits.rm
+      narrower.io.detectTininess := 1.U(1.W)
+      val _mux_data_T_6 = shr(fsgnjMux.data, 17)
+      val _mux_data_T_7 = cat(_mux_data_T_6, narrower.io.out)
+      mux.data := _mux_data_T_7
+      mux.exc := narrower.io.exceptionFlags
+    }
+    val _T_8 = eq(in.bits.typeTagOut, 1.U(1.W))
+    val _T_9 = lt(in.bits.typeTagOut, in.bits.typeTagIn)
+    val _T_10 = or(0.U(1.W), _T_9)
+    val _T_11 = and(_T_8, _T_10)
+    when (_T_11) {
+      val narrower_1 = Module(RecFNToRecFN_Variant2)
+      narrower_1.io.in := in.bits.in1
+      narrower_1.io.roundingMode := in.bits.rm
+      narrower_1.io.detectTininess := 1.U(1.W)
+      val _narrowed_maskedNaN_T = not(276824064.U(33.W))
+      val narrowed_maskedNaN = and(narrower_1.io.out, _narrowed_maskedNaN_T)
+      val _narrowed_T = bits(narrower_1.io.out, 31, 29)
+      val _narrowed_T_1 = andr(_narrowed_T)
+      val narrowed = mux(_narrowed_T_1, narrowed_maskedNaN, narrower_1.io.out)
+      val _mux_data_T_8 = shr(fsgnjMux.data, 33)
+      val _mux_data_T_9 = cat(_mux_data_T_8, narrowed)
+      mux.data := _mux_data_T_9
+      mux.exc := narrower_1.io.exceptionFlags
+    }
+  }
+  val io_out_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  io_out_pipe_v := in.valid
+  val io_out_pipe_b = Reg(FPResult, clock)
+  when (in.valid) {
+    io_out_pipe_b := mux
+  }
+  val io_out_pipe_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  io_out_pipe_pipe_v := io_out_pipe_v
+  val io_out_pipe_pipe_b = Reg(FPResult, clock)
+  when (io_out_pipe_v) {
+    io_out_pipe_pipe_b := io_out_pipe_b
+  }
+  val io_out_pipe_pipe_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  io_out_pipe_pipe_pipe_v := io_out_pipe_pipe_v
+  val io_out_pipe_pipe_pipe_b = Reg(FPResult, clock)
+  when (io_out_pipe_pipe_v) {
+    io_out_pipe_pipe_pipe_b := io_out_pipe_pipe_b
+  }
+  val io_out_pipe_pipe_pipe_out = Wire(Valid_FPResult)
+  io_out_pipe_pipe_pipe_out.valid := io_out_pipe_pipe_pipe_v
+  io_out_pipe_pipe_pipe_out.bits := io_out_pipe_pipe_pipe_b
+  io.out := io_out_pipe_pipe_pipe_out
+}

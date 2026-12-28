@@ -1,0 +1,13 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// hardfloat/hardfloat/src/main/scala/RoundAnyRawFNToRecFN.scala 295:5
+class RoundRawFNToRecFN_e11_s53_Variant2 as RoundRawFNToRecFN_e11_s53 {
+  output io: Bundle_55
+  val roundAnyRawFNToRecFN = Module(RoundAnyRawFNToRecFN_ie11_is55_oe11_os53_Variant2)
+  roundAnyRawFNToRecFN.io.invalidExc := io.invalidExc
+  roundAnyRawFNToRecFN.io.infiniteExc := io.infiniteExc
+  connect(RawFloat, roundAnyRawFNToRecFN.io.in, io.in)
+  roundAnyRawFNToRecFN.io.roundingMode := io.roundingMode
+  roundAnyRawFNToRecFN.io.detectTininess := io.detectTininess
+  io.out := roundAnyRawFNToRecFN.io.out
+  io.exceptionFlags := roundAnyRawFNToRecFN.io.exceptionFlags
+}

@@ -75,7 +75,7 @@ def check_native(tmp):
                JDK_JAVA_OPTIONS="--fc-test-forbid-jvm", PATH=str(deny) + os.pathsep + os.environ["PATH"],
                FIRTOOL=str(deny / "firtool"))
     cmd = [sys.executable, "cold/chipyard/build.py", "--out", tmp]
-    for args in (["--cores", "shuttle"], ["--cores", "ibex", "--harts", "2"],
+    for args in (["--cores", "mixed"], ["--cores", "ibex", "--harts", "2"],
                  ["--system-reference", "--cores", "sodor1", "--harts", "2"],
                  ["--system-reference", "--cores", "mixed", "--harts", "1"]):
         if subprocess.run([*cmd, *args], cwd=ROOT, env=env, capture_output=True).returncode != 2:

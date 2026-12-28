@@ -147,20 +147,23 @@ Library::Library(const Tree &tree, const Boundary &b, const Value &tile) {
   } while (tileSource.take(","));
   tileSource.expect(")");
   tileSource.seek("new PTW(ptwPorts.length)");
-  Scala exu(readSource(tree.boom / "exu/core.scala"));
-  exu.seek("new UniqueExeUnit(hasCSR =");
-  bool csr = flag(exu);
-  exu.expect(",hasRocc = usingRoCC, hasMul = true, hasDiv =");
-  bool divide = flag(exu);
-  Widths env{{"unq_exe_unit.hasDiv", divide},
-             {"unq_exe_unit.hasCSR", csr},
-             {"unq_exe_unit.hasRocc", false},
+  bool v3 = tree.boom.filename() == "v3";
+  Widths env{{"usingRoCC", false},
+             {"usingFPU", core.at("fpu").type == "FPUParams"},
              {"n", ports},
              {"ftqSz", core.at("ftq").at("nEntries").asInt()},
              {"xLen", core.at("xLen").asInt()},
              {"fLen", core.at("fpu").at("fLen").asInt()},
              {"cfg.nMSHRs", cfg.at("nMSHRs").asInt()},
              {"nIOMSHRs", cfg.at("nMMIOs").asInt()}};
+  if (!v3) {
+    Scala exu(readSource(tree.boom / "exu/core.scala"));
+    exu.seek("new UniqueExeUnit(hasCSR =");
+    env["unq_exe_unit.hasCSR"] = flag(exu);
+    exu.expect(",hasRocc = usingRoCC, hasMul = true, hasDiv =");
+    env["unq_exe_unit.hasDiv"] = flag(exu);
+    env["unq_exe_unit.hasRocc"] = false;
+  }
 
   auto scan = [&](const fs::path &file, const string &parent) {
     Source source(file);
@@ -209,47 +212,63 @@ Library::Library(const Tree &tree, const Boundary &b, const Value &tile) {
   scan(tree.boom / "lsu/mshrs.scala", "BoomMSHRFile");
   scan(tree.boom / "lsu/lsu.scala", "LSU");
   scan(tree.boom / "ifu/frontend.scala", "BoomFrontendModule");
-  scan(tree.boom / "exu/core.scala", "BoomCore");
+  // The v3 FP pipeline is instantiated before the integer writeback
+  // arbiter. Preserve that order when naming the two ExeUnitResp widths.
+  if (!v3)
+    scan(tree.boom / "exu/core.scala", "BoomCore");
   scan(tree.boom / "exu/fp-pipeline.scala", "FpPipeline");
+  if (v3)
+    scan(tree.boom / "exu/core.scala", "BoomCore");
   scan(tree.rocket / "rocket/PTW.scala", "PTW");
-  keys.insert({"MaxPeriodFibonacciLFSR", "MaxPeriodFibonacciLFSR_Variant2",
-               "MaxPeriodFibonacciLFSR_Variant3"});
+  keys.insert({"MaxPeriodFibonacciLFSR", "MaxPeriodFibonacciLFSR_Variant2"});
+  if (!v3)
+    keys.insert("MaxPeriodFibonacciLFSR_Variant3");
 }
 
 void Library::build(Program &p, const Tree &tree, const Value &tile) const {
   const auto &core = tile.at("core");
-  Scala exu(readSource(tree.boom / "exu/core.scala"));
   Scala icache(readSource(tree.boom / "ifu/icache.scala"));
-  Scala faubtb(readSource(tree.boom / "ifu/bpd/faubtb2.scala"));
   Scala tage(readSource(tree.boom / "ifu/bpd/tage.scala"));
   icache.seek("else LFSR(");
   auto replacement = decimal(icache);
   icache.expect(",refill_fire)");
-  faubtb.seek("LFSR(");
-  require(decimal(faubtb) == replacement,
-          "cache and BTB replacement LFSRs differ");
-  faubtb.expect(")");
-  exu.seek("random.LFSR(maxPregSz)");
-  auto registers = std::max(core.at("numIntPhysRegisters").asInt(),
-                            core.at("numFpPhysRegisters").asInt());
-  fibonacci(p, tree,
-            {{"MaxPeriodFibonacciLFSR", {int(replacement)}},
-             {"MaxPeriodFibonacciLFSR_Variant2", {int(tageTables(tage))}},
-             {"MaxPeriodFibonacciLFSR_Variant3", {int(logWidth(registers))}}});
+  vector<LinkedClass> random{
+      {"MaxPeriodFibonacciLFSR", {int(replacement)}},
+      {"MaxPeriodFibonacciLFSR_Variant2", {int(tageTables(tage))}}};
+  if (tree.boom.filename() != "v3") {
+    Scala faubtb(readSource(tree.boom / "ifu/bpd/faubtb2.scala"));
+    faubtb.seek("LFSR(");
+    require(decimal(faubtb) == replacement,
+            "cache and BTB replacement LFSRs differ");
+    faubtb.expect(")");
+    Scala exu(readSource(tree.boom / "exu/core.scala"));
+    exu.seek("random.LFSR(maxPregSz)");
+    auto registers = std::max(core.at("numIntPhysRegisters").asInt(),
+                              core.at("numFpPhysRegisters").asInt());
+    random.push_back({"MaxPeriodFibonacciLFSR_Variant3",
+                      {int(logWidth(registers))}});
+  }
+  fibonacci(p, tree, random);
   vector<LinkedClass> sites;
   for (const auto &[key, site] : arbiters) {
     aggregate(p, "DecoupledIO_" + std::get<string>(site.arguments[0]));
     sites.push_back(site);
   }
   upstream::arbiters(p, tree, sites);
-  QueueSites instances;
+  for (auto &site : sites)
+    p.classes.at(site.key).base = site.key.substr(0, site.key.find("_Variant"));
+  QueueSites instances, passive;
   for (const auto &[key, site] : queues) {
     const auto &a = site.arguments;
     const auto &payload = std::get<string>(a[0]);
-    instances.add(p, key, payload, "DecoupledIO_" + payload,
-                  std::get<int>(a[1]), std::get<int>(a[2]),
-                  std::get<int>(a[3]));
+    // FrontendResp is passive and can be written as one aggregate. The
+    // predictor and fetch structures require Chisel's field-level writes.
+    auto &target = payload == "FrontendResp" ? passive : instances;
+    target.add(p, key, payload, "DecoupledIO_" + payload, std::get<int>(a[1]),
+               std::get<int>(a[2]), std::get<int>(a[3]));
   }
   instances.elaborate(p, tree, true);
+  if (!passive.sites.empty())
+    passive.elaborate(p, tree, false);
 }
 } // namespace native::upstream

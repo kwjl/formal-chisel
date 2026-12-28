@@ -152,7 +152,8 @@ void implementation(Module &m, const Tree &tree, const Boundary &b) {
         s.expect("Module(new");
         auto type = s.id();
         if (type == "BoomCore")
-          s.expect("(outer.roccCSRs)(outer.p)");
+          s.expect(tree.boom.filename() == "v3" ? "()(outer.p)"
+                                                : "(outer.roccCSRs)(outer.p)");
         else if (type == "LSU")
           s.expect("()(outer.p,outer.dcache.module.edge)");
         else if (type == "PTW" || type == "HellaCacheArbiter") {
@@ -268,14 +269,17 @@ Module tileBoundary(Program &p, const Tree &tree, const Boundary &b,
   m.instantiate("nexus", "BundleBridgeNexus_NoOutput", false);
   m.instantiate("nexus_1", "BundleBridgeNexus_TraceAux", false);
   m.instantiate("broadcast_2", "BundleBridgeNexus_NoOutput_Variant2", false);
-  if (!rocket) {
+  // BOOM v3 and Rocket have no intermediate cache buffers. The negotiated
+  // graph determines which instances and reverse-channel links to build.
+  bool buffered = !rocket && b.from("tlMasterXbar.node").sink.starts_with("buffer");
+  if (buffered) {
     m.instantiate("buffer", "TLBuffer_" + outer);
     m.instantiate("buffer_1", "TLBuffer_" + d);
   }
   m.instantiate("widget", "TLWidthWidget" + clkWidth);
   m.instantiate("dcache", rocket ? "DCache" : "BoomNonBlockingDCache");
   m.instantiate("frontend", rocket ? "Frontend" : "BoomFrontend");
-  if (!rocket)
+  if (buffered)
     m.instantiate("buffer_2", "TLBuffer_" + i);
   m.instantiate("widget_1", "TLWidthWidget" + clkWidth + "_Variant2");
   if (rocket) {
@@ -283,9 +287,11 @@ Module tileBoundary(Program &p, const Tree &tree, const Boundary &b,
     m.instantiate("widget_2",
                   "TLWidthWidget" +
                       to_string(params.at("core").at("xLen").asInt() / 8));
-    m.instantiate("buffer", "TLBuffer_" + outer);
-  } else
+  }
+  if (buffered)
     m.instantiate("buffer_3", "TLBuffer_" + outer + "_Variant2");
+  else
+    m.instantiate("buffer", "TLBuffer_" + outer);
   m.identity("tlOtherMastersNode", bus);
   for (auto &[sink, bridge, t] : vector<std::tuple<string, string, string>>{
            {"hartId", "hartid", bits(b.hartIdBits)},
@@ -314,7 +320,10 @@ Module tileBoundary(Program &p, const Tree &tree, const Boundary &b,
     m.identity("masterNode", "TLBundle_3");
     m.identity("dCacheTap", "TLBundle");
     m.assign("masterNodeIn", "tlOtherMastersNodeOut");
-    m.assign("buffer.auto.in", "tlMasterXbar.auto.anon_out");
+    if (buffered)
+      m.assign("buffer.auto.in", "tlMasterXbar.auto.anon_out");
+    else
+      linkTL(m, "tlOtherMastersNodeIn", "tlMasterXbar.auto.anon_out");
   }
   m.assign("intSinkNodeIn", "intXbar.auto.anon_out");
   m.assign("hartIdSinkNodeIn", "broadcast.auto.out");
@@ -332,15 +341,17 @@ Module tileBoundary(Program &p, const Tree &tree, const Boundary &b,
   if (rocket)
     m.assign("tlMasterXbar.auto.anon_in_0", "widget.auto.anon_out");
   else {
-    m.assign("buffer_3.auto.in", "masterNodeOut");
-    linkTL(m, "tlOtherMastersNodeIn", "buffer.auto.out");
+    m.assign(buffered ? "buffer_3.auto.in" : "buffer.auto.in", "masterNodeOut");
+    if (buffered)
+      linkTL(m, "tlOtherMastersNodeIn", "buffer.auto.out");
     m.assign("tlMasterXbar.auto.anon_in_0", "dCacheTapOut");
-    linkTL(m, "dCacheTapIn", "buffer_1.auto.out");
-    m.assign("buffer_1.auto.in", "widget.auto.anon_out");
+    linkTL(m, "dCacheTapIn", buffered ? "buffer_1.auto.out" : "widget.auto.anon_out");
+    if (buffered)
+      m.assign("buffer_1.auto.in", "widget.auto.anon_out");
   }
   m.assign("widget.auto.anon_in", "dcache.auto.out");
   m.assign("widget_1.auto.anon_in", "frontend.auto.icache_master_out");
-  if (rocket)
+  if (!buffered)
     m.assign("tlMasterXbar.auto.anon_in_1", "widget_1.auto.anon_out");
   else {
     m.assign("tlMasterXbar.auto.anon_in_1", "buffer_2.auto.out");
@@ -355,7 +366,7 @@ Module tileBoundary(Program &p, const Tree &tree, const Boundary &b,
   for (auto pin : {"halt", "cease", "wfi"})
     m.assign("auto." + string(pin) + "_out", string(pin) + "NodeOut");
   linkTL(m, "auto.buffer_out",
-         rocket ? "buffer.auto.out" : "buffer_3.auto.out");
+         buffered ? "buffer_3.auto.out" : "buffer.auto.out");
   return m;
 }
 } // namespace

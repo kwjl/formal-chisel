@@ -1,0 +1,13 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// hardfloat/hardfloat/src/main/scala/RoundAnyRawFNToRecFN.scala 295:5
+class RoundRawFNToRecFN_e5_s11 as RoundRawFNToRecFN_e5_s11 {
+  output io: Bundle_40
+  val roundAnyRawFNToRecFN = Module(RoundAnyRawFNToRecFN_ie5_is13_oe5_os11)
+  roundAnyRawFNToRecFN.io.invalidExc := io.invalidExc
+  roundAnyRawFNToRecFN.io.infiniteExc := io.infiniteExc
+  connect(RawFloat, roundAnyRawFNToRecFN.io.in, io.in)
+  roundAnyRawFNToRecFN.io.roundingMode := io.roundingMode
+  roundAnyRawFNToRecFN.io.detectTininess := io.detectTininess
+  io.out := roundAnyRawFNToRecFN.io.out
+  io.exceptionFlags := roundAnyRawFNToRecFN.io.exceptionFlags
+}

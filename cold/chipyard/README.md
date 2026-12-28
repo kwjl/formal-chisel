@@ -14,7 +14,7 @@ make check-chipyard                   # requires Icarus Verilog and vvp
 
 For **JVM-free integrated hardware**, run `make chipyard-native-systems`
 or `make chipyard-native-boom64`. See the [native system guide](NATIVE.md)
-for the 12 supported configurations, hardware differences, boot tests and
+for the 16 supported configurations, hardware differences, boot tests and
 matched benchmark. These variants target `NativeSystem` and use their own
 output directory under `build/chipyard/native-systems`.
 
@@ -28,7 +28,7 @@ make chipyard-soc-reference
 make chipyard-soc-reference CY_CORES="shuttle3 vexii"
 make chipyard-soc-reference CY_CORES=mixed CY_HARTS=4
 make chipyard-boom64
-make chipyard-all                      # 10 standalone, 12 native systems, 16 reference systems
+make chipyard-all                      # 14 standalone, 16 native systems, 16 reference systems
 make check-chipyard-systems            # also lower every system to CIRCT HW
 ```
 
@@ -43,12 +43,17 @@ make check-chipyard-systems            # also lower every system to CIRCT HW
 | `sodor1`, `sodor2`, `sodor5` | RV32, split memory ports | SodorTile with asynchronous scratchpad |
 | `sodor3`, `sodor3-single` | RV32, two ports or one shared port | SodorTile with synchronous scratchpad |
 | `sodor-ucode` | RV32, microcoded, one port | SodorTile with asynchronous scratchpad |
-| `boom3` | — | Large BOOM v3 |
+| `boom3` | Large BOOM v3 tile | Large BOOM v3 |
 | `mixed` | — | Big Rocket and Large BOOM v4 |
-| `shuttle`, `shuttle3` | — | Two-wide and three-wide Shuttle |
-| `vexii` | — | VexiiRiscv TileLink |
+| `shuttle`, `shuttle3` | Two-wide and three-wide Shuttle tiles | Two-wide and three-wide Shuttle |
+| `vexii` | Two-lane VexiiRiscv tile | VexiiRiscv TileLink |
 
-Both native modes reject reference-only choices. The reference defaults
+Every row supports an integrated JVM-free system. The four new standalone
+targets each expose a single coherent client with a 128-bit TileLink bus.
+The generated `fabric.json` describes the expected manager. Their Lean
+checks cover the source-ID space. `mixed` is a system-only selection.
+
+The reference defaults
 to one hart, or two for `mixed`. The driver accepts counts from 1 to 64,
 subject to each upstream generator's limits. Sodor supports exactly one
 hart. Mixed systems have at least two harts and allocate the extra hart
@@ -70,11 +75,12 @@ python3 cold/chipyard/build.py --system-reference --cores ibex --out build/demo
 
 Each configuration is checked in a fresh directory before replacing its
 own prior output. Keep user files outside managed output directories.
-`native/<name>/` and `systems/<name>-<harts>/` each contain a relative
+`native/<name>/`, `native-systems/<name>-<harts>/` and
+`systems/<name>-<harts>/` each contain a relative
 `filelist.f`, the RTL, Lean proof files and `manifest.json` with the top,
 hart count and SHA-256 digests. Use the file list from its own directory.
-Separate systems each define `ChipyardSystem` and should be compiled separately.
-The system directory also contains `system.dts`, `system.dtb` and
+Compile each system separately. The native top is `NativeSystem` and the
+Scala reference top is `ChipyardSystem`. The reference directory also contains `system.dts`, `system.dtb` and
 `harts.txt` (ID width followed by tile IDs in configuration order).
 
 ## Hardware boundaries

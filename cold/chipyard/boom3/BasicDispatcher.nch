@@ -1,0 +1,52 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/dispatch.scala 43:7
+class BasicDispatcher as BasicDispatcher {
+  input clock: Clock
+  input reset: Reset
+  output io: DispatchIO
+  val _ren_readys_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _ren_readys_WIRE[${i}] := io.dis_uops.0[${i}].ready
+  }
+  val ren_readys_hi = cat(_ren_readys_WIRE[2], _ren_readys_WIRE[1])
+  val _ren_readys_T = cat(ren_readys_hi, _ren_readys_WIRE[0])
+  val _ren_readys_WIRE_1 = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _ren_readys_WIRE_1[${i}] := io.dis_uops.1[${i}].ready
+  }
+  val ren_readys_hi_1 = cat(_ren_readys_WIRE_1[2], _ren_readys_WIRE_1[1])
+  val _ren_readys_T_1 = cat(ren_readys_hi_1, _ren_readys_WIRE_1[0])
+  val _ren_readys_WIRE_2 = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _ren_readys_WIRE_2[${i}] := io.dis_uops.2[${i}].ready
+  }
+  val ren_readys_hi_2 = cat(_ren_readys_WIRE_2[2], _ren_readys_WIRE_2[1])
+  val _ren_readys_T_2 = cat(ren_readys_hi_2, _ren_readys_WIRE_2[0])
+  val _ren_readys_T_3 = and(_ren_readys_T, _ren_readys_T_1)
+  val ren_readys = and(_ren_readys_T_3, _ren_readys_T_2)
+  for i in 0 until 3 {
+    val _io_ren_uops_${i}_ready_T = bits(ren_readys, ${i}, ${i})
+    io.ren_uops[${i}].ready := _io_ren_uops_${i}_ready_T
+  }
+  for i in 0 until 3 {
+    val _io_dis_uops_0_${i}_valid_T = and(io.ren_uops[${i}].bits.iq_type, 2.U(2.W))
+    val _io_dis_uops_0_${i}_valid_T_1 = neq(_io_dis_uops_0_${i}_valid_T, 0.U(1.W))
+    val _io_dis_uops_0_${i}_valid_T_2 = and(io.ren_uops[${i}].valid, _io_dis_uops_0_${i}_valid_T_1)
+    io.dis_uops.0[${i}].valid := _io_dis_uops_0_${i}_valid_T_2
+    io.dis_uops.0[${i}].bits := io.ren_uops[${i}].bits
+  }
+  for i in 0 until 3 {
+    val _io_dis_uops_1_${i}_valid_T = and(io.ren_uops[${i}].bits.iq_type, 1.U(1.W))
+    val _io_dis_uops_1_${i}_valid_T_1 = neq(_io_dis_uops_1_${i}_valid_T, 0.U(1.W))
+    val _io_dis_uops_1_${i}_valid_T_2 = and(io.ren_uops[${i}].valid, _io_dis_uops_1_${i}_valid_T_1)
+    io.dis_uops.1[${i}].valid := _io_dis_uops_1_${i}_valid_T_2
+    io.dis_uops.1[${i}].bits := io.ren_uops[${i}].bits
+  }
+  for i in 0 until 3 {
+    val _io_dis_uops_2_${i}_valid_T = and(io.ren_uops[${i}].bits.iq_type, 4.U(3.W))
+    val _io_dis_uops_2_${i}_valid_T_1 = neq(_io_dis_uops_2_${i}_valid_T, 0.U(1.W))
+    val _io_dis_uops_2_${i}_valid_T_2 = and(io.ren_uops[${i}].valid, _io_dis_uops_2_${i}_valid_T_1)
+    io.dis_uops.2[${i}].valid := _io_dis_uops_2_${i}_valid_T_2
+    io.dis_uops.2[${i}].bits := io.ren_uops[${i}].bits
+  }
+}

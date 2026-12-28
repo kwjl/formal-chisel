@@ -1,0 +1,247 @@
+// VexiiRiscv and SpinalHDL library. See LICENSE.vexii and LICENSE.spinal-lib.
+class StreamFifo_1 as StreamFifo_1 {
+  input io_push_valid: U1
+  output io_push_ready: U1
+  input io_push_payload_id: U2
+  input io_push_payload_address: U32
+  input io_push_payload_fromUnique: U1
+  input io_push_payload_fromShared: U1
+  input io_push_payload_toShared: U1
+  input io_push_payload_toUnique: U1
+  input io_push_payload_allowShared: U1
+  input io_push_payload_allowUnique: U1
+  input io_push_payload_getDirtyData: U1
+  input io_push_payload_redo: U1
+  input io_push_payload_writeback: U1
+  output io_pop_valid: U1
+  input io_pop_ready: U1
+  output io_pop_payload_id: U2
+  output io_pop_payload_address: U32
+  output io_pop_payload_fromUnique: U1
+  output io_pop_payload_fromShared: U1
+  output io_pop_payload_toShared: U1
+  output io_pop_payload_toUnique: U1
+  output io_pop_payload_allowShared: U1
+  output io_pop_payload_allowUnique: U1
+  output io_pop_payload_getDirtyData: U1
+  output io_pop_payload_redo: U1
+  output io_pop_payload_writeback: U1
+  input io_flush: U1
+  output io_occupancy: U2
+  output io_availability: U2
+  input clk: Clock
+  input reset: U1
+  val _zz_1 = Wire(U1)
+  _zz_1 := DontCare
+  io_push_ready := DontCare
+  io_pop_valid := DontCare
+  io_pop_payload_id := DontCare
+  io_pop_payload_address := DontCare
+  io_pop_payload_fromUnique := DontCare
+  io_pop_payload_fromShared := DontCare
+  io_pop_payload_toShared := DontCare
+  io_pop_payload_toUnique := DontCare
+  io_pop_payload_allowShared := DontCare
+  io_pop_payload_allowUnique := DontCare
+  io_pop_payload_getDirtyData := DontCare
+  io_pop_payload_redo := DontCare
+  io_pop_payload_writeback := DontCare
+  io_occupancy := DontCare
+  io_availability := DontCare
+  val logic_ptr_doPush = Wire(U1)
+  logic_ptr_doPush := DontCare
+  val logic_ptr_doPop = Wire(U1)
+  logic_ptr_doPop := DontCare
+  val logic_ptr_full = Wire(U1)
+  logic_ptr_full := DontCare
+  val logic_ptr_empty = Wire(U1)
+  logic_ptr_empty := DontCare
+  val logic_ptr_push = RegInit(U2, clk, asAsyncReset(reset), 0.U(2.W))
+  val logic_ptr_pop = RegInit(U2, clk, asAsyncReset(reset), 0.U(2.W))
+  val logic_ptr_occupancy = Wire(U2)
+  logic_ptr_occupancy := DontCare
+  val logic_ptr_popOnIo = Wire(U2)
+  logic_ptr_popOnIo := DontCare
+  val when_Stream_l1269 = Wire(U1)
+  when_Stream_l1269 := DontCare
+  val logic_ptr_wentUp = RegInit(U1, clk, asAsyncReset(reset), 0.U(1.W))
+  val io_push_fire = Wire(U1)
+  io_push_fire := DontCare
+  val logic_push_onRam_write_valid = Wire(U1)
+  logic_push_onRam_write_valid := DontCare
+  val logic_push_onRam_write_payload_address = Wire(U1)
+  logic_push_onRam_write_payload_address := DontCare
+  val logic_push_onRam_write_payload_data_id = Wire(U2)
+  logic_push_onRam_write_payload_data_id := DontCare
+  val logic_push_onRam_write_payload_data_address = Wire(U32)
+  logic_push_onRam_write_payload_data_address := DontCare
+  val logic_push_onRam_write_payload_data_fromUnique = Wire(U1)
+  logic_push_onRam_write_payload_data_fromUnique := DontCare
+  val logic_push_onRam_write_payload_data_fromShared = Wire(U1)
+  logic_push_onRam_write_payload_data_fromShared := DontCare
+  val logic_push_onRam_write_payload_data_toShared = Wire(U1)
+  logic_push_onRam_write_payload_data_toShared := DontCare
+  val logic_push_onRam_write_payload_data_toUnique = Wire(U1)
+  logic_push_onRam_write_payload_data_toUnique := DontCare
+  val logic_push_onRam_write_payload_data_allowShared = Wire(U1)
+  logic_push_onRam_write_payload_data_allowShared := DontCare
+  val logic_push_onRam_write_payload_data_allowUnique = Wire(U1)
+  logic_push_onRam_write_payload_data_allowUnique := DontCare
+  val logic_push_onRam_write_payload_data_getDirtyData = Wire(U1)
+  logic_push_onRam_write_payload_data_getDirtyData := DontCare
+  val logic_push_onRam_write_payload_data_redo = Wire(U1)
+  logic_push_onRam_write_payload_data_redo := DontCare
+  val logic_push_onRam_write_payload_data_writeback = Wire(U1)
+  logic_push_onRam_write_payload_data_writeback := DontCare
+  val logic_pop_addressGen_valid = Wire(U1)
+  logic_pop_addressGen_valid := DontCare
+  val logic_pop_addressGen_ready = Wire(U1)
+  logic_pop_addressGen_ready := DontCare
+  val logic_pop_addressGen_payload = Wire(U1)
+  logic_pop_addressGen_payload := DontCare
+  val logic_pop_addressGen_fire = Wire(U1)
+  logic_pop_addressGen_fire := DontCare
+  val logic_pop_async_readed_id = Wire(U2)
+  logic_pop_async_readed_id := DontCare
+  val logic_pop_async_readed_address = Wire(U32)
+  logic_pop_async_readed_address := DontCare
+  val logic_pop_async_readed_fromUnique = Wire(U1)
+  logic_pop_async_readed_fromUnique := DontCare
+  val logic_pop_async_readed_fromShared = Wire(U1)
+  logic_pop_async_readed_fromShared := DontCare
+  val logic_pop_async_readed_toShared = Wire(U1)
+  logic_pop_async_readed_toShared := DontCare
+  val logic_pop_async_readed_toUnique = Wire(U1)
+  logic_pop_async_readed_toUnique := DontCare
+  val logic_pop_async_readed_allowShared = Wire(U1)
+  logic_pop_async_readed_allowShared := DontCare
+  val logic_pop_async_readed_allowUnique = Wire(U1)
+  logic_pop_async_readed_allowUnique := DontCare
+  val logic_pop_async_readed_getDirtyData = Wire(U1)
+  logic_pop_async_readed_getDirtyData := DontCare
+  val logic_pop_async_readed_redo = Wire(U1)
+  logic_pop_async_readed_redo := DontCare
+  val logic_pop_async_readed_writeback = Wire(U1)
+  logic_pop_async_readed_writeback := DontCare
+  val _zz_logic_pop_async_readed_id = Wire(U43)
+  _zz_logic_pop_async_readed_id := DontCare
+  val logic_pop_addressGen_translated_valid = Wire(U1)
+  logic_pop_addressGen_translated_valid := DontCare
+  val logic_pop_addressGen_translated_ready = Wire(U1)
+  logic_pop_addressGen_translated_ready := DontCare
+  val logic_pop_addressGen_translated_payload_id = Wire(U2)
+  logic_pop_addressGen_translated_payload_id := DontCare
+  val logic_pop_addressGen_translated_payload_address = Wire(U32)
+  logic_pop_addressGen_translated_payload_address := DontCare
+  val logic_pop_addressGen_translated_payload_fromUnique = Wire(U1)
+  logic_pop_addressGen_translated_payload_fromUnique := DontCare
+  val logic_pop_addressGen_translated_payload_fromShared = Wire(U1)
+  logic_pop_addressGen_translated_payload_fromShared := DontCare
+  val logic_pop_addressGen_translated_payload_toShared = Wire(U1)
+  logic_pop_addressGen_translated_payload_toShared := DontCare
+  val logic_pop_addressGen_translated_payload_toUnique = Wire(U1)
+  logic_pop_addressGen_translated_payload_toUnique := DontCare
+  val logic_pop_addressGen_translated_payload_allowShared = Wire(U1)
+  logic_pop_addressGen_translated_payload_allowShared := DontCare
+  val logic_pop_addressGen_translated_payload_allowUnique = Wire(U1)
+  logic_pop_addressGen_translated_payload_allowUnique := DontCare
+  val logic_pop_addressGen_translated_payload_getDirtyData = Wire(U1)
+  logic_pop_addressGen_translated_payload_getDirtyData := DontCare
+  val logic_pop_addressGen_translated_payload_redo = Wire(U1)
+  logic_pop_addressGen_translated_payload_redo := DontCare
+  val logic_pop_addressGen_translated_payload_writeback = Wire(U1)
+  logic_pop_addressGen_translated_payload_writeback := DontCare
+  val logic_ram = Mem(2, U43)
+  when (_zz_1) {
+    val logic_ram_port0_lane0 = memPort(logic_ram, write, logic_push_onRam_write_payload_address, clk)
+    logic_ram_port0_lane0 := bits(cat(logic_push_onRam_write_payload_data_writeback, cat(logic_push_onRam_write_payload_data_redo, cat(logic_push_onRam_write_payload_data_getDirtyData, cat(logic_push_onRam_write_payload_data_allowUnique, cat(logic_push_onRam_write_payload_data_allowShared, cat(logic_push_onRam_write_payload_data_toUnique, cat(logic_push_onRam_write_payload_data_toShared, cat(logic_push_onRam_write_payload_data_fromShared, cat(logic_push_onRam_write_payload_data_fromUnique, cat(logic_push_onRam_write_payload_data_address, logic_push_onRam_write_payload_data_id)))))))))), 42, 0)
+  }
+  val logic_ram_port1 = Wire(U43)
+  val logic_ram_port1_lane0 = memPort(logic_ram, read, logic_pop_addressGen_payload, clk)
+  logic_ram_port1 := logic_ram_port1_lane0
+  _zz_1 := 0.U(1.W)
+  when_Stream_l1269 := neq(logic_ptr_doPush, logic_ptr_doPop)
+  when (when_Stream_l1269) {
+    logic_ptr_wentUp := logic_ptr_doPush
+  }
+  when (io_flush) {
+    logic_ptr_wentUp := 0.U(1.W)
+  }
+  logic_ptr_full := eq(xor(xor(logic_ptr_push, logic_ptr_popOnIo), 2.U(2.W)), 0.U(2.W))
+  logic_ptr_empty := eq(logic_ptr_push, logic_ptr_pop)
+  when (logic_ptr_doPush) {
+    logic_ptr_push := bits(add(logic_ptr_push, 1.U(2.W)), 1, 0)
+  }
+  when (logic_ptr_doPop) {
+    logic_ptr_pop := bits(add(logic_ptr_pop, 1.U(2.W)), 1, 0)
+  }
+  when (io_flush) {
+    logic_ptr_push := 0.U(2.W)
+    logic_ptr_pop := 0.U(2.W)
+  }
+  logic_ptr_occupancy := bits(sub(logic_ptr_push, logic_ptr_popOnIo), 1, 0)
+  io_push_ready := not(logic_ptr_full)
+  io_push_fire := and(io_push_valid, io_push_ready)
+  logic_ptr_doPush := io_push_fire
+  when (logic_push_onRam_write_valid) {
+    _zz_1 := 1.U(1.W)
+  }
+  logic_push_onRam_write_valid := io_push_fire
+  logic_push_onRam_write_payload_address := bits(logic_ptr_push, 0, 0)
+  logic_push_onRam_write_payload_data_id := io_push_payload_id
+  logic_push_onRam_write_payload_data_address := io_push_payload_address
+  logic_push_onRam_write_payload_data_fromUnique := io_push_payload_fromUnique
+  logic_push_onRam_write_payload_data_fromShared := io_push_payload_fromShared
+  logic_push_onRam_write_payload_data_toShared := io_push_payload_toShared
+  logic_push_onRam_write_payload_data_toUnique := io_push_payload_toUnique
+  logic_push_onRam_write_payload_data_allowShared := io_push_payload_allowShared
+  logic_push_onRam_write_payload_data_allowUnique := io_push_payload_allowUnique
+  logic_push_onRam_write_payload_data_getDirtyData := io_push_payload_getDirtyData
+  logic_push_onRam_write_payload_data_redo := io_push_payload_redo
+  logic_push_onRam_write_payload_data_writeback := io_push_payload_writeback
+  logic_pop_addressGen_valid := not(logic_ptr_empty)
+  logic_pop_addressGen_payload := bits(logic_ptr_pop, 0, 0)
+  logic_pop_addressGen_fire := and(logic_pop_addressGen_valid, logic_pop_addressGen_ready)
+  logic_ptr_doPop := logic_pop_addressGen_fire
+  _zz_logic_pop_async_readed_id := logic_ram_port1
+  logic_pop_async_readed_id := bits(_zz_logic_pop_async_readed_id, 1, 0)
+  logic_pop_async_readed_address := bits(_zz_logic_pop_async_readed_id, 33, 2)
+  logic_pop_async_readed_fromUnique := bits(_zz_logic_pop_async_readed_id, 34, 34)
+  logic_pop_async_readed_fromShared := bits(_zz_logic_pop_async_readed_id, 35, 35)
+  logic_pop_async_readed_toShared := bits(_zz_logic_pop_async_readed_id, 36, 36)
+  logic_pop_async_readed_toUnique := bits(_zz_logic_pop_async_readed_id, 37, 37)
+  logic_pop_async_readed_allowShared := bits(_zz_logic_pop_async_readed_id, 38, 38)
+  logic_pop_async_readed_allowUnique := bits(_zz_logic_pop_async_readed_id, 39, 39)
+  logic_pop_async_readed_getDirtyData := bits(_zz_logic_pop_async_readed_id, 40, 40)
+  logic_pop_async_readed_redo := bits(_zz_logic_pop_async_readed_id, 41, 41)
+  logic_pop_async_readed_writeback := bits(_zz_logic_pop_async_readed_id, 42, 42)
+  logic_pop_addressGen_translated_valid := logic_pop_addressGen_valid
+  logic_pop_addressGen_ready := logic_pop_addressGen_translated_ready
+  logic_pop_addressGen_translated_payload_id := logic_pop_async_readed_id
+  logic_pop_addressGen_translated_payload_address := logic_pop_async_readed_address
+  logic_pop_addressGen_translated_payload_fromUnique := logic_pop_async_readed_fromUnique
+  logic_pop_addressGen_translated_payload_fromShared := logic_pop_async_readed_fromShared
+  logic_pop_addressGen_translated_payload_toShared := logic_pop_async_readed_toShared
+  logic_pop_addressGen_translated_payload_toUnique := logic_pop_async_readed_toUnique
+  logic_pop_addressGen_translated_payload_allowShared := logic_pop_async_readed_allowShared
+  logic_pop_addressGen_translated_payload_allowUnique := logic_pop_async_readed_allowUnique
+  logic_pop_addressGen_translated_payload_getDirtyData := logic_pop_async_readed_getDirtyData
+  logic_pop_addressGen_translated_payload_redo := logic_pop_async_readed_redo
+  logic_pop_addressGen_translated_payload_writeback := logic_pop_async_readed_writeback
+  io_pop_valid := logic_pop_addressGen_translated_valid
+  logic_pop_addressGen_translated_ready := io_pop_ready
+  io_pop_payload_id := logic_pop_addressGen_translated_payload_id
+  io_pop_payload_address := logic_pop_addressGen_translated_payload_address
+  io_pop_payload_fromUnique := logic_pop_addressGen_translated_payload_fromUnique
+  io_pop_payload_fromShared := logic_pop_addressGen_translated_payload_fromShared
+  io_pop_payload_toShared := logic_pop_addressGen_translated_payload_toShared
+  io_pop_payload_toUnique := logic_pop_addressGen_translated_payload_toUnique
+  io_pop_payload_allowShared := logic_pop_addressGen_translated_payload_allowShared
+  io_pop_payload_allowUnique := logic_pop_addressGen_translated_payload_allowUnique
+  io_pop_payload_getDirtyData := logic_pop_addressGen_translated_payload_getDirtyData
+  io_pop_payload_redo := logic_pop_addressGen_translated_payload_redo
+  io_pop_payload_writeback := logic_pop_addressGen_translated_payload_writeback
+  logic_ptr_popOnIo := logic_ptr_pop
+  io_occupancy := logic_ptr_occupancy
+  io_availability := bits(sub(2.U(2.W), logic_ptr_occupancy), 1, 0)
+}

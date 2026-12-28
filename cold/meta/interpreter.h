@@ -38,6 +38,8 @@ struct LinkContext {
     string owner, name;
   };
   vector<Method> methods;
+  // Include source locations in emitted Chisel assertion diagnostics.
+  bool sourceLocations = false;
 };
 void buildLinked(Program &, const fs::path &file, const string &top,
                  const std::map<string, int> &params, const LinkContext &links);

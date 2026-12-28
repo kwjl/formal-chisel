@@ -292,6 +292,7 @@ Signature signature(Slice s) {
   Signature args;
   for (auto each : split(s)) {
     Reader arg{each};
+    arg.eat("val");
     string key = arg.next().name;
     arg.need(":");
     string type = arg.next().name;
@@ -340,6 +341,8 @@ struct Evaluator {
 
   path boom;
   void importBoom();
+  path shuttle;
+  void importShuttle();
   void load(const path &file);
   void extend(Slice s, const Env &scope);
   void install(const string &name, Slice args, const Env &scope);
@@ -389,6 +392,11 @@ void Evaluator::load(const path &file) {
         // evaluator's import scope. Other Scala code in the files is inert.
         static const std::set<string> known = {"BoomTileParams",
                                                "BoomTileAttachParams",
+                                               "ShuttleTileParams",
+                                               "ShuttleTileAttachParams",
+                                               "ShuttleCrossingParams",
+                                               "ShuttleCoreParams",
+                                               "ShuttleDCacheParams",
                                                "RocketTileAttachParams",
                                                "RocketTileParams",
                                                "RocketTileBoundaryBufferParams",
@@ -403,7 +411,8 @@ void Evaluator::load(const path &file) {
                                                "MulDivParams"};
         if (known.contains(name))
           products.emplace(name, signature(params));
-        if (name == "BoomCoreParams" || name == "RocketCoreParams") {
+        if (name == "BoomCoreParams" || name == "RocketCoreParams" ||
+            name == "ShuttleCoreParams" || name == "ShuttleTileParams") {
           size_t b = index(r.rest, "{");
           if (b >= r.rest.size())
             fail("missing core body");
@@ -413,6 +422,11 @@ void Evaluator::load(const path &file) {
       if (!r.eat("extends") || r.rest.empty() ||
           (file.filename() != "Configs.scala" &&
            file.filename() != "config-mixins.scala"))
+        continue;
+      // The imported shuttle.common.With*Shuttle* mixins share a file
+      // with cache overrides whose simple names shadow Rocket imports.
+      if (file == shuttle / "common/Configs.scala" &&
+          name.find("Shuttle") == string::npos)
         continue;
       string parent = r.next().name;
       string typeArg;
@@ -436,13 +450,14 @@ void Evaluator::load(const path &file) {
         if (t.name == "{") {
           Slice body = t.children;
           for (size_t i = 0; i + 3 < body.size(); ++i) {
-            if (body[i].name == "val" && body[i + 1].name.starts_with("IQ_") &&
+            if (body[i].name == "val" && (body[i + 1].name.starts_with("IQ_") ||
+                body[i + 1].name.starts_with("IQT_")) &&
                 body[i + 2].name == "=") {
               size_t end = i + 3;
               while (end < body.size() && body[end].line == body[i].line)
                 ++end;
               auto value = expr(body.subspan(i + 3, end - i - 3), {});
-              if (value.type != "Int" ||
+              if ((value.type != "Int" && value.type != "UInt") ||
                   !constants.emplace(body[i + 1].name, std::move(value)).second)
                 bad(body.subspan(i), "invalid IQ constant");
             }
@@ -467,8 +482,18 @@ void Evaluator::importBoom() {
   boom.clear();
 }
 
+void Evaluator::importShuttle() {
+  if (shuttle.empty() || !std::filesystem::exists(shuttle))
+    return;
+  for (auto file : {"common/Configs.scala", "common/Parameters.scala",
+                    "common/Tile.scala", "dmem/DCache.scala"})
+    load(shuttle / file);
+  shuttle.clear();
+}
+
 Evaluator::Evaluator(const path &sources, int beat, int blockSize, int bits)
     : boom(sources / "boom/src/main/scala/v4") {
+  shuttle = sources / "shuttle/src/main/scala";
   auto rocket = sources / "rocket-chip/src/main/scala";
   for (auto path :
        {"rocket/Configs.scala", "rocket/RocketCore.scala",
@@ -554,6 +579,8 @@ void Evaluator::install(const string &name, Slice args, const Env &scope) {
     extend(args, scope);
     return;
   }
+  if (!classes.contains(name) && name.find("Shuttle") != string::npos)
+    importShuttle();
   if (!classes.contains(name))
     importBoom();
   auto it = classes.find(name);
@@ -716,6 +743,7 @@ V Evaluator::construct(const string &name, Slice args, const Env &scope) {
                                           "HierarchicalElementSlavePortParams",
                                           "NoResetCrossing",
                                           "BTBParams",
+                                          "BHTParams",
                                           "ClockSinkParameters",
                                           "SystemBusParams",
                                           "BoomTageParams",
@@ -741,7 +769,8 @@ void Evaluator::derive(V &v) {
         continue;
       auto key = s[i + 1].name;
       if (key != "xLen" && key != "fetchWidth" && key != "decodeWidth" &&
-          key != "retireWidth" && key != "instBits")
+          key != "retireWidth" && key != "instBits" &&
+          !(v.type == "ShuttleTileParams" && key == "dcache"))
         continue;
       auto rest = s.subspan(i + 2);
       auto n = index(rest, "=");
@@ -949,6 +978,8 @@ V Evaluator::expr(Slice s, const Env &scope) {
     value = V::string(name.substr(1, name.size() - 2));
   } else if (std::isdigit(static_cast<unsigned char>(name[0])))
     value = V::integer(integer(name));
+  else if (name == "-" && r.rest.size() == 1)
+    value = V::integer(-integer(r.next().name));
   else if (auto it = scope.find(name); it != scope.end()) {
     auto &v = it->second;
     if (v.type == "View" && r.is("(")) {
@@ -964,7 +995,8 @@ V Evaluator::expr(Slice s, const Env &scope) {
       value = v;
   } else if (auto it = constants.find(name); it != constants.end())
     value = it->second;
-  else if (name == "None" || name == "InSubsystem" || name == "CBUS")
+  else if (name == "None" || name == "InSubsystem" || name == "CBUS" ||
+           name == "SBUS")
     value = V(name);
   else if (name == "Some" || name == "BigInt")
     value = expr(r.group("("), scope);
@@ -1062,6 +1094,20 @@ V Evaluator::expr(Slice s, const Env &scope) {
       for (auto &item : value.items)
         n = std::max(n, item.asInt());
       value = V::integer(n);
+    } else if (method == "U" && value.type == "Int") {
+      // BOOM v3 uses UInt literals for its issue queue tags. Keep their
+      // hardware type until .litValue converts them back to BigInt.
+      Reader width{r.group("(")};
+      auto n = expr(width.rest.first(index(width.rest, ".")), scope).asInt();
+      width.next();
+      width.need(".");
+      width.need("W");
+      width.done();
+      auto number = value.asInt();
+      if (n < 1 || number < 0 || int(std::bit_width(unsigned(number))) > n)
+        bad(s, "invalid UInt literal width");
+      value = V("UInt");
+      value.fields.emplace("litValue", V::integer(number));
     } else if (method == "beatBits" && value.type == "SystemBusParams")
       value = V::integer(checked(int64_t(value.at("beatBytes").asInt()) * 8));
     else {
@@ -1226,8 +1272,10 @@ V Evaluator::predictor(Slice s, const Env &scope) {
 } // namespace
 
 Config evaluate(const path &sources, string_view expression, int beat,
-                int block, int bits) {
+                int block, int bits, bool boomV3) {
   Evaluator evaluator(sources, beat, block, bits);
+  if (boomV3)
+    evaluator.boom = sources / "boom/src/main/scala/v3";
   auto tokens = Lexer{expression}.group();
   evaluator.extend(tokens, {});
   auto lookup = [&](const string &key) { return evaluator.lookup(0, key); };
@@ -1237,6 +1285,7 @@ Config evaluate(const path &sources, string_view expression, int beat,
     fail("NumTiles disagrees with TilesLocated");
   for (auto &tile : tiles.items) {
     if (tile.type != "BoomTileAttachParams" &&
+        tile.type != "ShuttleTileAttachParams" &&
         tile.type != "RocketTileAttachParams")
       fail("unsupported attachment " + tile.type);
     auto &params = tile.at("tileParams");

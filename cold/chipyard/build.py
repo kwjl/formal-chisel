@@ -14,9 +14,9 @@ from sources import ROOT, circt_verilog
 
 SODOR = {"sodor1": (1, 2), "sodor2": (2, 2), "sodor3": (3, 2),
          "sodor3-single": (3, 1), "sodor5": (5, 2), "sodor-ucode": (0, 1)}
-NATIVE = ("rocket", "boom", "ibex", "cva6", *SODOR)
-NATIVE_SYSTEM = (*NATIVE, "mixed")
-SYSTEM = (*NATIVE, "boom3", "mixed", "shuttle", "shuttle3", "vexii")
+COHERENT_TILES = ("boom3", "shuttle", "shuttle3", "vexii")
+NATIVE = ("rocket", "boom", "ibex", "cva6", *SODOR, *COHERENT_TILES)
+NATIVE_SYSTEM = SYSTEM = (*NATIVE, "mixed")
 
 
 def configurations(args):
@@ -59,7 +59,10 @@ def native(core, n, out):
         subprocess.run([sys.executable, "tests/boom.py", "--cores", str(n), "--tile", core,
                         "--sv", out / f"{top}.sv"], cwd=ROOT, check=True)
         return top
-    if core in SODOR:
+    if core in COHERENT_TILES:
+        import native_system
+        top = native_system.standalone(out, core, lean)
+    elif core in SODOR:
         import sodor
         top = sodor.build(out, *SODOR[core])
         lean(out, "TrapAddress.lean", sodor.proof(out))
@@ -74,6 +77,7 @@ def native(core, n, out):
     else:
         raise ValueError(core)
     subprocess.run([circt_verilog(), "--ir-hw", "--single-unit", f"--top={top}",
+                    *(["-DSYNTHESIS"] if core in COHERENT_TILES else []),
                     "@filelist.f", "-o", os.devnull], cwd=out, check=True)
     return top
 

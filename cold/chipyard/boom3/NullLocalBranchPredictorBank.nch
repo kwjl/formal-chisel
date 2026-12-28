@@ -1,0 +1,9 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/ifu/bpd/local.scala 38:7
+class NullLocalBranchPredictorBank as NullLocalBranchPredictorBank {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_20
+  io.f1_lhist := 0.U(1.W)
+  io.f3_lhist := 0.U(1.W)
+}

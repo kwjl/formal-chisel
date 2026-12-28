@@ -1,0 +1,289 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// src/main/scala/common/Tile.scala 281:7
+class ShuttleTile as ShuttleTile {
+  input clock: Clock
+  input reset: U1
+  output auto: AutoBundle_16
+  val tlMasterXbar = Module(TLXbar_MasterXbar_ShuttleTile_i2_o1_a32d64s4k4z4c)
+  tlMasterXbar.clock := clock
+  tlMasterXbar.reset := reset
+  val tlSlaveXbar = Module(TLXbar_SlaveXbar_ShuttleTile_i0_o0_a1d8s1k1z1u)
+  tlSlaveXbar.clock := clock
+  tlSlaveXbar.reset := reset
+  val intXbar = Module(IntXbar_i4_o1)
+  val broadcast = Module(BundleBridgeNexus_UInt10)
+  val broadcast_1 = Module(BundleBridgeNexus_UInt32)
+  val nexus = Module(BundleBridgeNexus_NoOutput)
+  val nexus_1 = Module(BundleBridgeNexus_TraceAux)
+  val broadcast_2 = Module(BundleBridgeNexus_NoOutput_Variant2)
+  val frontend = Module(ShuttleFrontend)
+  frontend.clock := clock
+  frontend.reset := reset
+  val buffer = Module(TLBuffer_a32d64s1k4z4u)
+  buffer.clock := clock
+  buffer.reset := reset
+  val widget = Module(TLWidthWidget8)
+  widget.clock := clock
+  widget.reset := reset
+  val dcache = Module(ShuttleDCache)
+  dcache.clock := clock
+  dcache.reset := reset
+  val buffer_1 = Module(TLBuffer_a32d64s3k4z4c)
+  buffer_1.clock := clock
+  buffer_1.reset := reset
+  val widget_1 = Module(TLWidthWidget8_Variant2)
+  widget_1.clock := clock
+  widget_1.reset := reset
+  val sgtcmXbar = Module(TLXbar_i0_o0_a1d8s1k1z1u)
+  sgtcmXbar.clock := clock
+  sgtcmXbar.reset := reset
+  val buffer_2 = Module(TLBuffer_a32d128s4k4z4c)
+  buffer_2.clock := clock
+  buffer_2.reset := reset
+  val widget_2 = Module(TLWidthWidget8_Variant3)
+  widget_2.clock := clock
+  widget_2.reset := reset
+  val buffer_3 = Module(TLBuffer_a32d128s4k4z4c_Variant2)
+  buffer_3.clock := clock
+  buffer_3.reset := reset
+  val tlOtherMastersNodeOut = Wire(TLBundle_5)
+  invalidate(TLBundle_2, tlOtherMastersNodeOut)
+  val tlOtherMastersNodeIn = Wire(TLBundle_5)
+  invalidate(TLBundle_2, tlOtherMastersNodeIn)
+  tlOtherMastersNodeOut := tlOtherMastersNodeIn
+  val hartIdSinkNodeIn = Wire(U10)
+  hartIdSinkNodeIn := DontCare
+  val hartidOut = Wire(U10)
+  hartidOut := DontCare
+  val hartidIn = Wire(U10)
+  hartidIn := DontCare
+  hartidOut := hartidIn
+  val resetVectorSinkNodeIn = Wire(U32)
+  resetVectorSinkNodeIn := DontCare
+  val reset_vectorOut = Wire(U32)
+  reset_vectorOut := DontCare
+  val reset_vectorIn = Wire(U32)
+  reset_vectorIn := DontCare
+  reset_vectorOut := reset_vectorIn
+  val traceSourceNodeOut = Wire(TraceBundle)
+  invalidate(TraceBundle, traceSourceNodeOut)
+  val traceCoreSourceNodeOut = Wire(TraceCoreInterface)
+  invalidate(TraceCoreInterface, traceCoreSourceNodeOut)
+  val bundleIn_x_sourceOpt = Wire(TraceAux)
+  bundleIn_x_sourceOpt.stall := 0.U(1.W)
+  bundleIn_x_sourceOpt.enable := 0.U(1.W)
+  val traceAuxSinkNodeIn = Wire(TraceAux)
+  traceAuxSinkNodeIn.stall := DontCare
+  traceAuxSinkNodeIn.enable := DontCare
+  val bpwatchSourceNodeOut = Wire(Vec(0, BPWatch))
+  val int_localOut = Wire(Vec(1, U1))
+  int_localOut[0] := DontCare
+  val x1_int_localOut = Wire(Vec(2, U1))
+  x1_int_localOut[0] := DontCare
+  x1_int_localOut[1] := DontCare
+  val x1_int_localOut_1 = Wire(Vec(1, U1))
+  x1_int_localOut_1[0] := DontCare
+  val x1_int_localOut_2 = Wire(Vec(1, U1))
+  x1_int_localOut_2[0] := DontCare
+  val int_localIn = Wire(Vec(1, U1))
+  int_localIn[0] := DontCare
+  val x1_int_localIn = Wire(Vec(2, U1))
+  x1_int_localIn[0] := DontCare
+  x1_int_localIn[1] := DontCare
+  val x1_int_localIn_1 = Wire(Vec(1, U1))
+  x1_int_localIn_1[0] := DontCare
+  val x1_int_localIn_2 = Wire(Vec(1, U1))
+  x1_int_localIn_2[0] := DontCare
+  int_localOut := int_localIn
+  x1_int_localOut := x1_int_localIn
+  x1_int_localOut_1 := x1_int_localIn_1
+  x1_int_localOut_2 := x1_int_localIn_2
+  val intSinkNodeIn = Wire(Vec(5, U1))
+  for i in 0 until 5 {
+    intSinkNodeIn[${i}] := DontCare
+  }
+  val haltNodeOut = Wire(Vec(1, U1))
+  haltNodeOut[0] := DontCare
+  val ceaseNodeOut = Wire(Vec(1, U1))
+  ceaseNodeOut[0] := DontCare
+  val wfiNodeOut = Wire(Vec(1, U1))
+  wfiNodeOut[0] := DontCare
+  buffer_3.auto.in := tlOtherMastersNodeOut
+  widget_2.auto.anon_in := tlMasterXbar.auto.anon_out
+  intSinkNodeIn := intXbar.auto.anon_out
+  hartIdSinkNodeIn := broadcast.auto.out
+  broadcast.auto.in := hartidOut
+  resetVectorSinkNodeIn := broadcast_1.auto.out_0
+  frontend.auto.reset_vector_sink_in := broadcast_1.auto.out_1
+  broadcast_1.auto.in := reset_vectorOut
+  traceAuxSinkNodeIn := nexus_1.auto.out
+  intXbar.auto.anon_in_0[0] := int_localOut[0]
+  intXbar.auto.anon_in_1[0] := x1_int_localOut[0]
+  intXbar.auto.anon_in_1[1] := x1_int_localOut[1]
+  intXbar.auto.anon_in_2[0] := x1_int_localOut_1[0]
+  intXbar.auto.anon_in_3[0] := x1_int_localOut_2[0]
+  widget.auto.anon_in := frontend.auto.icache_master_out
+  tlMasterXbar.auto.anon_in_0 := buffer.auto.out
+  buffer.auto.in := widget.auto.anon_out
+  widget_1.auto.anon_in := dcache.auto.out
+  tlMasterXbar.auto.anon_in_1 := buffer_1.auto.out
+  buffer_1.auto.in := widget_1.auto.anon_out
+  connect(DecoupledIO_U39, tlOtherMastersNodeIn.e, buffer_2.auto.out.e)
+  buffer_2.auto.out.d := tlOtherMastersNodeIn.d
+  connect(DecoupledIO_U39, tlOtherMastersNodeIn.c, buffer_2.auto.out.c)
+  buffer_2.auto.out.b := tlOtherMastersNodeIn.b
+  connect(DecoupledIO_U39, tlOtherMastersNodeIn.a, buffer_2.auto.out.a)
+  buffer_2.auto.in := widget_2.auto.anon_out
+  hartidIn := auto.hartid_in
+  reset_vectorIn := auto.reset_vector_in
+  auto.trace_source_out := traceSourceNodeOut
+  auto.trace_core_source_out := traceCoreSourceNodeOut
+  int_localIn := auto.int_local_in_0
+  x1_int_localIn := auto.int_local_in_1
+  x1_int_localIn_1 := auto.int_local_in_2
+  x1_int_localIn_2 := auto.int_local_in_3
+  auto.halt_out := haltNodeOut
+  auto.cease_out := ceaseNodeOut
+  auto.wfi_out := wfiNodeOut
+  connect(DecoupledIO_U39, auto.buffer_out.e, buffer_3.auto.out.e)
+  buffer_3.auto.out.d := auto.buffer_out.d
+  connect(DecoupledIO_U39, auto.buffer_out.c, buffer_3.auto.out.c)
+  buffer_3.auto.out.b := auto.buffer_out.b
+  connect(DecoupledIO_U39, auto.buffer_out.a, buffer_3.auto.out.a)
+  val core = Module(ShuttleCore)
+  core.clock := clock
+  core.reset := reset
+  val dcachePorts = Wire(Vec(2, ShuttleDCacheIO))
+  val ptwPorts = Wire(Vec(2, TLBPTWIO))
+  core.io.ptw_tlb.customCSRs := ptwPorts[0].customCSRs
+  core.io.ptw_tlb.gstatus := ptwPorts[0].gstatus
+  core.io.ptw_tlb.hstatus := ptwPorts[0].hstatus
+  core.io.ptw_tlb.status := ptwPorts[0].status
+  core.io.ptw_tlb.vsatp := ptwPorts[0].vsatp
+  core.io.ptw_tlb.hgatp := ptwPorts[0].hgatp
+  core.io.ptw_tlb.ptbr := ptwPorts[0].ptbr
+  core.io.ptw_tlb.resp := ptwPorts[0].resp
+  connect(DecoupledIO_U39, ptwPorts[0].req, core.io.ptw_tlb.req)
+  frontend.io.ptw.customCSRs := ptwPorts[1].customCSRs
+  frontend.io.ptw.gstatus := ptwPorts[1].gstatus
+  frontend.io.ptw.hstatus := ptwPorts[1].hstatus
+  frontend.io.ptw.status := ptwPorts[1].status
+  frontend.io.ptw.vsatp := ptwPorts[1].vsatp
+  frontend.io.ptw.hgatp := ptwPorts[1].hgatp
+  frontend.io.ptw.ptbr := ptwPorts[1].ptbr
+  frontend.io.ptw.resp := ptwPorts[1].resp
+  connect(DecoupledIO_U39, ptwPorts[1].req, frontend.io.ptw.req)
+  val ptw = Module(PTW)
+  ptw.clock := clock
+  ptw.reset := reset
+  dcachePorts[0].req.valid := ptw.io.mem.req.valid
+  dcachePorts[0].req.bits.addr := ptw.io.mem.req.bits.addr
+  dcachePorts[0].req.bits.tag := ptw.io.mem.req.bits.tag
+  dcachePorts[0].req.bits.cmd := ptw.io.mem.req.bits.cmd
+  dcachePorts[0].req.bits.size := ptw.io.mem.req.bits.size
+  dcachePorts[0].req.bits.signed := 0.U(1.W)
+  dcachePorts[0].req.bits.data := 0.U(1.W)
+  dcachePorts[0].req.bits.mask := 0.U(1.W)
+  ptw.io.mem.req.ready := dcachePorts[0].req.ready
+  val dcachePorts_0_s1_paddr_r = Reg(U40, clock)
+  when (ptw.io.mem.req.valid) {
+    dcachePorts_0_s1_paddr_r := ptw.io.mem.req.bits.addr
+  }
+  dcachePorts[0].s1_paddr := dcachePorts_0_s1_paddr_r
+  dcachePorts[0].s1_kill := ptw.io.mem.s1_kill
+  dcachePorts[0].s1_data := ptw.io.mem.s1_data
+  ptw.io.mem.s2_nack := dcachePorts[0].s2_nack
+  dcachePorts[0].s2_kill := ptw.io.mem.s2_kill
+  ptw.io.mem.resp.valid := dcachePorts[0].resp.valid
+  invalidate(HellaCacheResp, ptw.io.mem.resp.bits)
+  ptw.io.mem.resp.bits.has_data := 1.U(1.W)
+  ptw.io.mem.resp.bits.tag := dcachePorts[0].resp.bits.tag
+  ptw.io.mem.resp.bits.data := dcachePorts[0].resp.bits.data
+  ptw.io.mem.resp.bits.size := dcachePorts[0].resp.bits.size
+  ptw.io.mem.ordered := dcachePorts[0].ordered
+  dcachePorts[0].keep_clock_enabled := ptw.io.mem.keep_clock_enabled
+  ptw.io.mem.clock_enabled := dcachePorts[0].clock_enabled
+  connect(HellaCachePerfEvents, ptw.io.mem.perf, dcachePorts[0].perf)
+  ptw.io.mem.s2_nack_cause_raw := 0.U(1.W)
+  ptw.io.mem.s2_uncached := 0.U(1.W)
+  ptw.io.mem.replay_next := 0.U(1.W)
+  ptw.io.mem.s2_gpa := 0.U(1.W)
+  ptw.io.mem.s2_gpa_is_pte := 0.U(1.W)
+  ptw.io.mem.store_pending := 0.U(1.W)
+  val _ptw_s2_addr_T = and(ptw.io.mem.req.ready, ptw.io.mem.req.valid)
+  val ptw_s2_addr_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  ptw_s2_addr_pipe_v := _ptw_s2_addr_T
+  val ptw_s2_addr_pipe_b = Reg(U40, clock)
+  when (_ptw_s2_addr_T) {
+    ptw_s2_addr_pipe_b := ptw.io.mem.req.bits.addr
+  }
+  val ptw_s2_addr_pipe_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  ptw_s2_addr_pipe_pipe_v := ptw_s2_addr_pipe_v
+  val ptw_s2_addr_pipe_pipe_b = Reg(U40, clock)
+  when (ptw_s2_addr_pipe_v) {
+    ptw_s2_addr_pipe_pipe_b := ptw_s2_addr_pipe_b
+  }
+  val ptw_s2_addr_pipe_pipe_out = Wire(Valid_U40)
+  ptw_s2_addr_pipe_pipe_out.valid := ptw_s2_addr_pipe_pipe_v
+  ptw_s2_addr_pipe_pipe_out.bits := ptw_s2_addr_pipe_pipe_b
+  val _ptw_s2_legal_T = xor(ptw_s2_addr_pipe_pipe_out.bits, 0.U(1.W))
+  val _ptw_s2_legal_T_1 = cvt(_ptw_s2_legal_T)
+  val _ptw_s2_legal_T_2 = and(_ptw_s2_legal_T_1, (-2147483648).S(32.W))
+  val _ptw_s2_legal_T_3 = asSInt(_ptw_s2_legal_T_2)
+  val _ptw_s2_legal_T_4 = eq(_ptw_s2_legal_T_3, (0).S(1.W))
+  val _ptw_s2_legal_T_5 = xor(ptw_s2_addr_pipe_pipe_out.bits, 2147483648.U(32.W))
+  val _ptw_s2_legal_T_6 = cvt(_ptw_s2_legal_T_5)
+  val _ptw_s2_legal_T_7 = and(_ptw_s2_legal_T_6, (-2147483648).S(32.W))
+  val _ptw_s2_legal_T_8 = asSInt(_ptw_s2_legal_T_7)
+  val _ptw_s2_legal_T_9 = eq(_ptw_s2_legal_T_8, (0).S(1.W))
+  val _ptw_s2_legal_WIRE = Wire(Vec(2, U1))
+  _ptw_s2_legal_WIRE[0] := _ptw_s2_legal_T_4
+  _ptw_s2_legal_WIRE[1] := _ptw_s2_legal_T_9
+  val ptw_s2_legal = or(_ptw_s2_legal_WIRE[0], _ptw_s2_legal_WIRE[1])
+  ptw.io.mem.s2_paddr := ptw_s2_addr_pipe_pipe_out.bits
+  val _ptw_io_mem_s2_xcpt_ae_ld_T = xor(ptw_s2_addr_pipe_pipe_out.bits, 0.U(1.W))
+  val _ptw_io_mem_s2_xcpt_ae_ld_T_1 = cvt(_ptw_io_mem_s2_xcpt_ae_ld_T)
+  val _ptw_io_mem_s2_xcpt_ae_ld_T_2 = and(_ptw_io_mem_s2_xcpt_ae_ld_T_1, (0).S(1.W))
+  val _ptw_io_mem_s2_xcpt_ae_ld_T_3 = asSInt(_ptw_io_mem_s2_xcpt_ae_ld_T_2)
+  val _ptw_io_mem_s2_xcpt_ae_ld_T_4 = eq(_ptw_io_mem_s2_xcpt_ae_ld_T_3, (0).S(1.W))
+  val _ptw_io_mem_s2_xcpt_ae_ld_T_5 = and(ptw_s2_legal, 1.U(1.W))
+  val _ptw_io_mem_s2_xcpt_ae_ld_T_6 = eq(_ptw_io_mem_s2_xcpt_ae_ld_T_5, 0.U(1.W))
+  ptw.io.mem.s2_xcpt.ae.ld := _ptw_io_mem_s2_xcpt_ae_ld_T_6
+  ptw.io.mem.s2_xcpt.ae.st := 0.U(1.W)
+  ptw.io.mem.s2_xcpt.pf.ld := 0.U(1.W)
+  ptw.io.mem.s2_xcpt.pf.st := 0.U(1.W)
+  ptw.io.mem.s2_xcpt.gf.ld := 0.U(1.W)
+  ptw.io.mem.s2_xcpt.gf.st := 0.U(1.W)
+  ptw.io.mem.s2_xcpt.ma.ld := 0.U(1.W)
+  ptw.io.mem.s2_xcpt.ma.st := 0.U(1.W)
+  core.io.interrupts.debug := intSinkNodeIn[0]
+  core.io.interrupts.msip := intSinkNodeIn[1]
+  core.io.interrupts.mtip := intSinkNodeIn[2]
+  core.io.interrupts.meip := intSinkNodeIn[3]
+  core.io.interrupts.seip := intSinkNodeIn[4]
+  traceSourceNodeOut := core.io.trace
+  core.io.hartid := hartIdSinkNodeIn
+  frontend.io.cpu := core.io.imem
+  core.io.dmem.perf := dcachePorts[1].perf
+  core.io.dmem.clock_enabled := dcachePorts[1].clock_enabled
+  dcachePorts[1].keep_clock_enabled := core.io.dmem.keep_clock_enabled
+  core.io.dmem.store_pending := dcachePorts[1].store_pending
+  core.io.dmem.ordered := dcachePorts[1].ordered
+  core.io.dmem.s2_hit := dcachePorts[1].s2_hit
+  core.io.dmem.resp := dcachePorts[1].resp
+  dcachePorts[1].s2_kill := core.io.dmem.s2_kill
+  core.io.dmem.s2_nack := dcachePorts[1].s2_nack
+  dcachePorts[1].s1_data := core.io.dmem.s1_data
+  dcachePorts[1].s1_kill := core.io.dmem.s1_kill
+  dcachePorts[1].s1_paddr := core.io.dmem.s1_paddr
+  connect(DecoupledIO_U39, dcachePorts[1].req, core.io.dmem.req)
+  invalidate(RoCCCoreIO, core.io.rocc)
+  val dcacheArb = Module(ShuttleDCacheArbiter)
+  dcacheArb.clock := clock
+  dcacheArb.reset := reset
+  dcache.io := dcacheArb.io.mem
+  core.io.ptw := ptw.io.dpath
+  dcacheArb.io.requestor := dcachePorts
+  ptw.io.requestor := ptwPorts
+  core.io.traceStall := traceAuxSinkNodeIn.stall
+}

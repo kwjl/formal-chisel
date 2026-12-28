@@ -230,7 +230,7 @@ struct Engine : Module {
       : Module(p, variant(type, id), type, "io", "U1"), ctx(ctx),
         ints(ctx.sizes), names(ctx.constants), source("execution-unit.scala") {
     ints["id"] = id;
-    ints["enableAgenStage"] = ctx.core.type != "RocketCoreParams" &&
+    ints["enableAgenStage"] = ctx.core.fields.contains("enableAgenStage") &&
                               ctx.core.at("enableAgenStage").asBool();
     port("clock", "Clock", false);
     port("reset", "Reset", false);
@@ -2193,10 +2193,11 @@ struct Engine : Module {
 };
 } // namespace
 void buildFloatUnits(Program &p, const Tree &tree, const Value &core) {
-  if (core.type == "RocketCoreParams") {
+  if (core.type == "RocketCoreParams" || tree.boom.filename() == "v3") {
     Context ctx(tree, core, Context::FloatingPoint{});
     Engine(p, ctx, "FPToInt").fpToInt();
-    Engine(p, ctx, "FPU").rocketFpu();
+    if (core.type == "RocketCoreParams")
+      Engine(p, ctx, "FPU").rocketFpu();
     return;
   }
   Context ctx(tree, core);

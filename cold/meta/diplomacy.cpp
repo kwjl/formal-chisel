@@ -1402,7 +1402,8 @@ void dependencies(const vector<Scala> &lines, const Definitions &defs,
   }
 }
 
-void cacheClients(Interpreter &vm, const Parameters &p) {
+void cacheClients(Interpreter &vm, const Parameters &p, string_view inst,
+                  string_view dataClass) {
   // The parameter context is shared, but the caches have distinct lexical
   // scopes. A cache may select its configuration through p(TileKey) or
   // through the inherited tileParams member.
@@ -1452,10 +1453,8 @@ void cacheClients(Interpreter &vm, const Parameters &p) {
             "expected one client port for " + string(cls));
     return v.items.front();
   };
-  auto i = client(p.icacheScala, "ICache", "frontend.", "masterNode");
-  auto d =
-      client(p.dcacheScala, p.rocket ? "HellaCache" : "BoomNonBlockingDCache",
-             "dcache.", "node");
+  auto i = client(p.icacheScala, inst, "frontend.", "masterNode");
+  auto d = client(p.dcacheScala, dataClass, "dcache.", "node");
   // The linked caches have an uncached instruction stream, and a coherent
   // data master followed by an ordered uncached MMIO master on one port.
   auto &dataMasters = vm.field(d, "clients").items;
@@ -1501,7 +1500,9 @@ struct Tile {
         s.match({"require", "("});
         require(vm.eval(Syntax{s}.expr()).condition(),
                 "DCache rowBits and ICache fetchBytes disagree");
-        s.need(",");
+        // Scala require accepts a single condition or a second message.
+        if (!s.eat(")"))
+          s.need(",");
         continue;
       }
       if (s.peek() == "frontend" || s.peek() == "dcache" ||
@@ -1532,7 +1533,8 @@ struct Tile {
     }
   }
   explicit Tile(const Parameters &p, bool boom) {
-    cacheClients(vm, p);
+    cacheClients(vm, p, "ICache",
+                 p.rocket ? "HellaCache" : "BoomNonBlockingDCache");
     auto &env = vm.scopes[0].vars;
     env["tileParams.dcache.get.rowBits"] = Val(Val::Nat, p.dcacheRowBits);
     env["tileParams.icache.get.rowBits"] = Val(Val::Nat, p.icacheRowBits);
@@ -1843,6 +1845,14 @@ void elaborate(Graph &graph, string_view scala, const Environment &env) {
   graph = std::move(staged);
 }
 
+void addCacheClients(Graph &graph, const Parameters &params, string_view icache,
+                     string_view dcache) {
+  Graph staged = graph;
+  Interpreter vm(staged);
+  cacheClients(vm, params, icache, dcache);
+  graph = std::move(staged);
+}
+
 Boundary negotiate(string_view scala, const Parameters &params) {
   return BoundaryParser(scala, params).run();
 }
@@ -1868,7 +1878,7 @@ void Boundary::requireManagers() const {
           "manager incompatible with supported address map or transfer "
           "capabilities");
 }
-void Boundary::requireLargeBoom() const {
+void Boundary::requireLargeBoom(bool buffered) const {
   requireManagers();
   require(shortName() == "a32d128s4k4z4c" && endSourceId == 9,
           "manager incompatible with linked Large BOOM port");
@@ -1884,6 +1894,25 @@ void Boundary::requireLargeBoom() const {
                 e.probeBytes == (ids == 1 ? 0u : 64u),
             "incompatible Large BOOM edge at " + string(name));
   };
+  // The v3 tile has width widgets and an identity boundary, with no
+  // queue stages at either cache port or after the master crossbar.
+  if (!buffered) {
+    require(edges.size() == 10 && from("dCacheTap").sourceOffset == 0 &&
+                from("widget_1").sourceOffset == 8 &&
+                from("dcache.node").clientLatency == 1,
+            "incompatible unbuffered Large BOOM crossbar or cache ports");
+    check("dcache.node", "visibilityNode", 6, 1);
+    check("visibilityNode", "widget", 6, 1);
+    check("widget", "dCacheTap", 6, 1);
+    check("dCacheTap", "tlMasterXbar.node", 6, 1);
+    check("frontend.masterNode", "widget_1", 1, 1);
+    check("widget_1", "tlMasterXbar.node", 1, 1);
+    check("tlMasterXbar.node", "tlOtherMastersNode", 9, 1);
+    check("tlOtherMastersNode", "masterNode", 9, 1);
+    check("masterNode", "buffer", 9, 1);
+    check("buffer", "manager", 9, 1);
+    return;
+  }
   require(edges.size() == 13 && from("dCacheTap").sourceOffset == 0 &&
               from("buffer_2").sourceOffset == 8 &&
               from("dcache.node").clientLatency == 1,

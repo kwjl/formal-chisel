@@ -1,0 +1,36 @@
+// VexiiRiscv and SpinalHDL library. See LICENSE.vexii and LICENSE.spinal-lib.
+class ContextAsyncBufferFull as ContextAsyncBufferFull {
+  input io_add_valid: U1
+  output io_add_ready: U1
+  input io_add_payload_context: U1
+  input io_remove_valid: U1
+  output io_query_context: U1
+  input clk: Clock
+  input reset: U1
+  val when_Phase_l773 = Wire(U1)
+  when_Phase_l773 := DontCare
+  io_add_ready := DontCare
+  io_query_context := DontCare
+  val write_valid = Wire(U1)
+  write_valid := DontCare
+  val write_payload_data = Wire(U1)
+  write_payload_data := DontCare
+  val read_data = Wire(U1)
+  read_data := DontCare
+  val _zz_read_data = Wire(U1)
+  _zz_read_data := DontCare
+  val _zz_read_data_1 = Reg(U1, clk)
+  when_Phase_l773 := 0.U(1.W)
+  when (write_valid) {
+    when_Phase_l773 := 1.U(1.W)
+  }
+  write_valid := io_add_valid
+  write_payload_data := io_add_payload_context
+  io_add_ready := 1.U(1.W)
+  read_data := _zz_read_data
+  io_query_context := read_data
+  _zz_read_data := _zz_read_data_1
+  when (when_Phase_l773) {
+    _zz_read_data_1 := write_payload_data
+  }
+}

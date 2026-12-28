@@ -1,0 +1,187 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/register-read/regfile.scala 106:7
+class RegisterFileSynthesizable_Variant2 as RegisterFileSynthesizable {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_98
+  val regfile = Mem(100, U64)
+  val read_data = Wire(Vec(8, U64))
+  for i in 0 until 8 {
+    val read_addrs_${i} = Reg(U, clock)
+    read_addrs_${i} := io.read_ports[${i}].addr
+  }
+  for i in 0 until 8 {
+    val _read_data_${i}_T = or(read_addrs_${i}, 0.U(7.W))
+    val _read_data_${i}_T_1 = bits(_read_data_${i}_T, 6, 0)
+    val read_data_${i}_MPORT = memPort(regfile, infer, _read_data_${i}_T_1, clock)
+    read_data[${i}] := read_data_${i}_MPORT
+  }
+  val _bypass_ens_T = eq(io.write_ports[0].bits.addr, read_addrs_0)
+  val bypass_ens_0 = and(io.write_ports[0].valid, _bypass_ens_T)
+  for i in 0 until 3 {
+    val _bypass_ens_T_${i+1} = eq(io.write_ports[${i+1}].bits.addr, read_addrs_0)
+    val bypass_ens_${i+1} = and(io.write_ports[${i+1}].valid, _bypass_ens_T_${i+1})
+  }
+  val _bypass_data_WIRE = Wire(Vec(4, U1))
+  for i in 0 until 4 {
+    _bypass_data_WIRE[${i}] := bypass_ens_${i}
+  }
+  val _bypass_data_WIRE_1 = Wire(Vec(4, U64))
+  for i in 0 until 4 {
+    _bypass_data_WIRE_1[${i}] := io.write_ports[${i}].bits.data
+  }
+  val _bypass_data_T = mux(_bypass_data_WIRE[0], _bypass_data_WIRE_1[0], 0.U(1.W))
+  for i in 0 until 3 {
+    val _bypass_data_T_${i+1} = mux(_bypass_data_WIRE[${i+1}], _bypass_data_WIRE_1[${i+1}], 0.U(1.W))
+  }
+  val _bypass_data_T_4 = or(_bypass_data_T, _bypass_data_T_1)
+  val _bypass_data_T_5 = or(_bypass_data_T_4, _bypass_data_T_2)
+  val _bypass_data_T_6 = or(_bypass_data_T_5, _bypass_data_T_3)
+  val bypass_data = Wire(U64)
+  bypass_data := _bypass_data_T_6
+  val _io_read_ports_0_data_T = or(bypass_ens_0, bypass_ens_1)
+  val _io_read_ports_0_data_T_1 = or(_io_read_ports_0_data_T, bypass_ens_2)
+  val _io_read_ports_0_data_T_2 = or(_io_read_ports_0_data_T_1, bypass_ens_3)
+  val _io_read_ports_0_data_T_3 = mux(_io_read_ports_0_data_T_2, bypass_data, read_data[0])
+  for i in 0 until 7 {
+    io.read_ports[${i}].data := _io_read_ports_${i}_data_T_3
+    val _bypass_ens_T_${i*4+4} = eq(io.write_ports[0].bits.addr, read_addrs_${i+1})
+    val bypass_ens_0_${i+1} = and(io.write_ports[0].valid, _bypass_ens_T_${i*4+4})
+    val _bypass_ens_T_${i*4+5} = eq(io.write_ports[1].bits.addr, read_addrs_${i+1})
+    val bypass_ens_1_${i+1} = and(io.write_ports[1].valid, _bypass_ens_T_${i*4+5})
+    val _bypass_ens_T_${i*4+6} = eq(io.write_ports[2].bits.addr, read_addrs_${i+1})
+    val bypass_ens_2_${i+1} = and(io.write_ports[2].valid, _bypass_ens_T_${i*4+6})
+    val _bypass_ens_T_${i*4+7} = eq(io.write_ports[3].bits.addr, read_addrs_${i+1})
+    val bypass_ens_3_${i+1} = and(io.write_ports[3].valid, _bypass_ens_T_${i*4+7})
+    val _bypass_data_WIRE_${i*2+2} = Wire(Vec(4, U1))
+    _bypass_data_WIRE_${i*2+2}[0] := bypass_ens_0_${i+1}
+    _bypass_data_WIRE_${i*2+2}[1] := bypass_ens_1_${i+1}
+    _bypass_data_WIRE_${i*2+2}[2] := bypass_ens_2_${i+1}
+    _bypass_data_WIRE_${i*2+2}[3] := bypass_ens_3_${i+1}
+    val _bypass_data_WIRE_${i*2+3} = Wire(Vec(4, U64))
+    _bypass_data_WIRE_${i*2+3}[0] := io.write_ports[0].bits.data
+    _bypass_data_WIRE_${i*2+3}[1] := io.write_ports[1].bits.data
+    _bypass_data_WIRE_${i*2+3}[2] := io.write_ports[2].bits.data
+    _bypass_data_WIRE_${i*2+3}[3] := io.write_ports[3].bits.data
+    val _bypass_data_T_${i*7+7} = mux(_bypass_data_WIRE_${i*2+2}[0], _bypass_data_WIRE_${i*2+3}[0], 0.U(1.W))
+    val _bypass_data_T_${i*7+8} = mux(_bypass_data_WIRE_${i*2+2}[1], _bypass_data_WIRE_${i*2+3}[1], 0.U(1.W))
+    val _bypass_data_T_${i*7+9} = mux(_bypass_data_WIRE_${i*2+2}[2], _bypass_data_WIRE_${i*2+3}[2], 0.U(1.W))
+    val _bypass_data_T_${i*7+10} = mux(_bypass_data_WIRE_${i*2+2}[3], _bypass_data_WIRE_${i*2+3}[3], 0.U(1.W))
+    val _bypass_data_T_${i*7+11} = or(_bypass_data_T_${i*7+7}, _bypass_data_T_${i*7+8})
+    val _bypass_data_T_${i*7+12} = or(_bypass_data_T_${i*7+11}, _bypass_data_T_${i*7+9})
+    val _bypass_data_T_${i*7+13} = or(_bypass_data_T_${i*7+12}, _bypass_data_T_${i*7+10})
+    val bypass_data_${i+1} = Wire(U64)
+    bypass_data_${i+1} := _bypass_data_T_${i*7+13}
+    val _io_read_ports_${i+1}_data_T = or(bypass_ens_0_${i+1}, bypass_ens_1_${i+1})
+    val _io_read_ports_${i+1}_data_T_1 = or(_io_read_ports_${i+1}_data_T, bypass_ens_2_${i+1})
+    val _io_read_ports_${i+1}_data_T_2 = or(_io_read_ports_${i+1}_data_T_1, bypass_ens_3_${i+1})
+    val _io_read_ports_${i+1}_data_T_3 = mux(_io_read_ports_${i+1}_data_T_2, bypass_data_${i+1}, read_data[${i+1}])
+  }
+  io.read_ports[7].data := _io_read_ports_7_data_T_3
+  when (io.write_ports[0].valid) {
+    val MPORT = memPort(regfile, infer, io.write_ports[0].bits.addr, clock)
+    MPORT := io.write_ports[0].bits.data
+  }
+  for i in 0 until 3 {
+    when (io.write_ports[${i+1}].valid) {
+      val MPORT_${i+1} = memPort(regfile, infer, io.write_ports[${i+1}].bits.addr, clock)
+      MPORT_${i+1} := io.write_ports[${i+1}].bits.data
+    }
+  }
+  val _T = eq(io.write_ports[0].valid, 0.U(1.W))
+  val _T_1 = eq(io.write_ports[1].valid, 0.U(1.W))
+  val _T_2 = or(_T, _T_1)
+  val _T_3 = neq(io.write_ports[0].bits.addr, io.write_ports[1].bits.addr)
+  val _T_4 = or(_T_2, _T_3)
+  val _T_5 = eq(io.write_ports[0].bits.addr, 0.U(1.W))
+  val _T_6 = or(_T_4, _T_5)
+  val _T_7 = asUInt(reset)
+  val _T_8 = eq(_T_7, 0.U(1.W))
+  when (_T_8) {
+    val _T_9 = eq(_T_6, 0.U(1.W))
+    when (_T_9) {
+      val printf = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:171 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert = assert(clock, _T_6, "")
+  }
+  val _T_10 = eq(io.write_ports[0].valid, 0.U(1.W))
+  val _T_11 = eq(io.write_ports[2].valid, 0.U(1.W))
+  val _T_12 = or(_T_10, _T_11)
+  val _T_13 = neq(io.write_ports[0].bits.addr, io.write_ports[2].bits.addr)
+  val _T_14 = or(_T_12, _T_13)
+  val _T_15 = eq(io.write_ports[0].bits.addr, 0.U(1.W))
+  val _T_16 = or(_T_14, _T_15)
+  val _T_17 = asUInt(reset)
+  val _T_18 = eq(_T_17, 0.U(1.W))
+  when (_T_18) {
+    val _T_19 = eq(_T_16, 0.U(1.W))
+    when (_T_19) {
+      val printf_1 = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:171 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert_1 = assert(clock, _T_16, "")
+  }
+  val _T_20 = eq(io.write_ports[0].valid, 0.U(1.W))
+  val _T_21 = eq(io.write_ports[3].valid, 0.U(1.W))
+  val _T_22 = or(_T_20, _T_21)
+  val _T_23 = neq(io.write_ports[0].bits.addr, io.write_ports[3].bits.addr)
+  val _T_24 = or(_T_22, _T_23)
+  val _T_25 = eq(io.write_ports[0].bits.addr, 0.U(1.W))
+  val _T_26 = or(_T_24, _T_25)
+  val _T_27 = asUInt(reset)
+  val _T_28 = eq(_T_27, 0.U(1.W))
+  when (_T_28) {
+    val _T_29 = eq(_T_26, 0.U(1.W))
+    when (_T_29) {
+      val printf_2 = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:171 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert_2 = assert(clock, _T_26, "")
+  }
+  val _T_30 = eq(io.write_ports[1].valid, 0.U(1.W))
+  val _T_31 = eq(io.write_ports[2].valid, 0.U(1.W))
+  val _T_32 = or(_T_30, _T_31)
+  val _T_33 = neq(io.write_ports[1].bits.addr, io.write_ports[2].bits.addr)
+  val _T_34 = or(_T_32, _T_33)
+  val _T_35 = eq(io.write_ports[1].bits.addr, 0.U(1.W))
+  val _T_36 = or(_T_34, _T_35)
+  val _T_37 = asUInt(reset)
+  val _T_38 = eq(_T_37, 0.U(1.W))
+  when (_T_38) {
+    val _T_39 = eq(_T_36, 0.U(1.W))
+    when (_T_39) {
+      val printf_3 = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:171 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert_3 = assert(clock, _T_36, "")
+  }
+  val _T_40 = eq(io.write_ports[1].valid, 0.U(1.W))
+  val _T_41 = eq(io.write_ports[3].valid, 0.U(1.W))
+  val _T_42 = or(_T_40, _T_41)
+  val _T_43 = neq(io.write_ports[1].bits.addr, io.write_ports[3].bits.addr)
+  val _T_44 = or(_T_42, _T_43)
+  val _T_45 = eq(io.write_ports[1].bits.addr, 0.U(1.W))
+  val _T_46 = or(_T_44, _T_45)
+  val _T_47 = asUInt(reset)
+  val _T_48 = eq(_T_47, 0.U(1.W))
+  when (_T_48) {
+    val _T_49 = eq(_T_46, 0.U(1.W))
+    when (_T_49) {
+      val printf_4 = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:171 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert_4 = assert(clock, _T_46, "")
+  }
+  val _T_50 = eq(io.write_ports[2].valid, 0.U(1.W))
+  val _T_51 = eq(io.write_ports[3].valid, 0.U(1.W))
+  val _T_52 = or(_T_50, _T_51)
+  val _T_53 = neq(io.write_ports[2].bits.addr, io.write_ports[3].bits.addr)
+  val _T_54 = or(_T_52, _T_53)
+  val _T_55 = eq(io.write_ports[2].bits.addr, 0.U(1.W))
+  val _T_56 = or(_T_54, _T_55)
+  val _T_57 = asUInt(reset)
+  val _T_58 = eq(_T_57, 0.U(1.W))
+  when (_T_58) {
+    val _T_59 = eq(_T_56, 0.U(1.W))
+    when (_T_59) {
+      val printf_5 = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:171 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert_5 = assert(clock, _T_56, "")
+  }
+}

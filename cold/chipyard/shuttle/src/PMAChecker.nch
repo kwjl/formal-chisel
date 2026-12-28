@@ -1,0 +1,87 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// rocket-chip/src/main/scala/rocket/PMA.scala 18:7
+class PMAChecker as PMAChecker {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_5
+  val _legal_address_T = xor(io.paddr, 0.U(1.W))
+  val _legal_address_T_1 = cvt(_legal_address_T)
+  val _legal_address_T_2 = and(_legal_address_T_1, (-2147483648).S(32.W))
+  val _legal_address_T_3 = asSInt(_legal_address_T_2)
+  val _legal_address_T_4 = eq(_legal_address_T_3, (0).S(1.W))
+  val _legal_address_T_5 = xor(io.paddr, 2147483648.U(32.W))
+  val _legal_address_T_6 = cvt(_legal_address_T_5)
+  val _legal_address_T_7 = and(_legal_address_T_6, (-2147483648).S(32.W))
+  val _legal_address_T_8 = asSInt(_legal_address_T_7)
+  val _legal_address_T_9 = eq(_legal_address_T_8, (0).S(1.W))
+  val _legal_address_WIRE = Wire(Vec(2, U1))
+  _legal_address_WIRE[0] := _legal_address_T_4
+  _legal_address_WIRE[1] := _legal_address_T_9
+  val legal_address = or(_legal_address_WIRE[0], _legal_address_WIRE[1])
+  val _io_resp_cacheable_T = xor(io.paddr, 0.U(1.W))
+  val _io_resp_cacheable_T_1 = cvt(_io_resp_cacheable_T)
+  val _io_resp_cacheable_T_2 = and(_io_resp_cacheable_T_1, (2147483648).S(33.W))
+  val _io_resp_cacheable_T_3 = asSInt(_io_resp_cacheable_T_2)
+  val _io_resp_cacheable_T_4 = eq(_io_resp_cacheable_T_3, (0).S(1.W))
+  val _io_resp_cacheable_T_5 = xor(io.paddr, 2147483648.U(32.W))
+  val _io_resp_cacheable_T_6 = cvt(_io_resp_cacheable_T_5)
+  val _io_resp_cacheable_T_7 = and(_io_resp_cacheable_T_6, (2147483648).S(33.W))
+  val _io_resp_cacheable_T_8 = asSInt(_io_resp_cacheable_T_7)
+  val _io_resp_cacheable_T_9 = eq(_io_resp_cacheable_T_8, (0).S(1.W))
+  val _io_resp_cacheable_T_10 = mux(_io_resp_cacheable_T_4, 0.U(1.W), 0.U(1.W))
+  val _io_resp_cacheable_T_11 = mux(_io_resp_cacheable_T_9, 1.U(1.W), 0.U(1.W))
+  val _io_resp_cacheable_T_12 = or(_io_resp_cacheable_T_10, _io_resp_cacheable_T_11)
+  val _io_resp_cacheable_WIRE = Wire(U1)
+  _io_resp_cacheable_WIRE := _io_resp_cacheable_T_12
+  val _io_resp_cacheable_T_13 = and(legal_address, _io_resp_cacheable_WIRE)
+  io.resp.cacheable := _io_resp_cacheable_T_13
+  val _io_resp_r_T = xor(io.paddr, 0.U(1.W))
+  val _io_resp_r_T_1 = cvt(_io_resp_r_T)
+  val _io_resp_r_T_2 = and(_io_resp_r_T_1, (0).S(1.W))
+  val _io_resp_r_T_3 = asSInt(_io_resp_r_T_2)
+  val _io_resp_r_T_4 = eq(_io_resp_r_T_3, (0).S(1.W))
+  val _io_resp_r_T_5 = and(legal_address, 1.U(1.W))
+  io.resp.r := _io_resp_r_T_5
+  val _io_resp_w_T = xor(io.paddr, 0.U(1.W))
+  val _io_resp_w_T_1 = cvt(_io_resp_w_T)
+  val _io_resp_w_T_2 = and(_io_resp_w_T_1, (0).S(1.W))
+  val _io_resp_w_T_3 = asSInt(_io_resp_w_T_2)
+  val _io_resp_w_T_4 = eq(_io_resp_w_T_3, (0).S(1.W))
+  val _io_resp_w_T_5 = and(legal_address, 1.U(1.W))
+  io.resp.w := _io_resp_w_T_5
+  val _io_resp_pp_T = xor(io.paddr, 0.U(1.W))
+  val _io_resp_pp_T_1 = cvt(_io_resp_pp_T)
+  val _io_resp_pp_T_2 = and(_io_resp_pp_T_1, (0).S(1.W))
+  val _io_resp_pp_T_3 = asSInt(_io_resp_pp_T_2)
+  val _io_resp_pp_T_4 = eq(_io_resp_pp_T_3, (0).S(1.W))
+  val _io_resp_pp_T_5 = and(legal_address, 1.U(1.W))
+  io.resp.pp := _io_resp_pp_T_5
+  val _io_resp_al_T = xor(io.paddr, 0.U(1.W))
+  val _io_resp_al_T_1 = cvt(_io_resp_al_T)
+  val _io_resp_al_T_2 = and(_io_resp_al_T_1, (0).S(1.W))
+  val _io_resp_al_T_3 = asSInt(_io_resp_al_T_2)
+  val _io_resp_al_T_4 = eq(_io_resp_al_T_3, (0).S(1.W))
+  val _io_resp_al_T_5 = and(legal_address, 0.U(1.W))
+  io.resp.al := _io_resp_al_T_5
+  val _io_resp_aa_T = xor(io.paddr, 0.U(1.W))
+  val _io_resp_aa_T_1 = cvt(_io_resp_aa_T)
+  val _io_resp_aa_T_2 = and(_io_resp_aa_T_1, (0).S(1.W))
+  val _io_resp_aa_T_3 = asSInt(_io_resp_aa_T_2)
+  val _io_resp_aa_T_4 = eq(_io_resp_aa_T_3, (0).S(1.W))
+  val _io_resp_aa_T_5 = and(legal_address, 0.U(1.W))
+  io.resp.aa := _io_resp_aa_T_5
+  val _io_resp_x_T = xor(io.paddr, 0.U(1.W))
+  val _io_resp_x_T_1 = cvt(_io_resp_x_T)
+  val _io_resp_x_T_2 = and(_io_resp_x_T_1, (0).S(1.W))
+  val _io_resp_x_T_3 = asSInt(_io_resp_x_T_2)
+  val _io_resp_x_T_4 = eq(_io_resp_x_T_3, (0).S(1.W))
+  val _io_resp_x_T_5 = and(legal_address, 1.U(1.W))
+  io.resp.x := _io_resp_x_T_5
+  val _io_resp_eff_T = xor(io.paddr, 0.U(1.W))
+  val _io_resp_eff_T_1 = cvt(_io_resp_eff_T)
+  val _io_resp_eff_T_2 = and(_io_resp_eff_T_1, (0).S(1.W))
+  val _io_resp_eff_T_3 = asSInt(_io_resp_eff_T_2)
+  val _io_resp_eff_T_4 = eq(_io_resp_eff_T_3, (0).S(1.W))
+  val _io_resp_eff_T_5 = and(legal_address, 0.U(1.W))
+  io.resp.eff := _io_resp_eff_T_5
+}

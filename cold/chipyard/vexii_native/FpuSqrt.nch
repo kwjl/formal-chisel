@@ -1,0 +1,79 @@
+// VexiiRiscv and SpinalHDL library. See LICENSE.vexii and LICENSE.spinal-lib.
+class FpuSqrt as FpuSqrt {
+  input io_input_valid: U1
+  output io_input_ready: U1
+  input io_input_payload_a: U54
+  output io_output_valid: U1
+  input io_output_ready: U1
+  output io_output_payload_result: U53
+  output io_output_payload_remain: U57
+  input io_flush: U1
+  input clk: Clock
+  input reset: U1
+  io_input_ready := DontCare
+  io_output_valid := DontCare
+  io_output_payload_result := DontCare
+  io_output_payload_remain := DontCare
+  val counter = Reg(U6, clk)
+  val busy = RegInit(U1, clk, asAsyncReset(reset), 0.U(1.W))
+  val io_output_fire = Wire(U1)
+  io_output_fire := DontCare
+  val done = RegInit(U1, clk, asAsyncReset(reset), 0.U(1.W))
+  val when_FpuSqrt_l33 = Wire(U1)
+  when_FpuSqrt_l33 := DontCare
+  val a_1 = Reg(U57, clk)
+  val x = Reg(U52, clk)
+  val q = Reg(U53, clk)
+  val t = Wire(U57)
+  t := DontCare
+  val when_FpuSqrt_l46 = Wire(U1)
+  when_FpuSqrt_l46 := DontCare
+  val _zz_a = Wire(U57)
+  _zz_a := DontCare
+  val when_FpuSqrt_l49 = Wire(U1)
+  when_FpuSqrt_l49 := DontCare
+  val when_FpuSqrt_l57 = Wire(U1)
+  when_FpuSqrt_l57 := DontCare
+  io_output_fire := and(io_output_valid, io_output_ready)
+  when (io_output_fire) {
+    busy := 0.U(1.W)
+  }
+  when_FpuSqrt_l33 := and(busy, eq(counter, 53.U(6.W)))
+  when (when_FpuSqrt_l33) {
+    done := 1.U(1.W)
+  }
+  when (io_output_fire) {
+    done := 0.U(1.W)
+  }
+  t := bits(sub(a_1, pad(cat(q, 1.U(2.W)), 57)), 56, 0)
+  io_output_valid := done
+  io_output_payload_result := q
+  io_output_payload_remain := a_1
+  io_input_ready := not(busy)
+  when_FpuSqrt_l46 := not(done)
+  when (when_FpuSqrt_l46) {
+    counter := bits(add(counter, 1.U(6.W)), 5, 0)
+    _zz_a := a_1
+    when_FpuSqrt_l49 := not(bits(t, 56, 56))
+    when (when_FpuSqrt_l49) {
+      _zz_a := t
+    }
+    q := bits(cat(q, not(bits(t, 56, 56))), 52, 0)
+    a_1 := bits(cat(_zz_a, bits(x, 51, 50)), 56, 0)
+    x := bits(shl(x, 2), 51, 0)
+  }
+  when_FpuSqrt_l57 := not(busy)
+  when (when_FpuSqrt_l57) {
+    q := 0.U(53.W)
+    a_1 := pad(bits(io_input_payload_a, 53, 52), 57)
+    x := bits(io_input_payload_a, 51, 0)
+    counter := 0.U(6.W)
+    when (io_input_valid) {
+      busy := 1.U(1.W)
+    }
+  }
+  when (io_flush) {
+    done := 0.U(1.W)
+    busy := 0.U(1.W)
+  }
+}

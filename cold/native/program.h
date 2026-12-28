@@ -388,7 +388,8 @@ inline void loadSchema(Program &program, const std::filesystem::path &dir) {
 inline void loadProgram(Program &program, const std::filesystem::path &dir,
                         const std::set<string> &external) {
   loadSchema(program, dir);
-  auto manifest = read(dir / "LargeBoom.nch");
+  auto manifest = read(dir / (std::filesystem::exists(dir / "Main.nch")
+                                  ? "Main.nch" : "LargeBoom.nch"));
   for (auto line : lines(manifest)) {
     auto [kind, arg] = split(line, " ");
     if (kind == "top") {

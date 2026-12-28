@@ -228,8 +228,7 @@ boot-hybrid: hybrid-tools
 	$(FC) cold --frontend hybrid --profile icarus --out build/hybrid-sim
 	$(call run_boot,build/hybrid-sim)
 
-# Standalone CPUs never fall back to a JVM. The integrated systems use
-# Scala ChipyardSystem and require an explicit reference target.
+# Only explicit reference targets invoke Scala ChipyardSystem.
 CHIPYARD := python3 cold/chipyard/build.py
 CY_SELECT = $(if $(strip $(CY_CORES)),--cores $(CY_CORES))
 
@@ -268,6 +267,9 @@ chipyard-native-boom64: hybrid-tools
 	$(CHIPYARD) --native-system --cores boom --harts 64
 
 check-chipyard-native-systems: hybrid-tools
+	python3 tests/chipyard_boom3.py
+	python3 tests/chipyard_shuttle.py
+	python3 tests/chipyard_vexii_native.py
 	python3 tests/chipyard_native.py
 	python3 tests/chipyard_sodor_system.py
 	python3 tests/chipyard_native_adapters.py

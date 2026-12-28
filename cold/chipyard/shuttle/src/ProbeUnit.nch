@@ -1,0 +1,166 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// rocket-chip/src/main/scala/rocket/NBDcache.scala 548:7
+class ProbeUnit as ProbeUnit {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_12
+  val state = RegInit(U4, clock, reset, 0.U(4.W))
+  val req = Reg(TLBundleB, clock)
+  val req_idx = bits(req.address, 11, 6)
+  val req_tag = shr(req.address, 12)
+  val way_en = Reg(U, clock)
+  val tag_matches = orr(way_en)
+  val old_coh = Reg(ClientMetadata, clock)
+  val miss_coh = Wire(ClientMetadata)
+  miss_coh.state := 0.U(2.W)
+  val reply_coh = mux(tag_matches, old_coh, miss_coh)
+  val _r_T = cat(req.param, reply_coh.state)
+  val _r_T_1 = cat(0.U(2.W), 3.U(2.W))
+  val _r_T_2 = cat(0.U(2.W), 2.U(2.W))
+  val _r_T_3 = cat(0.U(2.W), 1.U(2.W))
+  val _r_T_4 = cat(0.U(2.W), 0.U(2.W))
+  val _r_T_5 = cat(1.U(2.W), 3.U(2.W))
+  val _r_T_6 = cat(1.U(2.W), 2.U(2.W))
+  val _r_T_7 = cat(1.U(2.W), 1.U(2.W))
+  val _r_T_8 = cat(1.U(2.W), 0.U(2.W))
+  val _r_T_9 = cat(2.U(2.W), 3.U(2.W))
+  val _r_T_10 = cat(2.U(2.W), 2.U(2.W))
+  val _r_T_11 = cat(2.U(2.W), 1.U(2.W))
+  val _r_T_12 = cat(2.U(2.W), 0.U(2.W))
+  val _r_T_13 = eq(_r_T_12, _r_T)
+  val _r_T_14 = mux(_r_T_13, 0.U(1.W), 0.U(1.W))
+  val _r_T_15 = mux(_r_T_13, 5.U(3.W), 0.U(1.W))
+  val _r_T_16 = mux(_r_T_13, 0.U(2.W), 0.U(1.W))
+  val _r_T_17 = eq(_r_T_11, _r_T)
+  val _r_T_18 = mux(_r_T_17, 0.U(1.W), _r_T_14)
+  val _r_T_19 = mux(_r_T_17, 2.U(3.W), _r_T_15)
+  val _r_T_20 = mux(_r_T_17, 0.U(2.W), _r_T_16)
+  val _r_T_21 = eq(_r_T_10, _r_T)
+  val _r_T_22 = mux(_r_T_21, 0.U(1.W), _r_T_18)
+  val _r_T_23 = mux(_r_T_21, 1.U(3.W), _r_T_19)
+  val _r_T_24 = mux(_r_T_21, 0.U(2.W), _r_T_20)
+  val _r_T_25 = eq(_r_T_9, _r_T)
+  val _r_T_26 = mux(_r_T_25, 1.U(1.W), _r_T_22)
+  val _r_T_27 = mux(_r_T_25, 1.U(3.W), _r_T_23)
+  val _r_T_28 = mux(_r_T_25, 0.U(2.W), _r_T_24)
+  val _r_T_29 = eq(_r_T_8, _r_T)
+  val _r_T_30 = mux(_r_T_29, 0.U(1.W), _r_T_26)
+  val _r_T_31 = mux(_r_T_29, 5.U(3.W), _r_T_27)
+  val _r_T_32 = mux(_r_T_29, 0.U(2.W), _r_T_28)
+  val _r_T_33 = eq(_r_T_7, _r_T)
+  val _r_T_34 = mux(_r_T_33, 0.U(1.W), _r_T_30)
+  val _r_T_35 = mux(_r_T_33, 4.U(3.W), _r_T_31)
+  val _r_T_36 = mux(_r_T_33, 1.U(2.W), _r_T_32)
+  val _r_T_37 = eq(_r_T_6, _r_T)
+  val _r_T_38 = mux(_r_T_37, 0.U(1.W), _r_T_34)
+  val _r_T_39 = mux(_r_T_37, 0.U(3.W), _r_T_35)
+  val _r_T_40 = mux(_r_T_37, 1.U(2.W), _r_T_36)
+  val _r_T_41 = eq(_r_T_5, _r_T)
+  val _r_T_42 = mux(_r_T_41, 1.U(1.W), _r_T_38)
+  val _r_T_43 = mux(_r_T_41, 0.U(3.W), _r_T_39)
+  val _r_T_44 = mux(_r_T_41, 1.U(2.W), _r_T_40)
+  for i in 0 until 3 {
+    val _r_T_${i*4+45} = eq(_r_T_${i*-1+4}, _r_T)
+    val _r_T_${i*4+46} = mux(_r_T_${i*4+45}, 0.U(1.W), _r_T_${i*4+42})
+    val _r_T_${i*4+47} = mux(_r_T_${i*4+45}, ${i*-1+5}.U(3.W), _r_T_${i*4+43})
+    val _r_T_${i*4+48} = mux(_r_T_${i*4+45}, ${i}.U(2.W), _r_T_${i*4+44})
+  }
+  val _r_T_57 = eq(_r_T_1, _r_T)
+  val is_dirty = mux(_r_T_57, 1.U(1.W), _r_T_54)
+  val report_param = mux(_r_T_57, 3.U(3.W), _r_T_55)
+  val r_3 = mux(_r_T_57, 2.U(2.W), _r_T_56)
+  val new_coh = Wire(ClientMetadata)
+  new_coh.state := r_3
+  val _io_req_ready_T = eq(state, 0.U(4.W))
+  io.req.ready := _io_req_ready_T
+  val _io_rep_valid_T = eq(state, 5.U(4.W))
+  io.rep.valid := _io_rep_valid_T
+  val io_rep_bits_c = Wire(TLBundleC)
+  io_rep_bits_c.opcode := 4.U(3.W)
+  io_rep_bits_c.param := report_param
+  io_rep_bits_c.size := req.size
+  io_rep_bits_c.source := req.source
+  io_rep_bits_c.address := req.address
+  io_rep_bits_c.data := DontCare
+  io_rep_bits_c.corrupt := 0.U(1.W)
+  io.rep.bits := io_rep_bits_c
+  val _T = eq(io.rep.valid, 0.U(1.W))
+  val opdata = bits(io.rep.bits.opcode, 0, 0)
+  val _T_1 = eq(opdata, 0.U(1.W))
+  val _T_2 = or(_T, _T_1)
+  val _T_3 = asUInt(reset)
+  val _T_4 = eq(_T_3, 0.U(1.W))
+  when (_T_4) {
+    val _T_5 = eq(_T_2, 0.U(1.W))
+    when (_T_5) {
+      val printf = printf(clock, "Assertion failed: ProbeUnit should not send ProbeAcks with data, WritebackUnit should handle it\n    at NBDcache.scala:580 assert(!io.rep.valid || !edge.hasData(io.rep.bits),\n")
+    }
+    val assert = assert(clock, _T_2, "")
+  }
+  val _io_meta_read_valid_T = eq(state, 1.U(4.W))
+  io.meta_read.valid := _io_meta_read_valid_T
+  io.meta_read.bits.idx := req_idx
+  io.meta_read.bits.tag := req_tag
+  val _io_meta_read_bits_way_en_T = not(0.U(4.W))
+  io.meta_read.bits.way_en := _io_meta_read_bits_way_en_T
+  val _io_meta_write_valid_T = eq(state, 8.U(4.W))
+  io.meta_write.valid := _io_meta_write_valid_T
+  io.meta_write.bits.way_en := way_en
+  io.meta_write.bits.idx := req_idx
+  io.meta_write.bits.tag := req_tag
+  io.meta_write.bits.data.tag := req_tag
+  io.meta_write.bits.data.coh := new_coh
+  val _io_wb_req_valid_T = eq(state, 6.U(4.W))
+  io.wb_req.valid := _io_wb_req_valid_T
+  io.wb_req.bits.source := req.source
+  io.wb_req.bits.idx := req_idx
+  io.wb_req.bits.tag := req_tag
+  io.wb_req.bits.param := report_param
+  io.wb_req.bits.way_en := way_en
+  io.wb_req.bits.voluntary := 0.U(1.W)
+  val _T_6 = and(io.req.ready, io.req.valid)
+  when (_T_6) {
+    state := 1.U(4.W)
+    req := io.req.bits
+  }
+  val _T_7 = and(io.meta_read.ready, io.meta_read.valid)
+  when (_T_7) {
+    state := 2.U(4.W)
+  }
+  val _T_8 = eq(state, 2.U(4.W))
+  when (_T_8) {
+    state := 3.U(4.W)
+  }
+  val _T_9 = eq(state, 3.U(4.W))
+  when (_T_9) {
+    old_coh := io.block_state
+    way_en := io.way_en
+    val _state_T = mux(io.mshr_rdy, 4.U(4.W), 1.U(4.W))
+    state := _state_T
+  }
+  val _T_10 = eq(state, 4.U(4.W))
+  when (_T_10) {
+    val _state_T_1 = and(tag_matches, is_dirty)
+    val _state_T_2 = mux(_state_T_1, 6.U(4.W), 5.U(4.W))
+    state := _state_T_2
+  }
+  val _T_11 = eq(state, 5.U(4.W))
+  val _T_12 = and(_T_11, io.rep.ready)
+  when (_T_12) {
+    val _state_T_3 = mux(tag_matches, 8.U(4.W), 0.U(4.W))
+    state := _state_T_3
+  }
+  val _T_13 = and(io.wb_req.ready, io.wb_req.valid)
+  when (_T_13) {
+    state := 7.U(4.W)
+  }
+  val _T_14 = eq(state, 7.U(4.W))
+  val _T_15 = and(_T_14, io.wb_req.ready)
+  when (_T_15) {
+    state := 8.U(4.W)
+  }
+  val _T_16 = and(io.meta_write.ready, io.meta_write.valid)
+  when (_T_16) {
+    state := 0.U(4.W)
+  }
+}

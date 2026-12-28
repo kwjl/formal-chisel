@@ -1,0 +1,39 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// hardfloat/hardfloat/src/main/scala/RecFNToRecFN.scala 44:5
+class RecFNToRecFN as RecFNToRecFN {
+  output io: Bundle_50
+  val rawIn_exp = bits(io.in, 63, 52)
+  val _rawIn_isZero_T = bits(rawIn_exp, 11, 9)
+  val rawIn_isZero = eq(_rawIn_isZero_T, 0.U(1.W))
+  val _rawIn_isSpecial_T = bits(rawIn_exp, 11, 10)
+  val rawIn_isSpecial = eq(_rawIn_isSpecial_T, 3.U(2.W))
+  val rawIn = Wire(RawFloat)
+  val _rawIn_out_isNaN_T = bits(rawIn_exp, 9, 9)
+  val _rawIn_out_isNaN_T_1 = and(rawIn_isSpecial, _rawIn_out_isNaN_T)
+  rawIn.isNaN := _rawIn_out_isNaN_T_1
+  val _rawIn_out_isInf_T = bits(rawIn_exp, 9, 9)
+  val _rawIn_out_isInf_T_1 = eq(_rawIn_out_isInf_T, 0.U(1.W))
+  val _rawIn_out_isInf_T_2 = and(rawIn_isSpecial, _rawIn_out_isInf_T_1)
+  rawIn.isInf := _rawIn_out_isInf_T_2
+  rawIn.isZero := rawIn_isZero
+  val _rawIn_out_sign_T = bits(io.in, 64, 64)
+  rawIn.sign := _rawIn_out_sign_T
+  val _rawIn_out_sExp_T = cvt(rawIn_exp)
+  rawIn.sExp := _rawIn_out_sExp_T
+  val _rawIn_out_sig_T = eq(rawIn_isZero, 0.U(1.W))
+  val _rawIn_out_sig_T_1 = cat(0.U(1.W), _rawIn_out_sig_T)
+  val _rawIn_out_sig_T_2 = bits(io.in, 51, 0)
+  val _rawIn_out_sig_T_3 = cat(_rawIn_out_sig_T_1, _rawIn_out_sig_T_2)
+  rawIn.sig := _rawIn_out_sig_T_3
+  val roundAnyRawFNToRecFN = Module(RoundAnyRawFNToRecFN_ie11_is53_oe5_os11)
+  val _roundAnyRawFNToRecFN_io_invalidExc_T = bits(rawIn.sig, 51, 51)
+  val _roundAnyRawFNToRecFN_io_invalidExc_T_1 = eq(_roundAnyRawFNToRecFN_io_invalidExc_T, 0.U(1.W))
+  val _roundAnyRawFNToRecFN_io_invalidExc_T_2 = and(rawIn.isNaN, _roundAnyRawFNToRecFN_io_invalidExc_T_1)
+  roundAnyRawFNToRecFN.io.invalidExc := _roundAnyRawFNToRecFN_io_invalidExc_T_2
+  roundAnyRawFNToRecFN.io.infiniteExc := 0.U(1.W)
+  connect(RawFloat, roundAnyRawFNToRecFN.io.in, rawIn)
+  roundAnyRawFNToRecFN.io.roundingMode := io.roundingMode
+  roundAnyRawFNToRecFN.io.detectTininess := io.detectTininess
+  io.out := roundAnyRawFNToRecFN.io.out
+  io.exceptionFlags := roundAnyRawFNToRecFN.io.exceptionFlags
+}

@@ -1,0 +1,18 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// rocket-chip/src/main/scala/tilelink/Buffer.scala 40:9
+class TLBuffer_a32d128s4k4z4c_Variant2 as TLBuffer_a32d128s4k4z4c {
+  input clock: Clock
+  input reset: Reset
+  output auto: AutoBundle_14
+  val nodeOut = Wire(TLBundle_5)
+  invalidate(TLBundle_2, nodeOut)
+  val nodeIn = Wire(TLBundle_5)
+  invalidate(TLBundle_2, nodeIn)
+  auto.out := nodeOut
+  nodeIn := auto.in
+  nodeOut.a := nodeIn.a
+  nodeIn.d := nodeOut.d
+  nodeIn.b := nodeOut.b
+  nodeOut.c := nodeIn.c
+  nodeOut.e := nodeIn.e
+}

@@ -67,10 +67,8 @@ def test(tmp, simulate):
                PATH=str(deny) + os.pathsep + os.environ["PATH"], JDK_JAVA_OPTIONS="--fc-forbid-jvm",
                FIRTOOL=str(deny / "firtool"))
     cmd = [sys.executable, ROOT / "cold/chipyard/build.py", "--out", tmp, "--native-system"]
-    for name in set(SYSTEM) - set(NATIVE_SYSTEM):
-        result = subprocess.run([*cmd, "--cores", name], capture_output=True, env=env)
-        if result.returncode != 2 or b"--system-reference" not in result.stderr:
-            raise AssertionError(f"Expected explicit rejection of {name}")
+    if set(SYSTEM) != set(NATIVE_SYSTEM) or len(NATIVE_SYSTEM) != 15:
+        raise AssertionError("Expected every Chipyard selection plus the 64-hart build")
     names = [k for k in NATIVE_SYSTEM if not simulate or not k.startswith("sodor")]
     subprocess.run([*cmd, "--cores", *names, *([] if simulate else ["--include-boom64"])],
                    env=env, check=True)

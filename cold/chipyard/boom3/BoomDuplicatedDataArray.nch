@@ -1,0 +1,74 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/lsu/dcache.scala 281:7
+class BoomDuplicatedDataArray as BoomDuplicatedDataArray {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_12
+  val waddr = shr(io.write.bits.addr, 4)
+  val raddr = shr(io.read[0].bits.addr, 4)
+  val array_0_0 = SyncReadMem(256, Vec(2, U64))
+  val _T = bits(io.write.bits.way_en, 0, 0)
+  val _T_1 = and(_T, io.write.valid)
+  when (_T_1) {
+    val _data_T = bits(io.write.bits.data, 63, 0)
+    val _data_T_1 = bits(io.write.bits.data, 127, 64)
+    val data = Wire(Vec(2, U64))
+    data[0] := _data_T
+    data[1] := _data_T_1
+    val _T_2 = bits(io.write.bits.wmask, 0, 0)
+    val _T_3 = bits(io.write.bits.wmask, 1, 1)
+    val MPORT = memPort(array_0_0, write, waddr, clock)
+    when (_T_2) {
+      MPORT[0] := data[0]
+    }
+    when (_T_3) {
+      MPORT[1] := data[1]
+    }
+  }
+  for i in 0 until 7 {
+    val _io_resp_0_${i}_T = bits(io.read[0].bits.way_en, ${i}, ${i})
+    val _io_resp_0_${i}_T_1 = and(_io_resp_0_${i}_T, io.read[0].valid)
+    val _io_resp_0_${i}_WIRE = Wire(U8)
+    _io_resp_0_${i}_WIRE := DontCare
+    when (_io_resp_0_${i}_T_1) {
+      _io_resp_0_${i}_WIRE := raddr
+      val io_resp_0_${i}_MPORT = memPort(array_${i}_0, read, _io_resp_0_${i}_WIRE, clock)
+    }
+    val _io_resp_0_${i}_T_2 = cat(io_resp_0_${i}_MPORT[1], io_resp_0_${i}_MPORT[0])
+    val io_resp_0_${i}_REG = Reg(U, clock)
+    io_resp_0_${i}_REG := _io_resp_0_${i}_T_2
+    io.resp[0][${i}] := io_resp_0_${i}_REG
+    val array_${i+1}_0 = SyncReadMem(256, Vec(2, U64))
+    val _T_${i*4+4} = bits(io.write.bits.way_en, ${i+1}, ${i+1})
+    val _T_${i*4+5} = and(_T_${i*4+4}, io.write.valid)
+    when (_T_${i*4+5}) {
+      val _data_T_${i*2+2} = bits(io.write.bits.data, 63, 0)
+      val _data_T_${i*2+3} = bits(io.write.bits.data, 127, 64)
+      val data_${i+1} = Wire(Vec(2, U64))
+      data_${i+1}[0] := _data_T_${i*2+2}
+      data_${i+1}[1] := _data_T_${i*2+3}
+      val _T_${i*4+6} = bits(io.write.bits.wmask, 0, 0)
+      val _T_${i*4+7} = bits(io.write.bits.wmask, 1, 1)
+      val MPORT_${i+1} = memPort(array_${i+1}_0, write, waddr, clock)
+      when (_T_${i*4+6}) {
+        MPORT_${i+1}[0] := data_${i+1}[0]
+      }
+      when (_T_${i*4+7}) {
+        MPORT_${i+1}[1] := data_${i+1}[1]
+      }
+    }
+  }
+  val _io_resp_0_7_T = bits(io.read[0].bits.way_en, 7, 7)
+  val _io_resp_0_7_T_1 = and(_io_resp_0_7_T, io.read[0].valid)
+  val _io_resp_0_7_WIRE = Wire(U8)
+  _io_resp_0_7_WIRE := DontCare
+  when (_io_resp_0_7_T_1) {
+    _io_resp_0_7_WIRE := raddr
+    val io_resp_0_7_MPORT = memPort(array_7_0, read, _io_resp_0_7_WIRE, clock)
+  }
+  val _io_resp_0_7_T_2 = cat(io_resp_0_7_MPORT[1], io_resp_0_7_MPORT[0])
+  val io_resp_0_7_REG = Reg(U, clock)
+  io_resp_0_7_REG := _io_resp_0_7_T_2
+  io.resp[0][7] := io_resp_0_7_REG
+  io.nacks[0] := 0.U(1.W)
+}

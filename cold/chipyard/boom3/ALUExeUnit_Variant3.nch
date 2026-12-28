@@ -1,0 +1,174 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/execution-units/execution-unit.scala 204:7
+class ALUExeUnit_Variant3 as ALUExeUnit {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_49
+  io.req.ready := 0.U(1.W)
+  io.iresp.valid := 0.U(1.W)
+  invalidate(ExeUnitResp, io.iresp.bits)
+  io.iresp.bits.fflags.valid := 0.U(1.W)
+  io.iresp.bits.predicated := 0.U(1.W)
+  val _T = asUInt(reset)
+  val _T_1 = eq(_T, 0.U(1.W))
+  when (_T_1) {
+    val _T_2 = eq(io.iresp.ready, 0.U(1.W))
+    when (_T_2) {
+      val printf = printf(clock, "Assertion failed\n    at execution-unit.scala:147 assert(io.iresp.ready)\n")
+    }
+    val assert = assert(clock, io.iresp.ready, "")
+  }
+  io.ll_fresp.valid := 0.U(1.W)
+  invalidate(ExeUnitResp, io.ll_fresp.bits)
+  io.ll_fresp.bits.fflags.valid := 0.U(1.W)
+  io.ll_fresp.bits.predicated := 0.U(1.W)
+  val div_busy = Wire(U1)
+  div_busy := 0.U(1.W)
+  val ifpu_busy = Wire(U1)
+  ifpu_busy := 0.U(1.W)
+  val _io_fu_types_T = mux(1.U(1.W), 1.U(10.W), 0.U(1.W))
+  val _io_fu_types_T_1 = mux(0.U(1.W), 8.U(10.W), 0.U(1.W))
+  val _io_fu_types_T_2 = or(_io_fu_types_T, _io_fu_types_T_1)
+  val _io_fu_types_T_3 = eq(div_busy, 0.U(1.W))
+  val _io_fu_types_T_4 = and(_io_fu_types_T_3, 0.U(1.W))
+  val _io_fu_types_T_5 = mux(_io_fu_types_T_4, 16.U(10.W), 0.U(1.W))
+  val _io_fu_types_T_6 = or(_io_fu_types_T_2, _io_fu_types_T_5)
+  val _io_fu_types_T_7 = mux(1.U(1.W), 32.U(10.W), 0.U(1.W))
+  val _io_fu_types_T_8 = or(_io_fu_types_T_6, _io_fu_types_T_7)
+  val _io_fu_types_T_9 = mux(0.U(1.W), 2.U(10.W), 0.U(1.W))
+  val _io_fu_types_T_10 = or(_io_fu_types_T_8, _io_fu_types_T_9)
+  val _io_fu_types_T_11 = eq(ifpu_busy, 0.U(1.W))
+  val _io_fu_types_T_12 = and(_io_fu_types_T_11, 1.U(1.W))
+  val _io_fu_types_T_13 = mux(_io_fu_types_T_12, 256.U(10.W), 0.U(1.W))
+  val _io_fu_types_T_14 = or(_io_fu_types_T_10, _io_fu_types_T_13)
+  val _io_fu_types_T_15 = mux(0.U(1.W), 4.U(10.W), 0.U(1.W))
+  val _io_fu_types_T_16 = or(_io_fu_types_T_14, _io_fu_types_T_15)
+  io.fu_types := _io_fu_types_T_16
+  val ALUUnit = Module(ALUUnit_Variant2)
+  ALUUnit.clock := clock
+  ALUUnit.reset := reset
+  val _T_3 = eq(io.req.bits.uop.fu_code, 1.U(10.W))
+  val _T_4 = eq(io.req.bits.uop.fu_code, 2.U(10.W))
+  val _T_5 = or(_T_3, _T_4)
+  val _T_6 = eq(io.req.bits.uop.fu_code, 32.U(10.W))
+  val _T_7 = neq(io.req.bits.uop.uopc, 108.U(7.W))
+  val _T_8 = and(_T_6, _T_7)
+  val _T_9 = or(_T_5, _T_8)
+  val _T_10 = and(io.req.valid, _T_9)
+  ALUUnit.io.req.valid := _T_10
+  connect(MicroOp, ALUUnit.io.req.bits.uop, io.req.bits.uop)
+  ALUUnit.io.req.bits.kill := io.req.bits.kill
+  ALUUnit.io.req.bits.rs1_data := io.req.bits.rs1_data
+  ALUUnit.io.req.bits.rs2_data := io.req.bits.rs2_data
+  ALUUnit.io.req.bits.rs3_data := DontCare
+  ALUUnit.io.req.bits.pred_data := io.req.bits.pred_data
+  ALUUnit.io.resp.ready := DontCare
+  connect(BrUpdateInfo, ALUUnit.io.brupdate, io.brupdate)
+  io.bypass := ALUUnit.io.bypass
+  io.brinfo := ALUUnit.io.brinfo
+  val IntToFPUnit = Module(IntToFPUnit)
+  IntToFPUnit.clock := clock
+  IntToFPUnit.reset := reset
+  IntToFPUnit.io.req := io.req
+  val _T_11 = and(io.req.bits.uop.fu_code, 256.U(10.W))
+  val _T_12 = neq(_T_11, 0.U(1.W))
+  val _T_13 = and(io.req.valid, _T_12)
+  IntToFPUnit.io.req.valid := _T_13
+  IntToFPUnit.io.fcsr_rm := io.fcsr_rm
+  IntToFPUnit.io.brupdate := io.brupdate
+  IntToFPUnit.io.resp.ready := DontCare
+  val queue = Module(BranchKillableQueue_Variant3)
+  queue.clock := clock
+  queue.reset := reset
+  queue.io.enq.valid := IntToFPUnit.io.resp.valid
+  connect(MicroOp, queue.io.enq.bits.uop, IntToFPUnit.io.resp.bits.uop)
+  queue.io.enq.bits.data := IntToFPUnit.io.resp.bits.data
+  queue.io.enq.bits.predicated := IntToFPUnit.io.resp.bits.predicated
+  connect(Valid_FFlagsResp, queue.io.enq.bits.fflags, IntToFPUnit.io.resp.bits.fflags)
+  connect(BrUpdateInfo, queue.io.brupdate, io.brupdate)
+  queue.io.flush := io.req.bits.kill
+  connect(DecoupledIO_U5, io.ll_fresp, queue.io.deq)
+  val _ifpu_busy_T = eq(queue.io.empty, 0.U(1.W))
+  ifpu_busy := _ifpu_busy_T
+  val _T_14 = asUInt(reset)
+  val _T_15 = eq(_T_14, 0.U(1.W))
+  when (_T_15) {
+    val _T_16 = eq(queue.io.enq.ready, 0.U(1.W))
+    when (_T_16) {
+      val printf_1 = printf(clock, "Assertion failed\n    at execution-unit.scala:359 assert (queue.io.enq.ready)\n")
+    }
+    val assert_1 = assert(clock, queue.io.enq.ready, "")
+  }
+  val div_resp_val = Wire(U1)
+  div_resp_val := 0.U(1.W)
+  io.iresp.valid := ALUUnit.io.resp.valid
+  io.iresp.bits.uop := ALUUnit.io.resp.bits.uop
+  io.iresp.bits.data := ALUUnit.io.resp.bits.data
+  io.iresp.bits.predicated := ALUUnit.io.resp.bits.predicated
+  val _io_iresp_bits_uop_csr_addr_sign_T = bits(ALUUnit.io.resp.bits.uop.imm_packed, 19, 19)
+  val io_iresp_bits_uop_csr_addr_sign = asSInt(_io_iresp_bits_uop_csr_addr_sign_T)
+  val _io_iresp_bits_uop_csr_addr_i30_20_T = eq(0.U(3.W), 3.U(3.W))
+  val _io_iresp_bits_uop_csr_addr_i30_20_T_1 = bits(ALUUnit.io.resp.bits.uop.imm_packed, 18, 8)
+  val _io_iresp_bits_uop_csr_addr_i30_20_T_2 = asSInt(_io_iresp_bits_uop_csr_addr_i30_20_T_1)
+  val io_iresp_bits_uop_csr_addr_i30_20 = mux(_io_iresp_bits_uop_csr_addr_i30_20_T, _io_iresp_bits_uop_csr_addr_i30_20_T_2, io_iresp_bits_uop_csr_addr_sign)
+  val _io_iresp_bits_uop_csr_addr_i19_12_T = eq(0.U(3.W), 3.U(3.W))
+  val _io_iresp_bits_uop_csr_addr_i19_12_T_1 = eq(0.U(3.W), 4.U(3.W))
+  val _io_iresp_bits_uop_csr_addr_i19_12_T_2 = or(_io_iresp_bits_uop_csr_addr_i19_12_T, _io_iresp_bits_uop_csr_addr_i19_12_T_1)
+  val _io_iresp_bits_uop_csr_addr_i19_12_T_3 = bits(ALUUnit.io.resp.bits.uop.imm_packed, 7, 0)
+  val _io_iresp_bits_uop_csr_addr_i19_12_T_4 = asSInt(_io_iresp_bits_uop_csr_addr_i19_12_T_3)
+  val io_iresp_bits_uop_csr_addr_i19_12 = mux(_io_iresp_bits_uop_csr_addr_i19_12_T_2, _io_iresp_bits_uop_csr_addr_i19_12_T_4, io_iresp_bits_uop_csr_addr_sign)
+  val _io_iresp_bits_uop_csr_addr_i11_T = eq(0.U(3.W), 3.U(3.W))
+  val _io_iresp_bits_uop_csr_addr_i11_T_1 = eq(0.U(3.W), 4.U(3.W))
+  val _io_iresp_bits_uop_csr_addr_i11_T_2 = eq(0.U(3.W), 2.U(3.W))
+  val _io_iresp_bits_uop_csr_addr_i11_T_3 = or(_io_iresp_bits_uop_csr_addr_i11_T_1, _io_iresp_bits_uop_csr_addr_i11_T_2)
+  val _io_iresp_bits_uop_csr_addr_i11_T_4 = bits(ALUUnit.io.resp.bits.uop.imm_packed, 8, 8)
+  val _io_iresp_bits_uop_csr_addr_i11_T_5 = asSInt(_io_iresp_bits_uop_csr_addr_i11_T_4)
+  val _io_iresp_bits_uop_csr_addr_i11_T_6 = mux(_io_iresp_bits_uop_csr_addr_i11_T_3, _io_iresp_bits_uop_csr_addr_i11_T_5, io_iresp_bits_uop_csr_addr_sign)
+  val io_iresp_bits_uop_csr_addr_i11 = mux(_io_iresp_bits_uop_csr_addr_i11_T, (0).S(1.W), _io_iresp_bits_uop_csr_addr_i11_T_6)
+  val _io_iresp_bits_uop_csr_addr_i10_5_T = eq(0.U(3.W), 3.U(3.W))
+  val _io_iresp_bits_uop_csr_addr_i10_5_T_1 = bits(ALUUnit.io.resp.bits.uop.imm_packed, 18, 14)
+  val _io_iresp_bits_uop_csr_addr_i10_5_T_2 = asSInt(_io_iresp_bits_uop_csr_addr_i10_5_T_1)
+  val io_iresp_bits_uop_csr_addr_i10_5 = mux(_io_iresp_bits_uop_csr_addr_i10_5_T, (0).S(1.W), _io_iresp_bits_uop_csr_addr_i10_5_T_2)
+  val _io_iresp_bits_uop_csr_addr_i4_1_T = eq(0.U(3.W), 3.U(3.W))
+  val _io_iresp_bits_uop_csr_addr_i4_1_T_1 = bits(ALUUnit.io.resp.bits.uop.imm_packed, 13, 9)
+  val _io_iresp_bits_uop_csr_addr_i4_1_T_2 = asSInt(_io_iresp_bits_uop_csr_addr_i4_1_T_1)
+  val io_iresp_bits_uop_csr_addr_i4_1 = mux(_io_iresp_bits_uop_csr_addr_i4_1_T, (0).S(1.W), _io_iresp_bits_uop_csr_addr_i4_1_T_2)
+  val _io_iresp_bits_uop_csr_addr_i0_T = eq(0.U(3.W), 1.U(3.W))
+  val _io_iresp_bits_uop_csr_addr_i0_T_1 = eq(0.U(3.W), 0.U(3.W))
+  val _io_iresp_bits_uop_csr_addr_i0_T_2 = or(_io_iresp_bits_uop_csr_addr_i0_T, _io_iresp_bits_uop_csr_addr_i0_T_1)
+  val _io_iresp_bits_uop_csr_addr_i0_T_3 = bits(ALUUnit.io.resp.bits.uop.imm_packed, 8, 8)
+  val _io_iresp_bits_uop_csr_addr_i0_T_4 = asSInt(_io_iresp_bits_uop_csr_addr_i0_T_3)
+  val io_iresp_bits_uop_csr_addr_i0 = mux(_io_iresp_bits_uop_csr_addr_i0_T_2, _io_iresp_bits_uop_csr_addr_i0_T_4, (0).S(1.W))
+  val io_iresp_bits_uop_csr_addr_lo_lo = asUInt(io_iresp_bits_uop_csr_addr_i0)
+  val io_iresp_bits_uop_csr_addr_lo_hi_lo = asUInt(io_iresp_bits_uop_csr_addr_i4_1)
+  val io_iresp_bits_uop_csr_addr_lo_hi_hi = asUInt(io_iresp_bits_uop_csr_addr_i10_5)
+  val io_iresp_bits_uop_csr_addr_lo_hi = cat(io_iresp_bits_uop_csr_addr_lo_hi_hi, io_iresp_bits_uop_csr_addr_lo_hi_lo)
+  val io_iresp_bits_uop_csr_addr_lo = cat(io_iresp_bits_uop_csr_addr_lo_hi, io_iresp_bits_uop_csr_addr_lo_lo)
+  val io_iresp_bits_uop_csr_addr_hi_lo_lo = asUInt(io_iresp_bits_uop_csr_addr_i11)
+  val io_iresp_bits_uop_csr_addr_hi_lo_hi = asUInt(io_iresp_bits_uop_csr_addr_i19_12)
+  val io_iresp_bits_uop_csr_addr_hi_lo = cat(io_iresp_bits_uop_csr_addr_hi_lo_hi, io_iresp_bits_uop_csr_addr_hi_lo_lo)
+  val io_iresp_bits_uop_csr_addr_hi_hi_lo = asUInt(io_iresp_bits_uop_csr_addr_i30_20)
+  val io_iresp_bits_uop_csr_addr_hi_hi_hi = asUInt(io_iresp_bits_uop_csr_addr_sign)
+  val io_iresp_bits_uop_csr_addr_hi_hi = cat(io_iresp_bits_uop_csr_addr_hi_hi_hi, io_iresp_bits_uop_csr_addr_hi_hi_lo)
+  val io_iresp_bits_uop_csr_addr_hi = cat(io_iresp_bits_uop_csr_addr_hi_hi, io_iresp_bits_uop_csr_addr_hi_lo)
+  val _io_iresp_bits_uop_csr_addr_T = cat(io_iresp_bits_uop_csr_addr_hi, io_iresp_bits_uop_csr_addr_lo)
+  val _io_iresp_bits_uop_csr_addr_T_1 = asSInt(_io_iresp_bits_uop_csr_addr_T)
+  val _io_iresp_bits_uop_csr_addr_T_2 = asUInt(_io_iresp_bits_uop_csr_addr_T_1)
+  io.iresp.bits.uop.csr_addr := _io_iresp_bits_uop_csr_addr_T_2
+  io.iresp.bits.uop.ctrl.csr_cmd := ALUUnit.io.resp.bits.uop.ctrl.csr_cmd
+  val _T_17 = leq(ALUUnit.io.resp.valid, 1.U(1.W))
+  val _T_18 = eq(div_resp_val, 0.U(1.W))
+  val _T_19 = and(_T_17, _T_18)
+  val _T_20 = leq(ALUUnit.io.resp.valid, 2.U(2.W))
+  val _T_21 = and(_T_20, div_resp_val)
+  val _T_22 = or(_T_19, _T_21)
+  val _T_23 = asUInt(reset)
+  val _T_24 = eq(_T_23, 0.U(1.W))
+  when (_T_24) {
+    val _T_25 = eq(_T_22, 0.U(1.W))
+    when (_T_25) {
+      val printf_2 = printf(clock, "Assertion failed: Multiple functional units are fighting over the write port.\n    at execution-unit.scala:425 assert ((PopCount(iresp_fu_units.map(_.io.resp.valid)) <= 1.U && !div_resp_val) ||\n")
+    }
+    val assert_2 = assert(clock, _T_22, "")
+  }
+}

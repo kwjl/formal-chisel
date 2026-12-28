@@ -20,6 +20,11 @@ TILES = {
     "boom": (ROOT / "cold/src/main/scala/Elaborate.scala", "WithNLargeBooms"),
 }
 
+# The JVM references share top-level names across the two BOOM and
+# Shuttle revisions. A homogeneous system needs exactly one definition.
+TILE_NAMES = {"rocket": "RocketTile", "boom": "BoomTile", "boom3": "BoomTile",
+              "shuttle": "ShuttleTile", "shuttle3": "ShuttleTile", "vexii": "VexiiTile"}
+
 
 def contents(work):
     return "\n".join((work / f).read_text() for f in (work / "filelist.f").read_text().splitlines())
@@ -35,6 +40,16 @@ def generate(work, name, scala):
 
 
 def compile_tile(kind, count, work, out, upstream, scala_tile, *, profile="fast"):
+    if kind not in TILES:
+        if scala_tile:
+            raise ValueError("Only the Large BOOM v4 reference can be substituted")
+        if kind == "boom3":
+            import boom3
+            return boom3.build(kind, work, out, profile, count=count, upstream=upstream)
+        if kind in ("shuttle", "shuttle3"):
+            import shuttle
+            return shuttle.build(kind, work, out, profile)
+        raise ValueError(f"Unexpected tile {kind}")
     work.mkdir()
     entry, mixin = TILES[kind]
     design = work / "Design.scala"
@@ -58,7 +73,7 @@ def compile_tile(kind, count, work, out, upstream, scala_tile, *, profile="fast"
                         ROOT / "cold/meta/large.json", report, events, str(count)], check=True)
     subprocess.run([TOOLS / "direct", events, profile], cwd=work, check=True)
     rtl = contents(work)
-    target = out / f"{kind.title()}Tile.sv"
+    target = out / f"{TILE_NAMES[kind]}.sv"
     target.write_text(rtl)
     return json.loads(report.read_text())["design"]["boundary"]
 
@@ -136,13 +151,13 @@ def coherent(out, bus, boundaries):
     rtl = "".join(f"  wire [{count - 1}:0]{width} {p};\n" for _, width, p in ports)
     unused = {}
     for kind in boundaries:
-        tile = kind.title() + "Tile"
+        tile = TILE_NAMES[kind]
         body = (out / (tile + ".sv")).read_text().split("module " + tile + "(", 1)[1].split(");", 1)[0]
         unused[kind] = re.findall(r"^  output +(?:\[\d+:0\] +)?(auto_(?!buffer_out_)\w+)", body, re.M)
     for i, kind in enumerate(bus["tiles"]):
         edge = bus["edges"][i]
         slot = edge["sinkPort"]
-        tile = kind.title() + "Tile"
+        tile = TILE_NAMES[kind]
         width = boundaries[kind]["sourceBits"]
         if width != edge["sourceBits"] or not edge["hasBCE"]:
             raise ValueError(f"Invalid coherent endpoint for {tile}")
@@ -159,7 +174,18 @@ def coherent(out, bus, boundaries):
             pins[p] = net
         pins.update({p: "" for p in unused[kind]})
         rtl += instance(tile, f"tile_{i}", pins)
-    return rtl + f"  NativeCoherence #(.N({count})) manager (.*);\n"
+    return rtl + manager(bus)
+
+
+def manager(bus):
+    # Probe the client's D-cache range. Its base is zero for Rocket,
+    # BOOM and Shuttle. Vexii uses a separate range for uncached traffic.
+    bases = {edge.get("probeSource", 0) for edge in bus["edges"][:-1]}
+    if len(bases) != 1:
+        raise ValueError("The coherence manager requires a common probe base")
+    base = bases.pop()
+    extra = f", .PROBE_SOURCE(4'd{base})" if base else ""
+    return f"  NativeCoherence #(.N({len(bus['tiles'])}){extra}) manager (.*);\n"
 
 
 def wrapper(out, bus, boundaries, axi):
@@ -211,6 +237,46 @@ def wrapper(out, bus, boundaries, axi):
     (out / "NativeSystem.sv").write_text(rtl + "endmodule\n")
 
 
+def compile_vexii(work, out, tiles, *, profile="fast"):
+    import vexii_native
+    client = vexii_native.client()
+    bus = negotiate(out, tiles, [client["endSourceId"]] * len(tiles))
+    for edge in bus["edges"][:-1]:
+        edge["probeSource"] = client["probeSource"]
+    (out / "fabric.json").write_text(json.dumps(bus, indent=2) + "\n")
+    return vexii_native.build(work, out, client, bus, profile=profile), bus
+
+
+def standalone(out, core, lean):
+    """Expose a single coherent client and certify its source-ID capacity."""
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        probe = ""
+        if core == "vexii":
+            from vexii_native import probe_proof
+            boundary, bus = compile_vexii(work, out, [core])
+            probe = probe_proof(bus)
+        else:
+            boundary = compile_tile(core, 1, work / core, out, UPSTREAM, False)
+            bus = negotiate(out, [core], [boundary["endSourceId"]])
+    top = TILE_NAMES[core]
+    rtl = (out / (top + ".sv")).read_text().split("module " + top + "(", 1)[1].split(");", 1)[0]
+    width = boundary["sourceBits"]
+    for channel in "abcd":
+        pin = f"auto_buffer_out_{channel}_bits_source"
+        if not re.search(rf"\[{width-1}:0\] +{pin}\b", rtl):
+            raise ValueError(f"Unexpected TileLink source field {pin}")
+    if bus["sourceBits"] != width or not bus["hasBCE"]:
+        raise ValueError("Incompatible client and external bus")
+    code = (ROOT / "formal/Platform.lean").read_text() + f"""
+theorem tile_sources : Platform.Separate {width} [(0, {boundary["endSourceId"]})] :=
+  Platform.checked (by decide)
+{probe}"""
+    (out / "filelist.f").write_text(top + ".sv\n")
+    lean(out, "TileLink.lean", code)
+    return top
+
+
 def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False):
     if core == "mixed":
         tiles = ["rocket"] * (count - count // 2) + ["boom"] * (count // 2)
@@ -223,7 +289,11 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False):
     with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=2) as pool:
         work = Path(tmp)
         files, boundaries = [], {}
-        if core in ("ibex", "cva6"):
+        bus = None
+        if core == "vexii":
+            boundaries[core], bus = compile_vexii(work, out, tiles)
+            files.append(TILE_NAMES[core] + ".sv")
+        elif core in ("ibex", "cva6"):
             if core == "ibex":
                 import ibex as box
             else:
@@ -236,9 +306,10 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False):
             boundaries = {k: job.result() for k, job in futures.items()}
             if len(boundaries) == 2:
                 namespace_rocket(out)
-            files.extend(k.title() + "Tile.sv" for k in boundaries)
+            files.extend(TILE_NAMES[k] + ".sv" for k in boundaries)
             limits = [boundaries[k]["endSourceId"] for k in tiles]
-        bus = negotiate(out, tiles, limits)
+        if bus is None:
+            bus = negotiate(out, tiles, limits)
         axi = platform(work, out, bus)
         shutil.copyfile(HERE / "NativeDevices.sv", out / "NativeDevices.sv")
         wrapper(out, bus, boundaries, axi)
@@ -254,11 +325,11 @@ def certificate(out, tiles):
     count = len(tiles)
     if bus["tiles"] != tiles or len(bus["edges"]) != count + 1:
         raise ValueError("Fabric topology changed")
-    if tiles[0] in TILES:
+    if tiles[0] in TILE_NAMES:
         matches = re.findall(r"^  (\w+)Tile tile_(\d+) \((.*?)\n  \);", sv, re.M | re.S)
         ids = []
         for i, (kind, index, ports) in enumerate(matches):
-            if int(index) != i or kind.lower() != tiles[i]:
+            if int(index) != i or kind + "Tile" != TILE_NAMES[tiles[i]]:
                 raise ValueError("Unexpected processor instance")
             hart, = re.findall(r"\.auto_hartid_in\(10'd(\d+)\)", ports)
             slot = bus["edges"][i]["sinkPort"]
@@ -267,7 +338,7 @@ def certificate(out, tiles):
                 if f".{signal}({signal}[{slot}])" not in ports:
                     raise ValueError(f"Wrong TileLink port on {index}")
             ids.append(int(hart))
-        if f"NativeCoherence #(.N({count}))" not in sv:
+        if manager(bus) not in sv:
             raise ValueError("Missing coherence manager")
     elif tiles[0].startswith("sodor"):
         ids = list(map(int, re.findall(r"\.io_hartid\(32'd(\d+)\)", sv)))
@@ -286,6 +357,10 @@ def certificate(out, tiles):
     ranges = sorted((e["sourceOffset"], e["endSourceId"]) for e in bus["edges"][:-1])
     width = bus["sourceBits"]
     regions = sorted((r["base"], r["mask"] + 1) for r in bus["regions"])
+    proof = ""
+    if tiles[0] == "vexii":
+        from vexii_native import probe_proof
+        proof = probe_proof(bus)
     return (ROOT / "formal/HartId.lean").read_text() + (ROOT / "formal/Platform.lean").read_text().removeprefix("import Std") + f"""
 namespace NativeSystem
 def routed : List Nat := {ids}
@@ -302,7 +377,7 @@ theorem sources_separate : Platform.Separate {width} sources :=
   Platform.checked (by decide)
 theorem addresses_separate : Platform.Separate 32 addresses :=
   Platform.checked (by decide)
-end NativeSystem
+{proof}end NativeSystem
 """
 
 

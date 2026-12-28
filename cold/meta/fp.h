@@ -1,6 +1,6 @@
 #pragma once
 #include "generator.h"
 namespace native::upstream {
-void fpClasses(std::set<string> &, const Value &core);
-void buildFP(Program &, const Tree &, const Value &core);
+void fpClasses(std::set<string> &, const Value &core, bool smallDiv = true);
+void buildFP(Program &, const Tree &, const Value &core, bool smallDiv = true);
 } // namespace native::upstream

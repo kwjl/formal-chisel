@@ -1,0 +1,94 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// rocket-chip/src/main/scala/rocket/Multiplier.scala 186:7
+class PipelinedMultiplier as PipelinedMultiplier {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_55
+  val in_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  in_pipe_v := io.req.valid
+  val in_pipe_b = Reg(MultiplierReq, clock)
+  when (io.req.valid) {
+    in_pipe_b := io.req.bits
+  }
+  val in = Wire(Valid_MultiplierReq)
+  in.valid := in_pipe_v
+  in.bits := in_pipe_b
+  val decoded_plaInput = Wire(U2)
+  val decoded_invInputs = not(decoded_plaInput)
+  val decoded = Wire(U3)
+  val decoded_andMatrixOutputs_0_2 = product(decoded_plaInput, decoded_invInputs, "0?")
+  val decoded_andMatrixOutputs_1_2 = product(decoded_plaInput, decoded_invInputs, "?1")
+  val decoded_andMatrixOutputs_2_2 = product(decoded_plaInput, decoded_invInputs, "1?")
+  val decoded_andMatrixOutputs_3_2 = product(decoded_plaInput, decoded_invInputs, "10")
+  val _decoded_orMatrixOutputs_T = orr(decoded_andMatrixOutputs_0_2)
+  val _decoded_orMatrixOutputs_T_1 = cat(decoded_andMatrixOutputs_0_2, decoded_andMatrixOutputs_3_2)
+  val _decoded_orMatrixOutputs_T_2 = orr(_decoded_orMatrixOutputs_T_1)
+  val _decoded_orMatrixOutputs_T_3 = cat(decoded_andMatrixOutputs_1_2, decoded_andMatrixOutputs_2_2)
+  val _decoded_orMatrixOutputs_T_4 = orr(_decoded_orMatrixOutputs_T_3)
+  val decoded_orMatrixOutputs_hi = cat(_decoded_orMatrixOutputs_T_4, _decoded_orMatrixOutputs_T_2)
+  val decoded_orMatrixOutputs = cat(decoded_orMatrixOutputs_hi, _decoded_orMatrixOutputs_T)
+  val _decoded_invMatrixOutputs_T = bits(decoded_orMatrixOutputs, 0, 0)
+  val _decoded_invMatrixOutputs_T_1 = bits(decoded_orMatrixOutputs, 1, 1)
+  val _decoded_invMatrixOutputs_T_2 = bits(decoded_orMatrixOutputs, 2, 2)
+  val decoded_invMatrixOutputs_hi = cat(_decoded_invMatrixOutputs_T_2, _decoded_invMatrixOutputs_T_1)
+  val decoded_invMatrixOutputs = cat(decoded_invMatrixOutputs_hi, _decoded_invMatrixOutputs_T)
+  decoded := decoded_invMatrixOutputs
+  decoded_plaInput := in.bits.fn
+  val _T = bits(decoded, 2, 2)
+  val _T_1 = bits(decoded, 1, 1)
+  val _T_2 = bits(decoded, 0, 0)
+  val cmdHi = bits(_T, 0, 0)
+  val lhsSigned = bits(_T_1, 0, 0)
+  val rhsSigned = bits(_T_2, 0, 0)
+  val _cmdHalf_T = eq(in.bits.dw, 0.U(1.W))
+  val cmdHalf = and(1.U(1.W), _cmdHalf_T)
+  val _lhs_T = bits(in.bits.in1, 63, 63)
+  val _lhs_T_1 = and(lhsSigned, _lhs_T)
+  val _lhs_T_2 = cat(_lhs_T_1, in.bits.in1)
+  val lhs = asSInt(_lhs_T_2)
+  val _rhs_T = bits(in.bits.in2, 63, 63)
+  val _rhs_T_1 = and(rhsSigned, _rhs_T)
+  val _rhs_T_2 = cat(_rhs_T_1, in.bits.in2)
+  val rhs = asSInt(_rhs_T_2)
+  val prod = mul(lhs, rhs)
+  val _muxed_T = bits(prod, 127, 64)
+  val _muxed_T_1 = bits(prod, 31, 0)
+  val _muxed_T_2 = bits(_muxed_T_1, 31, 31)
+  val _muxed_T_3 = mux(_muxed_T_2, 4294967295.U(32.W), 0.U(32.W))
+  val _muxed_T_4 = cat(_muxed_T_3, _muxed_T_1)
+  val _muxed_T_5 = bits(prod, 63, 0)
+  val _muxed_T_6 = mux(cmdHalf, _muxed_T_4, _muxed_T_5)
+  val muxed = mux(cmdHi, _muxed_T, _muxed_T_6)
+  val resp_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  resp_pipe_v := in.valid
+  val resp_pipe_b = Reg(MultiplierReq, clock)
+  when (in.valid) {
+    resp_pipe_b := in.bits
+  }
+  val resp = Wire(Valid_MultiplierReq)
+  resp.valid := resp_pipe_v
+  resp.bits := resp_pipe_b
+  io.resp.valid := resp.valid
+  io.resp.bits.tag := resp.bits.tag
+  val io_resp_bits_data_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  io_resp_bits_data_pipe_v := in.valid
+  val io_resp_bits_data_pipe_b = Reg(U64, clock)
+  when (in.valid) {
+    io_resp_bits_data_pipe_b := muxed
+  }
+  val io_resp_bits_data_pipe_out = Wire(Valid_U64)
+  io_resp_bits_data_pipe_out.valid := io_resp_bits_data_pipe_v
+  io_resp_bits_data_pipe_out.bits := io_resp_bits_data_pipe_b
+  io.resp.bits.data := io_resp_bits_data_pipe_out.bits
+  val io_resp_bits_full_data_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  io_resp_bits_full_data_pipe_v := in.valid
+  val io_resp_bits_full_data_pipe_b = Reg(S130, clock)
+  when (in.valid) {
+    io_resp_bits_full_data_pipe_b := prod
+  }
+  val io_resp_bits_full_data_pipe_out = Wire(Valid_S130)
+  io_resp_bits_full_data_pipe_out.valid := io_resp_bits_full_data_pipe_v
+  io_resp_bits_full_data_pipe_out.bits := io_resp_bits_full_data_pipe_b
+  val _io_resp_bits_full_data_T = asUInt(io_resp_bits_full_data_pipe_out.bits)
+  io.resp.bits.full_data := _io_resp_bits_full_data_T
+}

@@ -1,0 +1,150 @@
+[
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.BundleBridgeNexus_UInt10"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.BundleBridgeNexus_UInt32"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.BundleBridgeNexus_NoOutput"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.BundleBridgeNexus_TraceAux"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.BundleBridgeNexus_NoOutput_1"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.TLWidthWidget16"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.TLWidthWidget16_1"
+  },
+  {
+    "class": "firrtl.passes.InlineAnnotation",
+    "target": "BoomTile.TLBuffer_a32d128s4k4z4c"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|IssueUnitCollapsing>count"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|IssueUnitCollapsing_1>count"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|IssueUnitCollapsing_2>count"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_brs[0]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_brs[1]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_brs[2]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_brs[3]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jals[0]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jals[1]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jals[2]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jals[3]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jalrs[0]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jalrs[1]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jalrs[2]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_jalrs[3]"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_tsc_reg"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|BoomCore>debug_irt_reg"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_load_incoming_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_stad_incoming_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_sta_incoming_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_std_incoming_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_sfence_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_release_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_hella_incoming_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_hella_wakeup_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_load_retry_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_sta_retry_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_load_wakeup_0_will_fire"
+  },
+  {
+    "class": "firrtl.transforms.DontTouchAnnotation",
+    "target": "~BoomTile|LSU>will_fire_store_commit_0_will_fire"
+  }
+]

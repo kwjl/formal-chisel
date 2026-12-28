@@ -3,6 +3,7 @@
 #include "../meta/api.h"
 #include "../meta/diplomacy.h"
 #include "../meta/interpreter.h"
+#include "../meta/shuttle.h"
 #include "program.h"
 #include "scala.h"
 #include <algorithm>
@@ -209,6 +210,11 @@ struct Compiler {
       // Subaccess events use prefix order. Write the base and successive
       // operands first, then prepend their tags once in reverse order.
       auto name = in.word();
+      if (in.take("(")) {
+        primitive(in, name, depth + 1);
+        in.need(")");
+        return;
+      }
       auto start = out.data.size();
       out.tag(1);
       out.text(name);
@@ -235,14 +241,14 @@ struct Compiler {
     }
   }
 
-  void primitive(Cursor &in, string_view op) {
+  void primitive(Cursor &in, string_view op, int depth = 0) {
     if (op == "mux") {
       out.tag(7);
-      expression(in);
+      expression(in, depth);
       in.need(",");
-      expression(in);
+      expression(in, depth);
       in.need(",");
-      expression(in);
+      expression(in, depth);
       return;
     }
     out.tag(8);
@@ -263,7 +269,7 @@ struct Compiler {
       } else {
         if (constants)
           error("operands must precede primitive parameters");
-        expression(in);
+        expression(in, depth);
       }
       ++n;
     } while (in.take(","));
@@ -625,7 +631,14 @@ int main(int argc, char **argv) {
     string_view mode = argv[1];
     Program program;
     string output;
-    if (mode == "--config" || mode == "--inspect") {
+    if (mode == "--shuttle") {
+      if (argc != 7)
+        error("usage: chisel --shuttle sources nch-directory retireWidth "
+              "report.json output.fcb");
+      program = native::shuttle::build(
+          argv[2], argv[3], native::program_detail::integer(argv[4]), argv[5]);
+      output = argv[6];
+    } else if (mode == "--config" || mode == "--inspect") {
       if (argc != 4)
         error("usage: chisel --config sources expression | --inspect sources "
               "design.scala");

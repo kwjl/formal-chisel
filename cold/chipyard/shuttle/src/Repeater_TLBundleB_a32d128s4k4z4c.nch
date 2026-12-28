@@ -1,0 +1,29 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// rocket-chip/src/main/scala/util/Repeater.scala 10:7
+class Repeater_TLBundleB_a32d128s4k4z4c as Repeater_TLBundleB_a32d128s4k4z4c {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_21
+  val full = RegInit(U1, clock, reset, 0.U(1.W))
+  val saved = Reg(TLBundleB_4, clock)
+  val _io_deq_valid_T = or(io.enq.valid, full)
+  io.deq.valid := _io_deq_valid_T
+  val _io_enq_ready_T = eq(full, 0.U(1.W))
+  val _io_enq_ready_T_1 = and(io.deq.ready, _io_enq_ready_T)
+  io.enq.ready := _io_enq_ready_T_1
+  val _io_deq_bits_T = mux(full, saved, io.enq.bits)
+  io.deq.bits := _io_deq_bits_T
+  io.full := full
+  val _T = and(io.enq.ready, io.enq.valid)
+  val _T_1 = and(_T, io.repeat)
+  when (_T_1) {
+    full := 1.U(1.W)
+    saved := io.enq.bits
+  }
+  val _T_2 = and(io.deq.ready, io.deq.valid)
+  val _T_3 = eq(io.repeat, 0.U(1.W))
+  val _T_4 = and(_T_2, _T_3)
+  when (_T_4) {
+    full := 0.U(1.W)
+  }
+}

@@ -1,0 +1,199 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/rename/rename-maptable.scala 43:7
+class RenameMapTable as RenameMapTable {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_86
+  val _map_table_WIRE = Wire(Vec(32, U7))
+  for i in 0 until 32 {
+    _map_table_WIRE[${i}] := 0.U(7.W)
+  }
+  val map_table = RegInit(Vec(32, U7), clock, reset, _map_table_WIRE)
+  val br_snapshots = Reg(Vec(16, Vec(32, U7)), clock)
+  val remap_table = Wire(Vec(4, Vec(32, U7)))
+  val _remap_ldsts_oh_T = dshl(1.U(1.W), io.remap_reqs[0].ldst)
+  val _remap_ldsts_oh_T_1 = mux(io.remap_reqs[0].valid, 4294967295.U(32.W), 0.U(32.W))
+  val remap_ldsts_oh_0 = and(_remap_ldsts_oh_T, _remap_ldsts_oh_T_1)
+  val _remap_ldsts_oh_T_2 = dshl(1.U(1.W), io.remap_reqs[1].ldst)
+  val _remap_ldsts_oh_T_3 = mux(io.remap_reqs[1].valid, 4294967295.U(32.W), 0.U(32.W))
+  val remap_ldsts_oh_1 = and(_remap_ldsts_oh_T_2, _remap_ldsts_oh_T_3)
+  val _remap_ldsts_oh_T_4 = dshl(1.U(1.W), io.remap_reqs[2].ldst)
+  val _remap_ldsts_oh_T_5 = mux(io.remap_reqs[2].valid, 4294967295.U(32.W), 0.U(32.W))
+  val remap_ldsts_oh_2 = and(_remap_ldsts_oh_T_4, _remap_ldsts_oh_T_5)
+  for i in 0 until 4 {
+    remap_table[${i}][0] := 0.U(1.W)
+  }
+  val _remapped_row_T = bits(remap_ldsts_oh_0, 1, 1)
+  val _remapped_row_T_1 = bits(remap_ldsts_oh_1, 1, 1)
+  val _remapped_row_T_2 = bits(remap_ldsts_oh_2, 1, 1)
+  val remapped_row_1 = mux(_remapped_row_T, io.remap_reqs[0].pdst, map_table[1])
+  val remapped_row_2 = mux(_remapped_row_T_1, io.remap_reqs[1].pdst, remapped_row_1)
+  val remapped_row_3 = mux(_remapped_row_T_2, io.remap_reqs[2].pdst, remapped_row_2)
+  remap_table[0][1] := map_table[1]
+  for i in 0 until 3 {
+    remap_table[${i+1}][1] := remapped_row_${i+1}
+  }
+  for i in 0 until 30 {
+    val _remapped_row_T_${i*3+3} = bits(remap_ldsts_oh_0, ${i+2}, ${i+2})
+    val _remapped_row_T_${i*3+4} = bits(remap_ldsts_oh_1, ${i+2}, ${i+2})
+    val _remapped_row_T_${i*3+5} = bits(remap_ldsts_oh_2, ${i+2}, ${i+2})
+    val remapped_row_1_${i+1} = mux(_remapped_row_T_${i*3+3}, io.remap_reqs[0].pdst, map_table[${i+2}])
+    val remapped_row_2_${i+1} = mux(_remapped_row_T_${i*3+4}, io.remap_reqs[1].pdst, remapped_row_1_${i+1})
+    val remapped_row_3_${i+1} = mux(_remapped_row_T_${i*3+5}, io.remap_reqs[2].pdst, remapped_row_2_${i+1})
+    remap_table[0][${i+2}] := map_table[${i+2}]
+    remap_table[1][${i+2}] := remapped_row_1_${i+1}
+    remap_table[2][${i+2}] := remapped_row_2_${i+1}
+    remap_table[3][${i+2}] := remapped_row_3_${i+1}
+  }
+  for i in 0 until 3 {
+    when (io.ren_br_tags[${i}].valid) {
+      br_snapshots[io.ren_br_tags[${i}].bits] := remap_table[${i+1}]
+    }
+  }
+  when (io.brupdate.b2.mispredict) {
+    map_table := br_snapshots[io.brupdate.b2.uop.br_tag]
+  } else {
+    map_table := remap_table[3]
+  }
+  val _io_map_resps_0_prs1_T = bits(io.map_reqs[0].lrs1, 4, 0)
+  io.map_resps[0].prs1 := map_table[_io_map_resps_0_prs1_T]
+  val _io_map_resps_0_prs2_T = bits(io.map_reqs[0].lrs2, 4, 0)
+  io.map_resps[0].prs2 := map_table[_io_map_resps_0_prs2_T]
+  val _io_map_resps_0_prs3_T = bits(io.map_reqs[0].lrs3, 4, 0)
+  io.map_resps[0].prs3 := map_table[_io_map_resps_0_prs3_T]
+  val _io_map_resps_0_stale_pdst_T = bits(io.map_reqs[0].ldst, 4, 0)
+  io.map_resps[0].stale_pdst := map_table[_io_map_resps_0_stale_pdst_T]
+  io.map_resps[0].prs3 := DontCare
+  val _io_map_resps_1_prs1_T = bits(io.map_reqs[1].lrs1, 4, 0)
+  val _io_map_resps_1_prs1_T_1 = and(0.U(1.W), io.remap_reqs[0].valid)
+  val _io_map_resps_1_prs1_T_2 = eq(io.remap_reqs[0].ldst, io.map_reqs[1].lrs1)
+  val _io_map_resps_1_prs1_T_3 = and(_io_map_resps_1_prs1_T_1, _io_map_resps_1_prs1_T_2)
+  val _io_map_resps_1_prs1_T_4 = mux(_io_map_resps_1_prs1_T_3, io.remap_reqs[0].pdst, map_table[_io_map_resps_1_prs1_T])
+  io.map_resps[1].prs1 := _io_map_resps_1_prs1_T_4
+  val _io_map_resps_1_prs2_T = bits(io.map_reqs[1].lrs2, 4, 0)
+  val _io_map_resps_1_prs2_T_1 = and(0.U(1.W), io.remap_reqs[0].valid)
+  val _io_map_resps_1_prs2_T_2 = eq(io.remap_reqs[0].ldst, io.map_reqs[1].lrs2)
+  val _io_map_resps_1_prs2_T_3 = and(_io_map_resps_1_prs2_T_1, _io_map_resps_1_prs2_T_2)
+  val _io_map_resps_1_prs2_T_4 = mux(_io_map_resps_1_prs2_T_3, io.remap_reqs[0].pdst, map_table[_io_map_resps_1_prs2_T])
+  io.map_resps[1].prs2 := _io_map_resps_1_prs2_T_4
+  val _io_map_resps_1_prs3_T = bits(io.map_reqs[1].lrs3, 4, 0)
+  val _io_map_resps_1_prs3_T_1 = and(0.U(1.W), io.remap_reqs[0].valid)
+  val _io_map_resps_1_prs3_T_2 = eq(io.remap_reqs[0].ldst, io.map_reqs[1].lrs3)
+  val _io_map_resps_1_prs3_T_3 = and(_io_map_resps_1_prs3_T_1, _io_map_resps_1_prs3_T_2)
+  val _io_map_resps_1_prs3_T_4 = mux(_io_map_resps_1_prs3_T_3, io.remap_reqs[0].pdst, map_table[_io_map_resps_1_prs3_T])
+  io.map_resps[1].prs3 := _io_map_resps_1_prs3_T_4
+  val _io_map_resps_1_stale_pdst_T = bits(io.map_reqs[1].ldst, 4, 0)
+  val _io_map_resps_1_stale_pdst_T_1 = and(0.U(1.W), io.remap_reqs[0].valid)
+  val _io_map_resps_1_stale_pdst_T_2 = eq(io.remap_reqs[0].ldst, io.map_reqs[1].ldst)
+  val _io_map_resps_1_stale_pdst_T_3 = and(_io_map_resps_1_stale_pdst_T_1, _io_map_resps_1_stale_pdst_T_2)
+  val _io_map_resps_1_stale_pdst_T_4 = mux(_io_map_resps_1_stale_pdst_T_3, io.remap_reqs[0].pdst, map_table[_io_map_resps_1_stale_pdst_T])
+  io.map_resps[1].stale_pdst := _io_map_resps_1_stale_pdst_T_4
+  io.map_resps[1].prs3 := DontCare
+  val _io_map_resps_2_prs1_T = bits(io.map_reqs[2].lrs1, 4, 0)
+  val _io_map_resps_2_prs1_T_1 = and(0.U(1.W), io.remap_reqs[0].valid)
+  val _io_map_resps_2_prs1_T_2 = eq(io.remap_reqs[0].ldst, io.map_reqs[2].lrs1)
+  val _io_map_resps_2_prs1_T_3 = and(_io_map_resps_2_prs1_T_1, _io_map_resps_2_prs1_T_2)
+  val _io_map_resps_2_prs1_T_4 = mux(_io_map_resps_2_prs1_T_3, io.remap_reqs[0].pdst, map_table[_io_map_resps_2_prs1_T])
+  val _io_map_resps_2_prs1_T_5 = and(0.U(1.W), io.remap_reqs[1].valid)
+  val _io_map_resps_2_prs1_T_6 = eq(io.remap_reqs[1].ldst, io.map_reqs[2].lrs1)
+  val _io_map_resps_2_prs1_T_7 = and(_io_map_resps_2_prs1_T_5, _io_map_resps_2_prs1_T_6)
+  val _io_map_resps_2_prs1_T_8 = mux(_io_map_resps_2_prs1_T_7, io.remap_reqs[1].pdst, _io_map_resps_2_prs1_T_4)
+  io.map_resps[2].prs1 := _io_map_resps_2_prs1_T_8
+  val _io_map_resps_2_prs2_T = bits(io.map_reqs[2].lrs2, 4, 0)
+  val _io_map_resps_2_prs2_T_1 = and(0.U(1.W), io.remap_reqs[0].valid)
+  val _io_map_resps_2_prs2_T_2 = eq(io.remap_reqs[0].ldst, io.map_reqs[2].lrs2)
+  val _io_map_resps_2_prs2_T_3 = and(_io_map_resps_2_prs2_T_1, _io_map_resps_2_prs2_T_2)
+  val _io_map_resps_2_prs2_T_4 = mux(_io_map_resps_2_prs2_T_3, io.remap_reqs[0].pdst, map_table[_io_map_resps_2_prs2_T])
+  val _io_map_resps_2_prs2_T_5 = and(0.U(1.W), io.remap_reqs[1].valid)
+  val _io_map_resps_2_prs2_T_6 = eq(io.remap_reqs[1].ldst, io.map_reqs[2].lrs2)
+  val _io_map_resps_2_prs2_T_7 = and(_io_map_resps_2_prs2_T_5, _io_map_resps_2_prs2_T_6)
+  val _io_map_resps_2_prs2_T_8 = mux(_io_map_resps_2_prs2_T_7, io.remap_reqs[1].pdst, _io_map_resps_2_prs2_T_4)
+  io.map_resps[2].prs2 := _io_map_resps_2_prs2_T_8
+  val _io_map_resps_2_prs3_T = bits(io.map_reqs[2].lrs3, 4, 0)
+  val _io_map_resps_2_prs3_T_1 = and(0.U(1.W), io.remap_reqs[0].valid)
+  val _io_map_resps_2_prs3_T_2 = eq(io.remap_reqs[0].ldst, io.map_reqs[2].lrs3)
+  val _io_map_resps_2_prs3_T_3 = and(_io_map_resps_2_prs3_T_1, _io_map_resps_2_prs3_T_2)
+  val _io_map_resps_2_prs3_T_4 = mux(_io_map_resps_2_prs3_T_3, io.remap_reqs[0].pdst, map_table[_io_map_resps_2_prs3_T])
+  val _io_map_resps_2_prs3_T_5 = and(0.U(1.W), io.remap_reqs[1].valid)
+  val _io_map_resps_2_prs3_T_6 = eq(io.remap_reqs[1].ldst, io.map_reqs[2].lrs3)
+  val _io_map_resps_2_prs3_T_7 = and(_io_map_resps_2_prs3_T_5, _io_map_resps_2_prs3_T_6)
+  val _io_map_resps_2_prs3_T_8 = mux(_io_map_resps_2_prs3_T_7, io.remap_reqs[1].pdst, _io_map_resps_2_prs3_T_4)
+  io.map_resps[2].prs3 := _io_map_resps_2_prs3_T_8
+  val _io_map_resps_2_stale_pdst_T = bits(io.map_reqs[2].ldst, 4, 0)
+  val _io_map_resps_2_stale_pdst_T_1 = and(0.U(1.W), io.remap_reqs[0].valid)
+  val _io_map_resps_2_stale_pdst_T_2 = eq(io.remap_reqs[0].ldst, io.map_reqs[2].ldst)
+  val _io_map_resps_2_stale_pdst_T_3 = and(_io_map_resps_2_stale_pdst_T_1, _io_map_resps_2_stale_pdst_T_2)
+  val _io_map_resps_2_stale_pdst_T_4 = mux(_io_map_resps_2_stale_pdst_T_3, io.remap_reqs[0].pdst, map_table[_io_map_resps_2_stale_pdst_T])
+  val _io_map_resps_2_stale_pdst_T_5 = and(0.U(1.W), io.remap_reqs[1].valid)
+  val _io_map_resps_2_stale_pdst_T_6 = eq(io.remap_reqs[1].ldst, io.map_reqs[2].ldst)
+  val _io_map_resps_2_stale_pdst_T_7 = and(_io_map_resps_2_stale_pdst_T_5, _io_map_resps_2_stale_pdst_T_6)
+  val _io_map_resps_2_stale_pdst_T_8 = mux(_io_map_resps_2_stale_pdst_T_7, io.remap_reqs[1].pdst, _io_map_resps_2_stale_pdst_T_4)
+  io.map_resps[2].stale_pdst := _io_map_resps_2_stale_pdst_T_8
+  io.map_resps[2].prs3 := DontCare
+  val _T = eq(io.remap_reqs[0].valid, 0.U(1.W))
+  for i in 0 until 32 {
+    val _T_${i+1} = eq(map_table[${i}], io.remap_reqs[0].pdst)
+  }
+  val _T_33 = or(0.U(1.W), _T_1)
+  for i in 0 until 31 {
+    val _T_${i+34} = or(_T_${i+33}, _T_${i+2})
+  }
+  val _T_65 = eq(_T_64, 0.U(1.W))
+  val _T_66 = or(_T, _T_65)
+  val _T_67 = eq(io.remap_reqs[0].pdst, 0.U(1.W))
+  val _T_68 = and(_T_67, io.rollback)
+  val _T_69 = or(_T_66, _T_68)
+  val _T_70 = asUInt(reset)
+  val _T_71 = eq(_T_70, 0.U(1.W))
+  when (_T_71) {
+    val _T_72 = eq(_T_69, 0.U(1.W))
+    when (_T_72) {
+      val printf = printf(clock, "Assertion failed: [maptable] Trying to write a duplicate mapping.\n    at rename-maptable.scala:128 assert (!r || !map_table.contains(p) || p === 0.U && io.rollback, \"[maptable] Trying to write a duplicate mapping.\")}\n")
+    }
+    val assert = assert(clock, _T_69, "")
+  }
+  val _T_73 = eq(io.remap_reqs[1].valid, 0.U(1.W))
+  for i in 0 until 32 {
+    val _T_${i+74} = eq(map_table[${i}], io.remap_reqs[1].pdst)
+  }
+  val _T_106 = or(0.U(1.W), _T_74)
+  for i in 0 until 31 {
+    val _T_${i+107} = or(_T_${i+106}, _T_${i+75})
+  }
+  val _T_138 = eq(_T_137, 0.U(1.W))
+  val _T_139 = or(_T_73, _T_138)
+  val _T_140 = eq(io.remap_reqs[1].pdst, 0.U(1.W))
+  val _T_141 = and(_T_140, io.rollback)
+  val _T_142 = or(_T_139, _T_141)
+  val _T_143 = asUInt(reset)
+  val _T_144 = eq(_T_143, 0.U(1.W))
+  when (_T_144) {
+    val _T_145 = eq(_T_142, 0.U(1.W))
+    when (_T_145) {
+      val printf_1 = printf(clock, "Assertion failed: [maptable] Trying to write a duplicate mapping.\n    at rename-maptable.scala:128 assert (!r || !map_table.contains(p) || p === 0.U && io.rollback, \"[maptable] Trying to write a duplicate mapping.\")}\n")
+    }
+    val assert_1 = assert(clock, _T_142, "")
+  }
+  val _T_146 = eq(io.remap_reqs[2].valid, 0.U(1.W))
+  for i in 0 until 32 {
+    val _T_${i+147} = eq(map_table[${i}], io.remap_reqs[2].pdst)
+  }
+  val _T_179 = or(0.U(1.W), _T_147)
+  for i in 0 until 31 {
+    val _T_${i+180} = or(_T_${i+179}, _T_${i+148})
+  }
+  val _T_211 = eq(_T_210, 0.U(1.W))
+  val _T_212 = or(_T_146, _T_211)
+  val _T_213 = eq(io.remap_reqs[2].pdst, 0.U(1.W))
+  val _T_214 = and(_T_213, io.rollback)
+  val _T_215 = or(_T_212, _T_214)
+  val _T_216 = asUInt(reset)
+  val _T_217 = eq(_T_216, 0.U(1.W))
+  when (_T_217) {
+    val _T_218 = eq(_T_215, 0.U(1.W))
+    when (_T_218) {
+      val printf_2 = printf(clock, "Assertion failed: [maptable] Trying to write a duplicate mapping.\n    at rename-maptable.scala:128 assert (!r || !map_table.contains(p) || p === 0.U && io.rollback, \"[maptable] Trying to write a duplicate mapping.\")}\n")
+    }
+    val assert_2 = assert(clock, _T_215, "")
+  }
+}

@@ -20,6 +20,7 @@
 #include "rocket.h"
 #include "rocket_cache.h"
 #include "rocket_tile.h"
+#include <bit>
 #include <deque>
 #include <fstream>
 #include <future>
@@ -120,13 +121,24 @@ struct Design {
   Tree tree;
   Config cfg;
   Boundary boundary;
+  bool boomV3 = false;
 
   Design(const fs::path &sources, const fs::path &file) : tree(sources) {
     string source = readSource(file);
     Scala decl(source);
+    // Both packages expose WithNLargeBooms. Resolve the import before
+    // evaluating CDE, then use the same revision for the tile and caches.
+    for (Scala imports = decl; !imports.peek().empty();) {
+      if (imports.take("import boom.v3.common.")) {
+        boomV3 = true;
+        tree.boom = sources / "boom/src/main/scala/v3";
+        break;
+      }
+      imports.next();
+    }
     decl.seek("def design(): RawModule = { implicit val p: Parameters =");
     string expr = decl.before("val boundary = LazyModule(new Boundary)");
-    cfg = meta::evaluate(sources, expr);
+    cfg = meta::evaluate(sources, expr, 16, 64, 10, boomV3);
     require(!cfg.tiles.empty(), "no tiles to bind");
     const auto &first = cfg.tiles.front();
     const auto &tile = first.at("tileParams");
@@ -188,7 +200,7 @@ struct Design {
             "expected " + std::to_string(tileCount) +
                 " Large BOOM tiles, 10-bit IDs, 16-byte beats, 64-byte "
             "blocks and no TL monitors");
-    boundary.requireLargeBoom();
+    boundary.requireLargeBoom(!boomV3);
     const auto expected = program_detail::compact(readSource(spec));
     const auto &predictor =
         cfg.tiles.front().at("tileParams").at("core").at("branchPredictor");
@@ -250,7 +262,7 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   auto &b = d.boundary;
   const auto &tile = d.cfg.tiles.front().at("tileParams");
   const auto &core = tile.at("core");
-  std::set<string> generated;
+  std::set<string> generated, ported;
   auto declare = [&] {
     for (auto &key : generated) {
       auto &cls = p.classes[key];
@@ -263,11 +275,15 @@ Program hybrid(const fs::path &sources, const fs::path &design,
     for (auto &cls :
          compileBarriers(p, readSource(tree.rocket / "util/package.scala")))
       p.classes.at(cls.name) = std::move(cls);
-    require(p.classes.size() == generated.size(),
+    require(p.classes.size() == generated.size() + ported.size(),
             "unexpected generator definition");
     std::ofstream out(report);
     out.exceptions(std::ios::badbit | std::ios::failbit);
-    out << R"({"frontend":"hybrid","portedClassCount":0,"portedClasses":[],"generatedClasses":[)";
+    out << R"({"frontend":"hybrid","portedClassCount":)" << ported.size()
+        << R"(,"portedClasses":[)";
+    for (auto &key : ported)
+      out << (key == *ported.begin() ? "" : ",") << "\"" << key << "\"";
+    out << R"(],"generatedClasses":[)";
     for (auto &key : generated) {
       auto &cls = p.classes.at(key);
       require(!cls.ports.empty() || !cls.scala.empty(),
@@ -351,6 +367,102 @@ Program hybrid(const fs::path &sources, const fs::path &design,
     return finish();
   }
   d.checkConfig(spec, tileCount);
+  auto arithmetic = [&] {
+    // These members are inherited vals in BoomCoreParams, outside its
+    // case-class constructor. Resolve the same values as CoreModule.
+    Scala params(readSource(tree.boom / "common/parameters.scala"));
+    params.seek("case class BoomCoreParams(");
+    params.seek("val xLen =");
+    auto width = params.next();
+    require(width == "64", "the native BOOM generator requires RV64");
+    const int xlen = std::stoi(width);
+    const auto feature = [&](const string &field) {
+      auto decl = params;
+      decl.seek("val " + field + " =");
+      if (decl.take("true"))
+        return 1;
+      decl.expect("false");
+      return 0;
+    };
+    auto &alu = p.classes.at("RocketALU");
+    alu.scala = readSource(tree.rocket / "rocket/ALU.scala") + "\n" +
+                readSource(tree.rocket / "rocket/Consts.scala");
+    alu.params = {{"xLen", xlen},
+                  {"useZbs", feature("useZbs")},
+                  {"useZbb", feature("useZbb")},
+                  {"usingConditionalZero", feature("useConditionalZero")}};
+    const int addressWidth = 12 + 9 * core.at("pgLevels").asInt();
+    const int extended = addressWidth + (addressWidth < xlen);
+    auto &ras = p.classes.at("BoomRAS");
+    ras.scala = readSource(tree.boom / "ifu/bpd/ras.scala");
+    ras.params = {{"nRasEntries", std::max(2, core.at("numRasEntries").asInt())},
+                  {"vaddrBitsExtended", extended}};
+    auto &age = p.classes.at("ForwardingAgeLogic");
+    age.scala = readSource(tree.boom / "lsu/lsu.scala");
+    int stores = core.at("numStqEntries").asInt();
+    require(stores > 1, "invalid store queue size");
+    if (d.boomV3)
+      age.params = {{"num_entries", stores},
+                    {"stqAddrSz", int(std::bit_width(unsigned(stores - 1)))}};
+    else
+      age.params = {{"n", stores}};
+    auto &amo = p.classes.at("AMOALU");
+    amo.scala = readSource(tree.rocket / "rocket/AMOALU.scala") + "\n" +
+                readSource(tree.rocket / "rocket/Consts.scala");
+    amo.params = {{"operandBits", xlen}};
+    return extended;
+  };
+  if (d.boomV3) {
+    generated = {"BoomTile", "HellaCacheArbiter", "IntXbar_i4_o1",
+                 "BundleBridgeNexus_UInt10", "BundleBridgeNexus_UInt32",
+                 "BoomRAS", "ForwardingAgeLogic", "AMOALU", "RocketALU",
+                 "OptimizationBarrier_EntryData", "OptimizationBarrier_PTE",
+                 "OptimizationBarrier_TLBEntryData", "OptimizationBarrier_UInt",
+                 "PMAChecker", "MulDiv", "RVCExpander", "FPToInt",
+                 "ITLB", "NBDTLB", "PTW",
+                 "ComposedBranchPredictorBank", "TLBuffer_" + b.shortName()};
+    networkClasses(generated, b);
+    protectionClasses(generated, core);
+    fpClasses(generated, core, false);
+    Library library(tree, b, tile);
+    generated.insert(library.keys.begin(), library.keys.end());
+    p = Program(spec.parent_path(), generated);
+    for (auto &[name, _] : p.classes)
+      ported.insert(name);
+    declare();
+    const int extended = arithmetic();
+    auto linked = tile;
+    Scala queues(readSource(tree.boom / "common/parameters.scala"));
+    queues.seek("val memIssueParam = issueParams.find(_.iqType == IQT_MEM.litValue).get");
+    queues.seek("val memWidth = memIssueParam.issueWidth");
+    Scala tags(readSource(tree.boom / "common/consts.scala"));
+    tags.seek("val IQT_MEM =");
+    int mem = program_detail::integer(tags.next());
+    int width = 0;
+    for (const auto &q : core.at("issueParams").items)
+      if (q.at("iqType").asInt() == mem) {
+        require(!width, "multiple memory issue queues");
+        width = q.at("issueWidth").asInt();
+      }
+    require(width == 1, "unsupported v3 memory issue width");
+    linked.fields.at("core").fields.emplace("memWidth", Value::integer(width));
+    buildRocketBuffers(p, tree, b);
+    buildNetwork(p, tree, b, tile);
+    buildPMA(p, tree, b);
+    buildProtection(p, tree, b, core);
+    buildCompressed(p, tree, core);
+    buildDivider(p, tree, core);
+    buildFP(p, tree, core, false);
+    buildFloatUnits(p, tree, core);
+    buildITLB(p, tree, b, linked);
+    buildNBDTLB(p, tree, b, linked);
+    buildPTW(p, tree, b, linked);
+    library.build(p, tree, tile);
+    buildPredictor(p, tree, core, extended);
+    buildTile(p, tree, b, tile);
+    p.directives.clear();
+    return finish();
+  }
   generated = fixedClasses;
   bufferClasses(generated, d.boundary);
   networkClasses(generated, d.boundary);
@@ -378,42 +490,7 @@ Program hybrid(const fs::path &sources, const fs::path &design,
   auto library = planning.get();
   generated.insert(library.keys.begin(), library.keys.end());
   declare();
-  // These members are inherited vals in BoomCoreParams, outside its
-  // case-class constructor. Resolve the same values as CoreModule.
-  Scala params(readSource(tree.boom / "common/parameters.scala"));
-  params.seek("case class BoomCoreParams(");
-  params.seek("val xLen =");
-  auto width = params.next();
-  require(width == "64", "the native BOOM generator requires RV64");
-  const int xlen = std::stoi(width);
-  const auto feature = [&](const string &field) {
-    auto decl = params;
-    decl.seek("val " + field + " =");
-    if (decl.take("true"))
-      return 1;
-    decl.expect("false");
-    return 0;
-  };
-  auto &alu = p.classes.at("RocketALU");
-  alu.scala = readSource(tree.rocket / "rocket/ALU.scala") + "\n" +
-              readSource(tree.rocket / "rocket/Consts.scala");
-  alu.params = {{"xLen", xlen},
-                {"useZbs", feature("useZbs")},
-                {"useZbb", feature("useZbb")},
-                {"usingConditionalZero", feature("useConditionalZero")}};
-  const int addressWidth = 12 + 9 * core.at("pgLevels").asInt();
-  const int extended = addressWidth + (addressWidth < xlen);
-  auto &ras = p.classes.at("BoomRAS");
-  ras.scala = readSource(tree.boom / "ifu/bpd/ras.scala");
-  ras.params = {{"nRasEntries", std::max(2, core.at("numRasEntries").asInt())},
-                {"vaddrBitsExtended", extended}};
-  auto &age = p.classes.at("ForwardingAgeLogic");
-  age.scala = readSource(tree.boom / "lsu/lsu.scala");
-  age.params = {{"n", core.at("numStqEntries").asInt()}};
-  auto &amo = p.classes.at("AMOALU");
-  amo.scala = readSource(tree.rocket / "rocket/AMOALU.scala") + "\n" +
-              readSource(tree.rocket / "rocket/Consts.scala");
-  amo.params = {{"operandBits", xlen}};
+  const int extended = arithmetic();
   const auto resource =
       readSource(tree.rocket.parent_path() / "resources/vsrc/plusarg_reader.v");
   appendBlackBoxResource(p, "plusarg_reader", resource);

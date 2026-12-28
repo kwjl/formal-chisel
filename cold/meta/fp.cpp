@@ -1625,7 +1625,7 @@ void fpToFP(Program &p, Scala s, Format from, Format to, int latency) {
 }
 } // namespace
 
-void fpClasses(std::set<string> &keys, const Value &core) {
+void fpClasses(std::set<string> &keys, const Value &core, bool smallDiv) {
   auto roundingClass = [&](int ie, int is, Format f) {
     keys.insert("RoundAnyRawFNToRecFN_ie" + to_string(ie) + "_is" +
                 to_string(is) + "_oe" + to_string(f.exp) + "_os" +
@@ -1643,9 +1643,11 @@ void fpClasses(std::set<string> &keys, const Value &core) {
     keys.insert("MulAddRecFNToRaw_preMul" + suffix);
     keys.insert("MulAddRecFNToRaw_postMul" + suffix);
     keys.insert("INToRecFN_i64" + suffix);
-    for (auto id : {"DivSqrtRecFM_small", "DivSqrtRecFMToRaw_small",
-                    "DivSqrtRawFN_small", "RoundRawFNToRecFN"})
-      keys.insert(id + suffix);
+    keys.insert("RoundRawFNToRecFN" + suffix);
+    if (smallDiv)
+      for (auto id : {"DivSqrtRecFM_small", "DivSqrtRecFMToRaw_small",
+                      "DivSqrtRawFN_small"})
+        keys.insert(id + suffix);
   }
   for (int width : {32, 64})
     keys.insert("RecFNToIN_e11_s53_i" + to_string(width));
@@ -1654,7 +1656,7 @@ void fpClasses(std::set<string> &keys, const Value &core) {
   keys.insert("FPToFP");
   keys.insert("IntToFP");
 }
-void buildFP(Program &p, const Tree &tree, const Value &core) {
+void buildFP(Program &p, const Tree &tree, const Value &core, bool smallDiv) {
   Sources src(tree);
   Scala common(src.common);
   common.seek("def flRoundOpt_sigMSBitAlwaysZero = 1");
@@ -1689,7 +1691,8 @@ void buildFP(Program &p, const Tree &tree, const Value &core) {
     wrapper.seek("val fpmu = Module(new tile.FPToFP(fpu_latency))");
     fdiv = Scala(readSource(tree.boom / "exu/execution-units/fdiv.scala"));
   }
-  fdiv.seek("new hardfloat.DivSqrtRecFN_small(t.exp, t.sig, 0)");
+  fdiv.seek(smallDiv ? "new hardfloat.DivSqrtRecFN_small(t.exp, t.sig, 0)"
+                     : "new hardfloat.DivSqrtRecF64)");
   fpu.seek("new FPUFMAPipe(cfg.sfmaLatency, FType.S)");
   fpu.seek("new FPUFMAPipe(cfg.dfmaLatency, FType.D)");
   auto fs = formats(core);
@@ -1703,13 +1706,15 @@ void buildFP(Program &p, const Tree &tree, const Value &core) {
   for (auto f : fs) {
     vector<int> args{f.exp, f.sig, 0};
     vector<int> round{f.exp, f.sig + 2, f.exp, f.sig, 0};
-    compile(p, src, "DivSqrtRawFN_small", args);
     compile(p, src, "RoundAnyRawFNToRecFN", round);
     sourceModule(p, src, "RoundRawFNToRecFN", args,
                  {{"RoundAnyRawFNToRecFN", round}});
+    mulPipe(p, src, f, std::min(fmaLatency(core, f) - 1, 2));
+    if (!smallDiv)
+      continue; // BOOM v3 instantiates the separate double-precision divider.
+    compile(p, src, "DivSqrtRawFN_small", args);
     sourceModule(p, src, "DivSqrtRecFNToRaw_small", args,
                  {{"DivSqrtRawFN_small", args}});
-    mulPipe(p, src, f, std::min(fmaLatency(core, f) - 1, 2));
     sourceModule(
         p, src, "DivSqrtRecFN_small", args,
         {{"DivSqrtRecFNToRaw_small", args}, {"RoundRawFNToRecFN", args}});

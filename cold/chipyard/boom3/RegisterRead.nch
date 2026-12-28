@@ -1,0 +1,109 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/register-read/register-read.scala 34:7
+class RegisterRead as RegisterRead {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_81
+  val rrd_valids = Wire(Vec(1, U1))
+  val rrd_uops = Wire(Vec(1, MicroOp))
+  val _exe_reg_valids_WIRE = Wire(Vec(1, U1))
+  _exe_reg_valids_WIRE[0] := 0.U(1.W)
+  val exe_reg_valids = RegInit(Vec(1, U1), clock, reset, _exe_reg_valids_WIRE)
+  val exe_reg_uops = Reg(Vec(1, MicroOp), clock)
+  val exe_reg_rs1_data = Reg(Vec(1, U65), clock)
+  val exe_reg_rs2_data = Reg(Vec(1, U65), clock)
+  val exe_reg_rs3_data = Reg(Vec(1, U65), clock)
+  val exe_reg_pred_data = Reg(Vec(1, U1), clock)
+  val rrd_decode_unit = Module(RegisterReadDecode)
+  rrd_decode_unit.clock := clock
+  rrd_decode_unit.reset := reset
+  rrd_decode_unit.io.iss_valid := io.iss_valids[0]
+  connect(MicroOp, rrd_decode_unit.io.iss_uop, io.iss_uops[0])
+  val _rrd_valids_0_T = and(io.brupdate.b1.mispredict_mask, rrd_decode_unit.io.rrd_uop.br_mask)
+  val _rrd_valids_0_T_1 = neq(_rrd_valids_0_T, 0.U(1.W))
+  val _rrd_valids_0_T_2 = eq(_rrd_valids_0_T_1, 0.U(1.W))
+  val _rrd_valids_0_T_3 = and(rrd_decode_unit.io.rrd_valid, _rrd_valids_0_T_2)
+  val rrd_valids_0_REG = Reg(U1, clock)
+  rrd_valids_0_REG := _rrd_valids_0_T_3
+  rrd_valids[0] := rrd_valids_0_REG
+  val rrd_uops_0_newuop = Wire(MicroOp)
+  rrd_uops_0_newuop := rrd_decode_unit.io.rrd_uop
+  val _rrd_uops_0_newuop_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _rrd_uops_0_newuop_br_mask_T_1 = and(rrd_decode_unit.io.rrd_uop.br_mask, _rrd_uops_0_newuop_br_mask_T)
+  rrd_uops_0_newuop.br_mask := _rrd_uops_0_newuop_br_mask_T_1
+  val rrd_uops_0_REG = Reg(MicroOp, clock)
+  rrd_uops_0_REG := rrd_uops_0_newuop
+  rrd_uops[0] := rrd_uops_0_REG
+  val rrd_rs1_data = Wire(Vec(1, U65))
+  val rrd_rs2_data = Wire(Vec(1, U65))
+  val rrd_rs3_data = Wire(Vec(1, U65))
+  val rrd_pred_data = Wire(Vec(1, U1))
+  rrd_rs1_data[0] := DontCare
+  rrd_rs2_data[0] := DontCare
+  rrd_rs3_data[0] := DontCare
+  rrd_pred_data[0] := DontCare
+  io.prf_read_ports[0].data := DontCare
+  io.prf_read_ports[0].addr := DontCare
+  io.rf_read_ports[0].addr := io.iss_uops[0].prs1
+  io.rf_read_ports[1].addr := io.iss_uops[0].prs2
+  io.rf_read_ports[2].addr := io.iss_uops[0].prs3
+  val _rrd_rs1_data_0_T = eq(io.iss_uops[0].prs1, 0.U(1.W))
+  val rrd_rs1_data_0_REG = Reg(U1, clock)
+  rrd_rs1_data_0_REG := _rrd_rs1_data_0_T
+  val _rrd_rs1_data_0_T_1 = mux(rrd_rs1_data_0_REG, 0.U(1.W), io.rf_read_ports[0].data)
+  rrd_rs1_data[0] := _rrd_rs1_data_0_T_1
+  val _rrd_rs2_data_0_T = eq(io.iss_uops[0].prs2, 0.U(1.W))
+  val rrd_rs2_data_0_REG = Reg(U1, clock)
+  rrd_rs2_data_0_REG := _rrd_rs2_data_0_T
+  val _rrd_rs2_data_0_T_1 = mux(rrd_rs2_data_0_REG, 0.U(1.W), io.rf_read_ports[1].data)
+  rrd_rs2_data[0] := _rrd_rs2_data_0_T_1
+  val _rrd_rs3_data_0_T = eq(io.iss_uops[0].prs3, 0.U(1.W))
+  val rrd_rs3_data_0_REG = Reg(U1, clock)
+  rrd_rs3_data_0_REG := _rrd_rs3_data_0_T
+  val _rrd_rs3_data_0_T_1 = mux(rrd_rs3_data_0_REG, 0.U(1.W), io.rf_read_ports[2].data)
+  rrd_rs3_data[0] := _rrd_rs3_data_0_T_1
+  val _rrd_kill_T = and(io.brupdate.b1.mispredict_mask, rrd_uops[0].br_mask)
+  val _rrd_kill_T_1 = neq(_rrd_kill_T, 0.U(1.W))
+  val rrd_kill = or(io.kill, _rrd_kill_T_1)
+  val _exe_reg_valids_0_T = mux(rrd_kill, 0.U(1.W), rrd_valids[0])
+  exe_reg_valids[0] := _exe_reg_valids_0_T
+  val exe_reg_uops_0_uop = Wire(MicroOp)
+  invalidate(MicroOp, exe_reg_uops_0_uop)
+  exe_reg_uops_0_uop.uopc := 0.U(7.W)
+  exe_reg_uops_0_uop.bypassable := 0.U(1.W)
+  exe_reg_uops_0_uop.fp_val := 0.U(1.W)
+  exe_reg_uops_0_uop.uses_stq := 0.U(1.W)
+  exe_reg_uops_0_uop.uses_ldq := 0.U(1.W)
+  exe_reg_uops_0_uop.pdst := 0.U(1.W)
+  exe_reg_uops_0_uop.dst_rtype := 2.U(2.W)
+  val exe_reg_uops_0_cs = Wire(CtrlSignals)
+  invalidate(CtrlSignals, exe_reg_uops_0_cs)
+  exe_reg_uops_0_cs.br_type := 0.U(4.W)
+  exe_reg_uops_0_cs.csr_cmd := 0.U(3.W)
+  exe_reg_uops_0_cs.is_load := 0.U(1.W)
+  exe_reg_uops_0_cs.is_sta := 0.U(1.W)
+  exe_reg_uops_0_cs.is_std := 0.U(1.W)
+  exe_reg_uops_0_uop.ctrl := exe_reg_uops_0_cs
+  val _exe_reg_uops_0_T = mux(rrd_kill, exe_reg_uops_0_uop, rrd_uops[0])
+  exe_reg_uops[0] := _exe_reg_uops_0_T
+  val _exe_reg_uops_0_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _exe_reg_uops_0_br_mask_T_1 = and(rrd_uops[0].br_mask, _exe_reg_uops_0_br_mask_T)
+  exe_reg_uops[0].br_mask := _exe_reg_uops_0_br_mask_T_1
+  val bypassed_rs1_data = Wire(Vec(1, U65))
+  val bypassed_rs2_data = Wire(Vec(1, U65))
+  val bypassed_pred_data = Wire(Vec(1, U1))
+  bypassed_pred_data[0] := DontCare
+  val _bypassed_rs1_data_0_T = mux(0.U(1.W), 0.U(65.W), rrd_rs1_data[0])
+  bypassed_rs1_data[0] := _bypassed_rs1_data_0_T
+  val _bypassed_rs2_data_0_T = mux(0.U(1.W), 0.U(65.W), rrd_rs2_data[0])
+  bypassed_rs2_data[0] := _bypassed_rs2_data_0_T
+  exe_reg_rs1_data[0] := bypassed_rs1_data[0]
+  exe_reg_rs2_data[0] := bypassed_rs2_data[0]
+  exe_reg_rs3_data[0] := rrd_rs3_data[0]
+  io.exe_reqs[0].valid := exe_reg_valids[0]
+  invalidate(FuncUnitReq, io.exe_reqs[0].bits)
+  io.exe_reqs[0].bits.uop := exe_reg_uops[0]
+  io.exe_reqs[0].bits.rs1_data := exe_reg_rs1_data[0]
+  io.exe_reqs[0].bits.rs2_data := exe_reg_rs2_data[0]
+  io.exe_reqs[0].bits.rs3_data := exe_reg_rs3_data[0]
+}

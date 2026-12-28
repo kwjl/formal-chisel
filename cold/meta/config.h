@@ -40,5 +40,6 @@ struct Config {
 // Config fragments take priority over these terminal parameter defaults.
 Config evaluate(const std::filesystem::path &sources,
                 std::string_view expression, int beatBytes = 16,
-                int cacheBlockBytes = 64, int hartBits = 10);
+                int cacheBlockBytes = 64, int hartBits = 10,
+                bool boomV3 = false);
 } // namespace meta

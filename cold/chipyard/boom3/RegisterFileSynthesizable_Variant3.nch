@@ -1,0 +1,42 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/register-read/regfile.scala 106:7
+class RegisterFileSynthesizable_Variant3 as RegisterFileSynthesizable {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_99
+  val regfile = Mem(32, U1)
+  val read_data = Wire(Vec(4, U1))
+  for i in 0 until 4 {
+    val read_addrs_${i} = Reg(U, clock)
+    read_addrs_${i} := io.read_ports[${i}].addr
+  }
+  for i in 0 until 4 {
+    val _read_data_${i}_T = or(read_addrs_${i}, 0.U(5.W))
+    val _read_data_${i}_T_1 = bits(_read_data_${i}_T, 4, 0)
+    val read_data_${i}_MPORT = memPort(regfile, infer, _read_data_${i}_T_1, clock)
+    read_data[${i}] := read_data_${i}_MPORT
+  }
+  val _bypass_ens_T = eq(io.write_ports[0].bits.addr, read_addrs_0)
+  val bypass_ens_0 = and(io.write_ports[0].valid, _bypass_ens_T)
+  val _bypass_data_WIRE = Wire(Vec(1, U1))
+  _bypass_data_WIRE[0] := bypass_ens_0
+  val _bypass_data_WIRE_1 = Wire(Vec(1, U1))
+  _bypass_data_WIRE_1[0] := io.write_ports[0].bits.data
+  val _io_read_ports_0_data_T = mux(bypass_ens_0, _bypass_data_WIRE_1[0], read_data[0])
+  for i in 0 until 3 {
+    io.read_ports[${i}].data := _io_read_ports_${i}_data_T
+    val _bypass_ens_T_${i+1} = eq(io.write_ports[0].bits.addr, read_addrs_${i+1})
+    val bypass_ens_0_${i+1} = and(io.write_ports[0].valid, _bypass_ens_T_${i+1})
+    val _bypass_data_WIRE_${i*2+2} = Wire(Vec(1, U1))
+    _bypass_data_WIRE_${i*2+2}[0] := bypass_ens_0_${i+1}
+    val _bypass_data_WIRE_${i*2+3} = Wire(Vec(1, U1))
+    _bypass_data_WIRE_${i*2+3}[0] := io.write_ports[0].bits.data
+    val _io_read_ports_${i+1}_data_T = mux(bypass_ens_0_${i+1}, _bypass_data_WIRE_${i*2+3}[0], read_data[${i+1}])
+  }
+  io.read_ports[3].data := _io_read_ports_3_data_T
+  when (io.write_ports[0].valid) {
+    val _T = bits(io.write_ports[0].bits.addr, 4, 0)
+    val MPORT = memPort(regfile, infer, _T, clock)
+    MPORT := io.write_ports[0].bits.data
+  }
+}

@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,29 +27,55 @@ def check(n: int, tmp: Path):
     print(result.splitlines()[0])
 
 
+def handoff(out, bus, bounds):
+    import native_system as system
+
+    (out / "tiles.svh").write_text(system.coherent(out, bus, bounds))
+    subprocess.run(["iverilog", "-g2012", "-s", "test", "-DRANDOMIZE_REG_INIT",
+                    "-DRANDOMIZE_MEM_INIT", "-DRANDOM=32'h0", "-o", "pair",
+                    *(system.TILE_NAMES[k] + ".sv" for k in bounds), "NativeCoherence.sv",
+                    ROOT / "tests/chipyard_coherence_boot.sv"], cwd=out, check=True)
+    result = subprocess.run(["vvp", "pair"], cwd=out, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, timeout=120)
+    passed = [line for line in result.stdout.splitlines() if line.startswith("PASS handoff")]
+    pair = " + ".join(bus["tiles"])
+    if result.returncode or not passed or "ERROR" in result.stdout:
+        raise AssertionError(f"{pair} handoff failed\n{result.stdout[-2048:]}")
+    print(f"{pair} {passed[0]}", flush=True)
+
+
+def homogeneous(tmp: Path, kind: str):
+    import native_system as system
+
+    # BOOM and Shuttle variants share module names, so build each pair in
+    # its own directory and negotiate the bus for the actual two clients.
+    out = tmp / kind
+    out.mkdir()
+    work = out / "work"
+    if kind == "vexii":
+        bounds, bus = system.compile_vexii(work, out, [kind] * 2, profile="icarus")
+    else:
+        bounds = system.compile_tile(kind, 2, work, out, system.UPSTREAM, False, profile="icarus")
+        bus = system.negotiate(out, [kind] * 2, [bounds["endSourceId"]] * 2)
+    handoff(out, bus, {kind: bounds})
+    return bounds
+
+
 def boot(tmp: Path):
     import native_system as system
 
-    # Reuse only within this test process. Each tile type is elaborated
-    # from source and compiled for Icarus before any pair is linked.
-    bounds = {k: system.compile_tile(k, 1, tmp / k, tmp, system.UPSTREAM, False, profile="icarus")
-              for k in ("rocket", "boom")}
-    for pair in (["rocket", "rocket"], ["boom", "boom"], ["rocket", "boom"]):
-        kinds = list(dict.fromkeys(pair))
-        if len(kinds) == 2:
-            system.namespace_rocket(tmp)
-        bus = system.negotiate(tmp, pair, [bounds[k]["endSourceId"] for k in pair])
-        (tmp / "tiles.svh").write_text(system.coherent(tmp, bus, bounds))
-        subprocess.run(["iverilog", "-g2012", "-s", "test", "-DRANDOMIZE_REG_INIT",
-                        "-DRANDOMIZE_MEM_INIT", "-DRANDOM=32'h0", "-o", "pair",
-                        *(f"{k.title()}Tile.sv" for k in kinds), "NativeCoherence.sv",
-                        ROOT / "tests/chipyard_coherence_boot.sv"], cwd=tmp, check=True)
-        result = subprocess.run(["vvp", "pair"], cwd=tmp, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, timeout=120)
-        passed = [line for line in result.stdout.splitlines() if line.startswith("PASS handoff")]
-        if result.returncode or not passed or "ERROR" in result.stdout:
-            raise AssertionError(f"{pair} handoff failed\n{result.stdout[-2048:]}")
-        print(f"{' + '.join(pair)} {passed[0]}", flush=True)
+    # Reuse just this test run's matching tile definitions for the mixed pair.
+    pair = ["rocket", "boom"]
+    bounds = {k: homogeneous(tmp, k) for k in pair}
+    mixed = tmp / "mixed"
+    mixed.mkdir()
+    for k in pair:
+        shutil.copy(tmp / k / (system.TILE_NAMES[k] + ".sv"), mixed)
+    system.namespace_rocket(mixed)
+    bus = system.negotiate(mixed, pair, [bounds[k]["endSourceId"] for k in pair])
+    handoff(mixed, bus, bounds)
+    for kind in ("boom3", "shuttle", "shuttle3", "vexii"):
+        homogeneous(tmp, kind)
 
 
 if __name__ == "__main__":

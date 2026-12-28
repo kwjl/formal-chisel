@@ -1,0 +1,322 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// rocket-chip/src/main/scala/tile/FPU.scala 528:7
+class IntToFP as IntToFP {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_48
+  val in_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  in_pipe_v := io.in.valid
+  val in_pipe_b = Reg(IntToFPInput, clock)
+  when (io.in.valid) {
+    in_pipe_b := io.in.bits
+  }
+  val in = Wire(Valid_IntToFPInput)
+  in.valid := in_pipe_v
+  in.bits := in_pipe_b
+  val mux = Wire(FPResult)
+  mux.exc := 0.U(1.W)
+  val _mux_data_T = eq(in.bits.typeTagIn, 1.U(1.W))
+  val _mux_data_T_1 = mux(_mux_data_T, 18446744069414584320.U(64.W), 18446744073709486080.U(64.W))
+  val _mux_data_T_2 = eq(in.bits.typeTagIn, 2.U(2.W))
+  val _mux_data_T_3 = mux(_mux_data_T_2, 0.U(1.W), _mux_data_T_1)
+  val _mux_data_T_4 = eq(in.bits.typeTagIn, 3.U(2.W))
+  val _mux_data_T_5 = mux(_mux_data_T_4, 0.U(1.W), _mux_data_T_3)
+  val _mux_data_T_6 = or(_mux_data_T_5, in.bits.in1)
+  val mux_data_rawIn_sign = bits(_mux_data_T_6, 63, 63)
+  val mux_data_rawIn_expIn = bits(_mux_data_T_6, 62, 52)
+  val mux_data_rawIn_fractIn = bits(_mux_data_T_6, 51, 0)
+  val mux_data_rawIn_isZeroExpIn = eq(mux_data_rawIn_expIn, 0.U(1.W))
+  val mux_data_rawIn_isZeroFractIn = eq(mux_data_rawIn_fractIn, 0.U(1.W))
+  val _mux_data_rawIn_normDist_T = bits(mux_data_rawIn_fractIn, 0, 0)
+  for i in 0 until 51 {
+    val _mux_data_rawIn_normDist_T_${i+1} = bits(mux_data_rawIn_fractIn, ${i+1}, ${i+1})
+  }
+  val _mux_data_rawIn_normDist_T_52 = mux(_mux_data_rawIn_normDist_T_1, 50.U(6.W), 51.U(6.W))
+  for i in 0 until 18 {
+    val _mux_data_rawIn_normDist_T_${i+53} = mux(_mux_data_rawIn_normDist_T_${i+2}, ${i*-1+49}.U(6.W), _mux_data_rawIn_normDist_T_${i+52})
+  }
+  for i in 0 until 16 {
+    val _mux_data_rawIn_normDist_T_${i+71} = mux(_mux_data_rawIn_normDist_T_${i+20}, ${i*-1+31}.U(5.W), _mux_data_rawIn_normDist_T_${i+70})
+  }
+  for i in 0 until 8 {
+    val _mux_data_rawIn_normDist_T_${i+87} = mux(_mux_data_rawIn_normDist_T_${i+36}, ${i*-1+15}.U(4.W), _mux_data_rawIn_normDist_T_${i+86})
+  }
+  for i in 0 until 4 {
+    val _mux_data_rawIn_normDist_T_${i+95} = mux(_mux_data_rawIn_normDist_T_${i+44}, ${i*-1+7}.U(3.W), _mux_data_rawIn_normDist_T_${i+94})
+  }
+  val _mux_data_rawIn_normDist_T_99 = mux(_mux_data_rawIn_normDist_T_48, 3.U(2.W), _mux_data_rawIn_normDist_T_98)
+  val _mux_data_rawIn_normDist_T_100 = mux(_mux_data_rawIn_normDist_T_49, 2.U(2.W), _mux_data_rawIn_normDist_T_99)
+  val _mux_data_rawIn_normDist_T_101 = mux(_mux_data_rawIn_normDist_T_50, 1.U(1.W), _mux_data_rawIn_normDist_T_100)
+  val mux_data_rawIn_normDist = mux(_mux_data_rawIn_normDist_T_51, 0.U(1.W), _mux_data_rawIn_normDist_T_101)
+  val _mux_data_rawIn_subnormFract_T = dshl(mux_data_rawIn_fractIn, mux_data_rawIn_normDist)
+  val _mux_data_rawIn_subnormFract_T_1 = bits(_mux_data_rawIn_subnormFract_T, 50, 0)
+  val mux_data_rawIn_subnormFract = shl(_mux_data_rawIn_subnormFract_T_1, 1)
+  val _mux_data_rawIn_adjustedExp_T = xor(mux_data_rawIn_normDist, 4095.U(12.W))
+  val _mux_data_rawIn_adjustedExp_T_1 = mux(mux_data_rawIn_isZeroExpIn, _mux_data_rawIn_adjustedExp_T, mux_data_rawIn_expIn)
+  val _mux_data_rawIn_adjustedExp_T_2 = mux(mux_data_rawIn_isZeroExpIn, 2.U(2.W), 1.U(1.W))
+  val _mux_data_rawIn_adjustedExp_T_3 = or(1024.U(11.W), _mux_data_rawIn_adjustedExp_T_2)
+  val _mux_data_rawIn_adjustedExp_T_4 = add(_mux_data_rawIn_adjustedExp_T_1, _mux_data_rawIn_adjustedExp_T_3)
+  val mux_data_rawIn_adjustedExp = tail(_mux_data_rawIn_adjustedExp_T_4, 1)
+  val mux_data_rawIn_isZero = and(mux_data_rawIn_isZeroExpIn, mux_data_rawIn_isZeroFractIn)
+  val _mux_data_rawIn_isSpecial_T = bits(mux_data_rawIn_adjustedExp, 11, 10)
+  val mux_data_rawIn_isSpecial = eq(_mux_data_rawIn_isSpecial_T, 3.U(2.W))
+  val mux_data_rawIn = Wire(RawFloat)
+  val _mux_data_rawIn_out_isNaN_T = eq(mux_data_rawIn_isZeroFractIn, 0.U(1.W))
+  val _mux_data_rawIn_out_isNaN_T_1 = and(mux_data_rawIn_isSpecial, _mux_data_rawIn_out_isNaN_T)
+  mux_data_rawIn.isNaN := _mux_data_rawIn_out_isNaN_T_1
+  val _mux_data_rawIn_out_isInf_T = and(mux_data_rawIn_isSpecial, mux_data_rawIn_isZeroFractIn)
+  mux_data_rawIn.isInf := _mux_data_rawIn_out_isInf_T
+  mux_data_rawIn.isZero := mux_data_rawIn_isZero
+  mux_data_rawIn.sign := mux_data_rawIn_sign
+  val _mux_data_rawIn_out_sExp_T = bits(mux_data_rawIn_adjustedExp, 11, 0)
+  val _mux_data_rawIn_out_sExp_T_1 = cvt(_mux_data_rawIn_out_sExp_T)
+  mux_data_rawIn.sExp := _mux_data_rawIn_out_sExp_T_1
+  val _mux_data_rawIn_out_sig_T = eq(mux_data_rawIn_isZero, 0.U(1.W))
+  val _mux_data_rawIn_out_sig_T_1 = cat(0.U(1.W), _mux_data_rawIn_out_sig_T)
+  val _mux_data_rawIn_out_sig_T_2 = mux(mux_data_rawIn_isZeroExpIn, mux_data_rawIn_subnormFract, mux_data_rawIn_fractIn)
+  val _mux_data_rawIn_out_sig_T_3 = cat(_mux_data_rawIn_out_sig_T_1, _mux_data_rawIn_out_sig_T_2)
+  mux_data_rawIn.sig := _mux_data_rawIn_out_sig_T_3
+  val _mux_data_T_7 = bits(mux_data_rawIn.sExp, 11, 9)
+  val _mux_data_T_8 = mux(mux_data_rawIn.isZero, 0.U(3.W), _mux_data_T_7)
+  val _mux_data_T_9 = mux(mux_data_rawIn.isNaN, 1.U(1.W), 0.U(1.W))
+  val _mux_data_T_10 = or(_mux_data_T_8, _mux_data_T_9)
+  val _mux_data_T_11 = cat(mux_data_rawIn.sign, _mux_data_T_10)
+  val _mux_data_T_12 = bits(mux_data_rawIn.sExp, 8, 0)
+  val _mux_data_T_13 = cat(_mux_data_T_11, _mux_data_T_12)
+  val _mux_data_T_14 = bits(mux_data_rawIn.sig, 51, 0)
+  val _mux_data_T_15 = cat(_mux_data_T_13, _mux_data_T_14)
+  val mux_data_rawIn_sign_1 = bits(_mux_data_T_6, 31, 31)
+  val mux_data_rawIn_expIn_1 = bits(_mux_data_T_6, 30, 23)
+  val mux_data_rawIn_fractIn_1 = bits(_mux_data_T_6, 22, 0)
+  val mux_data_rawIn_isZeroExpIn_1 = eq(mux_data_rawIn_expIn_1, 0.U(1.W))
+  val mux_data_rawIn_isZeroFractIn_1 = eq(mux_data_rawIn_fractIn_1, 0.U(1.W))
+  for i in 0 until 23 {
+    val _mux_data_rawIn_normDist_T_${i+102} = bits(mux_data_rawIn_fractIn_1, ${i}, ${i})
+  }
+  val _mux_data_rawIn_normDist_T_125 = mux(_mux_data_rawIn_normDist_T_103, 21.U(5.W), 22.U(5.W))
+  for i in 0 until 5 {
+    val _mux_data_rawIn_normDist_T_${i+126} = mux(_mux_data_rawIn_normDist_T_${i+104}, ${i*-1+20}.U(5.W), _mux_data_rawIn_normDist_T_${i+125})
+  }
+  for i in 0 until 8 {
+    val _mux_data_rawIn_normDist_T_${i+131} = mux(_mux_data_rawIn_normDist_T_${i+109}, ${i*-1+15}.U(4.W), _mux_data_rawIn_normDist_T_${i+130})
+  }
+  for i in 0 until 4 {
+    val _mux_data_rawIn_normDist_T_${i+139} = mux(_mux_data_rawIn_normDist_T_${i+117}, ${i*-1+7}.U(3.W), _mux_data_rawIn_normDist_T_${i+138})
+  }
+  val _mux_data_rawIn_normDist_T_143 = mux(_mux_data_rawIn_normDist_T_121, 3.U(2.W), _mux_data_rawIn_normDist_T_142)
+  val _mux_data_rawIn_normDist_T_144 = mux(_mux_data_rawIn_normDist_T_122, 2.U(2.W), _mux_data_rawIn_normDist_T_143)
+  val _mux_data_rawIn_normDist_T_145 = mux(_mux_data_rawIn_normDist_T_123, 1.U(1.W), _mux_data_rawIn_normDist_T_144)
+  val mux_data_rawIn_normDist_1 = mux(_mux_data_rawIn_normDist_T_124, 0.U(1.W), _mux_data_rawIn_normDist_T_145)
+  val _mux_data_rawIn_subnormFract_T_2 = dshl(mux_data_rawIn_fractIn_1, mux_data_rawIn_normDist_1)
+  val _mux_data_rawIn_subnormFract_T_3 = bits(_mux_data_rawIn_subnormFract_T_2, 21, 0)
+  val mux_data_rawIn_subnormFract_1 = shl(_mux_data_rawIn_subnormFract_T_3, 1)
+  val _mux_data_rawIn_adjustedExp_T_5 = xor(mux_data_rawIn_normDist_1, 511.U(9.W))
+  val _mux_data_rawIn_adjustedExp_T_6 = mux(mux_data_rawIn_isZeroExpIn_1, _mux_data_rawIn_adjustedExp_T_5, mux_data_rawIn_expIn_1)
+  val _mux_data_rawIn_adjustedExp_T_7 = mux(mux_data_rawIn_isZeroExpIn_1, 2.U(2.W), 1.U(1.W))
+  val _mux_data_rawIn_adjustedExp_T_8 = or(128.U(8.W), _mux_data_rawIn_adjustedExp_T_7)
+  val _mux_data_rawIn_adjustedExp_T_9 = add(_mux_data_rawIn_adjustedExp_T_6, _mux_data_rawIn_adjustedExp_T_8)
+  val mux_data_rawIn_adjustedExp_1 = tail(_mux_data_rawIn_adjustedExp_T_9, 1)
+  val mux_data_rawIn_isZero_1 = and(mux_data_rawIn_isZeroExpIn_1, mux_data_rawIn_isZeroFractIn_1)
+  val _mux_data_rawIn_isSpecial_T_1 = bits(mux_data_rawIn_adjustedExp_1, 8, 7)
+  val mux_data_rawIn_isSpecial_1 = eq(_mux_data_rawIn_isSpecial_T_1, 3.U(2.W))
+  val mux_data_rawIn_1 = Wire(RawFloat_2)
+  val _mux_data_rawIn_out_isNaN_T_2 = eq(mux_data_rawIn_isZeroFractIn_1, 0.U(1.W))
+  val _mux_data_rawIn_out_isNaN_T_3 = and(mux_data_rawIn_isSpecial_1, _mux_data_rawIn_out_isNaN_T_2)
+  mux_data_rawIn_1.isNaN := _mux_data_rawIn_out_isNaN_T_3
+  val _mux_data_rawIn_out_isInf_T_1 = and(mux_data_rawIn_isSpecial_1, mux_data_rawIn_isZeroFractIn_1)
+  mux_data_rawIn_1.isInf := _mux_data_rawIn_out_isInf_T_1
+  mux_data_rawIn_1.isZero := mux_data_rawIn_isZero_1
+  mux_data_rawIn_1.sign := mux_data_rawIn_sign_1
+  val _mux_data_rawIn_out_sExp_T_2 = bits(mux_data_rawIn_adjustedExp_1, 8, 0)
+  val _mux_data_rawIn_out_sExp_T_3 = cvt(_mux_data_rawIn_out_sExp_T_2)
+  mux_data_rawIn_1.sExp := _mux_data_rawIn_out_sExp_T_3
+  val _mux_data_rawIn_out_sig_T_4 = eq(mux_data_rawIn_isZero_1, 0.U(1.W))
+  val _mux_data_rawIn_out_sig_T_5 = cat(0.U(1.W), _mux_data_rawIn_out_sig_T_4)
+  val _mux_data_rawIn_out_sig_T_6 = mux(mux_data_rawIn_isZeroExpIn_1, mux_data_rawIn_subnormFract_1, mux_data_rawIn_fractIn_1)
+  val _mux_data_rawIn_out_sig_T_7 = cat(_mux_data_rawIn_out_sig_T_5, _mux_data_rawIn_out_sig_T_6)
+  mux_data_rawIn_1.sig := _mux_data_rawIn_out_sig_T_7
+  val _mux_data_T_16 = bits(mux_data_rawIn_1.sExp, 8, 6)
+  val _mux_data_T_17 = mux(mux_data_rawIn_1.isZero, 0.U(3.W), _mux_data_T_16)
+  val _mux_data_T_18 = mux(mux_data_rawIn_1.isNaN, 1.U(1.W), 0.U(1.W))
+  val _mux_data_T_19 = or(_mux_data_T_17, _mux_data_T_18)
+  val _mux_data_T_20 = cat(mux_data_rawIn_1.sign, _mux_data_T_19)
+  val _mux_data_T_21 = bits(mux_data_rawIn_1.sExp, 5, 0)
+  val _mux_data_T_22 = cat(_mux_data_T_20, _mux_data_T_21)
+  val _mux_data_T_23 = bits(mux_data_rawIn_1.sig, 22, 0)
+  val _mux_data_T_24 = cat(_mux_data_T_22, _mux_data_T_23)
+  val mux_data_rawIn_sign_2 = bits(_mux_data_T_6, 15, 15)
+  val mux_data_rawIn_expIn_2 = bits(_mux_data_T_6, 14, 10)
+  val mux_data_rawIn_fractIn_2 = bits(_mux_data_T_6, 9, 0)
+  val mux_data_rawIn_isZeroExpIn_2 = eq(mux_data_rawIn_expIn_2, 0.U(1.W))
+  val mux_data_rawIn_isZeroFractIn_2 = eq(mux_data_rawIn_fractIn_2, 0.U(1.W))
+  for i in 0 until 10 {
+    val _mux_data_rawIn_normDist_T_${i+146} = bits(mux_data_rawIn_fractIn_2, ${i}, ${i})
+  }
+  val _mux_data_rawIn_normDist_T_156 = mux(_mux_data_rawIn_normDist_T_147, 8.U(4.W), 9.U(4.W))
+  for i in 0 until 4 {
+    val _mux_data_rawIn_normDist_T_${i+157} = mux(_mux_data_rawIn_normDist_T_${i+148}, ${i*-1+7}.U(3.W), _mux_data_rawIn_normDist_T_${i+156})
+  }
+  val _mux_data_rawIn_normDist_T_161 = mux(_mux_data_rawIn_normDist_T_152, 3.U(2.W), _mux_data_rawIn_normDist_T_160)
+  val _mux_data_rawIn_normDist_T_162 = mux(_mux_data_rawIn_normDist_T_153, 2.U(2.W), _mux_data_rawIn_normDist_T_161)
+  val _mux_data_rawIn_normDist_T_163 = mux(_mux_data_rawIn_normDist_T_154, 1.U(1.W), _mux_data_rawIn_normDist_T_162)
+  val mux_data_rawIn_normDist_2 = mux(_mux_data_rawIn_normDist_T_155, 0.U(1.W), _mux_data_rawIn_normDist_T_163)
+  val _mux_data_rawIn_subnormFract_T_4 = dshl(mux_data_rawIn_fractIn_2, mux_data_rawIn_normDist_2)
+  val _mux_data_rawIn_subnormFract_T_5 = bits(_mux_data_rawIn_subnormFract_T_4, 8, 0)
+  val mux_data_rawIn_subnormFract_2 = shl(_mux_data_rawIn_subnormFract_T_5, 1)
+  val _mux_data_rawIn_adjustedExp_T_10 = xor(mux_data_rawIn_normDist_2, 63.U(6.W))
+  val _mux_data_rawIn_adjustedExp_T_11 = mux(mux_data_rawIn_isZeroExpIn_2, _mux_data_rawIn_adjustedExp_T_10, mux_data_rawIn_expIn_2)
+  val _mux_data_rawIn_adjustedExp_T_12 = mux(mux_data_rawIn_isZeroExpIn_2, 2.U(2.W), 1.U(1.W))
+  val _mux_data_rawIn_adjustedExp_T_13 = or(16.U(5.W), _mux_data_rawIn_adjustedExp_T_12)
+  val _mux_data_rawIn_adjustedExp_T_14 = add(_mux_data_rawIn_adjustedExp_T_11, _mux_data_rawIn_adjustedExp_T_13)
+  val mux_data_rawIn_adjustedExp_2 = tail(_mux_data_rawIn_adjustedExp_T_14, 1)
+  val mux_data_rawIn_isZero_2 = and(mux_data_rawIn_isZeroExpIn_2, mux_data_rawIn_isZeroFractIn_2)
+  val _mux_data_rawIn_isSpecial_T_2 = bits(mux_data_rawIn_adjustedExp_2, 5, 4)
+  val mux_data_rawIn_isSpecial_2 = eq(_mux_data_rawIn_isSpecial_T_2, 3.U(2.W))
+  val mux_data_rawIn_2 = Wire(RawFloat_3)
+  val _mux_data_rawIn_out_isNaN_T_4 = eq(mux_data_rawIn_isZeroFractIn_2, 0.U(1.W))
+  val _mux_data_rawIn_out_isNaN_T_5 = and(mux_data_rawIn_isSpecial_2, _mux_data_rawIn_out_isNaN_T_4)
+  mux_data_rawIn_2.isNaN := _mux_data_rawIn_out_isNaN_T_5
+  val _mux_data_rawIn_out_isInf_T_2 = and(mux_data_rawIn_isSpecial_2, mux_data_rawIn_isZeroFractIn_2)
+  mux_data_rawIn_2.isInf := _mux_data_rawIn_out_isInf_T_2
+  mux_data_rawIn_2.isZero := mux_data_rawIn_isZero_2
+  mux_data_rawIn_2.sign := mux_data_rawIn_sign_2
+  val _mux_data_rawIn_out_sExp_T_4 = bits(mux_data_rawIn_adjustedExp_2, 5, 0)
+  val _mux_data_rawIn_out_sExp_T_5 = cvt(_mux_data_rawIn_out_sExp_T_4)
+  mux_data_rawIn_2.sExp := _mux_data_rawIn_out_sExp_T_5
+  val _mux_data_rawIn_out_sig_T_8 = eq(mux_data_rawIn_isZero_2, 0.U(1.W))
+  val _mux_data_rawIn_out_sig_T_9 = cat(0.U(1.W), _mux_data_rawIn_out_sig_T_8)
+  val _mux_data_rawIn_out_sig_T_10 = mux(mux_data_rawIn_isZeroExpIn_2, mux_data_rawIn_subnormFract_2, mux_data_rawIn_fractIn_2)
+  val _mux_data_rawIn_out_sig_T_11 = cat(_mux_data_rawIn_out_sig_T_9, _mux_data_rawIn_out_sig_T_10)
+  mux_data_rawIn_2.sig := _mux_data_rawIn_out_sig_T_11
+  val _mux_data_T_25 = bits(mux_data_rawIn_2.sExp, 5, 3)
+  val _mux_data_T_26 = mux(mux_data_rawIn_2.isZero, 0.U(3.W), _mux_data_T_25)
+  val _mux_data_T_27 = mux(mux_data_rawIn_2.isNaN, 1.U(1.W), 0.U(1.W))
+  val _mux_data_T_28 = or(_mux_data_T_26, _mux_data_T_27)
+  val _mux_data_T_29 = cat(mux_data_rawIn_2.sign, _mux_data_T_28)
+  val _mux_data_T_30 = bits(mux_data_rawIn_2.sExp, 2, 0)
+  val _mux_data_T_31 = cat(_mux_data_T_29, _mux_data_T_30)
+  val _mux_data_T_32 = bits(mux_data_rawIn_2.sig, 9, 0)
+  val _mux_data_T_33 = cat(_mux_data_T_31, _mux_data_T_32)
+  val _mux_data_swizzledNaN_T = bits(_mux_data_T_24, 32, 29)
+  val _mux_data_swizzledNaN_T_1 = bits(_mux_data_T_24, 22, 16)
+  val _mux_data_swizzledNaN_T_2 = andr(_mux_data_swizzledNaN_T_1)
+  val _mux_data_swizzledNaN_T_3 = bits(_mux_data_T_24, 27, 24)
+  val _mux_data_swizzledNaN_T_4 = bits(_mux_data_T_33, 15, 15)
+  val _mux_data_swizzledNaN_T_5 = bits(_mux_data_T_24, 22, 16)
+  val _mux_data_swizzledNaN_T_6 = bits(_mux_data_T_33, 16, 16)
+  val _mux_data_swizzledNaN_T_7 = bits(_mux_data_T_33, 14, 0)
+  val mux_data_swizzledNaN_lo_hi = cat(_mux_data_swizzledNaN_T_5, _mux_data_swizzledNaN_T_6)
+  val mux_data_swizzledNaN_lo = cat(mux_data_swizzledNaN_lo_hi, _mux_data_swizzledNaN_T_7)
+  val mux_data_swizzledNaN_hi_lo = cat(_mux_data_swizzledNaN_T_3, _mux_data_swizzledNaN_T_4)
+  val mux_data_swizzledNaN_hi_hi = cat(_mux_data_swizzledNaN_T, _mux_data_swizzledNaN_T_2)
+  val mux_data_swizzledNaN_hi = cat(mux_data_swizzledNaN_hi_hi, mux_data_swizzledNaN_hi_lo)
+  val mux_data_swizzledNaN = cat(mux_data_swizzledNaN_hi, mux_data_swizzledNaN_lo)
+  val _mux_data_T_34 = bits(_mux_data_T_24, 31, 29)
+  val _mux_data_T_35 = andr(_mux_data_T_34)
+  val _mux_data_T_36 = mux(_mux_data_T_35, mux_data_swizzledNaN, _mux_data_T_24)
+  val _mux_data_swizzledNaN_T_8 = bits(_mux_data_T_15, 64, 61)
+  val _mux_data_swizzledNaN_T_9 = bits(_mux_data_T_15, 51, 32)
+  val _mux_data_swizzledNaN_T_10 = andr(_mux_data_swizzledNaN_T_9)
+  val _mux_data_swizzledNaN_T_11 = bits(_mux_data_T_15, 59, 53)
+  val _mux_data_swizzledNaN_T_12 = bits(_mux_data_T_36, 31, 31)
+  val _mux_data_swizzledNaN_T_13 = bits(_mux_data_T_15, 51, 32)
+  val _mux_data_swizzledNaN_T_14 = bits(_mux_data_T_36, 32, 32)
+  val _mux_data_swizzledNaN_T_15 = bits(_mux_data_T_36, 30, 0)
+  val mux_data_swizzledNaN_lo_hi_1 = cat(_mux_data_swizzledNaN_T_13, _mux_data_swizzledNaN_T_14)
+  val mux_data_swizzledNaN_lo_1 = cat(mux_data_swizzledNaN_lo_hi_1, _mux_data_swizzledNaN_T_15)
+  val mux_data_swizzledNaN_hi_lo_1 = cat(_mux_data_swizzledNaN_T_11, _mux_data_swizzledNaN_T_12)
+  val mux_data_swizzledNaN_hi_hi_1 = cat(_mux_data_swizzledNaN_T_8, _mux_data_swizzledNaN_T_10)
+  val mux_data_swizzledNaN_hi_1 = cat(mux_data_swizzledNaN_hi_hi_1, mux_data_swizzledNaN_hi_lo_1)
+  val mux_data_swizzledNaN_1 = cat(mux_data_swizzledNaN_hi_1, mux_data_swizzledNaN_lo_1)
+  val _mux_data_T_37 = bits(_mux_data_T_15, 63, 61)
+  val _mux_data_T_38 = andr(_mux_data_T_37)
+  val _mux_data_T_39 = mux(_mux_data_T_38, mux_data_swizzledNaN_1, _mux_data_T_15)
+  mux.data := _mux_data_T_39
+  val _intValue_res_T = asSInt(in.bits.in1)
+  val intValue_res = Wire(S)
+  intValue_res := _intValue_res_T
+  val intValue_smallInt = bits(in.bits.in1, 31, 0)
+  val _intValue_T = bits(in.bits.typ, 1, 1)
+  val _intValue_T_1 = eq(_intValue_T, 0.U(1.W))
+  when (_intValue_T_1) {
+    val _intValue_res_T_1 = bits(in.bits.typ, 0, 0)
+    val _intValue_res_T_2 = cvt(intValue_smallInt)
+    val _intValue_res_T_3 = asSInt(intValue_smallInt)
+    val _intValue_res_T_4 = mux(_intValue_res_T_1, _intValue_res_T_2, _intValue_res_T_3)
+    intValue_res := _intValue_res_T_4
+  }
+  val intValue = asUInt(intValue_res)
+  when (in.bits.wflags) {
+    val i2fResults_i2f = Module(INToRecFN_i64_e5_s11)
+    val _i2fResults_i2f_io_signedIn_T = bits(in.bits.typ, 0, 0)
+    val _i2fResults_i2f_io_signedIn_T_1 = not(_i2fResults_i2f_io_signedIn_T)
+    i2fResults_i2f.io.signedIn := _i2fResults_i2f_io_signedIn_T_1
+    i2fResults_i2f.io.in := intValue
+    i2fResults_i2f.io.roundingMode := in.bits.rm
+    i2fResults_i2f.io.detectTininess := 1.U(1.W)
+    val i2fResults_i2f_1 = Module(INToRecFN_i64_e8_s24)
+    val _i2fResults_i2f_io_signedIn_T_2 = bits(in.bits.typ, 0, 0)
+    val _i2fResults_i2f_io_signedIn_T_3 = not(_i2fResults_i2f_io_signedIn_T_2)
+    i2fResults_i2f_1.io.signedIn := _i2fResults_i2f_io_signedIn_T_3
+    i2fResults_i2f_1.io.in := intValue
+    i2fResults_i2f_1.io.roundingMode := in.bits.rm
+    i2fResults_i2f_1.io.detectTininess := 1.U(1.W)
+    val _i2fResults_maskedNaN_T = not(276824064.U(33.W))
+    val i2fResults_maskedNaN = and(i2fResults_i2f_1.io.out, _i2fResults_maskedNaN_T)
+    val _i2fResults_T = bits(i2fResults_i2f_1.io.out, 31, 29)
+    val _i2fResults_T_1 = andr(_i2fResults_T)
+    val i2fResults_1_1 = mux(_i2fResults_T_1, i2fResults_maskedNaN, i2fResults_i2f_1.io.out)
+    val i2fResults_i2f_2 = Module(INToRecFN_i64_e11_s53)
+    val _i2fResults_i2f_io_signedIn_T_4 = bits(in.bits.typ, 0, 0)
+    val _i2fResults_i2f_io_signedIn_T_5 = not(_i2fResults_i2f_io_signedIn_T_4)
+    i2fResults_i2f_2.io.signedIn := _i2fResults_i2f_io_signedIn_T_5
+    i2fResults_i2f_2.io.in := intValue
+    i2fResults_i2f_2.io.roundingMode := in.bits.rm
+    i2fResults_i2f_2.io.detectTininess := 1.U(1.W)
+    val _i2fResults_maskedNaN_T_1 = not(1157425104234217472.U(65.W))
+    val i2fResults_maskedNaN_1 = and(i2fResults_i2f_2.io.out, _i2fResults_maskedNaN_T_1)
+    val _i2fResults_T_2 = bits(i2fResults_i2f_2.io.out, 63, 61)
+    val _i2fResults_T_3 = andr(_i2fResults_T_2)
+    val i2fResults_2_1 = mux(_i2fResults_T_3, i2fResults_maskedNaN_1, i2fResults_i2f_2.io.out)
+    val _dataPadded_T = shr(i2fResults_2_1, 17)
+    val dataPadded_0 = cat(_dataPadded_T, i2fResults_i2f.io.out)
+    val _dataPadded_T_1 = shr(i2fResults_2_1, 33)
+    val dataPadded_1 = cat(_dataPadded_T_1, i2fResults_1_1)
+    val _mux_data_T_40 = eq(in.bits.typeTagIn, 1.U(1.W))
+    val _mux_data_T_41 = mux(_mux_data_T_40, dataPadded_1, dataPadded_0)
+    val _mux_data_T_42 = eq(in.bits.typeTagIn, 2.U(2.W))
+    val _mux_data_T_43 = mux(_mux_data_T_42, i2fResults_2_1, _mux_data_T_41)
+    val _mux_data_T_44 = eq(in.bits.typeTagIn, 3.U(2.W))
+    val _mux_data_T_45 = mux(_mux_data_T_44, i2fResults_2_1, _mux_data_T_43)
+    mux.data := _mux_data_T_45
+    val _mux_exc_T = eq(in.bits.typeTagIn, 1.U(1.W))
+    val _mux_exc_T_1 = mux(_mux_exc_T, i2fResults_i2f_1.io.exceptionFlags, i2fResults_i2f.io.exceptionFlags)
+    val _mux_exc_T_2 = eq(in.bits.typeTagIn, 2.U(2.W))
+    val _mux_exc_T_3 = mux(_mux_exc_T_2, i2fResults_i2f_2.io.exceptionFlags, _mux_exc_T_1)
+    val _mux_exc_T_4 = eq(in.bits.typeTagIn, 3.U(2.W))
+    val _mux_exc_T_5 = mux(_mux_exc_T_4, i2fResults_i2f_2.io.exceptionFlags, _mux_exc_T_3)
+    mux.exc := _mux_exc_T_5
+  }
+  val io_out_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  io_out_pipe_v := in.valid
+  val io_out_pipe_b = Reg(FPResult, clock)
+  when (in.valid) {
+    io_out_pipe_b := mux
+  }
+  val io_out_pipe_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  io_out_pipe_pipe_v := io_out_pipe_v
+  val io_out_pipe_pipe_b = Reg(FPResult, clock)
+  when (io_out_pipe_v) {
+    io_out_pipe_pipe_b := io_out_pipe_b
+  }
+  val io_out_pipe_pipe_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  io_out_pipe_pipe_pipe_v := io_out_pipe_pipe_v
+  val io_out_pipe_pipe_pipe_b = Reg(FPResult, clock)
+  when (io_out_pipe_pipe_v) {
+    io_out_pipe_pipe_pipe_b := io_out_pipe_pipe_b
+  }
+  val io_out_pipe_pipe_pipe_out = Wire(Valid_FPResult)
+  io_out_pipe_pipe_pipe_out.valid := io_out_pipe_pipe_pipe_v
+  io_out_pipe_pipe_pipe_out.bits := io_out_pipe_pipe_pipe_b
+  io.out := io_out_pipe_pipe_pipe_out
+}

@@ -1,0 +1,50 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/execution-units/functional-unit.scala 676:7
+class DivUnit as DivUnit {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_38
+  io.resp.valid := 0.U(1.W)
+  invalidate(FuncUnitResp, io.resp.bits)
+  val r_uop = Reg(MicroOp, clock)
+  val do_kill = Wire(U1)
+  do_kill := io.req.bits.kill
+  val _T = and(io.req.ready, io.req.valid)
+  when (_T) {
+    val _do_kill_T = and(io.brupdate.b1.mispredict_mask, io.req.bits.uop.br_mask)
+    val _do_kill_T_1 = neq(_do_kill_T, 0.U(1.W))
+    val _do_kill_T_2 = or(_do_kill_T_1, io.req.bits.kill)
+    do_kill := _do_kill_T_2
+    r_uop := io.req.bits.uop
+    val _r_uop_br_mask_T = not(io.brupdate.b1.resolve_mask)
+    val _r_uop_br_mask_T_1 = and(io.req.bits.uop.br_mask, _r_uop_br_mask_T)
+    r_uop.br_mask := _r_uop_br_mask_T_1
+  } else {
+    val _do_kill_T_3 = and(io.brupdate.b1.mispredict_mask, r_uop.br_mask)
+    val _do_kill_T_4 = neq(_do_kill_T_3, 0.U(1.W))
+    val _do_kill_T_5 = or(_do_kill_T_4, io.req.bits.kill)
+    do_kill := _do_kill_T_5
+    val _r_uop_br_mask_T_2 = not(io.brupdate.b1.resolve_mask)
+    val _r_uop_br_mask_T_3 = and(r_uop.br_mask, _r_uop_br_mask_T_2)
+    r_uop.br_mask := _r_uop_br_mask_T_3
+  }
+  io.resp.bits.uop := r_uop
+  val div = Module(MulDiv)
+  div.clock := clock
+  div.reset := reset
+  val _div_io_req_valid_T = eq(do_kill, 0.U(1.W))
+  val _div_io_req_valid_T_1 = and(io.req.valid, _div_io_req_valid_T)
+  div.io.req.valid := _div_io_req_valid_T_1
+  div.io.req.bits.dw := io.req.bits.uop.ctrl.fcn_dw
+  div.io.req.bits.fn := io.req.bits.uop.ctrl.op_fcn
+  div.io.req.bits.in1 := io.req.bits.rs1_data
+  div.io.req.bits.in2 := io.req.bits.rs2_data
+  div.io.req.bits.tag := DontCare
+  io.req.ready := div.io.req.ready
+  div.io.kill := do_kill
+  val _io_resp_valid_T = eq(do_kill, 0.U(1.W))
+  val _io_resp_valid_T_1 = and(div.io.resp.valid, _io_resp_valid_T)
+  io.resp.valid := _io_resp_valid_T_1
+  div.io.resp.ready := io.resp.ready
+  io.resp.bits.data := div.io.resp.bits.data
+}

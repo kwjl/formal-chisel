@@ -1,0 +1,125 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// rocket-chip/src/main/scala/rocket/NBDcache.scala 471:7
+class WritebackUnit as WritebackUnit {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_10
+  val req = Reg(WritebackReq, clock)
+  val active = RegInit(U1, clock, reset, 0.U(1.W))
+  val r1_data_req_fired = RegInit(U1, clock, reset, 0.U(1.W))
+  val r2_data_req_fired = RegInit(U1, clock, reset, 0.U(1.W))
+  val data_req_cnt = RegInit(U4, clock, reset, 0.U(4.W))
+  val _T = and(io.release.ready, io.release.valid)
+  val _r_beats1_decode_T = dshl(4095.U(12.W), io.release.bits.size)
+  val _r_beats1_decode_T_1 = bits(_r_beats1_decode_T, 11, 0)
+  val _r_beats1_decode_T_2 = not(_r_beats1_decode_T_1)
+  val r_beats1_decode = shr(_r_beats1_decode_T_2, 3)
+  val r_beats1_opdata = bits(io.release.bits.opcode, 0, 0)
+  val r_beats1 = mux(r_beats1_opdata, r_beats1_decode, 0.U(1.W))
+  val r_counter = RegInit(U9, clock, reset, 0.U(9.W))
+  val _r_counter1_T = sub(r_counter, 1.U(1.W))
+  val r_counter1 = tail(_r_counter1_T, 1)
+  val r_1 = eq(r_counter, 0.U(1.W))
+  val _r_last_T = eq(r_counter, 1.U(1.W))
+  val _r_last_T_1 = eq(r_beats1, 0.U(1.W))
+  val last_beat = or(_r_last_T, _r_last_T_1)
+  val all_beats_done = and(last_beat, _T)
+  val _r_count_T = not(r_counter1)
+  val beat_count = and(r_beats1, _r_count_T)
+  when (_T) {
+    val _r_counter_T = mux(r_1, r_beats1, r_counter1)
+    r_counter := _r_counter_T
+  }
+  io.release.valid := 0.U(1.W)
+  when (active) {
+    r1_data_req_fired := 0.U(1.W)
+    r2_data_req_fired := r1_data_req_fired
+    val _T_1 = and(io.data_req.ready, io.data_req.valid)
+    val _T_2 = and(io.meta_read.ready, io.meta_read.valid)
+    val _T_3 = and(_T_1, _T_2)
+    when (_T_3) {
+      r1_data_req_fired := 1.U(1.W)
+      val _data_req_cnt_T = add(data_req_cnt, 1.U(1.W))
+      val _data_req_cnt_T_1 = tail(_data_req_cnt_T, 1)
+      data_req_cnt := _data_req_cnt_T_1
+    }
+    when (r2_data_req_fired) {
+      io.release.valid := 1.U(1.W)
+      val _T_4 = eq(io.release.ready, 0.U(1.W))
+      when (_T_4) {
+        r1_data_req_fired := 0.U(1.W)
+        r2_data_req_fired := 0.U(1.W)
+        val _data_req_cnt_T_2 = and(1.U(1.W), r1_data_req_fired)
+        val _data_req_cnt_T_3 = mux(_data_req_cnt_T_2, 2.U(2.W), 1.U(1.W))
+        val _data_req_cnt_T_4 = sub(data_req_cnt, _data_req_cnt_T_3)
+        val _data_req_cnt_T_5 = tail(_data_req_cnt_T_4, 1)
+        data_req_cnt := _data_req_cnt_T_5
+      }
+      val _T_5 = eq(r1_data_req_fired, 0.U(1.W))
+      when (_T_5) {
+        val _active_T = lt(data_req_cnt, 8.U(4.W))
+        val _active_T_1 = eq(io.release.ready, 0.U(1.W))
+        val _active_T_2 = or(_active_T, _active_T_1)
+        active := _active_T_2
+      }
+    }
+  }
+  val _T_6 = and(io.req.ready, io.req.valid)
+  when (_T_6) {
+    active := 1.U(1.W)
+    data_req_cnt := 0.U(1.W)
+    req := io.req.bits
+  }
+  val _io_req_ready_T = eq(active, 0.U(1.W))
+  io.req.ready := _io_req_ready_T
+  val _fire_T = lt(data_req_cnt, 8.U(4.W))
+  val fire = and(active, _fire_T)
+  io.meta_read.valid := fire
+  io.meta_read.bits.idx := req.idx
+  io.meta_read.bits.tag := req.tag
+  val _io_meta_read_bits_way_en_T = not(0.U(4.W))
+  io.meta_read.bits.way_en := _io_meta_read_bits_way_en_T
+  io.data_req.valid := fire
+  io.data_req.bits.way_en := req.way_en
+  val _io_data_req_bits_addr_T = bits(data_req_cnt, 2, 0)
+  val _io_data_req_bits_addr_T_1 = cat(req.idx, _io_data_req_bits_addr_T)
+  val _io_data_req_bits_addr_T_2 = shl(_io_data_req_bits_addr_T_1, 3)
+  io.data_req.bits.addr := _io_data_req_bits_addr_T_2
+  val _r_address_T = cat(req.tag, req.idx)
+  val r_address = shl(_r_address_T, 6)
+  val probeResponse = Wire(TLBundleC)
+  probeResponse.opcode := 5.U(3.W)
+  probeResponse.param := req.param
+  probeResponse.size := 6.U(3.W)
+  probeResponse.source := req.source
+  probeResponse.address := r_address
+  probeResponse.data := io.data_resp
+  probeResponse.corrupt := 0.U(1.W)
+  val _voluntaryRelease_legal_T = eq(6.U(3.W), 6.U(3.W))
+  val _voluntaryRelease_legal_T_1 = or(0.U(1.W), _voluntaryRelease_legal_T)
+  val _voluntaryRelease_legal_T_2 = xor(r_address, 2147483648.U(32.W))
+  val _voluntaryRelease_legal_T_3 = cvt(_voluntaryRelease_legal_T_2)
+  val _voluntaryRelease_legal_T_4 = and(_voluntaryRelease_legal_T_3, (2147483648).S(33.W))
+  val _voluntaryRelease_legal_T_5 = asSInt(_voluntaryRelease_legal_T_4)
+  val _voluntaryRelease_legal_T_6 = eq(_voluntaryRelease_legal_T_5, (0).S(1.W))
+  val _voluntaryRelease_legal_T_7 = and(_voluntaryRelease_legal_T_1, _voluntaryRelease_legal_T_6)
+  val _voluntaryRelease_legal_T_8 = or(0.U(1.W), 0.U(1.W))
+  val _voluntaryRelease_legal_T_9 = xor(r_address, 0.U(1.W))
+  val _voluntaryRelease_legal_T_10 = cvt(_voluntaryRelease_legal_T_9)
+  val _voluntaryRelease_legal_T_11 = and(_voluntaryRelease_legal_T_10, (2147483648).S(33.W))
+  val _voluntaryRelease_legal_T_12 = asSInt(_voluntaryRelease_legal_T_11)
+  val _voluntaryRelease_legal_T_13 = eq(_voluntaryRelease_legal_T_12, (0).S(1.W))
+  val _voluntaryRelease_legal_T_14 = and(_voluntaryRelease_legal_T_8, _voluntaryRelease_legal_T_13)
+  val _voluntaryRelease_legal_T_15 = or(0.U(1.W), _voluntaryRelease_legal_T_7)
+  val voluntaryRelease_legal = or(_voluntaryRelease_legal_T_15, _voluntaryRelease_legal_T_14)
+  val voluntaryRelease = Wire(TLBundleC)
+  voluntaryRelease.opcode := 7.U(3.W)
+  voluntaryRelease.param := req.param
+  voluntaryRelease.size := 6.U(3.W)
+  voluntaryRelease.source := req.source
+  voluntaryRelease.address := r_address
+  voluntaryRelease.data := io.data_resp
+  voluntaryRelease.corrupt := 0.U(1.W)
+  val _io_release_bits_T = mux(req.voluntary, voluntaryRelease, probeResponse)
+  io.release.bits := _io_release_bits_T
+}

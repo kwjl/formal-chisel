@@ -1,0 +1,107 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// rocket-chip/src/main/scala/tilelink/Buffer.scala 40:9
+class TLBuffer_a32d64s1k4z4u as TLBuffer_a32d64s1k4z4u {
+  input clock: Clock
+  input reset: Reset
+  output auto: AutoBundle_9
+  val nodeIn = Wire(TLBundle)
+  invalidate(TLBundle, nodeIn)
+  val nodeOut = Wire(TLBundle)
+  invalidate(TLBundle, nodeOut)
+  auto.out := nodeOut
+  nodeIn := auto.in
+  val nodeOut_a_q = Module(Queue2_TLBundleA_a32d64s1k4z4u)
+  nodeOut_a_q.clock := clock
+  nodeOut_a_q.reset := reset
+  nodeOut_a_q.io.enq.valid := nodeIn.a.valid
+  connect(TLBundleA, nodeOut_a_q.io.enq.bits, nodeIn.a.bits)
+  nodeIn.a.ready := nodeOut_a_q.io.enq.ready
+  connect(DecoupledIO_U39, nodeOut.a, nodeOut_a_q.io.deq)
+  val nodeIn_d_q = Module(Queue2_TLBundleD_a32d64s1k4z4u)
+  nodeIn_d_q.clock := clock
+  nodeIn_d_q.reset := reset
+  nodeIn_d_q.io.enq.valid := nodeOut.d.valid
+  connect(TLBundleD, nodeIn_d_q.io.enq.bits, nodeOut.d.bits)
+  nodeOut.d.ready := nodeIn_d_q.io.enq.ready
+  connect(DecoupledIO_U39, nodeIn.d, nodeIn_d_q.io.deq)
+  val _WIRE = Wire(DecoupledIO_TLBundleB_3)
+  _WIRE.bits.corrupt := 0.U(1.W)
+  _WIRE.bits.data := 0.U(64.W)
+  _WIRE.bits.mask := 0.U(8.W)
+  _WIRE.bits.address := 0.U(32.W)
+  _WIRE.bits.source := 0.U(1.W)
+  _WIRE.bits.size := 0.U(4.W)
+  _WIRE.bits.param := 0.U(2.W)
+  _WIRE.bits.opcode := 0.U(3.W)
+  _WIRE.valid := 0.U(1.W)
+  _WIRE.ready := 0.U(1.W)
+  val _WIRE_1 = Wire(DecoupledIO_TLBundleB_3)
+  _WIRE_1.bits := _WIRE.bits
+  _WIRE_1.valid := _WIRE.valid
+  _WIRE_1.ready := _WIRE.ready
+  _WIRE_1.valid := 0.U(1.W)
+  val _WIRE_2 = Wire(DecoupledIO_TLBundleC_3)
+  _WIRE_2.bits.corrupt := 0.U(1.W)
+  _WIRE_2.bits.data := 0.U(64.W)
+  _WIRE_2.bits.address := 0.U(32.W)
+  _WIRE_2.bits.source := 0.U(1.W)
+  _WIRE_2.bits.size := 0.U(4.W)
+  _WIRE_2.bits.param := 0.U(3.W)
+  _WIRE_2.bits.opcode := 0.U(3.W)
+  _WIRE_2.valid := 0.U(1.W)
+  _WIRE_2.ready := 0.U(1.W)
+  val _WIRE_3 = Wire(DecoupledIO_TLBundleC_3)
+  _WIRE_3.bits := _WIRE_2.bits
+  _WIRE_3.valid := _WIRE_2.valid
+  _WIRE_3.ready := _WIRE_2.ready
+  _WIRE_3.ready := 1.U(1.W)
+  val _WIRE_4 = Wire(DecoupledIO_TLBundleE)
+  _WIRE_4.bits.sink := 0.U(4.W)
+  _WIRE_4.valid := 0.U(1.W)
+  _WIRE_4.ready := 0.U(1.W)
+  val _WIRE_5 = Wire(DecoupledIO_TLBundleE)
+  _WIRE_5.bits := _WIRE_4.bits
+  _WIRE_5.valid := _WIRE_4.valid
+  _WIRE_5.ready := _WIRE_4.ready
+  _WIRE_5.ready := 1.U(1.W)
+  val _WIRE_6 = Wire(DecoupledIO_TLBundleB_3)
+  _WIRE_6.bits.corrupt := 0.U(1.W)
+  _WIRE_6.bits.data := 0.U(64.W)
+  _WIRE_6.bits.mask := 0.U(8.W)
+  _WIRE_6.bits.address := 0.U(32.W)
+  _WIRE_6.bits.source := 0.U(1.W)
+  _WIRE_6.bits.size := 0.U(4.W)
+  _WIRE_6.bits.param := 0.U(2.W)
+  _WIRE_6.bits.opcode := 0.U(3.W)
+  _WIRE_6.valid := 0.U(1.W)
+  _WIRE_6.ready := 0.U(1.W)
+  val _WIRE_7 = Wire(DecoupledIO_TLBundleB_3)
+  _WIRE_7.bits := _WIRE_6.bits
+  _WIRE_7.valid := _WIRE_6.valid
+  _WIRE_7.ready := _WIRE_6.ready
+  _WIRE_7.ready := 1.U(1.W)
+  val _WIRE_8 = Wire(DecoupledIO_TLBundleC_3)
+  _WIRE_8.bits.corrupt := 0.U(1.W)
+  _WIRE_8.bits.data := 0.U(64.W)
+  _WIRE_8.bits.address := 0.U(32.W)
+  _WIRE_8.bits.source := 0.U(1.W)
+  _WIRE_8.bits.size := 0.U(4.W)
+  _WIRE_8.bits.param := 0.U(3.W)
+  _WIRE_8.bits.opcode := 0.U(3.W)
+  _WIRE_8.valid := 0.U(1.W)
+  _WIRE_8.ready := 0.U(1.W)
+  val _WIRE_9 = Wire(DecoupledIO_TLBundleC_3)
+  _WIRE_9.bits := _WIRE_8.bits
+  _WIRE_9.valid := _WIRE_8.valid
+  _WIRE_9.ready := _WIRE_8.ready
+  _WIRE_9.valid := 0.U(1.W)
+  val _WIRE_10 = Wire(DecoupledIO_TLBundleE)
+  _WIRE_10.bits.sink := 0.U(4.W)
+  _WIRE_10.valid := 0.U(1.W)
+  _WIRE_10.ready := 0.U(1.W)
+  val _WIRE_11 = Wire(DecoupledIO_TLBundleE)
+  _WIRE_11.bits := _WIRE_10.bits
+  _WIRE_11.valid := _WIRE_10.valid
+  _WIRE_11.ready := _WIRE_10.ready
+  _WIRE_11.valid := 0.U(1.W)
+}

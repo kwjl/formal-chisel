@@ -1,0 +1,46 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/register-read/regfile.scala 106:7
+class RegisterFileSynthesizable as RegisterFileSynthesizable {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_79
+  val regfile = Mem(96, U65)
+  val read_data = Wire(Vec(3, U65))
+  for i in 0 until 3 {
+    val read_addrs_${i} = Reg(U, clock)
+    read_addrs_${i} := io.read_ports[${i}].addr
+  }
+  for i in 0 until 3 {
+    val _read_data_${i}_T = or(read_addrs_${i}, 0.U(7.W))
+    val _read_data_${i}_T_1 = bits(_read_data_${i}_T, 6, 0)
+    val read_data_${i}_MPORT = memPort(regfile, infer, _read_data_${i}_T_1, clock)
+    read_data[${i}] := read_data_${i}_MPORT
+  }
+  for i in 0 until 3 {
+    io.read_ports[${i}].data := read_data[${i}]
+  }
+  when (io.write_ports[0].valid) {
+    val MPORT = memPort(regfile, infer, io.write_ports[0].bits.addr, clock)
+    MPORT := io.write_ports[0].bits.data
+  }
+  when (io.write_ports[1].valid) {
+    val MPORT_1 = memPort(regfile, infer, io.write_ports[1].bits.addr, clock)
+    MPORT_1 := io.write_ports[1].bits.data
+  }
+  val _T = eq(io.write_ports[0].valid, 0.U(1.W))
+  val _T_1 = eq(io.write_ports[1].valid, 0.U(1.W))
+  val _T_2 = or(_T, _T_1)
+  val _T_3 = neq(io.write_ports[0].bits.addr, io.write_ports[1].bits.addr)
+  val _T_4 = or(_T_2, _T_3)
+  val _T_5 = eq(io.write_ports[0].bits.addr, 0.U(1.W))
+  val _T_6 = or(_T_4, _T_5)
+  val _T_7 = asUInt(reset)
+  val _T_8 = eq(_T_7, 0.U(1.W))
+  when (_T_8) {
+    val _T_9 = eq(_T_6, 0.U(1.W))
+    when (_T_9) {
+      val printf = printf(clock, "Assertion failed: [regfile] too many writers a register\n    at regfile.scala:171 assert(!io.write_ports(i).valid ||\n")
+    }
+    val assert = assert(clock, _T_6, "")
+  }
+}

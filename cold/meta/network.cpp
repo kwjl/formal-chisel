@@ -377,7 +377,7 @@ void masterXbar(Program &p, const Tree &tree, const Boundary &b,
   // The two-client, one-manager case has one reachable address route.
   // Only the cache supporting probes participates in channels B,C,E.
   if (tile == "BoomTile")
-    b.requireLargeBoom();
+    b.requireLargeBoom(tree.boom.filename() != "v3");
   Scala edges(readSource(tree.rocket / "tilelink/Edges.scala"));
   edges.seek("def hasData(x: TLChannel): Bool = { val opdata = x match {");
   edges.expect(

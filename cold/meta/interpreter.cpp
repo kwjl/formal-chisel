@@ -1438,6 +1438,42 @@ V Interpreter::primitive(string id, vector<V> args, string bind) {
         sel = items(args[0]);
     }
     require(!xs.empty() && sel.size() == xs.size(), "priority mux size");
+    // Mux1H on passive Chisel aggregates is a masked OR per leaf.
+    // Keep the leaves separate so unused payload fields can disappear in
+    // FIRRTL, even when a wide mux feeds multiple stages of a pipeline.
+    if (id == "Mux1H" &&
+        (layouts.contains(xs.front().ty) || vectorType(xs.front().ty))) {
+      const auto &ty = xs.front().ty;
+      for (const auto &x : xs)
+        require(x.ty == ty, "heterogeneous Mux1H aggregate");
+      auto result = primitive("Wire", {data(ty)}, bind);
+      auto lower = [&](auto &self, V dst) -> void {
+        if (layouts.contains(dst.ty)) {
+          for (const auto &[name, field] : layouts.at(dst.ty)) {
+            require(!field.flip, "Mux1H requires a passive payload");
+            self(self, select(dst, name));
+          }
+        } else if (vectorType(dst.ty)) {
+          for (auto &elem : items(dst))
+            self(self, elem);
+        } else {
+          require(dst.ty.starts_with("U") || dst.ty.starts_with("S"),
+                  "unsupported Mux1H payload type " + dst.ty);
+          string path = dst.ref().substr(result.ref().size());
+          V merged;
+          for (size_t j = 0; j < xs.size(); ++j) {
+            auto leaf = hw(xs[j].ref() + path, dst.ty);
+            auto masked = mux(sel[j], asUInt(leaf), lit(0));
+            merged = j ? binary("|", merged, masked) : masked;
+          }
+          if (dst.ty.starts_with("S"))
+            merged = op("asSInt", {merged}, dst.ty);
+          connect(dst, merged);
+        }
+      };
+      lower(lower, result);
+      return result;
+    }
     if (id == "Mux1H" && sourceNames) {
       vector<V> masked;
       for (size_t j = 0; j < xs.size(); ++j)
@@ -3592,6 +3628,11 @@ void buildLinked(Program &p, const fs::path &file, const string &top,
   };
   i.linkedConnections = true;
   i.sourceNames = links.sourceNames;
+  if (links.sourceLocations) {
+    require(links.dependencies.empty() && links.methods.empty(),
+            "source labels require a single linked file");
+    i.sourceLabel = file.filename().string();
+  }
   // Parallel linked roots import the same set of initial layouts. Avoid
   // assigning the same record name to different anonymous bundles.
   i.recordPrefix = ident(top) + "_";

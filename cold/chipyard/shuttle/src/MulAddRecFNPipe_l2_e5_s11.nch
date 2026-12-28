@@ -1,0 +1,132 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// rocket-chip/src/main/scala/tile/FPU.scala 633:7
+class MulAddRecFNPipe_l2_e5_s11 as MulAddRecFNPipe_l2_e5_s11 {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_41
+  val mulAddRecFNToRaw_preMul = Module(MulAddRecFNToRaw_preMul_e5_s11)
+  val mulAddRecFNToRaw_postMul = Module(MulAddRecFNToRaw_postMul_e5_s11)
+  mulAddRecFNToRaw_preMul.io.op := io.op
+  mulAddRecFNToRaw_preMul.io.a := io.a
+  mulAddRecFNToRaw_preMul.io.b := io.b
+  mulAddRecFNToRaw_preMul.io.c := io.c
+  val _mulAddResult_T = mul(mulAddRecFNToRaw_preMul.io.mulAddA, mulAddRecFNToRaw_preMul.io.mulAddB)
+  val mulAddResult = add(_mulAddResult_T, mulAddRecFNToRaw_preMul.io.mulAddC)
+  val valid_stage0 = Wire(U1)
+  val roundingMode_stage0 = Wire(U3)
+  val detectTininess_stage0 = Wire(U1)
+  val mulAddRecFNToRaw_postMul_io_fromPreMul_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  mulAddRecFNToRaw_postMul_io_fromPreMul_pipe_v := io.validin
+  val mulAddRecFNToRaw_postMul_io_fromPreMul_pipe_b = Reg(MulAddRecFN_interIo_3, clock)
+  when (io.validin) {
+    mulAddRecFNToRaw_postMul_io_fromPreMul_pipe_b := mulAddRecFNToRaw_preMul.io.toPostMul
+  }
+  val mulAddRecFNToRaw_postMul_io_fromPreMul_pipe_out = Wire(Valid_MulAddRecFN_interIo_3)
+  mulAddRecFNToRaw_postMul_io_fromPreMul_pipe_out.valid := mulAddRecFNToRaw_postMul_io_fromPreMul_pipe_v
+  mulAddRecFNToRaw_postMul_io_fromPreMul_pipe_out.bits := mulAddRecFNToRaw_postMul_io_fromPreMul_pipe_b
+  connect(MulAddRecFN_interIo, mulAddRecFNToRaw_postMul.io.fromPreMul, mulAddRecFNToRaw_postMul_io_fromPreMul_pipe_out.bits)
+  val mulAddRecFNToRaw_postMul_io_mulAddResult_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  mulAddRecFNToRaw_postMul_io_mulAddResult_pipe_v := io.validin
+  val mulAddRecFNToRaw_postMul_io_mulAddResult_pipe_b = Reg(U23, clock)
+  when (io.validin) {
+    mulAddRecFNToRaw_postMul_io_mulAddResult_pipe_b := mulAddResult
+  }
+  val mulAddRecFNToRaw_postMul_io_mulAddResult_pipe_out = Wire(Valid_U23)
+  mulAddRecFNToRaw_postMul_io_mulAddResult_pipe_out.valid := mulAddRecFNToRaw_postMul_io_mulAddResult_pipe_v
+  mulAddRecFNToRaw_postMul_io_mulAddResult_pipe_out.bits := mulAddRecFNToRaw_postMul_io_mulAddResult_pipe_b
+  mulAddRecFNToRaw_postMul.io.mulAddResult := mulAddRecFNToRaw_postMul_io_mulAddResult_pipe_out.bits
+  val mulAddRecFNToRaw_postMul_io_roundingMode_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  mulAddRecFNToRaw_postMul_io_roundingMode_pipe_v := io.validin
+  val mulAddRecFNToRaw_postMul_io_roundingMode_pipe_b = Reg(U3, clock)
+  when (io.validin) {
+    mulAddRecFNToRaw_postMul_io_roundingMode_pipe_b := io.roundingMode
+  }
+  val mulAddRecFNToRaw_postMul_io_roundingMode_pipe_out = Wire(Valid_U3)
+  mulAddRecFNToRaw_postMul_io_roundingMode_pipe_out.valid := mulAddRecFNToRaw_postMul_io_roundingMode_pipe_v
+  mulAddRecFNToRaw_postMul_io_roundingMode_pipe_out.bits := mulAddRecFNToRaw_postMul_io_roundingMode_pipe_b
+  mulAddRecFNToRaw_postMul.io.roundingMode := mulAddRecFNToRaw_postMul_io_roundingMode_pipe_out.bits
+  val roundingMode_stage0_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  roundingMode_stage0_pipe_v := io.validin
+  val roundingMode_stage0_pipe_b = Reg(U3, clock)
+  when (io.validin) {
+    roundingMode_stage0_pipe_b := io.roundingMode
+  }
+  val roundingMode_stage0_pipe_out = Wire(Valid_U3)
+  roundingMode_stage0_pipe_out.valid := roundingMode_stage0_pipe_v
+  roundingMode_stage0_pipe_out.bits := roundingMode_stage0_pipe_b
+  roundingMode_stage0 := roundingMode_stage0_pipe_out.bits
+  val detectTininess_stage0_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  detectTininess_stage0_pipe_v := io.validin
+  val detectTininess_stage0_pipe_b = Reg(U1, clock)
+  when (io.validin) {
+    detectTininess_stage0_pipe_b := io.detectTininess
+  }
+  val detectTininess_stage0_pipe_out = Wire(Valid_U1)
+  detectTininess_stage0_pipe_out.valid := detectTininess_stage0_pipe_v
+  detectTininess_stage0_pipe_out.bits := detectTininess_stage0_pipe_b
+  detectTininess_stage0 := detectTininess_stage0_pipe_out.bits
+  val valid_stage0_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  valid_stage0_pipe_v := io.validin
+  val valid_stage0_pipe_b = Reg(U1, clock)
+  when (io.validin) {
+    valid_stage0_pipe_b := 0.U(1.W)
+  }
+  val valid_stage0_pipe_out = Wire(Valid_U1)
+  valid_stage0_pipe_out.valid := valid_stage0_pipe_v
+  valid_stage0_pipe_out.bits := valid_stage0_pipe_b
+  valid_stage0 := valid_stage0_pipe_out.valid
+  val roundRawFNToRecFN = Module(RoundRawFNToRecFN_e5_s11)
+  val roundRawFNToRecFN_io_invalidExc_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  roundRawFNToRecFN_io_invalidExc_pipe_v := valid_stage0
+  val roundRawFNToRecFN_io_invalidExc_pipe_b = Reg(U1, clock)
+  when (valid_stage0) {
+    roundRawFNToRecFN_io_invalidExc_pipe_b := mulAddRecFNToRaw_postMul.io.invalidExc
+  }
+  val roundRawFNToRecFN_io_invalidExc_pipe_out = Wire(Valid_U1)
+  roundRawFNToRecFN_io_invalidExc_pipe_out.valid := roundRawFNToRecFN_io_invalidExc_pipe_v
+  roundRawFNToRecFN_io_invalidExc_pipe_out.bits := roundRawFNToRecFN_io_invalidExc_pipe_b
+  roundRawFNToRecFN.io.invalidExc := roundRawFNToRecFN_io_invalidExc_pipe_out.bits
+  val roundRawFNToRecFN_io_in_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  roundRawFNToRecFN_io_in_pipe_v := valid_stage0
+  val roundRawFNToRecFN_io_in_pipe_b = Reg(RawFloat_6, clock)
+  when (valid_stage0) {
+    roundRawFNToRecFN_io_in_pipe_b := mulAddRecFNToRaw_postMul.io.rawOut
+  }
+  val roundRawFNToRecFN_io_in_pipe_out = Wire(Valid_RawFloat_6)
+  roundRawFNToRecFN_io_in_pipe_out.valid := roundRawFNToRecFN_io_in_pipe_v
+  roundRawFNToRecFN_io_in_pipe_out.bits := roundRawFNToRecFN_io_in_pipe_b
+  connect(RawFloat, roundRawFNToRecFN.io.in, roundRawFNToRecFN_io_in_pipe_out.bits)
+  val roundRawFNToRecFN_io_roundingMode_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  roundRawFNToRecFN_io_roundingMode_pipe_v := valid_stage0
+  val roundRawFNToRecFN_io_roundingMode_pipe_b = Reg(U3, clock)
+  when (valid_stage0) {
+    roundRawFNToRecFN_io_roundingMode_pipe_b := roundingMode_stage0
+  }
+  val roundRawFNToRecFN_io_roundingMode_pipe_out = Wire(Valid_U3)
+  roundRawFNToRecFN_io_roundingMode_pipe_out.valid := roundRawFNToRecFN_io_roundingMode_pipe_v
+  roundRawFNToRecFN_io_roundingMode_pipe_out.bits := roundRawFNToRecFN_io_roundingMode_pipe_b
+  roundRawFNToRecFN.io.roundingMode := roundRawFNToRecFN_io_roundingMode_pipe_out.bits
+  val roundRawFNToRecFN_io_detectTininess_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  roundRawFNToRecFN_io_detectTininess_pipe_v := valid_stage0
+  val roundRawFNToRecFN_io_detectTininess_pipe_b = Reg(U1, clock)
+  when (valid_stage0) {
+    roundRawFNToRecFN_io_detectTininess_pipe_b := detectTininess_stage0
+  }
+  val roundRawFNToRecFN_io_detectTininess_pipe_out = Wire(Valid_U1)
+  roundRawFNToRecFN_io_detectTininess_pipe_out.valid := roundRawFNToRecFN_io_detectTininess_pipe_v
+  roundRawFNToRecFN_io_detectTininess_pipe_out.bits := roundRawFNToRecFN_io_detectTininess_pipe_b
+  roundRawFNToRecFN.io.detectTininess := roundRawFNToRecFN_io_detectTininess_pipe_out.bits
+  val io_validout_pipe_v = RegInit(U1, clock, reset, 0.U(1.W))
+  io_validout_pipe_v := valid_stage0
+  val io_validout_pipe_b = Reg(U1, clock)
+  when (valid_stage0) {
+    io_validout_pipe_b := 0.U(1.W)
+  }
+  val io_validout_pipe_out = Wire(Valid_U1)
+  io_validout_pipe_out.valid := io_validout_pipe_v
+  io_validout_pipe_out.bits := io_validout_pipe_b
+  io.validout := io_validout_pipe_out.valid
+  roundRawFNToRecFN.io.infiniteExc := 0.U(1.W)
+  io.out := roundRawFNToRecFN.io.out
+  io.exceptionFlags := roundRawFNToRecFN.io.exceptionFlags
+}

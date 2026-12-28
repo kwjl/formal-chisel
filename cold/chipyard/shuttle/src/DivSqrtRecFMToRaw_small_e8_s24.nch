@@ -1,0 +1,68 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// hardfloat/hardfloat/src/main/scala/DivSqrtRecFN_small.scala 422:5
+class DivSqrtRecFMToRaw_small_e8_s24 as DivSqrtRecFMToRaw_small_e8_s24 {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_62
+  val divSqrtRawFN = Module(DivSqrtRawFN_small_e8_s24)
+  divSqrtRawFN.clock := clock
+  divSqrtRawFN.reset := reset
+  io.inReady := divSqrtRawFN.io.inReady
+  divSqrtRawFN.io.inValid := io.inValid
+  divSqrtRawFN.io.sqrtOp := io.sqrtOp
+  val divSqrtRawFN_io_a_exp = bits(io.a, 31, 23)
+  val _divSqrtRawFN_io_a_isZero_T = bits(divSqrtRawFN_io_a_exp, 8, 6)
+  val divSqrtRawFN_io_a_isZero = eq(_divSqrtRawFN_io_a_isZero_T, 0.U(1.W))
+  val _divSqrtRawFN_io_a_isSpecial_T = bits(divSqrtRawFN_io_a_exp, 8, 7)
+  val divSqrtRawFN_io_a_isSpecial = eq(_divSqrtRawFN_io_a_isSpecial_T, 3.U(2.W))
+  val divSqrtRawFN_io_a_out = Wire(RawFloat_2)
+  val _divSqrtRawFN_io_a_out_isNaN_T = bits(divSqrtRawFN_io_a_exp, 6, 6)
+  val _divSqrtRawFN_io_a_out_isNaN_T_1 = and(divSqrtRawFN_io_a_isSpecial, _divSqrtRawFN_io_a_out_isNaN_T)
+  divSqrtRawFN_io_a_out.isNaN := _divSqrtRawFN_io_a_out_isNaN_T_1
+  val _divSqrtRawFN_io_a_out_isInf_T = bits(divSqrtRawFN_io_a_exp, 6, 6)
+  val _divSqrtRawFN_io_a_out_isInf_T_1 = eq(_divSqrtRawFN_io_a_out_isInf_T, 0.U(1.W))
+  val _divSqrtRawFN_io_a_out_isInf_T_2 = and(divSqrtRawFN_io_a_isSpecial, _divSqrtRawFN_io_a_out_isInf_T_1)
+  divSqrtRawFN_io_a_out.isInf := _divSqrtRawFN_io_a_out_isInf_T_2
+  divSqrtRawFN_io_a_out.isZero := divSqrtRawFN_io_a_isZero
+  val _divSqrtRawFN_io_a_out_sign_T = bits(io.a, 32, 32)
+  divSqrtRawFN_io_a_out.sign := _divSqrtRawFN_io_a_out_sign_T
+  val _divSqrtRawFN_io_a_out_sExp_T = cvt(divSqrtRawFN_io_a_exp)
+  divSqrtRawFN_io_a_out.sExp := _divSqrtRawFN_io_a_out_sExp_T
+  val _divSqrtRawFN_io_a_out_sig_T = eq(divSqrtRawFN_io_a_isZero, 0.U(1.W))
+  val _divSqrtRawFN_io_a_out_sig_T_1 = cat(0.U(1.W), _divSqrtRawFN_io_a_out_sig_T)
+  val _divSqrtRawFN_io_a_out_sig_T_2 = bits(io.a, 22, 0)
+  val _divSqrtRawFN_io_a_out_sig_T_3 = cat(_divSqrtRawFN_io_a_out_sig_T_1, _divSqrtRawFN_io_a_out_sig_T_2)
+  divSqrtRawFN_io_a_out.sig := _divSqrtRawFN_io_a_out_sig_T_3
+  connect(RawFloat, divSqrtRawFN.io.a, divSqrtRawFN_io_a_out)
+  val divSqrtRawFN_io_b_exp = bits(io.b, 31, 23)
+  val _divSqrtRawFN_io_b_isZero_T = bits(divSqrtRawFN_io_b_exp, 8, 6)
+  val divSqrtRawFN_io_b_isZero = eq(_divSqrtRawFN_io_b_isZero_T, 0.U(1.W))
+  val _divSqrtRawFN_io_b_isSpecial_T = bits(divSqrtRawFN_io_b_exp, 8, 7)
+  val divSqrtRawFN_io_b_isSpecial = eq(_divSqrtRawFN_io_b_isSpecial_T, 3.U(2.W))
+  val divSqrtRawFN_io_b_out = Wire(RawFloat_2)
+  val _divSqrtRawFN_io_b_out_isNaN_T = bits(divSqrtRawFN_io_b_exp, 6, 6)
+  val _divSqrtRawFN_io_b_out_isNaN_T_1 = and(divSqrtRawFN_io_b_isSpecial, _divSqrtRawFN_io_b_out_isNaN_T)
+  divSqrtRawFN_io_b_out.isNaN := _divSqrtRawFN_io_b_out_isNaN_T_1
+  val _divSqrtRawFN_io_b_out_isInf_T = bits(divSqrtRawFN_io_b_exp, 6, 6)
+  val _divSqrtRawFN_io_b_out_isInf_T_1 = eq(_divSqrtRawFN_io_b_out_isInf_T, 0.U(1.W))
+  val _divSqrtRawFN_io_b_out_isInf_T_2 = and(divSqrtRawFN_io_b_isSpecial, _divSqrtRawFN_io_b_out_isInf_T_1)
+  divSqrtRawFN_io_b_out.isInf := _divSqrtRawFN_io_b_out_isInf_T_2
+  divSqrtRawFN_io_b_out.isZero := divSqrtRawFN_io_b_isZero
+  val _divSqrtRawFN_io_b_out_sign_T = bits(io.b, 32, 32)
+  divSqrtRawFN_io_b_out.sign := _divSqrtRawFN_io_b_out_sign_T
+  val _divSqrtRawFN_io_b_out_sExp_T = cvt(divSqrtRawFN_io_b_exp)
+  divSqrtRawFN_io_b_out.sExp := _divSqrtRawFN_io_b_out_sExp_T
+  val _divSqrtRawFN_io_b_out_sig_T = eq(divSqrtRawFN_io_b_isZero, 0.U(1.W))
+  val _divSqrtRawFN_io_b_out_sig_T_1 = cat(0.U(1.W), _divSqrtRawFN_io_b_out_sig_T)
+  val _divSqrtRawFN_io_b_out_sig_T_2 = bits(io.b, 22, 0)
+  val _divSqrtRawFN_io_b_out_sig_T_3 = cat(_divSqrtRawFN_io_b_out_sig_T_1, _divSqrtRawFN_io_b_out_sig_T_2)
+  divSqrtRawFN_io_b_out.sig := _divSqrtRawFN_io_b_out_sig_T_3
+  connect(RawFloat, divSqrtRawFN.io.b, divSqrtRawFN_io_b_out)
+  divSqrtRawFN.io.roundingMode := io.roundingMode
+  io.rawOutValid_div := divSqrtRawFN.io.rawOutValid_div
+  io.rawOutValid_sqrt := divSqrtRawFN.io.rawOutValid_sqrt
+  io.roundingModeOut := divSqrtRawFN.io.roundingModeOut
+  io.invalidExc := divSqrtRawFN.io.invalidExc
+  io.infiniteExc := divSqrtRawFN.io.infiniteExc
+  io.rawOut := divSqrtRawFN.io.rawOut
+}

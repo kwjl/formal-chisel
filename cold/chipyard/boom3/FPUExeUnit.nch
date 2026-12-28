@@ -1,0 +1,260 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/execution-units/execution-unit.scala 437:7
+class FPUExeUnit as FPUExeUnit {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_78
+  io.req.ready := 0.U(1.W)
+  io.ll_iresp.valid := 0.U(1.W)
+  invalidate(ExeUnitResp, io.ll_iresp.bits)
+  io.ll_iresp.bits.fflags.valid := 0.U(1.W)
+  io.ll_iresp.bits.predicated := 0.U(1.W)
+  io.fresp.valid := 0.U(1.W)
+  invalidate(ExeUnitResp, io.fresp.bits)
+  io.fresp.bits.fflags.valid := 0.U(1.W)
+  io.fresp.bits.predicated := 0.U(1.W)
+  val _T = asUInt(reset)
+  val _T_1 = eq(_T, 0.U(1.W))
+  when (_T_1) {
+    val _T_2 = eq(io.fresp.ready, 0.U(1.W))
+    when (_T_2) {
+      val printf = printf(clock, "Assertion failed\n    at execution-unit.scala:160 assert(io.fresp.ready)\n")
+    }
+    val assert = assert(clock, io.fresp.ready, "")
+  }
+  val fdiv_busy = Wire(U1)
+  fdiv_busy := 0.U(1.W)
+  val fpiu_busy = Wire(U1)
+  fpiu_busy := 0.U(1.W)
+  val _io_fu_types_T = mux(1.U(1.W), 64.U(10.W), 0.U(1.W))
+  val _io_fu_types_T_1 = eq(fdiv_busy, 0.U(1.W))
+  val _io_fu_types_T_2 = and(_io_fu_types_T_1, 1.U(1.W))
+  val _io_fu_types_T_3 = mux(_io_fu_types_T_2, 128.U(10.W), 0.U(1.W))
+  val _io_fu_types_T_4 = or(_io_fu_types_T, _io_fu_types_T_3)
+  val _io_fu_types_T_5 = eq(fpiu_busy, 0.U(1.W))
+  val _io_fu_types_T_6 = and(_io_fu_types_T_5, 1.U(1.W))
+  val _io_fu_types_T_7 = mux(_io_fu_types_T_6, 512.U(10.W), 0.U(1.W))
+  val _io_fu_types_T_8 = or(_io_fu_types_T_4, _io_fu_types_T_7)
+  io.fu_types := _io_fu_types_T_8
+  val fpu_resp_val = Wire(U1)
+  fpu_resp_val := 0.U(1.W)
+  val fpu_resp_fflags = Wire(Valid_FFlagsResp)
+  fpu_resp_fflags.valid := 0.U(1.W)
+  val FPUUnit = Module(FPUUnit)
+  FPUUnit.clock := clock
+  FPUUnit.reset := reset
+  val _T_3 = and(io.req.bits.uop.fu_code, 64.U(10.W))
+  val _T_4 = neq(_T_3, 0.U(1.W))
+  val _T_5 = and(io.req.bits.uop.fu_code, 512.U(10.W))
+  val _T_6 = neq(_T_5, 0.U(1.W))
+  val _T_7 = or(_T_4, _T_6)
+  val _T_8 = and(io.req.valid, _T_7)
+  FPUUnit.io.req.valid := _T_8
+  connect(MicroOp, FPUUnit.io.req.bits.uop, io.req.bits.uop)
+  FPUUnit.io.req.bits.rs1_data := io.req.bits.rs1_data
+  FPUUnit.io.req.bits.rs2_data := io.req.bits.rs2_data
+  FPUUnit.io.req.bits.rs3_data := io.req.bits.rs3_data
+  FPUUnit.io.req.bits.pred_data := 0.U(1.W)
+  FPUUnit.io.req.bits.kill := io.req.bits.kill
+  FPUUnit.io.fcsr_rm := io.fcsr_rm
+  connect(BrUpdateInfo, FPUUnit.io.brupdate, io.brupdate)
+  FPUUnit.io.resp.ready := DontCare
+  fpu_resp_val := FPUUnit.io.resp.valid
+  fpu_resp_fflags := FPUUnit.io.resp.bits.fflags
+  val fdiv_resp_fflags = Wire(Valid_FFlagsResp)
+  invalidate(Valid_FFlagsResp, fdiv_resp_fflags)
+  fdiv_resp_fflags.valid := 0.U(1.W)
+  val FDivSqrtUnit = Module(FDivSqrtUnit)
+  FDivSqrtUnit.clock := clock
+  FDivSqrtUnit.reset := reset
+  val _T_9 = and(io.req.bits.uop.fu_code, 128.U(10.W))
+  val _T_10 = neq(_T_9, 0.U(1.W))
+  val _T_11 = and(io.req.valid, _T_10)
+  FDivSqrtUnit.io.req.valid := _T_11
+  connect(MicroOp, FDivSqrtUnit.io.req.bits.uop, io.req.bits.uop)
+  FDivSqrtUnit.io.req.bits.rs1_data := io.req.bits.rs1_data
+  FDivSqrtUnit.io.req.bits.rs2_data := io.req.bits.rs2_data
+  FDivSqrtUnit.io.req.bits.rs3_data := DontCare
+  FDivSqrtUnit.io.req.bits.pred_data := 0.U(1.W)
+  FDivSqrtUnit.io.req.bits.kill := io.req.bits.kill
+  FDivSqrtUnit.io.fcsr_rm := io.fcsr_rm
+  connect(BrUpdateInfo, FDivSqrtUnit.io.brupdate, io.brupdate)
+  val _T_12 = eq(FPUUnit.io.resp.valid, 0.U(1.W))
+  FDivSqrtUnit.io.resp.ready := _T_12
+  val _fdiv_busy_T = eq(FDivSqrtUnit.io.req.ready, 0.U(1.W))
+  val _fdiv_busy_T_1 = and(io.req.bits.uop.fu_code, 128.U(10.W))
+  val _fdiv_busy_T_2 = neq(_fdiv_busy_T_1, 0.U(1.W))
+  val _fdiv_busy_T_3 = and(io.req.valid, _fdiv_busy_T_2)
+  val _fdiv_busy_T_4 = or(_fdiv_busy_T, _fdiv_busy_T_3)
+  fdiv_busy := _fdiv_busy_T_4
+  fdiv_resp_fflags := FDivSqrtUnit.io.resp.bits.fflags
+  val _io_fresp_valid_T = or(FPUUnit.io.resp.valid, FDivSqrtUnit.io.resp.valid)
+  val _io_fresp_valid_T_1 = and(FPUUnit.io.resp.bits.uop.fu_code, 512.U(10.W))
+  val _io_fresp_valid_T_2 = neq(_io_fresp_valid_T_1, 0.U(1.W))
+  val _io_fresp_valid_T_3 = and(FPUUnit.io.resp.valid, _io_fresp_valid_T_2)
+  val _io_fresp_valid_T_4 = eq(_io_fresp_valid_T_3, 0.U(1.W))
+  val _io_fresp_valid_T_5 = and(_io_fresp_valid_T, _io_fresp_valid_T_4)
+  io.fresp.valid := _io_fresp_valid_T_5
+  val _io_fresp_bits_uop_T = mux(FPUUnit.io.resp.valid, FPUUnit.io.resp.bits.uop, FDivSqrtUnit.io.resp.bits.uop)
+  io.fresp.bits.uop := _io_fresp_bits_uop_T
+  val _io_fresp_bits_data_T = mux(FPUUnit.io.resp.valid, FPUUnit.io.resp.bits.data, FDivSqrtUnit.io.resp.bits.data)
+  io.fresp.bits.data := _io_fresp_bits_data_T
+  val _io_fresp_bits_fflags_T = mux(fpu_resp_val, fpu_resp_fflags, fdiv_resp_fflags)
+  io.fresp.bits.fflags := _io_fresp_bits_fflags_T
+  val queue = Module(BranchKillableQueue_Variant4)
+  queue.clock := clock
+  queue.reset := reset
+  val _queue_io_enq_valid_T = and(FPUUnit.io.resp.bits.uop.fu_code, 512.U(10.W))
+  val _queue_io_enq_valid_T_1 = neq(_queue_io_enq_valid_T, 0.U(1.W))
+  val _queue_io_enq_valid_T_2 = and(FPUUnit.io.resp.valid, _queue_io_enq_valid_T_1)
+  val _queue_io_enq_valid_T_3 = neq(FPUUnit.io.resp.bits.uop.uopc, 2.U(7.W))
+  val _queue_io_enq_valid_T_4 = and(_queue_io_enq_valid_T_2, _queue_io_enq_valid_T_3)
+  queue.io.enq.valid := _queue_io_enq_valid_T_4
+  connect(MicroOp, queue.io.enq.bits.uop, FPUUnit.io.resp.bits.uop)
+  queue.io.enq.bits.data := FPUUnit.io.resp.bits.data
+  queue.io.enq.bits.predicated := FPUUnit.io.resp.bits.predicated
+  connect(Valid_FFlagsResp, queue.io.enq.bits.fflags, FPUUnit.io.resp.bits.fflags)
+  connect(BrUpdateInfo, queue.io.brupdate, io.brupdate)
+  queue.io.flush := io.req.bits.kill
+  val _T_13 = asUInt(reset)
+  val _T_14 = eq(_T_13, 0.U(1.W))
+  when (_T_14) {
+    val _T_15 = eq(queue.io.enq.ready, 0.U(1.W))
+    when (_T_15) {
+      val printf_1 = printf(clock, "Assertion failed\n    at execution-unit.scala:549 assert (queue.io.enq.ready) // If this backs up, we've miscalculated the size of the queue.\n")
+    }
+    val assert_1 = assert(clock, queue.io.enq.ready, "")
+  }
+  val fp_sdq = Module(BranchKillableQueue_Variant5)
+  fp_sdq.clock := clock
+  fp_sdq.reset := reset
+  val _fp_sdq_io_enq_valid_T = eq(io.req.bits.uop.uopc, 2.U(7.W))
+  val _fp_sdq_io_enq_valid_T_1 = and(io.req.valid, _fp_sdq_io_enq_valid_T)
+  val _fp_sdq_io_enq_valid_T_2 = and(io.brupdate.b1.mispredict_mask, io.req.bits.uop.br_mask)
+  val _fp_sdq_io_enq_valid_T_3 = neq(_fp_sdq_io_enq_valid_T_2, 0.U(1.W))
+  val _fp_sdq_io_enq_valid_T_4 = eq(_fp_sdq_io_enq_valid_T_3, 0.U(1.W))
+  val _fp_sdq_io_enq_valid_T_5 = and(_fp_sdq_io_enq_valid_T_1, _fp_sdq_io_enq_valid_T_4)
+  fp_sdq.io.enq.valid := _fp_sdq_io_enq_valid_T_5
+  connect(MicroOp, fp_sdq.io.enq.bits.uop, io.req.bits.uop)
+  val fp_sdq_io_enq_bits_data_unrecoded_rawIn_exp = bits(io.req.bits.rs2_data, 63, 52)
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_isZero_T = bits(fp_sdq_io_enq_bits_data_unrecoded_rawIn_exp, 11, 9)
+  val fp_sdq_io_enq_bits_data_unrecoded_rawIn_isZero = eq(_fp_sdq_io_enq_bits_data_unrecoded_rawIn_isZero_T, 0.U(1.W))
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_isSpecial_T = bits(fp_sdq_io_enq_bits_data_unrecoded_rawIn_exp, 11, 10)
+  val fp_sdq_io_enq_bits_data_unrecoded_rawIn_isSpecial = eq(_fp_sdq_io_enq_bits_data_unrecoded_rawIn_isSpecial_T, 3.U(2.W))
+  val fp_sdq_io_enq_bits_data_unrecoded_rawIn = Wire(RawFloat_2)
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_isNaN_T = bits(fp_sdq_io_enq_bits_data_unrecoded_rawIn_exp, 9, 9)
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_isNaN_T_1 = and(fp_sdq_io_enq_bits_data_unrecoded_rawIn_isSpecial, _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_isNaN_T)
+  fp_sdq_io_enq_bits_data_unrecoded_rawIn.isNaN := _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_isNaN_T_1
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_isInf_T = bits(fp_sdq_io_enq_bits_data_unrecoded_rawIn_exp, 9, 9)
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_isInf_T_1 = eq(_fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_isInf_T, 0.U(1.W))
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_isInf_T_2 = and(fp_sdq_io_enq_bits_data_unrecoded_rawIn_isSpecial, _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_isInf_T_1)
+  fp_sdq_io_enq_bits_data_unrecoded_rawIn.isInf := _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_isInf_T_2
+  fp_sdq_io_enq_bits_data_unrecoded_rawIn.isZero := fp_sdq_io_enq_bits_data_unrecoded_rawIn_isZero
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sign_T = bits(io.req.bits.rs2_data, 64, 64)
+  fp_sdq_io_enq_bits_data_unrecoded_rawIn.sign := _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sign_T
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sExp_T = cvt(fp_sdq_io_enq_bits_data_unrecoded_rawIn_exp)
+  fp_sdq_io_enq_bits_data_unrecoded_rawIn.sExp := _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sExp_T
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sig_T = eq(fp_sdq_io_enq_bits_data_unrecoded_rawIn_isZero, 0.U(1.W))
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sig_T_1 = cat(0.U(1.W), _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sig_T)
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sig_T_2 = bits(io.req.bits.rs2_data, 51, 0)
+  val _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sig_T_3 = cat(_fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sig_T_1, _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sig_T_2)
+  fp_sdq_io_enq_bits_data_unrecoded_rawIn.sig := _fp_sdq_io_enq_bits_data_unrecoded_rawIn_out_sig_T_3
+  val fp_sdq_io_enq_bits_data_unrecoded_isSubnormal = lt(fp_sdq_io_enq_bits_data_unrecoded_rawIn.sExp, (1026).S(12.W))
+  val _fp_sdq_io_enq_bits_data_unrecoded_denormShiftDist_T = bits(fp_sdq_io_enq_bits_data_unrecoded_rawIn.sExp, 5, 0)
+  val _fp_sdq_io_enq_bits_data_unrecoded_denormShiftDist_T_1 = sub(1.U(1.W), _fp_sdq_io_enq_bits_data_unrecoded_denormShiftDist_T)
+  val fp_sdq_io_enq_bits_data_unrecoded_denormShiftDist = tail(_fp_sdq_io_enq_bits_data_unrecoded_denormShiftDist_T_1, 1)
+  val _fp_sdq_io_enq_bits_data_unrecoded_denormFract_T = shr(fp_sdq_io_enq_bits_data_unrecoded_rawIn.sig, 1)
+  val _fp_sdq_io_enq_bits_data_unrecoded_denormFract_T_1 = dshr(_fp_sdq_io_enq_bits_data_unrecoded_denormFract_T, fp_sdq_io_enq_bits_data_unrecoded_denormShiftDist)
+  val fp_sdq_io_enq_bits_data_unrecoded_denormFract = bits(_fp_sdq_io_enq_bits_data_unrecoded_denormFract_T_1, 51, 0)
+  val _fp_sdq_io_enq_bits_data_unrecoded_expOut_T = bits(fp_sdq_io_enq_bits_data_unrecoded_rawIn.sExp, 10, 0)
+  val _fp_sdq_io_enq_bits_data_unrecoded_expOut_T_1 = sub(_fp_sdq_io_enq_bits_data_unrecoded_expOut_T, 1025.U(11.W))
+  val _fp_sdq_io_enq_bits_data_unrecoded_expOut_T_2 = tail(_fp_sdq_io_enq_bits_data_unrecoded_expOut_T_1, 1)
+  val _fp_sdq_io_enq_bits_data_unrecoded_expOut_T_3 = mux(fp_sdq_io_enq_bits_data_unrecoded_isSubnormal, 0.U(1.W), _fp_sdq_io_enq_bits_data_unrecoded_expOut_T_2)
+  val _fp_sdq_io_enq_bits_data_unrecoded_expOut_T_4 = or(fp_sdq_io_enq_bits_data_unrecoded_rawIn.isNaN, fp_sdq_io_enq_bits_data_unrecoded_rawIn.isInf)
+  val _fp_sdq_io_enq_bits_data_unrecoded_expOut_T_5 = mux(_fp_sdq_io_enq_bits_data_unrecoded_expOut_T_4, 2047.U(11.W), 0.U(11.W))
+  val fp_sdq_io_enq_bits_data_unrecoded_expOut = or(_fp_sdq_io_enq_bits_data_unrecoded_expOut_T_3, _fp_sdq_io_enq_bits_data_unrecoded_expOut_T_5)
+  val _fp_sdq_io_enq_bits_data_unrecoded_fractOut_T = bits(fp_sdq_io_enq_bits_data_unrecoded_rawIn.sig, 51, 0)
+  val _fp_sdq_io_enq_bits_data_unrecoded_fractOut_T_1 = mux(fp_sdq_io_enq_bits_data_unrecoded_rawIn.isInf, 0.U(1.W), _fp_sdq_io_enq_bits_data_unrecoded_fractOut_T)
+  val fp_sdq_io_enq_bits_data_unrecoded_fractOut = mux(fp_sdq_io_enq_bits_data_unrecoded_isSubnormal, fp_sdq_io_enq_bits_data_unrecoded_denormFract, _fp_sdq_io_enq_bits_data_unrecoded_fractOut_T_1)
+  val fp_sdq_io_enq_bits_data_unrecoded_hi = cat(fp_sdq_io_enq_bits_data_unrecoded_rawIn.sign, fp_sdq_io_enq_bits_data_unrecoded_expOut)
+  val fp_sdq_io_enq_bits_data_unrecoded = cat(fp_sdq_io_enq_bits_data_unrecoded_hi, fp_sdq_io_enq_bits_data_unrecoded_fractOut)
+  val _fp_sdq_io_enq_bits_data_prevRecoded_T = bits(io.req.bits.rs2_data, 31, 31)
+  val _fp_sdq_io_enq_bits_data_prevRecoded_T_1 = bits(io.req.bits.rs2_data, 52, 52)
+  val _fp_sdq_io_enq_bits_data_prevRecoded_T_2 = bits(io.req.bits.rs2_data, 30, 0)
+  val fp_sdq_io_enq_bits_data_prevRecoded_hi = cat(_fp_sdq_io_enq_bits_data_prevRecoded_T, _fp_sdq_io_enq_bits_data_prevRecoded_T_1)
+  val fp_sdq_io_enq_bits_data_prevRecoded = cat(fp_sdq_io_enq_bits_data_prevRecoded_hi, _fp_sdq_io_enq_bits_data_prevRecoded_T_2)
+  val fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_exp = bits(fp_sdq_io_enq_bits_data_prevRecoded, 31, 23)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_isZero_T = bits(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_exp, 8, 6)
+  val fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_isZero = eq(_fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_isZero_T, 0.U(1.W))
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_isSpecial_T = bits(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_exp, 8, 7)
+  val fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_isSpecial = eq(_fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_isSpecial_T, 3.U(2.W))
+  val fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn = Wire(RawFloat_3)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_isNaN_T = bits(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_exp, 6, 6)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_isNaN_T_1 = and(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_isSpecial, _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_isNaN_T)
+  fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.isNaN := _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_isNaN_T_1
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_isInf_T = bits(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_exp, 6, 6)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_isInf_T_1 = eq(_fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_isInf_T, 0.U(1.W))
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_isInf_T_2 = and(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_isSpecial, _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_isInf_T_1)
+  fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.isInf := _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_isInf_T_2
+  fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.isZero := fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_isZero
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sign_T = bits(fp_sdq_io_enq_bits_data_prevRecoded, 32, 32)
+  fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.sign := _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sign_T
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sExp_T = cvt(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_exp)
+  fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.sExp := _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sExp_T
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sig_T = eq(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_isZero, 0.U(1.W))
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sig_T_1 = cat(0.U(1.W), _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sig_T)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sig_T_2 = bits(fp_sdq_io_enq_bits_data_prevRecoded, 22, 0)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sig_T_3 = cat(_fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sig_T_1, _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sig_T_2)
+  fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.sig := _fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn_out_sig_T_3
+  val fp_sdq_io_enq_bits_data_prevUnrecoded_isSubnormal = lt(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.sExp, (130).S(9.W))
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_denormShiftDist_T = bits(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.sExp, 4, 0)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_denormShiftDist_T_1 = sub(1.U(1.W), _fp_sdq_io_enq_bits_data_prevUnrecoded_denormShiftDist_T)
+  val fp_sdq_io_enq_bits_data_prevUnrecoded_denormShiftDist = tail(_fp_sdq_io_enq_bits_data_prevUnrecoded_denormShiftDist_T_1, 1)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_denormFract_T = shr(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.sig, 1)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_denormFract_T_1 = dshr(_fp_sdq_io_enq_bits_data_prevUnrecoded_denormFract_T, fp_sdq_io_enq_bits_data_prevUnrecoded_denormShiftDist)
+  val fp_sdq_io_enq_bits_data_prevUnrecoded_denormFract = bits(_fp_sdq_io_enq_bits_data_prevUnrecoded_denormFract_T_1, 22, 0)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T = bits(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.sExp, 7, 0)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T_1 = sub(_fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T, 129.U(8.W))
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T_2 = tail(_fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T_1, 1)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T_3 = mux(fp_sdq_io_enq_bits_data_prevUnrecoded_isSubnormal, 0.U(1.W), _fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T_2)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T_4 = or(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.isNaN, fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.isInf)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T_5 = mux(_fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T_4, 255.U(8.W), 0.U(8.W))
+  val fp_sdq_io_enq_bits_data_prevUnrecoded_expOut = or(_fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T_3, _fp_sdq_io_enq_bits_data_prevUnrecoded_expOut_T_5)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_fractOut_T = bits(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.sig, 22, 0)
+  val _fp_sdq_io_enq_bits_data_prevUnrecoded_fractOut_T_1 = mux(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.isInf, 0.U(1.W), _fp_sdq_io_enq_bits_data_prevUnrecoded_fractOut_T)
+  val fp_sdq_io_enq_bits_data_prevUnrecoded_fractOut = mux(fp_sdq_io_enq_bits_data_prevUnrecoded_isSubnormal, fp_sdq_io_enq_bits_data_prevUnrecoded_denormFract, _fp_sdq_io_enq_bits_data_prevUnrecoded_fractOut_T_1)
+  val fp_sdq_io_enq_bits_data_prevUnrecoded_hi = cat(fp_sdq_io_enq_bits_data_prevUnrecoded_rawIn.sign, fp_sdq_io_enq_bits_data_prevUnrecoded_expOut)
+  val fp_sdq_io_enq_bits_data_prevUnrecoded = cat(fp_sdq_io_enq_bits_data_prevUnrecoded_hi, fp_sdq_io_enq_bits_data_prevUnrecoded_fractOut)
+  val _fp_sdq_io_enq_bits_data_T = shr(fp_sdq_io_enq_bits_data_unrecoded, 32)
+  val _fp_sdq_io_enq_bits_data_T_1 = bits(io.req.bits.rs2_data, 63, 61)
+  val _fp_sdq_io_enq_bits_data_T_2 = andr(_fp_sdq_io_enq_bits_data_T_1)
+  val _fp_sdq_io_enq_bits_data_T_3 = bits(fp_sdq_io_enq_bits_data_unrecoded, 31, 0)
+  val _fp_sdq_io_enq_bits_data_T_4 = mux(_fp_sdq_io_enq_bits_data_T_2, fp_sdq_io_enq_bits_data_prevUnrecoded, _fp_sdq_io_enq_bits_data_T_3)
+  val _fp_sdq_io_enq_bits_data_T_5 = cat(_fp_sdq_io_enq_bits_data_T, _fp_sdq_io_enq_bits_data_T_4)
+  fp_sdq.io.enq.bits.data := _fp_sdq_io_enq_bits_data_T_5
+  fp_sdq.io.enq.bits.predicated := 0.U(1.W)
+  invalidate(Valid_FFlagsResp, fp_sdq.io.enq.bits.fflags)
+  connect(BrUpdateInfo, fp_sdq.io.brupdate, io.brupdate)
+  fp_sdq.io.flush := io.req.bits.kill
+  val _T_16 = eq(fp_sdq.io.enq.ready, 0.U(1.W))
+  val _T_17 = and(fp_sdq.io.enq.valid, _T_16)
+  val _T_18 = eq(_T_17, 0.U(1.W))
+  val _T_19 = asUInt(reset)
+  val _T_20 = eq(_T_19, 0.U(1.W))
+  when (_T_20) {
+    val _T_21 = eq(_T_18, 0.U(1.W))
+    when (_T_21) {
+      val printf_2 = printf(clock, "Assertion failed\n    at execution-unit.scala:561 assert(!(fp_sdq.io.enq.valid && !fp_sdq.io.enq.ready))\n")
+    }
+    val assert_2 = assert(clock, _T_18, "")
+  }
+  val resp_arb = Module(Arbiter2_ExeUnitResp)
+  resp_arb.clock := clock
+  resp_arb.reset := reset
+  resp_arb.io.in[0] := queue.io.deq
+  resp_arb.io.in[1] := fp_sdq.io.deq
+  connect(DecoupledIO_U5, io.ll_iresp, resp_arb.io.out)
+  val _fpiu_busy_T = and(queue.io.empty, fp_sdq.io.empty)
+  val _fpiu_busy_T_1 = eq(_fpiu_busy_T, 0.U(1.W))
+  fpiu_busy := _fpiu_busy_T_1
+}

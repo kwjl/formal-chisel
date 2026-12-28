@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def main():
             shutil.copytree(ROOT / name, work / name)
         (work / "cold/chipyard").mkdir()
         for name in ("build.py", "sources.py", "native_tree.py", "native_system.py", "Fabric.scala",
-                     "NativeAXI.scala", "NativePlatform.scala", "NativeCoherence.sv", "NativeDevices.sv"):
+                     "system.lock", "vexii_sources.py", "NativeAXI.scala", "NativePlatform.scala", "NativeCoherence.sv", "NativeDevices.sv"):
             shutil.copy2(ROOT / "cold/chipyard" / name, work / "cold/chipyard" / name)
         # Only the pinned binary dependencies are provisioned. In particular
         # there is no Scala reference, prepared generator, build/ or cache.
@@ -41,6 +42,21 @@ def main():
         for name in ("rocket-chip", "boom", "hardfloat", "chisel"):
             src = Path(".tools/upstream") / name / ("hardfloat/src" if name == "hardfloat" else "src")
             shutil.copytree(ROOT / src, work / src)
+        # Carry only the native programs and verified original archives.
+        # Neither the JVM launcher nor any migration tools are installed.
+        sys.path.insert(0, str(ROOT / "cold/chipyard"))
+        from sources import CACHE, source
+        from shuttle import PIN
+        from vexii_sources import WRAPPER, VEXII
+        for name in ("boom3", "shuttle", "vexii_native"):
+            src = Path("cold/chipyard") / name
+            shutil.copytree(ROOT / src, work / src, ignore=shutil.ignore_patterns("__pycache__"))
+        archives = work / ".tools/chipyard/archives"
+        archives.mkdir(parents=True)
+        for pin in (PIN, WRAPPER, VEXII):
+            source(*pin)
+            archive = f"{pin[0]}-{pin[2]}.tgz"
+            shutil.copyfile(CACHE / "archives" / archive, archives / archive)
         deny = work / "denied"
         deny.mkdir()
         for name in ("java", "javac", "scalac", "scala", "native-image", "sbt", "firtool"):
@@ -92,6 +108,9 @@ def main():
         system = work / "build/chipyard/native-systems/boom-64"
         if not (system / "Platform.lean").is_file() or not (system / "NativeSystem.sv").is_file():
             raise SystemExit("Missing native platform or Lean proof")
+        subprocess.run(["python3", "cold/chipyard/build.py", "--native-system",
+                        "--cores", "boom3", "shuttle", "shuttle3", "vexii"],
+                       cwd=work, env=env, check=True)
         # Check that Rocket can stand alone without even BOOM source files
         shutil.rmtree(work / ".tools/upstream/boom")
         rocket = work / "build/rocket64"
@@ -144,7 +163,7 @@ def main():
             cwd=ROOT,
             check=True,
         )
-    print("PASS: rebuilt fc and both C++ tools and compiled both clusters and a 64-hart integrated system without a JVM")
+    print("PASS: rebuilt native tools and compiled both clusters, BOOM-64, BOOM v3, Shuttle, Shuttle3 and Vexii without a JVM")
 
 
 if __name__ == "__main__":

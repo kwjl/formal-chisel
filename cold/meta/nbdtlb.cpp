@@ -60,12 +60,31 @@ struct TLB : Module {
   unsigned page = 12, levelBits = 9;
   string target, assertion;
   unsigned line = 0;
+  string laneParameter;
+  static string io(Program &p, const Tree &tree, const Value &tile,
+                   const string &key) {
+    if (tile.type == "RocketTileParams")
+      return "RocketTLBIO";
+    if (tree.boom.filename() != "v3")
+      return key == "ITLB" ? "Bundle_26" : "Bundle_108";
+    string name = key + "IO";
+    vector<string> fields;
+    if (key == "ITLB")
+      fields = {"flip req: DecoupledIO_TLBReq", "resp: TLBResp"};
+    else {
+      auto n = to_string(tile.at("core").at("memWidth").asInt());
+      fields = {"flip req: Vec(" + n + ", DecoupledIO_TLBReq_2)",
+                "miss_rdy: U1", "resp: Vec(" + n + ", TLBResp_2)"};
+    }
+    fields.insert(fields.end(), {"flip sfence: Valid_SFenceReq",
+                                 "ptw: TLBPTWIO", "flip kill: U1"});
+    record(p, name, fields);
+    return name;
+  }
   TLB(Program &p, const Tree &t, const Boundary &b, const Value &tile,
       const string &key)
       : Module(p, key, key.starts_with("DTLB") ? "DTLB" : key, "io",
-               tile.type == "RocketTileParams" ? "RocketTLBIO"
-               : key == "ITLB"                 ? "Bundle_26"
-                                               : "Bundle_108"),
+               io(p, t, tile, key)),
         blocking(key != "NBDTLB"), instruction(key == "ITLB"),
         dataType(blocking ? "TLBEntryData" : "EntryData"), tree(t), boundary(b),
         core(tile.at("core")) {
@@ -133,7 +152,8 @@ struct TLB : Module {
     nordinary = nsmall + nsuper;
     nall = nordinary + 1;
     levels = core.at("pgLevels").asInt();
-    width = rocket ? 1 : core.at("lsuWidth").asInt();
+    laneParameter = t.boom.filename() == "v3" ? "memWidth" : "lsuWidth";
+    width = rocket ? 1 : core.at(laneParameter).asInt();
     nbytes = instruction ? cache.at("fetchBytes").asInt()
                          : core.at("xLen").asInt() / 8;
     nPMP = core.at("nPMPs").asInt();
@@ -163,7 +183,10 @@ struct TLB : Module {
     } else {
       Scala params(readSource(t.boom / "common/parameters.scala"));
       params.seek("val pmpGranularity:Int=4");
-      params.seek("val useHypervisor=false");
+      if (t.boom.filename() == "v3")
+        require(!core.at("useHypervisor").asBool(), "unsupported v3 hypervisor");
+      else
+        params.seek("val useHypervisor=false");
     }
     env["usingHypervisor"] = zero;
     Scala csr(readSource(t.rocket / "rocket/CSR.scala"));
@@ -326,11 +349,16 @@ struct TLB : Module {
     s.seek("class NBDTLB(instruction:Boolean,lgMaxSize:Int,cfg:TLBConfig)");
     s.seek(
         "require(!instruction) val io=IO(new Bundle{"
-        "val req=Flipped(Vec(lsuWidth,Decoupled(new TLBReq(lgMaxSize))))"
-        "val miss_rdy=Output(Bool()) val resp=Output(Vec(lsuWidth,new TLBResp))"
+        "val req=Flipped(Vec(" + laneParameter + ",Decoupled(new TLBReq(lgMaxSize))))"
+        "val miss_rdy=Output(Bool()) val resp=Output(Vec(" + laneParameter + ",new TLBResp))"
         "val sfence=Input(Valid(new SFenceReq)) val ptw=new TLBPTWIO val "
-        "kill=Input(Bool())})"
-        "class EntryData extends Bundle {");
+        "kill=Input(Bool())})");
+    if (s.take("io.ptw := DontCare io.resp := DontCare")) {
+      emit("invalidate(TLBPTWIO, io.ptw)");
+      for (unsigned w = 0; w < width; ++w)
+        emit("invalidate(TLBResp_2, " + index("io.resp", w) + ")");
+    }
+    s.expect("class EntryData extends Bundle {");
     entryLayout(s);
     s.expect(
         "}class Entry(val nSectors:Int,val superpage:Boolean,val "
@@ -1421,7 +1449,7 @@ struct TLB : Module {
   void loop(Scala &s) {
     string mode;
     bool single = false;
-    if (s.take("(w <- 0 until lsuWidth){"))
+    if (s.take("(w <- 0 until " + laneParameter + "){"))
       mode = "lane";
     else if (s.take(blocking ? "(e <- all_real_entries){"
                              : "(e <- all_entries){"))
@@ -1577,7 +1605,7 @@ struct TLB : Module {
   void begin(Scala &s) {
     entryMethods(s);
     s.expect(
-        "def widthMap[T <: Data](f:Int=>T)=VecInit((0 until lsuWidth).map(f))"
+        "def widthMap[T <: Data](f:Int=>T)=VecInit((0 until " + laneParameter + ").map(f))"
         "val pageGranularityPMPs=pmpGranularity >= (1<<pgIdxBits)"
         "val sectored_entries=Reg(Vec((cfg.nSets*cfg.nWays)/cfg.nSectors,new "
         "Entry(cfg.nSectors,false,false)))"
@@ -1618,7 +1646,7 @@ struct TLB : Module {
     env["priv"] = s.ref();
     Scala frontend(s.before("val pmp="));
     statements(frontend);
-    s.expect("val pmp=Seq.fill(lsuWidth){Module(new PMPChecker(lgMaxSize))}");
+    s.expect("val pmp=Seq.fill(" + laneParameter + "){Module(new PMPChecker(lgMaxSize))}");
     for (unsigned i = 0; i < width; ++i)
       instantiate("pmp_" + to_string(i),
                   "PMPChecker_s" + to_string(lg(nbytes)));

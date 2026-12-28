@@ -1,0 +1,345 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/issue-units/issue-slot.scala 69:7
+class IssueSlot as IssueSlot {
+  input clock: Clock
+  input reset: Reset
+  output io: IssueSlotIO
+  val next_state = Wire(U)
+  val next_uopc = Wire(U)
+  val next_lrs1_rtype = Wire(U)
+  val next_lrs2_rtype = Wire(U)
+  val state = RegInit(U2, clock, reset, 0.U(2.W))
+  val p1 = RegInit(U1, clock, reset, 0.U(1.W))
+  val p2 = RegInit(U1, clock, reset, 0.U(1.W))
+  val p3 = RegInit(U1, clock, reset, 0.U(1.W))
+  val ppred = RegInit(U1, clock, reset, 0.U(1.W))
+  val p1_poisoned = RegInit(U1, clock, reset, 0.U(1.W))
+  val p2_poisoned = RegInit(U1, clock, reset, 0.U(1.W))
+  p1_poisoned := 0.U(1.W)
+  p2_poisoned := 0.U(1.W)
+  val next_p1_poisoned = mux(io.in_uop.valid, io.in_uop.bits.iw_p1_poisoned, p1_poisoned)
+  val next_p2_poisoned = mux(io.in_uop.valid, io.in_uop.bits.iw_p2_poisoned, p2_poisoned)
+  val slot_uop_uop = Wire(MicroOp)
+  invalidate(MicroOp, slot_uop_uop)
+  slot_uop_uop.uopc := 0.U(7.W)
+  slot_uop_uop.bypassable := 0.U(1.W)
+  slot_uop_uop.fp_val := 0.U(1.W)
+  slot_uop_uop.uses_stq := 0.U(1.W)
+  slot_uop_uop.uses_ldq := 0.U(1.W)
+  slot_uop_uop.pdst := 0.U(1.W)
+  slot_uop_uop.dst_rtype := 2.U(2.W)
+  val slot_uop_cs = Wire(CtrlSignals)
+  invalidate(CtrlSignals, slot_uop_cs)
+  slot_uop_cs.br_type := 0.U(4.W)
+  slot_uop_cs.csr_cmd := 0.U(3.W)
+  slot_uop_cs.is_load := 0.U(1.W)
+  slot_uop_cs.is_sta := 0.U(1.W)
+  slot_uop_cs.is_std := 0.U(1.W)
+  slot_uop_uop.ctrl := slot_uop_cs
+  val slot_uop = RegInit(MicroOp, clock, reset, slot_uop_uop)
+  val next_uop = mux(io.in_uop.valid, io.in_uop.bits, slot_uop)
+  when (io.kill) {
+    state := 0.U(2.W)
+  } else {
+    when (io.in_uop.valid) {
+      state := io.in_uop.bits.iw_state
+    } else {
+      when (io.clear) {
+        state := 0.U(2.W)
+      } else {
+        state := next_state
+      }
+    }
+  }
+  next_state := state
+  next_uopc := slot_uop.uopc
+  next_lrs1_rtype := slot_uop.lrs1_rtype
+  next_lrs2_rtype := slot_uop.lrs2_rtype
+  when (io.kill) {
+    next_state := 0.U(2.W)
+  } else {
+    val _T = eq(state, 1.U(2.W))
+    val _T_1 = and(io.grant, _T)
+    val _T_2 = eq(state, 2.U(2.W))
+    val _T_3 = and(io.grant, _T_2)
+    val _T_4 = and(_T_3, p1)
+    val _T_5 = and(_T_4, p2)
+    val _T_6 = and(_T_5, ppred)
+    val _T_7 = or(_T_1, _T_6)
+    when (_T_7) {
+      val _T_8 = or(p1_poisoned, p2_poisoned)
+      val _T_9 = and(io.ldspec_miss, _T_8)
+      val _T_10 = eq(_T_9, 0.U(1.W))
+      when (_T_10) {
+        next_state := 0.U(2.W)
+      }
+    } else {
+      val _T_11 = eq(state, 2.U(2.W))
+      val _T_12 = and(io.grant, _T_11)
+      when (_T_12) {
+        val _T_13 = or(p1_poisoned, p2_poisoned)
+        val _T_14 = and(io.ldspec_miss, _T_13)
+        val _T_15 = eq(_T_14, 0.U(1.W))
+        when (_T_15) {
+          next_state := 1.U(2.W)
+          when (p1) {
+            slot_uop.uopc := 3.U(7.W)
+            next_uopc := 3.U(7.W)
+            slot_uop.lrs1_rtype := 2.U(2.W)
+            next_lrs1_rtype := 2.U(2.W)
+          } else {
+            slot_uop.lrs2_rtype := 2.U(2.W)
+            next_lrs2_rtype := 2.U(2.W)
+          }
+        }
+      }
+    }
+  }
+  when (io.in_uop.valid) {
+    slot_uop := io.in_uop.bits
+    val _T_16 = eq(state, 0.U(2.W))
+    val _T_17 = or(_T_16, io.clear)
+    val _T_18 = or(_T_17, io.kill)
+    val _T_19 = asUInt(reset)
+    val _T_20 = eq(_T_19, 0.U(1.W))
+    when (_T_20) {
+      val _T_21 = eq(_T_18, 0.U(1.W))
+      when (_T_21) {
+        val printf = printf(clock, "Assertion failed: trying to overwrite a valid issue slot.\n    at issue-slot.scala:156 assert (is_invalid || io.clear || io.kill, \"trying to overwrite a valid issue slot.\")\n")
+      }
+      val assert = assert(clock, _T_18, "")
+    }
+  }
+  val next_p1 = Wire(U1)
+  next_p1 := p1
+  val next_p2 = Wire(U1)
+  next_p2 := p2
+  val next_p3 = Wire(U1)
+  next_p3 := p3
+  val next_ppred = Wire(U1)
+  next_ppred := ppred
+  when (io.in_uop.valid) {
+    val _p1_T = eq(io.in_uop.bits.prs1_busy, 0.U(1.W))
+    p1 := _p1_T
+    val _p2_T = eq(io.in_uop.bits.prs2_busy, 0.U(1.W))
+    p2 := _p2_T
+    val _p3_T = eq(io.in_uop.bits.prs3_busy, 0.U(1.W))
+    p3 := _p3_T
+    val _ppred_T = eq(io.in_uop.bits.ppred_busy, 0.U(1.W))
+    ppred := _ppred_T
+  }
+  val _T_22 = and(io.ldspec_miss, next_p1_poisoned)
+  when (_T_22) {
+    val _T_23 = neq(next_uop.prs1, 0.U(1.W))
+    val _T_24 = asUInt(reset)
+    val _T_25 = eq(_T_24, 0.U(1.W))
+    when (_T_25) {
+      val _T_26 = eq(_T_23, 0.U(1.W))
+      when (_T_26) {
+        val printf_1 = printf(clock, "Assertion failed: Poison bit can't be set for prs1=x0!\n    at issue-slot.scala:176 assert(next_uop.prs1 =/= 0.U, \"Poison bit can't be set for prs1=x0!\")\n")
+      }
+      val assert_1 = assert(clock, _T_23, "")
+    }
+    p1 := 0.U(1.W)
+  }
+  val _T_27 = and(io.ldspec_miss, next_p2_poisoned)
+  when (_T_27) {
+    val _T_28 = neq(next_uop.prs2, 0.U(1.W))
+    val _T_29 = asUInt(reset)
+    val _T_30 = eq(_T_29, 0.U(1.W))
+    when (_T_30) {
+      val _T_31 = eq(_T_28, 0.U(1.W))
+      when (_T_31) {
+        val printf_2 = printf(clock, "Assertion failed: Poison bit can't be set for prs2=x0!\n    at issue-slot.scala:180 assert(next_uop.prs2 =/= 0.U, \"Poison bit can't be set for prs2=x0!\")\n")
+      }
+      val assert_2 = assert(clock, _T_28, "")
+    }
+    p2 := 0.U(1.W)
+  }
+  val _T_32 = eq(io.wakeup_ports[0].bits.pdst, next_uop.prs1)
+  val _T_33 = and(io.wakeup_ports[0].valid, _T_32)
+  when (_T_33) {
+    p1 := 1.U(1.W)
+  }
+  val _T_34 = eq(io.wakeup_ports[0].bits.pdst, next_uop.prs2)
+  val _T_35 = and(io.wakeup_ports[0].valid, _T_34)
+  when (_T_35) {
+    p2 := 1.U(1.W)
+  }
+  val _T_36 = eq(io.wakeup_ports[0].bits.pdst, next_uop.prs3)
+  val _T_37 = and(io.wakeup_ports[0].valid, _T_36)
+  when (_T_37) {
+    p3 := 1.U(1.W)
+  }
+  val _T_38 = eq(io.wakeup_ports[1].bits.pdst, next_uop.prs1)
+  val _T_39 = and(io.wakeup_ports[1].valid, _T_38)
+  when (_T_39) {
+    p1 := 1.U(1.W)
+  }
+  val _T_40 = eq(io.wakeup_ports[1].bits.pdst, next_uop.prs2)
+  val _T_41 = and(io.wakeup_ports[1].valid, _T_40)
+  when (_T_41) {
+    p2 := 1.U(1.W)
+  }
+  val _T_42 = eq(io.wakeup_ports[1].bits.pdst, next_uop.prs3)
+  val _T_43 = and(io.wakeup_ports[1].valid, _T_42)
+  when (_T_43) {
+    p3 := 1.U(1.W)
+  }
+  val _T_44 = eq(io.pred_wakeup_port.bits, next_uop.ppred)
+  val _T_45 = and(io.pred_wakeup_port.valid, _T_44)
+  when (_T_45) {
+    ppred := 1.U(1.W)
+  }
+  val _T_46 = eq(io.spec_ld_wakeup[0].bits, 0.U(1.W))
+  val _T_47 = and(io.spec_ld_wakeup[0].valid, _T_46)
+  val _T_48 = eq(_T_47, 0.U(1.W))
+  val _T_49 = asUInt(reset)
+  val _T_50 = eq(_T_49, 0.U(1.W))
+  when (_T_50) {
+    val _T_51 = eq(_T_48, 0.U(1.W))
+    when (_T_51) {
+      val printf_3 = printf(clock, "Assertion failed: Loads to x0 should never speculatively wakeup other instructions\n    at issue-slot.scala:203 assert (!(io.spec_ld_wakeup(w).valid && io.spec_ld_wakeup(w).bits === 0.U),\n")
+    }
+    val assert_3 = assert(clock, _T_48, "")
+  }
+  val _T_52 = eq(io.spec_ld_wakeup[0].bits, next_uop.prs1)
+  val _T_53 = and(io.spec_ld_wakeup[0].valid, _T_52)
+  val _T_54 = eq(next_uop.lrs1_rtype, 0.U(2.W))
+  val _T_55 = and(_T_53, _T_54)
+  when (_T_55) {
+    p1 := 1.U(1.W)
+    p1_poisoned := 1.U(1.W)
+    val _T_56 = eq(next_p1_poisoned, 0.U(1.W))
+    val _T_57 = asUInt(reset)
+    val _T_58 = eq(_T_57, 0.U(1.W))
+    when (_T_58) {
+      val _T_59 = eq(_T_56, 0.U(1.W))
+      when (_T_59) {
+        val printf_4 = printf(clock, "Assertion failed\n    at issue-slot.scala:214 assert (!next_p1_poisoned)\n")
+      }
+      val assert_4 = assert(clock, _T_56, "")
+    }
+  }
+  val _T_60 = eq(io.spec_ld_wakeup[0].bits, next_uop.prs2)
+  val _T_61 = and(io.spec_ld_wakeup[0].valid, _T_60)
+  val _T_62 = eq(next_uop.lrs2_rtype, 0.U(2.W))
+  val _T_63 = and(_T_61, _T_62)
+  when (_T_63) {
+    p2 := 1.U(1.W)
+    p2_poisoned := 1.U(1.W)
+    val _T_64 = eq(next_p2_poisoned, 0.U(1.W))
+    val _T_65 = asUInt(reset)
+    val _T_66 = eq(_T_65, 0.U(1.W))
+    when (_T_66) {
+      val _T_67 = eq(_T_64, 0.U(1.W))
+      when (_T_67) {
+        val printf_5 = printf(clock, "Assertion failed\n    at issue-slot.scala:221 assert (!next_p2_poisoned)\n")
+      }
+      val assert_5 = assert(clock, _T_64, "")
+    }
+  }
+  val _next_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val next_br_mask = and(slot_uop.br_mask, _next_br_mask_T)
+  val _T_68 = and(io.brupdate.b1.mispredict_mask, slot_uop.br_mask)
+  val _T_69 = neq(_T_68, 0.U(1.W))
+  when (_T_69) {
+    next_state := 0.U(2.W)
+  }
+  val _T_70 = eq(io.in_uop.valid, 0.U(1.W))
+  when (_T_70) {
+    slot_uop.br_mask := next_br_mask
+  }
+  val _io_request_T = neq(state, 0.U(2.W))
+  val _io_request_T_1 = and(_io_request_T, p1)
+  val _io_request_T_2 = and(_io_request_T_1, p2)
+  val _io_request_T_3 = and(_io_request_T_2, p3)
+  val _io_request_T_4 = and(_io_request_T_3, ppred)
+  val _io_request_T_5 = eq(io.kill, 0.U(1.W))
+  val _io_request_T_6 = and(_io_request_T_4, _io_request_T_5)
+  io.request := _io_request_T_6
+  val _high_priority_T = or(slot_uop.is_br, slot_uop.is_jal)
+  val high_priority = or(_high_priority_T, slot_uop.is_jalr)
+  val _io_request_hp_T = and(io.request, high_priority)
+  io.request_hp := _io_request_hp_T
+  val _T_71 = eq(state, 1.U(2.W))
+  when (_T_71) {
+    val _io_request_T_7 = and(p1, p2)
+    val _io_request_T_8 = and(_io_request_T_7, p3)
+    val _io_request_T_9 = and(_io_request_T_8, ppred)
+    val _io_request_T_10 = eq(io.kill, 0.U(1.W))
+    val _io_request_T_11 = and(_io_request_T_9, _io_request_T_10)
+    io.request := _io_request_T_11
+  } else {
+    val _T_72 = eq(state, 2.U(2.W))
+    when (_T_72) {
+      val _io_request_T_12 = or(p1, p2)
+      val _io_request_T_13 = and(_io_request_T_12, ppred)
+      val _io_request_T_14 = eq(io.kill, 0.U(1.W))
+      val _io_request_T_15 = and(_io_request_T_13, _io_request_T_14)
+      io.request := _io_request_T_15
+    } else {
+      io.request := 0.U(1.W)
+    }
+  }
+  val _io_valid_T = neq(state, 0.U(2.W))
+  io.valid := _io_valid_T
+  io.uop := slot_uop
+  io.uop.iw_p1_poisoned := p1_poisoned
+  io.uop.iw_p2_poisoned := p2_poisoned
+  val _may_vacate_T = eq(state, 1.U(2.W))
+  val _may_vacate_T_1 = eq(state, 2.U(2.W))
+  val _may_vacate_T_2 = and(_may_vacate_T_1, p1)
+  val _may_vacate_T_3 = and(_may_vacate_T_2, p2)
+  val _may_vacate_T_4 = and(_may_vacate_T_3, ppred)
+  val _may_vacate_T_5 = or(_may_vacate_T, _may_vacate_T_4)
+  val may_vacate = and(io.grant, _may_vacate_T_5)
+  val _squash_grant_T = or(p1_poisoned, p2_poisoned)
+  val squash_grant = and(io.ldspec_miss, _squash_grant_T)
+  val _io_will_be_valid_T = neq(state, 0.U(2.W))
+  val _io_will_be_valid_T_1 = eq(squash_grant, 0.U(1.W))
+  val _io_will_be_valid_T_2 = and(may_vacate, _io_will_be_valid_T_1)
+  val _io_will_be_valid_T_3 = eq(_io_will_be_valid_T_2, 0.U(1.W))
+  val _io_will_be_valid_T_4 = and(_io_will_be_valid_T, _io_will_be_valid_T_3)
+  io.will_be_valid := _io_will_be_valid_T_4
+  io.out_uop := slot_uop
+  io.out_uop.iw_state := next_state
+  io.out_uop.uopc := next_uopc
+  io.out_uop.lrs1_rtype := next_lrs1_rtype
+  io.out_uop.lrs2_rtype := next_lrs2_rtype
+  io.out_uop.br_mask := next_br_mask
+  val _io_out_uop_prs1_busy_T = eq(p1, 0.U(1.W))
+  io.out_uop.prs1_busy := _io_out_uop_prs1_busy_T
+  val _io_out_uop_prs2_busy_T = eq(p2, 0.U(1.W))
+  io.out_uop.prs2_busy := _io_out_uop_prs2_busy_T
+  val _io_out_uop_prs3_busy_T = eq(p3, 0.U(1.W))
+  io.out_uop.prs3_busy := _io_out_uop_prs3_busy_T
+  val _io_out_uop_ppred_busy_T = eq(ppred, 0.U(1.W))
+  io.out_uop.ppred_busy := _io_out_uop_ppred_busy_T
+  io.out_uop.iw_p1_poisoned := p1_poisoned
+  io.out_uop.iw_p2_poisoned := p2_poisoned
+  val _T_73 = eq(state, 2.U(2.W))
+  when (_T_73) {
+    val _T_74 = and(p1, p2)
+    val _T_75 = and(_T_74, ppred)
+    when (_T_75) {
+    } else {
+      val _T_76 = and(p1, ppred)
+      when (_T_76) {
+        io.uop.uopc := slot_uop.uopc
+        io.uop.lrs2_rtype := 2.U(2.W)
+      } else {
+        val _T_77 = and(p2, ppred)
+        when (_T_77) {
+          io.uop.uopc := 3.U(7.W)
+          io.uop.lrs1_rtype := 2.U(2.W)
+        }
+      }
+    }
+  }
+  io.debug.p1 := p1
+  io.debug.p2 := p2
+  io.debug.p3 := p3
+  io.debug.ppred := ppred
+  io.debug.state := state
+}

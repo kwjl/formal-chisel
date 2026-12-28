@@ -1,0 +1,33 @@
+// Native Chisel source port. See ../README.md for attribution and licenses.
+// rocket-chip/src/main/scala/interrupts/Xbar.scala 22:9
+class IntXbar_i4_o1 as IntXbar_i4_o1 {
+  output auto: AutoBundle_2
+  val childClock = Wire(Clock)
+  val childReset = Wire(Reset)
+  val _childClock_T = asClock(0.U(1.W))
+  childClock := _childClock_T
+  childReset := DontCare
+  val anonIn = Wire(Vec(1, U1))
+  anonIn[0] := DontCare
+  val anonIn_1 = Wire(Vec(2, U1))
+  anonIn_1[0] := DontCare
+  anonIn_1[1] := DontCare
+  val anonIn_2 = Wire(Vec(1, U1))
+  anonIn_2[0] := DontCare
+  val anonIn_3 = Wire(Vec(1, U1))
+  anonIn_3[0] := DontCare
+  val anonOut = Wire(Vec(5, U1))
+  for i in 0 until 5 {
+    anonOut[${i}] := DontCare
+  }
+  auto.anon_out := anonOut
+  anonIn := auto.anon_in_0
+  for i in 0 until 3 {
+    anonIn_${i+1} := auto.anon_in_${i+1}
+  }
+  anonOut[0] := anonIn[0]
+  anonOut[1] := anonIn_1[0]
+  anonOut[2] := anonIn_1[1]
+  anonOut[3] := anonIn_2[0]
+  anonOut[4] := anonIn_3[0]
+}

@@ -45,6 +45,11 @@ struct PTW : Module {
   unsigned page = 12, levelBits = 9;
   unsigned clockGateBit = 0, chickenIndex = 2, pteEntries = 0;
   static string interface(Program &p, const Tree &t, const Value &tile) {
+    if (tile.type != "RocketTileParams" && t.boom.filename() == "v3") {
+      record(p, "BoomPTWIO", {"flip requestor: Vec(3, TLBPTWIO)",
+                             "mem: HellaCacheIO", "dpath: DatapathPTWIO"});
+      return "BoomPTWIO";
+    }
     if (tile.type != "RocketTileParams")
       return "Bundle_113";
     Scala ports(readSource(t.rocket / "rocket/PTW.scala"));
@@ -108,9 +113,20 @@ struct PTW : Module {
       require(portCount == 3, "unsupported number of PTW clients");
       Scala params(readSource(t.boom / "common/parameters.scala"));
       params.seek("val pmpGranularity:Int=4");
-      params.seek("val nPTECacheEntries=0 val useHypervisor=false");
-      params.seek("override def decls=enableOOOCSR.toSeq ++ enableBPDCSR.toSeq "
-                  "++ bpmCSR.toSeq ++ chickenCSR ++ Seq(marchid)");
+      if (t.boom.filename() == "v3") {
+        checkPLRU(t);
+        pteEntries = core.at("nPTECacheEntries").asInt();
+        require(pteEntries >= 2 && pteEntries <= 64 &&
+                    std::has_single_bit(pteEntries) &&
+                    !core.at("useHypervisor").asBool(),
+                "unsupported BOOM v3 PTE cache");
+        params.seek("override def decls:Seq[CustomCSR]=super.decls :+ marchid");
+        chickenIndex = 0;
+      } else {
+        params.seek("val nPTECacheEntries=0 val useHypervisor=false");
+        params.seek("override def decls=enableOOOCSR.toSeq ++ enableBPDCSR.toSeq "
+                    "++ bpmCSR.toSeq ++ chickenCSR ++ Seq(marchid)");
+      }
     }
     Scala custom(readSource(t.rocket / "tile/CustomCSRs.scala"));
     custom.seek("protected def bpmCSR:Option[CustomCSR]=None");
@@ -739,6 +755,11 @@ struct PTW : Module {
         if (!s.take("<>"))
           s.expect(":=");
         target = flatten(dst);
+        // Chisel names RHS temporaries from the lexical target before
+        // deduplicating the two non-leaf caches and L2's valid register.
+        if (auto v = env.find("valid");
+            v != env.end() && dst.starts_with(v->second + "["))
+          target = flatten("valid" + dst.substr(v->second.size()));
         if (target == "pte_ppn")
           target = "res_ppn";
         if (target.starts_with("l2_pte_"))
@@ -1053,7 +1074,7 @@ struct PTW : Module {
     reg("g", vectorType(ways, sets));
     auto init = wire("_valid_WIRE", vectorType(ways, sets));
     assign(index(init, 0), lit(0, sets));
-    reg("valid", vectorType(ways, sets), init);
+    env["valid"] = reg("valid", vectorType(ways, sets), init);
     target.clear();
     s.expect("val(r_tag,r_idx)=Split(");
     auto data = expr(s);
@@ -1068,7 +1089,7 @@ struct PTW : Module {
         "r_l2_plru_way:=(if(coreParams.nL2TLBWays>1)l2_plru.way(r_idx)else "
         "0.U)");
     target = "r_valid_vec";
-    named(target, slice(op("dshr", index("valid", 0), "r_idx"), 0));
+    named(target, slice(op("dshr", index(env.at("valid"), 0), "r_idx"), 0));
     reg("r_valid_vec_q", bits(ways));
     reg("r_l2_plru_way", bits(ways - 1));
     assign("r_valid_vec_q", target);
@@ -1154,7 +1175,7 @@ struct PTW : Module {
     auto flush = expr(s);
     s.expect("){valid.foreach{_:=");
     when(flush);
-    assign(index("valid", 0), expr(s));
+    assign(index(env.at("valid"), 0), expr(s));
     emit("}");
     s.expect("}}");
     s.expect("val s2_entry_vec=s2_rdata.map(_.uncorrected.asTypeOf(new "

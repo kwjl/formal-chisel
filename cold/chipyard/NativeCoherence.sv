@@ -9,7 +9,8 @@
 // A writeback has no denial path on TL-C. A failed or corrupt C transfer
 // latches fault until reset. Clients execute atomics in their L1s.
 module NativeCoherence #(
-  parameter integer N = 1
+  parameter integer N = 1,
+  parameter [3:0] PROBE_SOURCE = 4'd0
 ) (
   input wire clock,
   input wire reset,
@@ -134,7 +135,7 @@ module NativeCoherence #(
   assign auto_buffer_out_b_bits_opcode = {N{3'd6}}; // ProbeBlock
   assign auto_buffer_out_b_bits_param = {N{2'd2}};  // toN
   assign auto_buffer_out_b_bits_size = {N{4'd6}};
-  assign auto_buffer_out_b_bits_source = '0; // D-cache source base for both tiles
+  assign auto_buffer_out_b_bits_source = {N{PROBE_SOURCE}};
   assign auto_buffer_out_b_bits_address = {N{base[31:6], 6'b0}};
   assign auto_buffer_out_b_bits_mask = '1;
   assign auto_buffer_out_b_bits_data = '0;

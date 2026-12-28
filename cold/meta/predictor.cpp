@@ -107,6 +107,7 @@ int metaSize(const Tree &tree, const Program &p, const string &bank) {
       {"TageBranchPredictorBank", "tage"},
       {"BIMBranchPredictorBank", "bim"},
       {"BTBBranchPredictorBank", "btb"},
+      {"FAMicroBTBBranchPredictorBank", "faubtb"},
       {"FA2MicroBTBBranchPredictorBank", "faubtb2"}};
   require(sources.contains(bank), "unsupported predictor bank " + bank);
   Scala src(readSource(tree.boom / "ifu/bpd" / (sources.at(bank) + ".scala")));

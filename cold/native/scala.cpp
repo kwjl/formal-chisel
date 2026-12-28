@@ -1462,6 +1462,7 @@ public:
       expect(")");
     }
     if (!implicit && take("(")) {
+      implicit = true;
       expect("implicit");
       expect("p");
       expect(":");
@@ -1496,7 +1497,7 @@ public:
       bundle = ioBundle();
       expect("}");
       pos = cursor;
-    } else if (implicit) {
+    } else if (implicit && peek() == "BoomModule") {
       expect("BoomModule");
       expect("(");
       expect(")");
@@ -1504,7 +1505,10 @@ public:
       expect("p");
       expect(")");
       for (auto &[id, value] : params) {
-        if (id != "nRasEntries" && id != "vaddrBitsExtended")
+        if (ints.contains(id))
+          continue;
+        if (id != "nRasEntries" && id != "vaddrBitsExtended" &&
+            id != "stqAddrSz")
           fail("unsupported inherited parameter " + id);
         ints[id] = value;
       }

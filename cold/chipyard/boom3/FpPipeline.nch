@@ -1,0 +1,523 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/fp-pipeline.scala 28:7
+class FpPipeline as FpPipeline {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_82
+  val fpu_exe_unit = Module(FPUExeUnit)
+  fpu_exe_unit.clock := clock
+  fpu_exe_unit.reset := reset
+  val fp_issue_unit = Module(IssueUnitCollapsing)
+  fp_issue_unit.clock := clock
+  fp_issue_unit.reset := reset
+  val fregfile = Module(RegisterFileSynthesizable)
+  fregfile.clock := clock
+  fregfile.reset := reset
+  val fregister_read = Module(RegisterRead)
+  fregister_read.clock := clock
+  fregister_read.reset := reset
+  val iss_valids = Wire(Vec(1, U1))
+  val iss_uops = Wire(Vec(1, MicroOp))
+  fp_issue_unit.io.tsc_reg := io.debug_tsc_reg
+  connect(BrUpdateInfo, fp_issue_unit.io.brupdate, io.brupdate)
+  fp_issue_unit.io.flush_pipeline := io.flush_pipeline
+  fp_issue_unit.io.spec_ld_wakeup[0].valid := 0.U(1.W)
+  fp_issue_unit.io.spec_ld_wakeup[0].bits := 0.U(1.W)
+  fp_issue_unit.io.ld_miss := 0.U(1.W)
+  for i in 0 until 3 {
+    fp_issue_unit.io.dis_uops[${i}] := io.dis_uops[${i}]
+  }
+  iss_valids[0] := fp_issue_unit.io.iss_valids[0]
+  iss_uops[0] := fp_issue_unit.io.iss_uops[0]
+  val _fdiv_issued_T = and(iss_uops[0].fu_code, 128.U(10.W))
+  val _fdiv_issued_T_1 = neq(_fdiv_issued_T, 0.U(1.W))
+  val fdiv_issued = and(iss_valids[0], _fdiv_issued_T_1)
+  val _T = mux(fdiv_issued, 128.U(10.W), 0.U(1.W))
+  val _T_1 = not(_T)
+  val REG = Reg(U, clock)
+  REG := _T_1
+  val _T_2 = and(fpu_exe_unit.io.fu_types, REG)
+  fp_issue_unit.io.fu_types[0] := _T_2
+  fp_issue_unit.io.wakeup_ports[0].valid := io.wakeups[0].valid
+  fp_issue_unit.io.wakeup_ports[0].bits.pdst := io.wakeups[0].bits.uop.pdst
+  fp_issue_unit.io.wakeup_ports[0].bits.poisoned := 0.U(1.W)
+  fp_issue_unit.io.wakeup_ports[1].valid := io.wakeups[1].valid
+  fp_issue_unit.io.wakeup_ports[1].bits.pdst := io.wakeups[1].bits.uop.pdst
+  fp_issue_unit.io.wakeup_ports[1].bits.poisoned := 0.U(1.W)
+  fp_issue_unit.io.pred_wakeup_port.valid := 0.U(1.W)
+  fp_issue_unit.io.pred_wakeup_port.bits := DontCare
+  fregister_read.io.rf_read_ports := fregfile.io.read_ports
+  fregister_read.io.prf_read_ports[0].data := 0.U(1.W)
+  fregister_read.io.iss_valids := iss_valids
+  connect(MicroOp, fregister_read.io.iss_uops[0], iss_uops[0])
+  connect(BrUpdateInfo, fregister_read.io.brupdate, io.brupdate)
+  fregister_read.io.kill := io.flush_pipeline
+  connect(BrUpdateInfo, fpu_exe_unit.io.brupdate, io.brupdate)
+  fpu_exe_unit.io.req := fregister_read.io.exe_reqs[0]
+  val ll_wbarb = Module(Arbiter2_ExeUnitResp)
+  ll_wbarb.clock := clock
+  ll_wbarb.reset := reset
+  ll_wbarb.io.in[0] := io.ll_wports[0]
+  val _ll_wbarb_io_in_0_bits_data_T = neq(io.ll_wports[0].bits.uop.mem_size, 2.U(2.W))
+  val _ll_wbarb_io_in_0_bits_data_T_1 = eq(_ll_wbarb_io_in_0_bits_data_T, 1.U(1.W))
+  val _ll_wbarb_io_in_0_bits_data_T_2 = mux(_ll_wbarb_io_in_0_bits_data_T_1, 0.U(1.W), 18446744069414584320.U(64.W))
+  val _ll_wbarb_io_in_0_bits_data_T_3 = or(_ll_wbarb_io_in_0_bits_data_T_2, io.ll_wports[0].bits.data)
+  val ll_wbarb_io_in_0_bits_data_rawIn_sign = bits(_ll_wbarb_io_in_0_bits_data_T_3, 63, 63)
+  val ll_wbarb_io_in_0_bits_data_rawIn_expIn = bits(_ll_wbarb_io_in_0_bits_data_T_3, 62, 52)
+  val ll_wbarb_io_in_0_bits_data_rawIn_fractIn = bits(_ll_wbarb_io_in_0_bits_data_T_3, 51, 0)
+  val ll_wbarb_io_in_0_bits_data_rawIn_isZeroExpIn = eq(ll_wbarb_io_in_0_bits_data_rawIn_expIn, 0.U(1.W))
+  val ll_wbarb_io_in_0_bits_data_rawIn_isZeroFractIn = eq(ll_wbarb_io_in_0_bits_data_rawIn_fractIn, 0.U(1.W))
+  val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T = bits(ll_wbarb_io_in_0_bits_data_rawIn_fractIn, 0, 0)
+  for i in 0 until 51 {
+    val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+1} = bits(ll_wbarb_io_in_0_bits_data_rawIn_fractIn, ${i+1}, ${i+1})
+  }
+  val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_52 = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_1, 50.U(6.W), 51.U(6.W))
+  for i in 0 until 18 {
+    val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+53} = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+2}, ${i*-1+49}.U(6.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+52})
+  }
+  for i in 0 until 16 {
+    val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+71} = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+20}, ${i*-1+31}.U(5.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+70})
+  }
+  for i in 0 until 8 {
+    val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+87} = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+36}, ${i*-1+15}.U(4.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+86})
+  }
+  for i in 0 until 4 {
+    val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+95} = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+44}, ${i*-1+7}.U(3.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+94})
+  }
+  val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_99 = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_48, 3.U(2.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_98)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_100 = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_49, 2.U(2.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_99)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_101 = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_50, 1.U(1.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_100)
+  val ll_wbarb_io_in_0_bits_data_rawIn_normDist = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_51, 0.U(1.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_101)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_subnormFract_T = dshl(ll_wbarb_io_in_0_bits_data_rawIn_fractIn, ll_wbarb_io_in_0_bits_data_rawIn_normDist)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_subnormFract_T_1 = bits(_ll_wbarb_io_in_0_bits_data_rawIn_subnormFract_T, 50, 0)
+  val ll_wbarb_io_in_0_bits_data_rawIn_subnormFract = shl(_ll_wbarb_io_in_0_bits_data_rawIn_subnormFract_T_1, 1)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T = xor(ll_wbarb_io_in_0_bits_data_rawIn_normDist, 4095.U(12.W))
+  val _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_1 = mux(ll_wbarb_io_in_0_bits_data_rawIn_isZeroExpIn, _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T, ll_wbarb_io_in_0_bits_data_rawIn_expIn)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_2 = mux(ll_wbarb_io_in_0_bits_data_rawIn_isZeroExpIn, 2.U(2.W), 1.U(1.W))
+  val _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_3 = or(1024.U(11.W), _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_2)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_4 = add(_ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_1, _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_3)
+  val ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp = tail(_ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_4, 1)
+  val ll_wbarb_io_in_0_bits_data_rawIn_isZero = and(ll_wbarb_io_in_0_bits_data_rawIn_isZeroExpIn, ll_wbarb_io_in_0_bits_data_rawIn_isZeroFractIn)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_isSpecial_T = bits(ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp, 11, 10)
+  val ll_wbarb_io_in_0_bits_data_rawIn_isSpecial = eq(_ll_wbarb_io_in_0_bits_data_rawIn_isSpecial_T, 3.U(2.W))
+  val ll_wbarb_io_in_0_bits_data_rawIn = Wire(RawFloat_2)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_isNaN_T = eq(ll_wbarb_io_in_0_bits_data_rawIn_isZeroFractIn, 0.U(1.W))
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_isNaN_T_1 = and(ll_wbarb_io_in_0_bits_data_rawIn_isSpecial, _ll_wbarb_io_in_0_bits_data_rawIn_out_isNaN_T)
+  ll_wbarb_io_in_0_bits_data_rawIn.isNaN := _ll_wbarb_io_in_0_bits_data_rawIn_out_isNaN_T_1
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_isInf_T = and(ll_wbarb_io_in_0_bits_data_rawIn_isSpecial, ll_wbarb_io_in_0_bits_data_rawIn_isZeroFractIn)
+  ll_wbarb_io_in_0_bits_data_rawIn.isInf := _ll_wbarb_io_in_0_bits_data_rawIn_out_isInf_T
+  ll_wbarb_io_in_0_bits_data_rawIn.isZero := ll_wbarb_io_in_0_bits_data_rawIn_isZero
+  ll_wbarb_io_in_0_bits_data_rawIn.sign := ll_wbarb_io_in_0_bits_data_rawIn_sign
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sExp_T = bits(ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp, 11, 0)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sExp_T_1 = cvt(_ll_wbarb_io_in_0_bits_data_rawIn_out_sExp_T)
+  ll_wbarb_io_in_0_bits_data_rawIn.sExp := _ll_wbarb_io_in_0_bits_data_rawIn_out_sExp_T_1
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T = eq(ll_wbarb_io_in_0_bits_data_rawIn_isZero, 0.U(1.W))
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_1 = cat(0.U(1.W), _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_2 = mux(ll_wbarb_io_in_0_bits_data_rawIn_isZeroExpIn, ll_wbarb_io_in_0_bits_data_rawIn_subnormFract, ll_wbarb_io_in_0_bits_data_rawIn_fractIn)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_3 = cat(_ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_1, _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_2)
+  ll_wbarb_io_in_0_bits_data_rawIn.sig := _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_3
+  val _ll_wbarb_io_in_0_bits_data_T_4 = bits(ll_wbarb_io_in_0_bits_data_rawIn.sExp, 11, 9)
+  val _ll_wbarb_io_in_0_bits_data_T_5 = mux(ll_wbarb_io_in_0_bits_data_rawIn.isZero, 0.U(3.W), _ll_wbarb_io_in_0_bits_data_T_4)
+  val _ll_wbarb_io_in_0_bits_data_T_6 = mux(ll_wbarb_io_in_0_bits_data_rawIn.isNaN, 1.U(1.W), 0.U(1.W))
+  val _ll_wbarb_io_in_0_bits_data_T_7 = or(_ll_wbarb_io_in_0_bits_data_T_5, _ll_wbarb_io_in_0_bits_data_T_6)
+  val _ll_wbarb_io_in_0_bits_data_T_8 = cat(ll_wbarb_io_in_0_bits_data_rawIn.sign, _ll_wbarb_io_in_0_bits_data_T_7)
+  val _ll_wbarb_io_in_0_bits_data_T_9 = bits(ll_wbarb_io_in_0_bits_data_rawIn.sExp, 8, 0)
+  val _ll_wbarb_io_in_0_bits_data_T_10 = cat(_ll_wbarb_io_in_0_bits_data_T_8, _ll_wbarb_io_in_0_bits_data_T_9)
+  val _ll_wbarb_io_in_0_bits_data_T_11 = bits(ll_wbarb_io_in_0_bits_data_rawIn.sig, 51, 0)
+  val _ll_wbarb_io_in_0_bits_data_T_12 = cat(_ll_wbarb_io_in_0_bits_data_T_10, _ll_wbarb_io_in_0_bits_data_T_11)
+  val ll_wbarb_io_in_0_bits_data_rawIn_sign_1 = bits(_ll_wbarb_io_in_0_bits_data_T_3, 31, 31)
+  val ll_wbarb_io_in_0_bits_data_rawIn_expIn_1 = bits(_ll_wbarb_io_in_0_bits_data_T_3, 30, 23)
+  val ll_wbarb_io_in_0_bits_data_rawIn_fractIn_1 = bits(_ll_wbarb_io_in_0_bits_data_T_3, 22, 0)
+  val ll_wbarb_io_in_0_bits_data_rawIn_isZeroExpIn_1 = eq(ll_wbarb_io_in_0_bits_data_rawIn_expIn_1, 0.U(1.W))
+  val ll_wbarb_io_in_0_bits_data_rawIn_isZeroFractIn_1 = eq(ll_wbarb_io_in_0_bits_data_rawIn_fractIn_1, 0.U(1.W))
+  for i in 0 until 23 {
+    val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+102} = bits(ll_wbarb_io_in_0_bits_data_rawIn_fractIn_1, ${i}, ${i})
+  }
+  val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_125 = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_103, 21.U(5.W), 22.U(5.W))
+  for i in 0 until 5 {
+    val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+126} = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+104}, ${i*-1+20}.U(5.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+125})
+  }
+  for i in 0 until 8 {
+    val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+131} = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+109}, ${i*-1+15}.U(4.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+130})
+  }
+  for i in 0 until 4 {
+    val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+139} = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+117}, ${i*-1+7}.U(3.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_${i+138})
+  }
+  val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_143 = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_121, 3.U(2.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_142)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_144 = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_122, 2.U(2.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_143)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_145 = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_123, 1.U(1.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_144)
+  val ll_wbarb_io_in_0_bits_data_rawIn_normDist_1 = mux(_ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_124, 0.U(1.W), _ll_wbarb_io_in_0_bits_data_rawIn_normDist_T_145)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_subnormFract_T_2 = dshl(ll_wbarb_io_in_0_bits_data_rawIn_fractIn_1, ll_wbarb_io_in_0_bits_data_rawIn_normDist_1)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_subnormFract_T_3 = bits(_ll_wbarb_io_in_0_bits_data_rawIn_subnormFract_T_2, 21, 0)
+  val ll_wbarb_io_in_0_bits_data_rawIn_subnormFract_1 = shl(_ll_wbarb_io_in_0_bits_data_rawIn_subnormFract_T_3, 1)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_5 = xor(ll_wbarb_io_in_0_bits_data_rawIn_normDist_1, 511.U(9.W))
+  val _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_6 = mux(ll_wbarb_io_in_0_bits_data_rawIn_isZeroExpIn_1, _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_5, ll_wbarb_io_in_0_bits_data_rawIn_expIn_1)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_7 = mux(ll_wbarb_io_in_0_bits_data_rawIn_isZeroExpIn_1, 2.U(2.W), 1.U(1.W))
+  val _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_8 = or(128.U(8.W), _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_7)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_9 = add(_ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_6, _ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_8)
+  val ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_1 = tail(_ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_T_9, 1)
+  val ll_wbarb_io_in_0_bits_data_rawIn_isZero_1 = and(ll_wbarb_io_in_0_bits_data_rawIn_isZeroExpIn_1, ll_wbarb_io_in_0_bits_data_rawIn_isZeroFractIn_1)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_isSpecial_T_1 = bits(ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_1, 8, 7)
+  val ll_wbarb_io_in_0_bits_data_rawIn_isSpecial_1 = eq(_ll_wbarb_io_in_0_bits_data_rawIn_isSpecial_T_1, 3.U(2.W))
+  val ll_wbarb_io_in_0_bits_data_rawIn_1 = Wire(RawFloat_3)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_isNaN_T_2 = eq(ll_wbarb_io_in_0_bits_data_rawIn_isZeroFractIn_1, 0.U(1.W))
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_isNaN_T_3 = and(ll_wbarb_io_in_0_bits_data_rawIn_isSpecial_1, _ll_wbarb_io_in_0_bits_data_rawIn_out_isNaN_T_2)
+  ll_wbarb_io_in_0_bits_data_rawIn_1.isNaN := _ll_wbarb_io_in_0_bits_data_rawIn_out_isNaN_T_3
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_isInf_T_1 = and(ll_wbarb_io_in_0_bits_data_rawIn_isSpecial_1, ll_wbarb_io_in_0_bits_data_rawIn_isZeroFractIn_1)
+  ll_wbarb_io_in_0_bits_data_rawIn_1.isInf := _ll_wbarb_io_in_0_bits_data_rawIn_out_isInf_T_1
+  ll_wbarb_io_in_0_bits_data_rawIn_1.isZero := ll_wbarb_io_in_0_bits_data_rawIn_isZero_1
+  ll_wbarb_io_in_0_bits_data_rawIn_1.sign := ll_wbarb_io_in_0_bits_data_rawIn_sign_1
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sExp_T_2 = bits(ll_wbarb_io_in_0_bits_data_rawIn_adjustedExp_1, 8, 0)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sExp_T_3 = cvt(_ll_wbarb_io_in_0_bits_data_rawIn_out_sExp_T_2)
+  ll_wbarb_io_in_0_bits_data_rawIn_1.sExp := _ll_wbarb_io_in_0_bits_data_rawIn_out_sExp_T_3
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_4 = eq(ll_wbarb_io_in_0_bits_data_rawIn_isZero_1, 0.U(1.W))
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_5 = cat(0.U(1.W), _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_4)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_6 = mux(ll_wbarb_io_in_0_bits_data_rawIn_isZeroExpIn_1, ll_wbarb_io_in_0_bits_data_rawIn_subnormFract_1, ll_wbarb_io_in_0_bits_data_rawIn_fractIn_1)
+  val _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_7 = cat(_ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_5, _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_6)
+  ll_wbarb_io_in_0_bits_data_rawIn_1.sig := _ll_wbarb_io_in_0_bits_data_rawIn_out_sig_T_7
+  val _ll_wbarb_io_in_0_bits_data_T_13 = bits(ll_wbarb_io_in_0_bits_data_rawIn_1.sExp, 8, 6)
+  val _ll_wbarb_io_in_0_bits_data_T_14 = mux(ll_wbarb_io_in_0_bits_data_rawIn_1.isZero, 0.U(3.W), _ll_wbarb_io_in_0_bits_data_T_13)
+  val _ll_wbarb_io_in_0_bits_data_T_15 = mux(ll_wbarb_io_in_0_bits_data_rawIn_1.isNaN, 1.U(1.W), 0.U(1.W))
+  val _ll_wbarb_io_in_0_bits_data_T_16 = or(_ll_wbarb_io_in_0_bits_data_T_14, _ll_wbarb_io_in_0_bits_data_T_15)
+  val _ll_wbarb_io_in_0_bits_data_T_17 = cat(ll_wbarb_io_in_0_bits_data_rawIn_1.sign, _ll_wbarb_io_in_0_bits_data_T_16)
+  val _ll_wbarb_io_in_0_bits_data_T_18 = bits(ll_wbarb_io_in_0_bits_data_rawIn_1.sExp, 5, 0)
+  val _ll_wbarb_io_in_0_bits_data_T_19 = cat(_ll_wbarb_io_in_0_bits_data_T_17, _ll_wbarb_io_in_0_bits_data_T_18)
+  val _ll_wbarb_io_in_0_bits_data_T_20 = bits(ll_wbarb_io_in_0_bits_data_rawIn_1.sig, 22, 0)
+  val _ll_wbarb_io_in_0_bits_data_T_21 = cat(_ll_wbarb_io_in_0_bits_data_T_19, _ll_wbarb_io_in_0_bits_data_T_20)
+  val _ll_wbarb_io_in_0_bits_data_swizzledNaN_T = bits(_ll_wbarb_io_in_0_bits_data_T_12, 64, 61)
+  val _ll_wbarb_io_in_0_bits_data_swizzledNaN_T_1 = bits(_ll_wbarb_io_in_0_bits_data_T_12, 51, 32)
+  val _ll_wbarb_io_in_0_bits_data_swizzledNaN_T_2 = andr(_ll_wbarb_io_in_0_bits_data_swizzledNaN_T_1)
+  val _ll_wbarb_io_in_0_bits_data_swizzledNaN_T_3 = bits(_ll_wbarb_io_in_0_bits_data_T_12, 59, 53)
+  val _ll_wbarb_io_in_0_bits_data_swizzledNaN_T_4 = bits(_ll_wbarb_io_in_0_bits_data_T_21, 31, 31)
+  val _ll_wbarb_io_in_0_bits_data_swizzledNaN_T_5 = bits(_ll_wbarb_io_in_0_bits_data_T_12, 51, 32)
+  val _ll_wbarb_io_in_0_bits_data_swizzledNaN_T_6 = bits(_ll_wbarb_io_in_0_bits_data_T_21, 32, 32)
+  val _ll_wbarb_io_in_0_bits_data_swizzledNaN_T_7 = bits(_ll_wbarb_io_in_0_bits_data_T_21, 30, 0)
+  val ll_wbarb_io_in_0_bits_data_swizzledNaN_lo_hi = cat(_ll_wbarb_io_in_0_bits_data_swizzledNaN_T_5, _ll_wbarb_io_in_0_bits_data_swizzledNaN_T_6)
+  val ll_wbarb_io_in_0_bits_data_swizzledNaN_lo = cat(ll_wbarb_io_in_0_bits_data_swizzledNaN_lo_hi, _ll_wbarb_io_in_0_bits_data_swizzledNaN_T_7)
+  val ll_wbarb_io_in_0_bits_data_swizzledNaN_hi_lo = cat(_ll_wbarb_io_in_0_bits_data_swizzledNaN_T_3, _ll_wbarb_io_in_0_bits_data_swizzledNaN_T_4)
+  val ll_wbarb_io_in_0_bits_data_swizzledNaN_hi_hi = cat(_ll_wbarb_io_in_0_bits_data_swizzledNaN_T, _ll_wbarb_io_in_0_bits_data_swizzledNaN_T_2)
+  val ll_wbarb_io_in_0_bits_data_swizzledNaN_hi = cat(ll_wbarb_io_in_0_bits_data_swizzledNaN_hi_hi, ll_wbarb_io_in_0_bits_data_swizzledNaN_hi_lo)
+  val ll_wbarb_io_in_0_bits_data_swizzledNaN = cat(ll_wbarb_io_in_0_bits_data_swizzledNaN_hi, ll_wbarb_io_in_0_bits_data_swizzledNaN_lo)
+  val _ll_wbarb_io_in_0_bits_data_T_22 = bits(_ll_wbarb_io_in_0_bits_data_T_12, 63, 61)
+  val _ll_wbarb_io_in_0_bits_data_T_23 = andr(_ll_wbarb_io_in_0_bits_data_T_22)
+  val _ll_wbarb_io_in_0_bits_data_T_24 = mux(_ll_wbarb_io_in_0_bits_data_T_23, ll_wbarb_io_in_0_bits_data_swizzledNaN, _ll_wbarb_io_in_0_bits_data_T_12)
+  ll_wbarb.io.in[0].bits.data := _ll_wbarb_io_in_0_bits_data_T_24
+  ll_wbarb.io.in[1] := io.from_int
+  val fregfile_io_write_ports_0_wport = Wire(Valid_RegisterFileWritePort)
+  val _fregfile_io_write_ports_0_wport_valid_T = eq(ll_wbarb.io.out.bits.uop.dst_rtype, 1.U(2.W))
+  val _fregfile_io_write_ports_0_wport_valid_T_1 = and(ll_wbarb.io.out.valid, _fregfile_io_write_ports_0_wport_valid_T)
+  fregfile_io_write_ports_0_wport.valid := _fregfile_io_write_ports_0_wport_valid_T_1
+  fregfile_io_write_ports_0_wport.bits.addr := ll_wbarb.io.out.bits.uop.pdst
+  fregfile_io_write_ports_0_wport.bits.data := ll_wbarb.io.out.bits.data
+  ll_wbarb.io.out.ready := 1.U(1.W)
+  val fregfile_io_write_ports_0_REG = Reg(Valid_RegisterFileWritePort, clock)
+  fregfile_io_write_ports_0_REG := fregfile_io_write_ports_0_wport
+  connect(Valid_RegisterFileWritePort, fregfile.io.write_ports[0], fregfile_io_write_ports_0_REG)
+  val _T_3 = asUInt(reset)
+  val _T_4 = eq(_T_3, 0.U(1.W))
+  when (_T_4) {
+    val _T_5 = eq(ll_wbarb.io.in[0].ready, 0.U(1.W))
+    when (_T_5) {
+      val printf = printf(clock, "Assertion failed\n    at fp-pipeline.scala:187 assert (ll_wbarb.io.in(0).ready) // never backpressure the memory unit.\n")
+    }
+    val assert = assert(clock, ll_wbarb.io.in[0].ready, "")
+  }
+  when (io.from_int.valid) {
+    val _T_6 = neq(io.from_int.bits.uop.dst_rtype, 2.U(2.W))
+    val _T_7 = eq(io.from_int.bits.uop.dst_rtype, 1.U(2.W))
+    val _T_8 = and(_T_6, _T_7)
+    val _T_9 = asUInt(reset)
+    val _T_10 = eq(_T_9, 0.U(1.W))
+    when (_T_10) {
+      val _T_11 = eq(_T_8, 0.U(1.W))
+      when (_T_11) {
+        val printf_1 = printf(clock, "Assertion failed\n    at fp-pipeline.scala:188 when (ifpu_resp.valid) { assert (ifpu_resp.bits.uop.rf_wen && ifpu_resp.bits.uop.dst_rtype === RT_FLT) }\n")
+      }
+      val assert_1 = assert(clock, _T_8, "")
+    }
+  }
+  val _fregfile_io_write_ports_1_valid_T = neq(fpu_exe_unit.io.fresp.bits.uop.dst_rtype, 2.U(2.W))
+  val _fregfile_io_write_ports_1_valid_T_1 = and(fpu_exe_unit.io.fresp.valid, _fregfile_io_write_ports_1_valid_T)
+  fregfile.io.write_ports[1].valid := _fregfile_io_write_ports_1_valid_T_1
+  fregfile.io.write_ports[1].bits.addr := fpu_exe_unit.io.fresp.bits.uop.pdst
+  fregfile.io.write_ports[1].bits.data := fpu_exe_unit.io.fresp.bits.data
+  fpu_exe_unit.io.fresp.ready := 1.U(1.W)
+  when (fpu_exe_unit.io.fresp.valid) {
+    val _T_12 = asUInt(reset)
+    val _T_13 = eq(_T_12, 0.U(1.W))
+    when (_T_13) {
+      val _T_14 = eq(fpu_exe_unit.io.fresp.ready, 0.U(1.W))
+      when (_T_14) {
+        val printf_2 = printf(clock, "Assertion failed: No backpressuring the FPU\n    at fp-pipeline.scala:204 assert(eu.io.fresp.ready, \"No backpressuring the FPU\")\n")
+      }
+      val assert_2 = assert(clock, fpu_exe_unit.io.fresp.ready, "")
+    }
+    val _T_15 = neq(fpu_exe_unit.io.fresp.bits.uop.dst_rtype, 2.U(2.W))
+    val _T_16 = asUInt(reset)
+    val _T_17 = eq(_T_16, 0.U(1.W))
+    when (_T_17) {
+      val _T_18 = eq(_T_15, 0.U(1.W))
+      when (_T_18) {
+        val printf_3 = printf(clock, "Assertion failed: rf_wen must be high here\n    at fp-pipeline.scala:205 assert(eu.io.fresp.bits.uop.rf_wen, \"rf_wen must be high here\")\n")
+      }
+      val assert_3 = assert(clock, _T_15, "")
+    }
+    val _T_19 = eq(fpu_exe_unit.io.fresp.bits.uop.dst_rtype, 1.U(2.W))
+    val _T_20 = asUInt(reset)
+    val _T_21 = eq(_T_20, 0.U(1.W))
+    when (_T_21) {
+      val _T_22 = eq(_T_19, 0.U(1.W))
+      when (_T_22) {
+        val printf_4 = printf(clock, "Assertion failed: wb type must be FLT for fpu\n    at fp-pipeline.scala:206 assert(eu.io.fresp.bits.uop.dst_rtype === RT_FLT, \"wb type must be FLT for fpu\")\n")
+      }
+      val assert_4 = assert(clock, _T_19, "")
+    }
+  }
+  val fpiu_is_sdq = eq(fpu_exe_unit.io.ll_iresp.bits.uop.uopc, 2.U(7.W))
+  val _io_to_int_valid_T = and(fpu_exe_unit.io.ll_iresp.ready, fpu_exe_unit.io.ll_iresp.valid)
+  val _io_to_int_valid_T_1 = eq(fpiu_is_sdq, 0.U(1.W))
+  val _io_to_int_valid_T_2 = and(_io_to_int_valid_T, _io_to_int_valid_T_1)
+  io.to_int.valid := _io_to_int_valid_T_2
+  val _io_to_sdq_valid_T = and(fpu_exe_unit.io.ll_iresp.ready, fpu_exe_unit.io.ll_iresp.valid)
+  val _io_to_sdq_valid_T_1 = and(_io_to_sdq_valid_T, fpiu_is_sdq)
+  io.to_sdq.valid := _io_to_sdq_valid_T_1
+  io.to_int.bits := fpu_exe_unit.io.ll_iresp.bits
+  io.to_sdq.bits := fpu_exe_unit.io.ll_iresp.bits
+  val _fpu_exe_unit_io_ll_iresp_ready_T = and(io.to_sdq.ready, io.to_int.ready)
+  fpu_exe_unit.io.ll_iresp.ready := _fpu_exe_unit_io_ll_iresp_ready_T
+  io.wakeups[0].valid := ll_wbarb.io.out.valid
+  io.wakeups[0].bits := ll_wbarb.io.out.bits
+  ll_wbarb.io.out.ready := 1.U(1.W)
+  val _io_wakeups_1_valid_T = eq(fpu_exe_unit.io.fresp.bits.uop.dst_rtype, 1.U(2.W))
+  val _io_wakeups_1_valid_T_1 = and(fpu_exe_unit.io.fresp.valid, _io_wakeups_1_valid_T)
+  io.wakeups[1].valid := _io_wakeups_1_valid_T_1
+  io.wakeups[1].bits := fpu_exe_unit.io.fresp.bits
+  val _T_23 = and(fpu_exe_unit.io.fresp.valid, fpu_exe_unit.io.fresp.bits.uop.uses_ldq)
+  val _T_24 = eq(_T_23, 0.U(1.W))
+  val _T_25 = asUInt(reset)
+  val _T_26 = eq(_T_25, 0.U(1.W))
+  when (_T_26) {
+    val _T_27 = eq(_T_24, 0.U(1.W))
+    when (_T_27) {
+      val printf_5 = printf(clock, "Assertion failed\n    at fp-pipeline.scala:248 assert(!(exe_resp.valid && wb_uop.uses_ldq))\n")
+    }
+    val assert_5 = assert(clock, _T_24, "")
+  }
+  val _T_28 = and(fpu_exe_unit.io.fresp.valid, fpu_exe_unit.io.fresp.bits.uop.uses_stq)
+  val _T_29 = eq(_T_28, 0.U(1.W))
+  val _T_30 = asUInt(reset)
+  val _T_31 = eq(_T_30, 0.U(1.W))
+  when (_T_31) {
+    val _T_32 = eq(_T_29, 0.U(1.W))
+    when (_T_32) {
+      val printf_6 = printf(clock, "Assertion failed\n    at fp-pipeline.scala:249 assert(!(exe_resp.valid && wb_uop.uses_stq))\n")
+    }
+    val assert_6 = assert(clock, _T_29, "")
+  }
+  val _T_33 = and(fpu_exe_unit.io.fresp.valid, fpu_exe_unit.io.fresp.bits.uop.is_amo)
+  val _T_34 = eq(_T_33, 0.U(1.W))
+  val _T_35 = asUInt(reset)
+  val _T_36 = eq(_T_35, 0.U(1.W))
+  when (_T_36) {
+    val _T_37 = eq(_T_34, 0.U(1.W))
+    when (_T_37) {
+      val printf_7 = printf(clock, "Assertion failed\n    at fp-pipeline.scala:250 assert(!(exe_resp.valid && wb_uop.is_amo))\n")
+    }
+    val assert_7 = assert(clock, _T_34, "")
+  }
+  val io_debug_wb_wdata_0_unrecoded_rawIn_exp = bits(io.wakeups[0].bits.data, 63, 52)
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_isZero_T = bits(io_debug_wb_wdata_0_unrecoded_rawIn_exp, 11, 9)
+  val io_debug_wb_wdata_0_unrecoded_rawIn_isZero = eq(_io_debug_wb_wdata_0_unrecoded_rawIn_isZero_T, 0.U(1.W))
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_isSpecial_T = bits(io_debug_wb_wdata_0_unrecoded_rawIn_exp, 11, 10)
+  val io_debug_wb_wdata_0_unrecoded_rawIn_isSpecial = eq(_io_debug_wb_wdata_0_unrecoded_rawIn_isSpecial_T, 3.U(2.W))
+  val io_debug_wb_wdata_0_unrecoded_rawIn = Wire(RawFloat_2)
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_out_isNaN_T = bits(io_debug_wb_wdata_0_unrecoded_rawIn_exp, 9, 9)
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_out_isNaN_T_1 = and(io_debug_wb_wdata_0_unrecoded_rawIn_isSpecial, _io_debug_wb_wdata_0_unrecoded_rawIn_out_isNaN_T)
+  io_debug_wb_wdata_0_unrecoded_rawIn.isNaN := _io_debug_wb_wdata_0_unrecoded_rawIn_out_isNaN_T_1
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_out_isInf_T = bits(io_debug_wb_wdata_0_unrecoded_rawIn_exp, 9, 9)
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_out_isInf_T_1 = eq(_io_debug_wb_wdata_0_unrecoded_rawIn_out_isInf_T, 0.U(1.W))
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_out_isInf_T_2 = and(io_debug_wb_wdata_0_unrecoded_rawIn_isSpecial, _io_debug_wb_wdata_0_unrecoded_rawIn_out_isInf_T_1)
+  io_debug_wb_wdata_0_unrecoded_rawIn.isInf := _io_debug_wb_wdata_0_unrecoded_rawIn_out_isInf_T_2
+  io_debug_wb_wdata_0_unrecoded_rawIn.isZero := io_debug_wb_wdata_0_unrecoded_rawIn_isZero
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_out_sign_T = bits(io.wakeups[0].bits.data, 64, 64)
+  io_debug_wb_wdata_0_unrecoded_rawIn.sign := _io_debug_wb_wdata_0_unrecoded_rawIn_out_sign_T
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_out_sExp_T = cvt(io_debug_wb_wdata_0_unrecoded_rawIn_exp)
+  io_debug_wb_wdata_0_unrecoded_rawIn.sExp := _io_debug_wb_wdata_0_unrecoded_rawIn_out_sExp_T
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_out_sig_T = eq(io_debug_wb_wdata_0_unrecoded_rawIn_isZero, 0.U(1.W))
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_out_sig_T_1 = cat(0.U(1.W), _io_debug_wb_wdata_0_unrecoded_rawIn_out_sig_T)
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_out_sig_T_2 = bits(io.wakeups[0].bits.data, 51, 0)
+  val _io_debug_wb_wdata_0_unrecoded_rawIn_out_sig_T_3 = cat(_io_debug_wb_wdata_0_unrecoded_rawIn_out_sig_T_1, _io_debug_wb_wdata_0_unrecoded_rawIn_out_sig_T_2)
+  io_debug_wb_wdata_0_unrecoded_rawIn.sig := _io_debug_wb_wdata_0_unrecoded_rawIn_out_sig_T_3
+  val io_debug_wb_wdata_0_unrecoded_isSubnormal = lt(io_debug_wb_wdata_0_unrecoded_rawIn.sExp, (1026).S(12.W))
+  val _io_debug_wb_wdata_0_unrecoded_denormShiftDist_T = bits(io_debug_wb_wdata_0_unrecoded_rawIn.sExp, 5, 0)
+  val _io_debug_wb_wdata_0_unrecoded_denormShiftDist_T_1 = sub(1.U(1.W), _io_debug_wb_wdata_0_unrecoded_denormShiftDist_T)
+  val io_debug_wb_wdata_0_unrecoded_denormShiftDist = tail(_io_debug_wb_wdata_0_unrecoded_denormShiftDist_T_1, 1)
+  val _io_debug_wb_wdata_0_unrecoded_denormFract_T = shr(io_debug_wb_wdata_0_unrecoded_rawIn.sig, 1)
+  val _io_debug_wb_wdata_0_unrecoded_denormFract_T_1 = dshr(_io_debug_wb_wdata_0_unrecoded_denormFract_T, io_debug_wb_wdata_0_unrecoded_denormShiftDist)
+  val io_debug_wb_wdata_0_unrecoded_denormFract = bits(_io_debug_wb_wdata_0_unrecoded_denormFract_T_1, 51, 0)
+  val _io_debug_wb_wdata_0_unrecoded_expOut_T = bits(io_debug_wb_wdata_0_unrecoded_rawIn.sExp, 10, 0)
+  val _io_debug_wb_wdata_0_unrecoded_expOut_T_1 = sub(_io_debug_wb_wdata_0_unrecoded_expOut_T, 1025.U(11.W))
+  val _io_debug_wb_wdata_0_unrecoded_expOut_T_2 = tail(_io_debug_wb_wdata_0_unrecoded_expOut_T_1, 1)
+  val _io_debug_wb_wdata_0_unrecoded_expOut_T_3 = mux(io_debug_wb_wdata_0_unrecoded_isSubnormal, 0.U(1.W), _io_debug_wb_wdata_0_unrecoded_expOut_T_2)
+  val _io_debug_wb_wdata_0_unrecoded_expOut_T_4 = or(io_debug_wb_wdata_0_unrecoded_rawIn.isNaN, io_debug_wb_wdata_0_unrecoded_rawIn.isInf)
+  val _io_debug_wb_wdata_0_unrecoded_expOut_T_5 = mux(_io_debug_wb_wdata_0_unrecoded_expOut_T_4, 2047.U(11.W), 0.U(11.W))
+  val io_debug_wb_wdata_0_unrecoded_expOut = or(_io_debug_wb_wdata_0_unrecoded_expOut_T_3, _io_debug_wb_wdata_0_unrecoded_expOut_T_5)
+  val _io_debug_wb_wdata_0_unrecoded_fractOut_T = bits(io_debug_wb_wdata_0_unrecoded_rawIn.sig, 51, 0)
+  val _io_debug_wb_wdata_0_unrecoded_fractOut_T_1 = mux(io_debug_wb_wdata_0_unrecoded_rawIn.isInf, 0.U(1.W), _io_debug_wb_wdata_0_unrecoded_fractOut_T)
+  val io_debug_wb_wdata_0_unrecoded_fractOut = mux(io_debug_wb_wdata_0_unrecoded_isSubnormal, io_debug_wb_wdata_0_unrecoded_denormFract, _io_debug_wb_wdata_0_unrecoded_fractOut_T_1)
+  val io_debug_wb_wdata_0_unrecoded_hi = cat(io_debug_wb_wdata_0_unrecoded_rawIn.sign, io_debug_wb_wdata_0_unrecoded_expOut)
+  val io_debug_wb_wdata_0_unrecoded = cat(io_debug_wb_wdata_0_unrecoded_hi, io_debug_wb_wdata_0_unrecoded_fractOut)
+  val _io_debug_wb_wdata_0_prevRecoded_T = bits(io.wakeups[0].bits.data, 31, 31)
+  val _io_debug_wb_wdata_0_prevRecoded_T_1 = bits(io.wakeups[0].bits.data, 52, 52)
+  val _io_debug_wb_wdata_0_prevRecoded_T_2 = bits(io.wakeups[0].bits.data, 30, 0)
+  val io_debug_wb_wdata_0_prevRecoded_hi = cat(_io_debug_wb_wdata_0_prevRecoded_T, _io_debug_wb_wdata_0_prevRecoded_T_1)
+  val io_debug_wb_wdata_0_prevRecoded = cat(io_debug_wb_wdata_0_prevRecoded_hi, _io_debug_wb_wdata_0_prevRecoded_T_2)
+  val io_debug_wb_wdata_0_prevUnrecoded_rawIn_exp = bits(io_debug_wb_wdata_0_prevRecoded, 31, 23)
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_isZero_T = bits(io_debug_wb_wdata_0_prevUnrecoded_rawIn_exp, 8, 6)
+  val io_debug_wb_wdata_0_prevUnrecoded_rawIn_isZero = eq(_io_debug_wb_wdata_0_prevUnrecoded_rawIn_isZero_T, 0.U(1.W))
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_isSpecial_T = bits(io_debug_wb_wdata_0_prevUnrecoded_rawIn_exp, 8, 7)
+  val io_debug_wb_wdata_0_prevUnrecoded_rawIn_isSpecial = eq(_io_debug_wb_wdata_0_prevUnrecoded_rawIn_isSpecial_T, 3.U(2.W))
+  val io_debug_wb_wdata_0_prevUnrecoded_rawIn = Wire(RawFloat_3)
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_isNaN_T = bits(io_debug_wb_wdata_0_prevUnrecoded_rawIn_exp, 6, 6)
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_isNaN_T_1 = and(io_debug_wb_wdata_0_prevUnrecoded_rawIn_isSpecial, _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_isNaN_T)
+  io_debug_wb_wdata_0_prevUnrecoded_rawIn.isNaN := _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_isNaN_T_1
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_isInf_T = bits(io_debug_wb_wdata_0_prevUnrecoded_rawIn_exp, 6, 6)
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_isInf_T_1 = eq(_io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_isInf_T, 0.U(1.W))
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_isInf_T_2 = and(io_debug_wb_wdata_0_prevUnrecoded_rawIn_isSpecial, _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_isInf_T_1)
+  io_debug_wb_wdata_0_prevUnrecoded_rawIn.isInf := _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_isInf_T_2
+  io_debug_wb_wdata_0_prevUnrecoded_rawIn.isZero := io_debug_wb_wdata_0_prevUnrecoded_rawIn_isZero
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sign_T = bits(io_debug_wb_wdata_0_prevRecoded, 32, 32)
+  io_debug_wb_wdata_0_prevUnrecoded_rawIn.sign := _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sign_T
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sExp_T = cvt(io_debug_wb_wdata_0_prevUnrecoded_rawIn_exp)
+  io_debug_wb_wdata_0_prevUnrecoded_rawIn.sExp := _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sExp_T
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sig_T = eq(io_debug_wb_wdata_0_prevUnrecoded_rawIn_isZero, 0.U(1.W))
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sig_T_1 = cat(0.U(1.W), _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sig_T)
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sig_T_2 = bits(io_debug_wb_wdata_0_prevRecoded, 22, 0)
+  val _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sig_T_3 = cat(_io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sig_T_1, _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sig_T_2)
+  io_debug_wb_wdata_0_prevUnrecoded_rawIn.sig := _io_debug_wb_wdata_0_prevUnrecoded_rawIn_out_sig_T_3
+  val io_debug_wb_wdata_0_prevUnrecoded_isSubnormal = lt(io_debug_wb_wdata_0_prevUnrecoded_rawIn.sExp, (130).S(9.W))
+  val _io_debug_wb_wdata_0_prevUnrecoded_denormShiftDist_T = bits(io_debug_wb_wdata_0_prevUnrecoded_rawIn.sExp, 4, 0)
+  val _io_debug_wb_wdata_0_prevUnrecoded_denormShiftDist_T_1 = sub(1.U(1.W), _io_debug_wb_wdata_0_prevUnrecoded_denormShiftDist_T)
+  val io_debug_wb_wdata_0_prevUnrecoded_denormShiftDist = tail(_io_debug_wb_wdata_0_prevUnrecoded_denormShiftDist_T_1, 1)
+  val _io_debug_wb_wdata_0_prevUnrecoded_denormFract_T = shr(io_debug_wb_wdata_0_prevUnrecoded_rawIn.sig, 1)
+  val _io_debug_wb_wdata_0_prevUnrecoded_denormFract_T_1 = dshr(_io_debug_wb_wdata_0_prevUnrecoded_denormFract_T, io_debug_wb_wdata_0_prevUnrecoded_denormShiftDist)
+  val io_debug_wb_wdata_0_prevUnrecoded_denormFract = bits(_io_debug_wb_wdata_0_prevUnrecoded_denormFract_T_1, 22, 0)
+  val _io_debug_wb_wdata_0_prevUnrecoded_expOut_T = bits(io_debug_wb_wdata_0_prevUnrecoded_rawIn.sExp, 7, 0)
+  val _io_debug_wb_wdata_0_prevUnrecoded_expOut_T_1 = sub(_io_debug_wb_wdata_0_prevUnrecoded_expOut_T, 129.U(8.W))
+  val _io_debug_wb_wdata_0_prevUnrecoded_expOut_T_2 = tail(_io_debug_wb_wdata_0_prevUnrecoded_expOut_T_1, 1)
+  val _io_debug_wb_wdata_0_prevUnrecoded_expOut_T_3 = mux(io_debug_wb_wdata_0_prevUnrecoded_isSubnormal, 0.U(1.W), _io_debug_wb_wdata_0_prevUnrecoded_expOut_T_2)
+  val _io_debug_wb_wdata_0_prevUnrecoded_expOut_T_4 = or(io_debug_wb_wdata_0_prevUnrecoded_rawIn.isNaN, io_debug_wb_wdata_0_prevUnrecoded_rawIn.isInf)
+  val _io_debug_wb_wdata_0_prevUnrecoded_expOut_T_5 = mux(_io_debug_wb_wdata_0_prevUnrecoded_expOut_T_4, 255.U(8.W), 0.U(8.W))
+  val io_debug_wb_wdata_0_prevUnrecoded_expOut = or(_io_debug_wb_wdata_0_prevUnrecoded_expOut_T_3, _io_debug_wb_wdata_0_prevUnrecoded_expOut_T_5)
+  val _io_debug_wb_wdata_0_prevUnrecoded_fractOut_T = bits(io_debug_wb_wdata_0_prevUnrecoded_rawIn.sig, 22, 0)
+  val _io_debug_wb_wdata_0_prevUnrecoded_fractOut_T_1 = mux(io_debug_wb_wdata_0_prevUnrecoded_rawIn.isInf, 0.U(1.W), _io_debug_wb_wdata_0_prevUnrecoded_fractOut_T)
+  val io_debug_wb_wdata_0_prevUnrecoded_fractOut = mux(io_debug_wb_wdata_0_prevUnrecoded_isSubnormal, io_debug_wb_wdata_0_prevUnrecoded_denormFract, _io_debug_wb_wdata_0_prevUnrecoded_fractOut_T_1)
+  val io_debug_wb_wdata_0_prevUnrecoded_hi = cat(io_debug_wb_wdata_0_prevUnrecoded_rawIn.sign, io_debug_wb_wdata_0_prevUnrecoded_expOut)
+  val io_debug_wb_wdata_0_prevUnrecoded = cat(io_debug_wb_wdata_0_prevUnrecoded_hi, io_debug_wb_wdata_0_prevUnrecoded_fractOut)
+  val _io_debug_wb_wdata_0_T = shr(io_debug_wb_wdata_0_unrecoded, 32)
+  val _io_debug_wb_wdata_0_T_1 = bits(io.wakeups[0].bits.data, 63, 61)
+  val _io_debug_wb_wdata_0_T_2 = andr(_io_debug_wb_wdata_0_T_1)
+  val _io_debug_wb_wdata_0_T_3 = bits(io_debug_wb_wdata_0_unrecoded, 31, 0)
+  val _io_debug_wb_wdata_0_T_4 = mux(_io_debug_wb_wdata_0_T_2, io_debug_wb_wdata_0_prevUnrecoded, _io_debug_wb_wdata_0_T_3)
+  val _io_debug_wb_wdata_0_T_5 = cat(_io_debug_wb_wdata_0_T, _io_debug_wb_wdata_0_T_4)
+  io.debug_wb_wdata[0] := _io_debug_wb_wdata_0_T_5
+  val io_debug_wb_wdata_1_unrecoded_rawIn_exp = bits(io.wakeups[1].bits.data, 63, 52)
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_isZero_T = bits(io_debug_wb_wdata_1_unrecoded_rawIn_exp, 11, 9)
+  val io_debug_wb_wdata_1_unrecoded_rawIn_isZero = eq(_io_debug_wb_wdata_1_unrecoded_rawIn_isZero_T, 0.U(1.W))
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_isSpecial_T = bits(io_debug_wb_wdata_1_unrecoded_rawIn_exp, 11, 10)
+  val io_debug_wb_wdata_1_unrecoded_rawIn_isSpecial = eq(_io_debug_wb_wdata_1_unrecoded_rawIn_isSpecial_T, 3.U(2.W))
+  val io_debug_wb_wdata_1_unrecoded_rawIn = Wire(RawFloat_2)
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_out_isNaN_T = bits(io_debug_wb_wdata_1_unrecoded_rawIn_exp, 9, 9)
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_out_isNaN_T_1 = and(io_debug_wb_wdata_1_unrecoded_rawIn_isSpecial, _io_debug_wb_wdata_1_unrecoded_rawIn_out_isNaN_T)
+  io_debug_wb_wdata_1_unrecoded_rawIn.isNaN := _io_debug_wb_wdata_1_unrecoded_rawIn_out_isNaN_T_1
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_out_isInf_T = bits(io_debug_wb_wdata_1_unrecoded_rawIn_exp, 9, 9)
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_out_isInf_T_1 = eq(_io_debug_wb_wdata_1_unrecoded_rawIn_out_isInf_T, 0.U(1.W))
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_out_isInf_T_2 = and(io_debug_wb_wdata_1_unrecoded_rawIn_isSpecial, _io_debug_wb_wdata_1_unrecoded_rawIn_out_isInf_T_1)
+  io_debug_wb_wdata_1_unrecoded_rawIn.isInf := _io_debug_wb_wdata_1_unrecoded_rawIn_out_isInf_T_2
+  io_debug_wb_wdata_1_unrecoded_rawIn.isZero := io_debug_wb_wdata_1_unrecoded_rawIn_isZero
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_out_sign_T = bits(io.wakeups[1].bits.data, 64, 64)
+  io_debug_wb_wdata_1_unrecoded_rawIn.sign := _io_debug_wb_wdata_1_unrecoded_rawIn_out_sign_T
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_out_sExp_T = cvt(io_debug_wb_wdata_1_unrecoded_rawIn_exp)
+  io_debug_wb_wdata_1_unrecoded_rawIn.sExp := _io_debug_wb_wdata_1_unrecoded_rawIn_out_sExp_T
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_out_sig_T = eq(io_debug_wb_wdata_1_unrecoded_rawIn_isZero, 0.U(1.W))
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_out_sig_T_1 = cat(0.U(1.W), _io_debug_wb_wdata_1_unrecoded_rawIn_out_sig_T)
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_out_sig_T_2 = bits(io.wakeups[1].bits.data, 51, 0)
+  val _io_debug_wb_wdata_1_unrecoded_rawIn_out_sig_T_3 = cat(_io_debug_wb_wdata_1_unrecoded_rawIn_out_sig_T_1, _io_debug_wb_wdata_1_unrecoded_rawIn_out_sig_T_2)
+  io_debug_wb_wdata_1_unrecoded_rawIn.sig := _io_debug_wb_wdata_1_unrecoded_rawIn_out_sig_T_3
+  val io_debug_wb_wdata_1_unrecoded_isSubnormal = lt(io_debug_wb_wdata_1_unrecoded_rawIn.sExp, (1026).S(12.W))
+  val _io_debug_wb_wdata_1_unrecoded_denormShiftDist_T = bits(io_debug_wb_wdata_1_unrecoded_rawIn.sExp, 5, 0)
+  val _io_debug_wb_wdata_1_unrecoded_denormShiftDist_T_1 = sub(1.U(1.W), _io_debug_wb_wdata_1_unrecoded_denormShiftDist_T)
+  val io_debug_wb_wdata_1_unrecoded_denormShiftDist = tail(_io_debug_wb_wdata_1_unrecoded_denormShiftDist_T_1, 1)
+  val _io_debug_wb_wdata_1_unrecoded_denormFract_T = shr(io_debug_wb_wdata_1_unrecoded_rawIn.sig, 1)
+  val _io_debug_wb_wdata_1_unrecoded_denormFract_T_1 = dshr(_io_debug_wb_wdata_1_unrecoded_denormFract_T, io_debug_wb_wdata_1_unrecoded_denormShiftDist)
+  val io_debug_wb_wdata_1_unrecoded_denormFract = bits(_io_debug_wb_wdata_1_unrecoded_denormFract_T_1, 51, 0)
+  val _io_debug_wb_wdata_1_unrecoded_expOut_T = bits(io_debug_wb_wdata_1_unrecoded_rawIn.sExp, 10, 0)
+  val _io_debug_wb_wdata_1_unrecoded_expOut_T_1 = sub(_io_debug_wb_wdata_1_unrecoded_expOut_T, 1025.U(11.W))
+  val _io_debug_wb_wdata_1_unrecoded_expOut_T_2 = tail(_io_debug_wb_wdata_1_unrecoded_expOut_T_1, 1)
+  val _io_debug_wb_wdata_1_unrecoded_expOut_T_3 = mux(io_debug_wb_wdata_1_unrecoded_isSubnormal, 0.U(1.W), _io_debug_wb_wdata_1_unrecoded_expOut_T_2)
+  val _io_debug_wb_wdata_1_unrecoded_expOut_T_4 = or(io_debug_wb_wdata_1_unrecoded_rawIn.isNaN, io_debug_wb_wdata_1_unrecoded_rawIn.isInf)
+  val _io_debug_wb_wdata_1_unrecoded_expOut_T_5 = mux(_io_debug_wb_wdata_1_unrecoded_expOut_T_4, 2047.U(11.W), 0.U(11.W))
+  val io_debug_wb_wdata_1_unrecoded_expOut = or(_io_debug_wb_wdata_1_unrecoded_expOut_T_3, _io_debug_wb_wdata_1_unrecoded_expOut_T_5)
+  val _io_debug_wb_wdata_1_unrecoded_fractOut_T = bits(io_debug_wb_wdata_1_unrecoded_rawIn.sig, 51, 0)
+  val _io_debug_wb_wdata_1_unrecoded_fractOut_T_1 = mux(io_debug_wb_wdata_1_unrecoded_rawIn.isInf, 0.U(1.W), _io_debug_wb_wdata_1_unrecoded_fractOut_T)
+  val io_debug_wb_wdata_1_unrecoded_fractOut = mux(io_debug_wb_wdata_1_unrecoded_isSubnormal, io_debug_wb_wdata_1_unrecoded_denormFract, _io_debug_wb_wdata_1_unrecoded_fractOut_T_1)
+  val io_debug_wb_wdata_1_unrecoded_hi = cat(io_debug_wb_wdata_1_unrecoded_rawIn.sign, io_debug_wb_wdata_1_unrecoded_expOut)
+  val io_debug_wb_wdata_1_unrecoded = cat(io_debug_wb_wdata_1_unrecoded_hi, io_debug_wb_wdata_1_unrecoded_fractOut)
+  val _io_debug_wb_wdata_1_prevRecoded_T = bits(io.wakeups[1].bits.data, 31, 31)
+  val _io_debug_wb_wdata_1_prevRecoded_T_1 = bits(io.wakeups[1].bits.data, 52, 52)
+  val _io_debug_wb_wdata_1_prevRecoded_T_2 = bits(io.wakeups[1].bits.data, 30, 0)
+  val io_debug_wb_wdata_1_prevRecoded_hi = cat(_io_debug_wb_wdata_1_prevRecoded_T, _io_debug_wb_wdata_1_prevRecoded_T_1)
+  val io_debug_wb_wdata_1_prevRecoded = cat(io_debug_wb_wdata_1_prevRecoded_hi, _io_debug_wb_wdata_1_prevRecoded_T_2)
+  val io_debug_wb_wdata_1_prevUnrecoded_rawIn_exp = bits(io_debug_wb_wdata_1_prevRecoded, 31, 23)
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_isZero_T = bits(io_debug_wb_wdata_1_prevUnrecoded_rawIn_exp, 8, 6)
+  val io_debug_wb_wdata_1_prevUnrecoded_rawIn_isZero = eq(_io_debug_wb_wdata_1_prevUnrecoded_rawIn_isZero_T, 0.U(1.W))
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_isSpecial_T = bits(io_debug_wb_wdata_1_prevUnrecoded_rawIn_exp, 8, 7)
+  val io_debug_wb_wdata_1_prevUnrecoded_rawIn_isSpecial = eq(_io_debug_wb_wdata_1_prevUnrecoded_rawIn_isSpecial_T, 3.U(2.W))
+  val io_debug_wb_wdata_1_prevUnrecoded_rawIn = Wire(RawFloat_3)
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_isNaN_T = bits(io_debug_wb_wdata_1_prevUnrecoded_rawIn_exp, 6, 6)
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_isNaN_T_1 = and(io_debug_wb_wdata_1_prevUnrecoded_rawIn_isSpecial, _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_isNaN_T)
+  io_debug_wb_wdata_1_prevUnrecoded_rawIn.isNaN := _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_isNaN_T_1
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_isInf_T = bits(io_debug_wb_wdata_1_prevUnrecoded_rawIn_exp, 6, 6)
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_isInf_T_1 = eq(_io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_isInf_T, 0.U(1.W))
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_isInf_T_2 = and(io_debug_wb_wdata_1_prevUnrecoded_rawIn_isSpecial, _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_isInf_T_1)
+  io_debug_wb_wdata_1_prevUnrecoded_rawIn.isInf := _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_isInf_T_2
+  io_debug_wb_wdata_1_prevUnrecoded_rawIn.isZero := io_debug_wb_wdata_1_prevUnrecoded_rawIn_isZero
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sign_T = bits(io_debug_wb_wdata_1_prevRecoded, 32, 32)
+  io_debug_wb_wdata_1_prevUnrecoded_rawIn.sign := _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sign_T
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sExp_T = cvt(io_debug_wb_wdata_1_prevUnrecoded_rawIn_exp)
+  io_debug_wb_wdata_1_prevUnrecoded_rawIn.sExp := _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sExp_T
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sig_T = eq(io_debug_wb_wdata_1_prevUnrecoded_rawIn_isZero, 0.U(1.W))
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sig_T_1 = cat(0.U(1.W), _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sig_T)
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sig_T_2 = bits(io_debug_wb_wdata_1_prevRecoded, 22, 0)
+  val _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sig_T_3 = cat(_io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sig_T_1, _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sig_T_2)
+  io_debug_wb_wdata_1_prevUnrecoded_rawIn.sig := _io_debug_wb_wdata_1_prevUnrecoded_rawIn_out_sig_T_3
+  val io_debug_wb_wdata_1_prevUnrecoded_isSubnormal = lt(io_debug_wb_wdata_1_prevUnrecoded_rawIn.sExp, (130).S(9.W))
+  val _io_debug_wb_wdata_1_prevUnrecoded_denormShiftDist_T = bits(io_debug_wb_wdata_1_prevUnrecoded_rawIn.sExp, 4, 0)
+  val _io_debug_wb_wdata_1_prevUnrecoded_denormShiftDist_T_1 = sub(1.U(1.W), _io_debug_wb_wdata_1_prevUnrecoded_denormShiftDist_T)
+  val io_debug_wb_wdata_1_prevUnrecoded_denormShiftDist = tail(_io_debug_wb_wdata_1_prevUnrecoded_denormShiftDist_T_1, 1)
+  val _io_debug_wb_wdata_1_prevUnrecoded_denormFract_T = shr(io_debug_wb_wdata_1_prevUnrecoded_rawIn.sig, 1)
+  val _io_debug_wb_wdata_1_prevUnrecoded_denormFract_T_1 = dshr(_io_debug_wb_wdata_1_prevUnrecoded_denormFract_T, io_debug_wb_wdata_1_prevUnrecoded_denormShiftDist)
+  val io_debug_wb_wdata_1_prevUnrecoded_denormFract = bits(_io_debug_wb_wdata_1_prevUnrecoded_denormFract_T_1, 22, 0)
+  val _io_debug_wb_wdata_1_prevUnrecoded_expOut_T = bits(io_debug_wb_wdata_1_prevUnrecoded_rawIn.sExp, 7, 0)
+  val _io_debug_wb_wdata_1_prevUnrecoded_expOut_T_1 = sub(_io_debug_wb_wdata_1_prevUnrecoded_expOut_T, 129.U(8.W))
+  val _io_debug_wb_wdata_1_prevUnrecoded_expOut_T_2 = tail(_io_debug_wb_wdata_1_prevUnrecoded_expOut_T_1, 1)
+  val _io_debug_wb_wdata_1_prevUnrecoded_expOut_T_3 = mux(io_debug_wb_wdata_1_prevUnrecoded_isSubnormal, 0.U(1.W), _io_debug_wb_wdata_1_prevUnrecoded_expOut_T_2)
+  val _io_debug_wb_wdata_1_prevUnrecoded_expOut_T_4 = or(io_debug_wb_wdata_1_prevUnrecoded_rawIn.isNaN, io_debug_wb_wdata_1_prevUnrecoded_rawIn.isInf)
+  val _io_debug_wb_wdata_1_prevUnrecoded_expOut_T_5 = mux(_io_debug_wb_wdata_1_prevUnrecoded_expOut_T_4, 255.U(8.W), 0.U(8.W))
+  val io_debug_wb_wdata_1_prevUnrecoded_expOut = or(_io_debug_wb_wdata_1_prevUnrecoded_expOut_T_3, _io_debug_wb_wdata_1_prevUnrecoded_expOut_T_5)
+  val _io_debug_wb_wdata_1_prevUnrecoded_fractOut_T = bits(io_debug_wb_wdata_1_prevUnrecoded_rawIn.sig, 22, 0)
+  val _io_debug_wb_wdata_1_prevUnrecoded_fractOut_T_1 = mux(io_debug_wb_wdata_1_prevUnrecoded_rawIn.isInf, 0.U(1.W), _io_debug_wb_wdata_1_prevUnrecoded_fractOut_T)
+  val io_debug_wb_wdata_1_prevUnrecoded_fractOut = mux(io_debug_wb_wdata_1_prevUnrecoded_isSubnormal, io_debug_wb_wdata_1_prevUnrecoded_denormFract, _io_debug_wb_wdata_1_prevUnrecoded_fractOut_T_1)
+  val io_debug_wb_wdata_1_prevUnrecoded_hi = cat(io_debug_wb_wdata_1_prevUnrecoded_rawIn.sign, io_debug_wb_wdata_1_prevUnrecoded_expOut)
+  val io_debug_wb_wdata_1_prevUnrecoded = cat(io_debug_wb_wdata_1_prevUnrecoded_hi, io_debug_wb_wdata_1_prevUnrecoded_fractOut)
+  val _io_debug_wb_wdata_1_T = shr(io_debug_wb_wdata_1_unrecoded, 32)
+  val _io_debug_wb_wdata_1_T_1 = bits(io.wakeups[1].bits.data, 63, 61)
+  val _io_debug_wb_wdata_1_T_2 = andr(_io_debug_wb_wdata_1_T_1)
+  val _io_debug_wb_wdata_1_T_3 = bits(io_debug_wb_wdata_1_unrecoded, 31, 0)
+  val _io_debug_wb_wdata_1_T_4 = mux(_io_debug_wb_wdata_1_T_2, io_debug_wb_wdata_1_prevUnrecoded, _io_debug_wb_wdata_1_T_3)
+  val _io_debug_wb_wdata_1_T_5 = cat(_io_debug_wb_wdata_1_T, _io_debug_wb_wdata_1_T_4)
+  io.debug_wb_wdata[1] := _io_debug_wb_wdata_1_T_5
+  fpu_exe_unit.io.fcsr_rm := io.fcsr_rm
+  connect(MStatus, fpu_exe_unit.io.status, io.status)
+  fpu_exe_unit.io.req.bits.kill := io.flush_pipeline
+}

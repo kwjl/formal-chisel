@@ -1,0 +1,36 @@
+{
+  "design": "64 Large BOOM v4 tiles on the native platform",
+  "sha256": "7c06d635cd84bc94dbbdc3aa1c98f9f3fc07e7f9057b2321d6a03500c4d44151",
+  "seconds": {
+    "native": [
+      5.244305000058375,
+      5.188273791922256,
+      4.942095333011821
+    ],
+    "scala": [
+      46.13532000000123,
+      45.914808959001675,
+      43.936709499917924
+    ]
+  },
+  "median_seconds": {
+    "native": 5.188273791922256,
+    "scala": 45.914808959001675
+  },
+  "speedup": 8.849727443159901,
+  "target_seconds_100x": 0.45914808959001674,
+  "median_phase_seconds": {
+    "native": {
+      "prepare": 0.07573979103472084,
+      "generate_and_lower": 3.008228417020291,
+      "rtl_import_and_lean": 2.0094005829887465,
+      "publish": 0.0072945840656757355
+    },
+    "scala": {
+      "prepare": 35.02096687501762,
+      "generate_and_lower": 8.610406457912177,
+      "rtl_import_and_lean": 2.129742500022985,
+      "publish": 0.007051374996080995
+    }
+  }
+}

@@ -1,0 +1,3892 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+
+bundle BundleMap {
+}
+
+bundle TLBundleA {
+  opcode: U3
+  param: U3
+  size: U4
+  source: U3
+  address: U32
+  user: BundleMap
+  echo: BundleMap
+  mask: U16
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleA {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleA
+}
+
+bundle TLBundleB {
+  opcode: U3
+  param: U2
+  size: U4
+  source: U3
+  address: U32
+  mask: U16
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleB {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleB
+}
+
+bundle TLBundleC {
+  opcode: U3
+  param: U3
+  size: U4
+  source: U3
+  address: U32
+  user: BundleMap
+  echo: BundleMap
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleC {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleC
+}
+
+bundle TLBundleD {
+  opcode: U3
+  param: U2
+  size: U4
+  source: U3
+  sink: U4
+  denied: U1
+  user: BundleMap
+  echo: BundleMap
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleD {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleD
+}
+
+bundle TLBundleE {
+  sink: U4
+}
+
+bundle DecoupledIO_TLBundleE {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleE
+}
+
+bundle TLBundle {
+  a: DecoupledIO_TLBundleA
+  flip b: DecoupledIO_TLBundleB
+  c: DecoupledIO_TLBundleC
+  flip d: DecoupledIO_TLBundleD
+  e: DecoupledIO_TLBundleE
+}
+
+bundle TLBundleA_2 {
+  opcode: U3
+  param: U3
+  size: U4
+  source: U1
+  address: U32
+  user: BundleMap
+  echo: BundleMap
+  mask: U16
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleA_2 {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleA_2
+}
+
+bundle TLBundleD_2 {
+  opcode: U3
+  param: U2
+  size: U4
+  source: U1
+  sink: U4
+  denied: U1
+  user: BundleMap
+  echo: BundleMap
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleD_2 {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleD_2
+}
+
+bundle TLBundle_2 {
+  a: DecoupledIO_TLBundleA_2
+  flip d: DecoupledIO_TLBundleD_2
+}
+
+bundle TLBundleA_3 {
+  opcode: U3
+  param: U3
+  size: U4
+  source: U4
+  address: U32
+  user: BundleMap
+  echo: BundleMap
+  mask: U16
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleA_3 {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleA_3
+}
+
+bundle TLBundleB_2 {
+  opcode: U3
+  param: U2
+  size: U4
+  source: U4
+  address: U32
+  mask: U16
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleB_2 {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleB_2
+}
+
+bundle TLBundleC_2 {
+  opcode: U3
+  param: U3
+  size: U4
+  source: U4
+  address: U32
+  user: BundleMap
+  echo: BundleMap
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleC_2 {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleC_2
+}
+
+bundle TLBundleD_3 {
+  opcode: U3
+  param: U2
+  size: U4
+  source: U4
+  sink: U4
+  denied: U1
+  user: BundleMap
+  echo: BundleMap
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleD_3 {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleD_3
+}
+
+bundle TLBundle_3 {
+  a: DecoupledIO_TLBundleA_3
+  flip b: DecoupledIO_TLBundleB_2
+  c: DecoupledIO_TLBundleC_2
+  flip d: DecoupledIO_TLBundleD_3
+  e: DecoupledIO_TLBundleE
+}
+
+bundle TLBundleB_3 {
+  opcode: U3
+  param: U2
+  size: U4
+  source: U1
+  address: U32
+  mask: U16
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleB_3 {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleB_3
+}
+
+bundle TLBundleC_3 {
+  opcode: U3
+  param: U3
+  size: U4
+  source: U1
+  address: U32
+  user: BundleMap
+  echo: BundleMap
+  data: U128
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleC_3 {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleC_3
+}
+
+bundle TLBundleA_4 {
+  opcode: U3
+  param: U3
+  size: U1
+  source: U1
+  address: U1
+  user: BundleMap
+  echo: BundleMap
+  mask: U1
+  data: U8
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleA_4 {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleA_4
+}
+
+bundle TLBundleD_4 {
+  opcode: U3
+  param: U2
+  size: U1
+  source: U1
+  sink: U1
+  denied: U1
+  user: BundleMap
+  echo: BundleMap
+  data: U8
+  corrupt: U1
+}
+
+bundle DecoupledIO_TLBundleD_4 {
+  flip ready: U1
+  valid: U1
+  bits: TLBundleD_4
+}
+
+bundle TLBundle_4 {
+  a: DecoupledIO_TLBundleA_4
+  flip d: DecoupledIO_TLBundleD_4
+}
+
+bundle TraceAux {
+  enable: U1
+  stall: U1
+}
+
+bundle BPWatch {
+  valid: Vec(3, U1)
+  rvalid: Vec(3, U1)
+  wvalid: Vec(3, U1)
+  ivalid: Vec(3, U1)
+  action: U3
+}
+
+bundle WritebackReq {
+  tag: U20
+  idx: U6
+  source: U3
+  param: U3
+  way_en: U8
+  voluntary: U1
+}
+
+bundle ClientMetadata {
+  state: U2
+}
+
+bundle CtrlSignals {
+  br_type: U4
+  op1_sel: U2
+  op2_sel: U3
+  imm_sel: U3
+  op_fcn: U5
+  fcn_dw: U1
+  csr_cmd: U3
+  is_load: U1
+  is_sta: U1
+  is_std: U1
+}
+
+bundle MicroOp {
+  uopc: U7
+  inst: U32
+  debug_inst: U32
+  is_rvc: U1
+  debug_pc: U40
+  iq_type: U3
+  fu_code: U10
+  ctrl: CtrlSignals
+  iw_state: U2
+  iw_p1_poisoned: U1
+  iw_p2_poisoned: U1
+  is_br: U1
+  is_jalr: U1
+  is_jal: U1
+  is_sfb: U1
+  br_mask: U16
+  br_tag: U4
+  ftq_idx: U5
+  edge_inst: U1
+  pc_lob: U6
+  taken: U1
+  imm_packed: U20
+  csr_addr: U12
+  rob_idx: U7
+  ldq_idx: U5
+  stq_idx: U5
+  rxq_idx: U2
+  pdst: U7
+  prs1: U7
+  prs2: U7
+  prs3: U7
+  ppred: U5
+  prs1_busy: U1
+  prs2_busy: U1
+  prs3_busy: U1
+  ppred_busy: U1
+  stale_pdst: U7
+  exception: U1
+  exc_cause: U64
+  bypassable: U1
+  mem_cmd: U5
+  mem_size: U2
+  mem_signed: U1
+  is_fence: U1
+  is_fencei: U1
+  is_amo: U1
+  uses_ldq: U1
+  uses_stq: U1
+  is_sys_pc2epc: U1
+  is_unique: U1
+  flush_on_commit: U1
+  ldst_is_rs1: U1
+  ldst: U6
+  lrs1: U6
+  lrs2: U6
+  lrs3: U6
+  ldst_val: U1
+  dst_rtype: U2
+  lrs1_rtype: U2
+  lrs2_rtype: U2
+  frs3_en: U1
+  fp_val: U1
+  fp_single: U1
+  xcpt_pf_if: U1
+  xcpt_ae_if: U1
+  xcpt_ma_if: U1
+  bp_debug_if: U1
+  bp_xcpt_if: U1
+  debug_fsrc: U2
+  debug_tsrc: U2
+}
+
+bundle L1Metadata {
+  coh: ClientMetadata
+  tag: U20
+}
+
+bundle BoomDCacheReqInternal {
+  uop: MicroOp
+  addr: U40
+  data: U64
+  is_hella: U1
+  tag_match: U1
+  old_meta: L1Metadata
+  way_en: U8
+  sdq_id: U5
+}
+
+bundle Valid_TLBundleE {
+  valid: U1
+  bits: TLBundleE
+}
+
+bundle BoomDCacheReq {
+  uop: MicroOp
+  addr: U40
+  data: U64
+  is_hella: U1
+}
+
+bundle BoomDCacheResp {
+  uop: MicroOp
+  data: U64
+  is_hella: U1
+}
+
+bundle Valid_BoomDCacheResp {
+  valid: U1
+  bits: BoomDCacheResp
+}
+
+bundle LoopEntry {
+  tag: U10
+  conf: U3
+  age: U3
+  p_cnt: U10
+  s_cnt: U10
+}
+
+bundle Valid_U2 {
+  valid: U1
+  bits: U2
+}
+
+bundle BranchPredictionBankUpdate {
+  is_mispredict_update: U1
+  is_repair_update: U1
+  btb_mispredicts: U4
+  pc: U40
+  br_mask: U4
+  cfi_idx: Valid_U2
+  cfi_taken: U1
+  cfi_mispredicted: U1
+  cfi_is_br: U1
+  cfi_is_jal: U1
+  cfi_is_jalr: U1
+  ghist: U64
+  lhist: U1
+  target: U40
+  meta: U120
+}
+
+bundle Valid_BranchPredictionBankUpdate {
+  valid: U1
+  bits: BranchPredictionBankUpdate
+}
+
+bundle LoopMeta {
+  s_cnt: U10
+}
+
+bundle TageEntry {
+  valid: U1
+  tag: U7
+  ctr: U3
+}
+
+bundle TageEntry_2 {
+  valid: U1
+  tag: U8
+  ctr: U3
+}
+
+bundle TageEntry_3 {
+  valid: U1
+  tag: U9
+  ctr: U3
+}
+
+bundle Valid_U3 {
+  valid: U1
+  bits: U3
+}
+
+bundle TageMeta {
+  provider: Vec(4, Valid_U3)
+  alt_differs: Vec(4, U1)
+  provider_u: Vec(4, U2)
+  provider_ctr: Vec(4, U3)
+  allocate: Vec(4, Valid_U3)
+}
+
+bundle TageResp {
+  ctr: U3
+  u: U2
+}
+
+bundle Valid_TageResp {
+  valid: U1
+  bits: TageResp
+}
+
+bundle BTBPredictMeta {
+  write_way: U1
+}
+
+bundle BTBEntry {
+  offset: S13
+  extended: U1
+}
+
+bundle BTBMeta {
+  is_br: U1
+  tag: U29
+}
+
+bundle Valid_U40 {
+  valid: U1
+  bits: U40
+}
+
+bundle BIMMeta {
+  bims: Vec(4, U2)
+}
+
+bundle MicroBTBPredictMeta {
+  hits: Vec(4, U1)
+  write_way: U4
+}
+
+bundle MicroBTBMeta {
+  is_br: U1
+  tag: U36
+  ctr: U2
+}
+
+bundle MicroBTBEntry {
+  offset: S13
+}
+
+bundle BranchPrediction {
+  taken: U1
+  is_br: U1
+  is_jal: U1
+  predicted_pc: Valid_U40
+}
+
+bundle BranchPredictionBankResponse {
+  f1: Vec(4, BranchPrediction)
+  f2: Vec(4, BranchPrediction)
+  f3: Vec(4, BranchPrediction)
+}
+
+bundle PMPConfig {
+  l: U1
+  res: U2
+  a: U2
+  x: U1
+  w: U1
+  r: U1
+}
+
+bundle PMP {
+  cfg: PMPConfig
+  addr: U30
+  mask: U32
+}
+
+bundle TLBEntry {
+  level: U2
+  tag_vpn: U27
+  tag_v: U1
+  data: Vec(4, U42)
+  valid: Vec(4, U1)
+}
+
+bundle TLBEntry_2 {
+  level: U2
+  tag_vpn: U27
+  tag_v: U1
+  data: Vec(1, U42)
+  valid: Vec(1, U1)
+}
+
+bundle TLBEntryData {
+  ppn: U20
+  u: U1
+  g: U1
+  ae_ptw: U1
+  ae_final: U1
+  ae_stage2: U1
+  pf: U1
+  gf: U1
+  sw: U1
+  sx: U1
+  sr: U1
+  hw: U1
+  hx: U1
+  hr: U1
+  pw: U1
+  px: U1
+  pr: U1
+  ppp: U1
+  pal: U1
+  paa: U1
+  eff: U1
+  c: U1
+  fragmented_superpage: U1
+}
+
+bundle Bundle {
+  inst: U1
+}
+
+bundle FrontendExceptions {
+  pf: Bundle
+  gf: Bundle
+  ae: Bundle
+}
+
+bundle GlobalHistory {
+  old_history: U64
+  current_saw_branch_not_taken: U1
+  new_saw_branch_not_taken: U1
+  new_saw_branch_taken: U1
+  ras_idx: U5
+}
+
+bundle FrontendResp {
+  pc: U40
+  data: U128
+  mask: U8
+  xcpt: FrontendExceptions
+  ghist: GlobalHistory
+  fsrc: U2
+  tsrc: U2
+}
+
+bundle BranchPredictionBundle {
+  pc: U40
+  preds: Vec(8, BranchPrediction)
+  meta: Vec(2, U120)
+  lhist: Vec(2, U1)
+}
+
+bundle ExpandedInstruction {
+  bits: U32
+  rd: U5
+  rs1: U5
+  rs2: U5
+  rs3: U5
+}
+
+bundle BranchPredictionUpdate {
+  is_mispredict_update: U1
+  is_repair_update: U1
+  btb_mispredicts: U8
+  pc: U40
+  br_mask: U8
+  cfi_idx: Valid_U3
+  cfi_taken: U1
+  cfi_mispredicted: U1
+  cfi_is_br: U1
+  cfi_is_jal: U1
+  cfi_is_jalr: U1
+  ghist: GlobalHistory
+  lhist: Vec(2, U1)
+  target: U40
+  meta: Vec(2, U120)
+}
+
+bundle Valid_U16 {
+  valid: U1
+  bits: U16
+}
+
+bundle FetchBundle {
+  pc: U40
+  next_pc: U40
+  edge_inst: Vec(2, U1)
+  insts: Vec(8, U32)
+  exp_insts: Vec(8, U32)
+  sfbs: Vec(8, U1)
+  sfb_masks: Vec(8, U16)
+  sfb_dests: Vec(8, U5)
+  shadowable_mask: Vec(8, U1)
+  shadowed_mask: Vec(8, U1)
+  cfi_idx: Valid_U3
+  cfi_type: U3
+  cfi_is_call: U1
+  cfi_is_ret: U1
+  cfi_npc_plus4: U1
+  ras_top: U40
+  ftq_idx: U5
+  mask: U8
+  br_mask: U8
+  ghist: GlobalHistory
+  lhist: Vec(2, U1)
+  xcpt_pf_if: U1
+  xcpt_ae_if: U1
+  bp_debug_if_oh: Vec(8, U1)
+  bp_xcpt_if_oh: Vec(8, U1)
+  end_half: Valid_U16
+  bpd_meta: Vec(2, U)
+  fsrc: U2
+  tsrc: U2
+}
+
+bundle FTQBundle {
+  cfi_idx: Valid_U3
+  cfi_taken: U1
+  cfi_mispredicted: U1
+  cfi_type: U3
+  br_mask: U8
+  cfi_is_call: U1
+  cfi_is_ret: U1
+  cfi_npc_plus4: U1
+  ras_top: U40
+  ras_idx: U5
+  start_bank: U1
+}
+
+bundle TLBExceptions {
+  ld: U1
+  st: U1
+  inst: U1
+}
+
+bundle TLBResp {
+  miss: U1
+  paddr: U32
+  gpa: U40
+  gpa_is_pte: U1
+  pf: TLBExceptions
+  gf: TLBExceptions
+  ae: TLBExceptions
+  ma: TLBExceptions
+  cacheable: U1
+  must_alloc: U1
+  prefetchable: U1
+  size: U3
+  cmd: U5
+}
+
+bundle SFenceReq {
+  rs1: U1
+  rs2: U1
+  addr: U39
+  asid: U1
+  hv: U1
+  hg: U1
+}
+
+bundle Valid_SFenceReq {
+  valid: U1
+  bits: SFenceReq
+}
+
+bundle Valid_U6 {
+  valid: U1
+  bits: U6
+}
+
+bundle BranchDecodeSignals {
+  is_ret: U1
+  is_call: U1
+  target: U40
+  cfi_type: U3
+  sfb_offset: Valid_U6
+  shadowable: U1
+}
+
+bundle BrResolutionInfo {
+  uop: MicroOp
+  valid: U1
+  mispredict: U1
+  taken: U1
+  cfi_type: U3
+  pc_sel: U2
+  jalr_target: U40
+  target_offset: S
+}
+
+bundle MultiplierReq {
+  fn: U5
+  dw: U1
+  in1: U64
+  in2: U64
+  tag: U5
+}
+
+bundle RawFloat {
+  isNaN: U1
+  isInf: U1
+  isZero: U1
+  sign: U1
+  sExp: S9
+  sig: U65
+}
+
+bundle IntToFPInput {
+  ldst: U1
+  wen: U1
+  ren1: U1
+  ren2: U1
+  ren3: U1
+  swap12: U1
+  swap23: U1
+  typeTagIn: U2
+  typeTagOut: U2
+  fromint: U1
+  toint: U1
+  fastpipe: U1
+  fma: U1
+  div: U1
+  sqrt: U1
+  wflags: U1
+  vec: U1
+  rm: U3
+  typ: U2
+  in1: U64
+}
+
+bundle Valid_IntToFPInput {
+  valid: U1
+  bits: IntToFPInput
+}
+
+bundle FPResult {
+  data: U65
+  exc: U5
+}
+
+bundle RawFloat_2 {
+  isNaN: U1
+  isInf: U1
+  isZero: U1
+  sign: U1
+  sExp: S13
+  sig: U54
+}
+
+bundle RawFloat_3 {
+  isNaN: U1
+  isInf: U1
+  isZero: U1
+  sign: U1
+  sExp: S10
+  sig: U25
+}
+
+bundle Valid_FPResult {
+  valid: U1
+  bits: FPResult
+}
+
+bundle FPInput {
+  ldst: U1
+  wen: U1
+  ren1: U1
+  ren2: U1
+  ren3: U1
+  swap12: U1
+  swap23: U1
+  typeTagIn: U2
+  typeTagOut: U2
+  fromint: U1
+  toint: U1
+  fastpipe: U1
+  fma: U1
+  div: U1
+  sqrt: U1
+  wflags: U1
+  vec: U1
+  rm: U3
+  fmaCmd: U2
+  typ: U2
+  fmt: U2
+  in1: U65
+  in2: U65
+  in3: U65
+}
+
+bundle Valid_U1 {
+  valid: U1
+  bits: U1
+}
+
+bundle FFlagsResp {
+  uop: MicroOp
+  flags: U5
+}
+
+bundle Valid_FFlagsResp {
+  valid: U1
+  bits: FFlagsResp
+}
+
+bundle ExeUnitResp {
+  uop: MicroOp
+  data: U65
+  predicated: U1
+  fflags: Valid_FFlagsResp
+}
+
+bundle Valid_MultiplierReq {
+  valid: U1
+  bits: MultiplierReq
+}
+
+bundle Valid_U64 {
+  valid: U1
+  bits: U64
+}
+
+bundle Valid_S130 {
+  valid: U1
+  bits: S130
+}
+
+bundle MulAddRecFN_interIo {
+  isSigNaNAny: U1
+  isNaNAOrB: U1
+  isInfA: U1
+  isZeroA: U1
+  isInfB: U1
+  isZeroB: U1
+  signProd: U1
+  isNaNC: U1
+  isInfC: U1
+  isZeroC: U1
+  sExpSum: S13
+  doSubMags: U1
+  CIsDominant: U1
+  CDom_CAlignDist: U6
+  highAlignedSigC: U55
+  bit0AlignedSigC: U1
+}
+
+bundle Valid_MulAddRecFN_interIo {
+  valid: U1
+  bits: MulAddRecFN_interIo
+}
+
+bundle Valid_U107 {
+  valid: U1
+  bits: U107
+}
+
+bundle RawFloat_4 {
+  isNaN: U1
+  isInf: U1
+  isZero: U1
+  sign: U1
+  sExp: S13
+  sig: U56
+}
+
+bundle Valid_RawFloat_4 {
+  valid: U1
+  bits: RawFloat_4
+}
+
+bundle MulAddRecFN_interIo_2 {
+  isSigNaNAny: U1
+  isNaNAOrB: U1
+  isInfA: U1
+  isZeroA: U1
+  isInfB: U1
+  isZeroB: U1
+  signProd: U1
+  isNaNC: U1
+  isInfC: U1
+  isZeroC: U1
+  sExpSum: S10
+  doSubMags: U1
+  CIsDominant: U1
+  CDom_CAlignDist: U5
+  highAlignedSigC: U26
+  bit0AlignedSigC: U1
+}
+
+bundle Valid_MulAddRecFN_interIo_2 {
+  valid: U1
+  bits: MulAddRecFN_interIo_2
+}
+
+bundle Valid_U49 {
+  valid: U1
+  bits: U49
+}
+
+bundle RawFloat_5 {
+  isNaN: U1
+  isInf: U1
+  isZero: U1
+  sign: U1
+  sExp: S10
+  sig: U27
+}
+
+bundle Valid_RawFloat_5 {
+  valid: U1
+  bits: RawFloat_5
+}
+
+bundle Valid_FPInput {
+  valid: U1
+  bits: FPInput
+}
+
+bundle Output {
+  in: FPInput
+  lt: U1
+  store: U64
+  toint: U64
+  exc: U5
+}
+
+bundle Valid_Output {
+  valid: U1
+  bits: Output
+}
+
+bundle FuncUnitReq {
+  uop: MicroOp
+  rs1_data: U65
+  rs2_data: U65
+  rs3_data: U65
+  pred_data: U1
+  kill: U1
+}
+
+bundle BrUpdateMasks {
+  resolve_mask: U16
+  mispredict_mask: U16
+}
+
+bundle BrUpdateInfo {
+  b1: BrUpdateMasks
+  b2: BrResolutionInfo
+}
+
+bundle IqWakeup {
+  pdst: U7
+  poisoned: U1
+}
+
+bundle Valid_IqWakeup {
+  valid: U1
+  bits: IqWakeup
+}
+
+bundle Valid_U5 {
+  valid: U1
+  bits: U5
+}
+
+bundle Valid_U7 {
+  valid: U1
+  bits: U7
+}
+
+bundle Valid_MicroOp {
+  valid: U1
+  bits: MicroOp
+}
+
+bundle Bundle_2 {
+  p1: U1
+  p2: U1
+  p3: U1
+  ppred: U1
+  state: U2
+}
+
+bundle IssueSlotIO {
+  valid: U1
+  will_be_valid: U1
+  request: U1
+  request_hp: U1
+  flip grant: U1
+  flip brupdate: BrUpdateInfo
+  flip kill: U1
+  flip clear: U1
+  flip ldspec_miss: U1
+  flip wakeup_ports: Vec(2, Valid_IqWakeup)
+  flip pred_wakeup_port: Valid_U5
+  flip spec_ld_wakeup: Vec(1, Valid_U7)
+  flip in_uop: Valid_MicroOp
+  out_uop: MicroOp
+  uop: MicroOp
+  debug: Bundle_2
+}
+
+bundle RRdCtrlSigs {
+  br_type: U4
+  use_alupipe: U1
+  use_muldivpipe: U1
+  use_mempipe: U1
+  op_fcn: U5
+  fcn_dw: U1
+  op1_sel: U2
+  op2_sel: U3
+  imm_sel: U3
+  rf_wen: U1
+  csr_cmd: U3
+}
+
+bundle RegisterFileWritePort {
+  addr: U7
+  data: U65
+}
+
+bundle Valid_RegisterFileWritePort {
+  valid: U1
+  bits: RegisterFileWritePort
+}
+
+bundle CtrlSigs {
+  legal: U1
+  fp_val: U1
+  fp_single: U1
+  uopc: U7
+  iq_type: U3
+  fu_code: U10
+  dst_type: U2
+  rs1_type: U2
+  rs2_type: U2
+  frs3_en: U1
+  imm_sel: U3
+  uses_ldq: U1
+  uses_stq: U1
+  is_amo: U1
+  is_fence: U1
+  is_fencei: U1
+  mem_cmd: U5
+  wakeup_delay: U2
+  bypassable: U1
+  is_br: U1
+  is_sys_pc2epc: U1
+  inst_unique: U1
+  flush_on_commit: U1
+  csr_cmd: U3
+  rocc: U1
+}
+
+bundle Valid_U4 {
+  valid: U1
+  bits: U4
+}
+
+bundle MapReq {
+  lrs1: U6
+  lrs2: U6
+  lrs3: U6
+  ldst: U6
+}
+
+bundle RemapReq {
+  ldst: U6
+  pdst: U7
+  valid: U1
+}
+
+bundle IssueSlotIO_2 {
+  valid: U1
+  will_be_valid: U1
+  request: U1
+  request_hp: U1
+  flip grant: U1
+  flip brupdate: BrUpdateInfo
+  flip kill: U1
+  flip clear: U1
+  flip ldspec_miss: U1
+  flip wakeup_ports: Vec(7, Valid_IqWakeup)
+  flip pred_wakeup_port: Valid_U5
+  flip spec_ld_wakeup: Vec(1, Valid_U7)
+  flip in_uop: Valid_MicroOp
+  out_uop: MicroOp
+  uop: MicroOp
+  debug: Bundle_2
+}
+
+bundle DebugRobBundle {
+  valid: U1
+  busy: U1
+  unsafe: U1
+  uop: MicroOp
+  exception: U1
+}
+
+bundle MStatus {
+  debug: U1
+  cease: U1
+  wfi: U1
+  isa: U32
+  dprv: U2
+  dv: U1
+  prv: U2
+  v: U1
+  sd: U1
+  zero2: U23
+  mpv: U1
+  gva: U1
+  mbe: U1
+  sbe: U1
+  sxl: U2
+  uxl: U2
+  sd_rv32: U1
+  zero1: U8
+  tsr: U1
+  tw: U1
+  tvm: U1
+  mxr: U1
+  sum: U1
+  mprv: U1
+  xs: U2
+  fs: U2
+  mpp: U2
+  vs: U2
+  spp: U1
+  mpie: U1
+  ube: U1
+  spie: U1
+  upie: U1
+  mie: U1
+  hie: U1
+  sie: U1
+  uie: U1
+}
+
+bundle DCSR {
+  xdebugver: U2
+  zero4: U2
+  zero3: U12
+  ebreakm: U1
+  ebreakh: U1
+  ebreaks: U1
+  ebreaku: U1
+  zero2: U1
+  stopcycle: U1
+  stoptime: U1
+  cause: U3
+  v: U1
+  zero1: U2
+  step: U1
+  prv: U2
+}
+
+bundle MIP {
+  lip: Vec(0, U1)
+  zero1: U1
+  debug: U1
+  rocc: U1
+  sgeip: U1
+  meip: U1
+  vseip: U1
+  seip: U1
+  ueip: U1
+  mtip: U1
+  vstip: U1
+  stip: U1
+  utip: U1
+  msip: U1
+  vssip: U1
+  ssip: U1
+  usip: U1
+}
+
+bundle BPControl {
+  ttype: U4
+  dmode: U1
+  maskmax: U6
+  reserved: U40
+  action: U1
+  chain: U1
+  zero: U2
+  tmatch: U2
+  m: U1
+  h: U1
+  s: U1
+  u: U1
+  x: U1
+  w: U1
+  r: U1
+}
+
+bundle TExtra {
+  mvalue: U0
+  mselect: U1
+  pad2: U48
+  svalue: U0
+  pad1: U1
+  sselect: U1
+}
+
+bundle BP {
+  control: BPControl
+  address: U39
+  textra: TExtra
+}
+
+bundle PMPReg {
+  cfg: PMPConfig
+  addr: U30
+}
+
+bundle MNStatus {
+  mpp: U2
+  zero3: U3
+  mpv: U1
+  zero2: U3
+  mie: U1
+  zero1: U3
+}
+
+bundle Envcfg {
+  stce: U1
+  pbmte: U1
+  zero54: U54
+  cbze: U1
+  cbcfe: U1
+  cbie: U2
+  zero3: U3
+  fiom: U1
+}
+
+bundle HStatus {
+  zero6: U30
+  vsxl: U2
+  zero5: U9
+  vtsr: U1
+  vtw: U1
+  vtvm: U1
+  zero3: U2
+  vgein: U6
+  zero2: U2
+  hu: U1
+  spvp: U1
+  spv: U1
+  gva: U1
+  vsbe: U1
+  zero1: U5
+}
+
+bundle PTBR {
+  mode: U4
+  asid: U16
+  ppn: U44
+}
+
+bundle ExeUnitResp_2 {
+  uop: MicroOp
+  data: U64
+  predicated: U1
+  fflags: Valid_FFlagsResp
+}
+
+bundle Valid_ExeUnitResp_2 {
+  valid: U1
+  bits: ExeUnitResp_2
+}
+
+bundle ExeUnitResp_3 {
+  uop: MicroOp
+  data: U1
+  predicated: U1
+  fflags: Valid_FFlagsResp
+}
+
+bundle Valid_ExeUnitResp_3 {
+  valid: U1
+  bits: ExeUnitResp_3
+}
+
+bundle CustomCSRIO {
+  ren: U1
+  wen: U1
+  wdata: U64
+  value: U64
+  flip stall: U1
+  flip set: U1
+  flip sdata: U64
+}
+
+bundle BoomCustomCSRs {
+  csrs: Vec(2, CustomCSRIO)
+}
+
+bundle DecoupledIO_U5 {
+  flip ready: U1
+  valid: U1
+  bits: U5
+}
+
+bundle RegisterFileWritePort_2 {
+  addr: U7
+  data: U64
+}
+
+bundle Valid_RegisterFileWritePort_2 {
+  valid: U1
+  bits: RegisterFileWritePort_2
+}
+
+bundle CoreMonitorBundle {
+  clock: Clock
+  reset: U1
+  excpt: U1
+  priv_mode: U3
+  hartid: U64
+  timer: U32
+  valid: U1
+  pc: U64
+  wrdst: U5
+  wrdata: U64
+  wrenx: U1
+  wrenf: U1
+  rd0src: U5
+  rd0val: U64
+  rd1src: U5
+  rd1val: U64
+  inst: U32
+}
+
+bundle Entry {
+  level: U2
+  tag: U27
+  data: Vec(4, U34)
+  valid: Vec(4, U1)
+}
+
+bundle Entry_2 {
+  level: U2
+  tag: U27
+  data: Vec(1, U34)
+  valid: Vec(1, U1)
+}
+
+bundle EntryData {
+  ppn: U20
+  u: U1
+  g: U1
+  ae: U1
+  sw: U1
+  sx: U1
+  sr: U1
+  pw: U1
+  px: U1
+  pr: U1
+  pal: U1
+  paa: U1
+  eff: U1
+  c: U1
+  fragmented_superpage: U1
+}
+
+bundle LDQEntry {
+  uop: MicroOp
+  addr: Valid_U40
+  addr_is_virtual: U1
+  addr_is_uncacheable: U1
+  executed: U1
+  succeeded: U1
+  order_fail: U1
+  observed: U1
+  st_dep_mask: U24
+  youngest_stq_idx: U5
+  forward_std_val: U1
+  forward_stq_idx: U5
+  debug_wb_data: U64
+}
+
+bundle Valid_LDQEntry {
+  valid: U1
+  bits: LDQEntry
+}
+
+bundle STQEntry {
+  uop: MicroOp
+  addr: Valid_U40
+  addr_is_virtual: U1
+  data: Valid_U64
+  committed: U1
+  succeeded: U1
+  debug_wb_data: U64
+}
+
+bundle Valid_STQEntry {
+  valid: U1
+  bits: STQEntry
+}
+
+bundle HellaCacheReq {
+  addr: U40
+  tag: U7
+  cmd: U5
+  size: U2
+  signed: U1
+  dprv: U2
+  dv: U1
+  phys: U1
+  no_resp: U1
+  no_alloc: U1
+  no_xcpt: U1
+  data: U64
+  mask: U8
+}
+
+bundle HellaCacheWriteData {
+  data: U64
+  mask: U8
+}
+
+bundle AlignmentExceptions {
+  ld: U1
+  st: U1
+}
+
+bundle HellaCacheExceptions {
+  ma: AlignmentExceptions
+  pf: AlignmentExceptions
+  gf: AlignmentExceptions
+  ae: AlignmentExceptions
+}
+
+bundle Valid_U25 {
+  valid: U1
+  bits: U25
+}
+
+bundle FuncUnitResp {
+  uop: MicroOp
+  predicated: U1
+  data: U64
+  fflags: Valid_FFlagsResp
+  addr: U40
+  mxcpt: Valid_U25
+  sfence: Valid_SFenceReq
+}
+
+bundle Valid_FuncUnitResp {
+  valid: U1
+  bits: FuncUnitResp
+}
+
+bundle Valid_BoomDCacheReq {
+  valid: U1
+  bits: BoomDCacheReq
+}
+
+bundle Exception {
+  uop: MicroOp
+  cause: U5
+  badvaddr: U40
+}
+
+bundle PTWReq {
+  addr: U27
+  need_gpa: U1
+  vstage1: U1
+  stage2: U1
+}
+
+bundle PTE {
+  reserved_for_future: U10
+  ppn: U44
+  reserved_for_software: U2
+  d: U1
+  a: U1
+  g: U1
+  u: U1
+  x: U1
+  w: U1
+  r: U1
+  v: U1
+}
+
+bundle L2TLBEntry {
+  tag: U18
+  ppn: U20
+  d: U1
+  a: U1
+  u: U1
+  x: U1
+  w: U1
+  r: U1
+}
+
+bundle TracedInstruction {
+  valid: U1
+  iaddr: U40
+  insn: U32
+  priv: U3
+  exception: U1
+  interrupt: U1
+  cause: U64
+  tval: U40
+}
+
+bundle BoomTraceBundle {
+  rob_empty: U1
+}
+
+bundle TraceBundle {
+  insns: Vec(3, TracedInstruction)
+  time: U64
+  custom: BoomTraceBundle
+}
+
+bundle TraceCoreGroup {
+  iretire: U1
+  iaddr: U32
+  itype: U4
+  ilastsize: U1
+}
+
+bundle TraceCoreInterface {
+  group: Vec(1, TraceCoreGroup)
+  priv: U4
+  tval: U32
+  cause: U32
+  time: U32
+}
+
+bundle AutoBundle {
+  flip anon_in_1: TLBundle_2
+  flip anon_in_0: TLBundle
+  anon_out: TLBundle_3
+}
+
+bundle AutoBundle_2 {
+  flip anon_in_3: Vec(1, U1)
+  flip anon_in_2: Vec(1, U1)
+  flip anon_in_1: Vec(2, U1)
+  flip anon_in_0: Vec(1, U1)
+  anon_out: Vec(5, U1)
+}
+
+bundle AutoBundle_3 {
+  flip in: U10
+  out: U10
+}
+
+bundle AutoBundle_4 {
+  flip in: U32
+  out_1: U32
+  out_0: U32
+}
+
+bundle AutoBundle_5 {
+  out: TraceAux
+}
+
+bundle AutoBundle_6 {
+  flip in: Vec(0, BPWatch)
+}
+
+bundle AutoBundle_7 {
+  flip anon_in: TLBundle
+  anon_out: TLBundle
+}
+
+bundle DecoupledIO_WritebackReq {
+  flip ready: U1
+  valid: U1
+  bits: WritebackReq
+}
+
+bundle L1MetaReadReq {
+  idx: U6
+  way_en: U8
+  tag: U20
+}
+
+bundle DecoupledIO_L1MetaReadReq {
+  flip ready: U1
+  valid: U1
+  bits: L1MetaReadReq
+}
+
+bundle Valid_U {
+  valid: U1
+  bits: U
+}
+
+bundle L1DataReadReq {
+  way_en: U8
+  addr: U12
+}
+
+bundle DecoupledIO_L1DataReadReq {
+  flip ready: U1
+  valid: U1
+  bits: L1DataReadReq
+}
+
+bundle Bundle_3 {
+  flip req: DecoupledIO_WritebackReq
+  meta_read: DecoupledIO_L1MetaReadReq
+  resp: U1
+  idx: Valid_U
+  data_req: DecoupledIO_L1DataReadReq
+  flip data_resp: U128
+  flip mem_grant: U1
+  release: DecoupledIO_TLBundleC
+  lsu_release: DecoupledIO_TLBundleC
+}
+
+bundle L1MetaWriteReq {
+  idx: U6
+  way_en: U8
+  tag: U20
+  data: L1Metadata
+}
+
+bundle DecoupledIO_L1MetaWriteReq {
+  flip ready: U1
+  valid: U1
+  bits: L1MetaWriteReq
+}
+
+bundle Bundle_4 {
+  flip req: DecoupledIO_TLBundleB
+  rep: DecoupledIO_TLBundleC
+  meta_read: DecoupledIO_L1MetaReadReq
+  meta_write: DecoupledIO_L1MetaWriteReq
+  wb_req: DecoupledIO_WritebackReq
+  flip way_en: U8
+  flip wb_rdy: U1
+  flip mshr_rdy: U1
+  mshr_wb_rdy: U1
+  flip block_state: ClientMetadata
+  lsu_release: DecoupledIO_TLBundleC
+  state: Valid_U40
+}
+
+bundle DecoupledIO_BoomDCacheReq {
+  flip ready: U1
+  valid: U1
+  bits: BoomDCacheReq
+}
+
+bundle Bundle_5 {
+  flip mshr_avail: U1
+  flip req_val: U1
+  flip req_addr: U40
+  flip req_coh: ClientMetadata
+  prefetch: DecoupledIO_BoomDCacheReq
+}
+
+bundle LineBufferReadReq {
+  id: U2
+  offset: U2
+}
+
+bundle DecoupledIO_LineBufferReadReq {
+  flip ready: U1
+  valid: U1
+  bits: LineBufferReadReq
+}
+
+bundle ArbiterIO {
+  flip in: Vec(4, DecoupledIO_LineBufferReadReq)
+  out: DecoupledIO_LineBufferReadReq
+  chosen: U2
+}
+
+bundle LineBufferWriteReq {
+  id: U2
+  offset: U2
+  data: U128
+}
+
+bundle DecoupledIO_LineBufferWriteReq {
+  flip ready: U1
+  valid: U1
+  bits: LineBufferWriteReq
+}
+
+bundle ArbiterIO_2 {
+  flip in: Vec(4, DecoupledIO_LineBufferWriteReq)
+  out: DecoupledIO_LineBufferWriteReq
+  chosen: U2
+}
+
+bundle ArbiterIO_3 {
+  flip in: Vec(4, DecoupledIO_L1MetaWriteReq)
+  out: DecoupledIO_L1MetaWriteReq
+  chosen: U2
+}
+
+bundle ArbiterIO_4 {
+  flip in: Vec(4, DecoupledIO_L1MetaReadReq)
+  out: DecoupledIO_L1MetaReadReq
+  chosen: U2
+}
+
+bundle ArbiterIO_5 {
+  flip in: Vec(4, DecoupledIO_WritebackReq)
+  out: DecoupledIO_WritebackReq
+  chosen: U2
+}
+
+bundle DecoupledIO_BoomDCacheReqInternal {
+  flip ready: U1
+  valid: U1
+  bits: BoomDCacheReqInternal
+}
+
+bundle ArbiterIO_6 {
+  flip in: Vec(4, DecoupledIO_BoomDCacheReqInternal)
+  out: DecoupledIO_BoomDCacheReqInternal
+  chosen: U2
+}
+
+bundle DecoupledIO_BoomDCacheResp {
+  flip ready: U1
+  valid: U1
+  bits: BoomDCacheResp
+}
+
+bundle ArbiterIO_7 {
+  flip in: Vec(5, DecoupledIO_BoomDCacheResp)
+  out: DecoupledIO_BoomDCacheResp
+  chosen: U3
+}
+
+bundle L1DataWriteReq {
+  way_en: U8
+  addr: U12
+  wmask: U2
+  data: U128
+}
+
+bundle DecoupledIO_L1DataWriteReq {
+  flip ready: U1
+  valid: U1
+  bits: L1DataWriteReq
+}
+
+bundle ArbiterIO_8 {
+  flip in: Vec(4, DecoupledIO_L1DataWriteReq)
+  out: DecoupledIO_L1DataWriteReq
+  chosen: U2
+}
+
+bundle Bundle_6 {
+  flip enq: DecoupledIO_BoomDCacheReqInternal
+  deq: DecoupledIO_BoomDCacheReqInternal
+  flip brupdate: BrUpdateInfo
+  flip flush: U1
+  empty: U1
+  count: U4
+}
+
+bundle Valid_L1Metadata {
+  valid: U1
+  bits: L1Metadata
+}
+
+bundle Bundle_7 {
+  flip id: U
+  flip req_pri_val: U1
+  req_pri_rdy: U1
+  flip req_sec_val: U1
+  req_sec_rdy: U1
+  flip clear_prefetch: U1
+  flip brupdate: BrUpdateInfo
+  flip exception: U1
+  flip rob_pnr_idx: U7
+  flip rob_head_idx: U7
+  flip req: BoomDCacheReqInternal
+  flip req_is_probe: U1
+  idx: Valid_U
+  way: Valid_U
+  tag: Valid_U
+  mem_acquire: DecoupledIO_TLBundleA
+  flip mem_grant: DecoupledIO_TLBundleD
+  mem_finish: DecoupledIO_TLBundleE
+  flip prober_state: Valid_U40
+  refill: DecoupledIO_L1DataWriteReq
+  meta_write: DecoupledIO_L1MetaWriteReq
+  meta_read: DecoupledIO_L1MetaReadReq
+  flip meta_resp: Valid_L1Metadata
+  wb_req: DecoupledIO_WritebackReq
+  commit_val: U1
+  commit_addr: U40
+  commit_coh: ClientMetadata
+  lb_read: DecoupledIO_LineBufferReadReq
+  flip lb_resp: U128
+  lb_write: DecoupledIO_LineBufferWriteReq
+  replay: DecoupledIO_BoomDCacheReqInternal
+  resp: DecoupledIO_BoomDCacheResp
+  flip wb_resp: U1
+  probe_rdy: U1
+}
+
+bundle DecoupledIO_U1 {
+  flip ready: U1
+  valid: U1
+  bits: U1
+}
+
+bundle ArbiterIO_9 {
+  flip in: Vec(1, DecoupledIO_U1)
+  out: DecoupledIO_U1
+  chosen: U0
+}
+
+bundle Valid_TLBundleD {
+  valid: U1
+  bits: TLBundleD
+}
+
+bundle Bundle_8 {
+  flip req: DecoupledIO_BoomDCacheReq
+  resp: DecoupledIO_BoomDCacheResp
+  mem_access: DecoupledIO_TLBundleA
+  flip mem_ack: Valid_TLBundleD
+}
+
+bundle Bundle_9 {
+  flip enq: DecoupledIO_BoomDCacheResp
+  deq: DecoupledIO_BoomDCacheResp
+  flip brupdate: BrUpdateInfo
+  flip flush: U1
+  empty: U1
+  count: U2
+}
+
+bundle Bundle_10 {
+  flip req: Vec(1, DecoupledIO_BoomDCacheReqInternal)
+  flip req_is_probe: Vec(1, U1)
+  resp: DecoupledIO_BoomDCacheResp
+  secondary_miss: Vec(1, U1)
+  block_hit: Vec(1, U1)
+  flip brupdate: BrUpdateInfo
+  flip exception: U1
+  flip rob_pnr_idx: U7
+  flip rob_head_idx: U7
+  mem_acquire: DecoupledIO_TLBundleA
+  flip mem_grant: DecoupledIO_TLBundleD
+  mem_finish: DecoupledIO_TLBundleE
+  refill: DecoupledIO_L1DataWriteReq
+  meta_write: DecoupledIO_L1MetaWriteReq
+  meta_read: DecoupledIO_L1MetaReadReq
+  flip meta_resp: Valid_L1Metadata
+  replay: DecoupledIO_BoomDCacheReqInternal
+  prefetch: DecoupledIO_BoomDCacheReq
+  wb_req: DecoupledIO_WritebackReq
+  flip prober_state: Valid_U40
+  flip clear_all: U1
+  flip wb_resp: U1
+  fence_rdy: U1
+  probe_rdy: U1
+}
+
+bundle Bundle_11 {
+  flip read: DecoupledIO_L1MetaReadReq
+  flip write: DecoupledIO_L1MetaWriteReq
+  resp: Vec(8, L1Metadata)
+}
+
+bundle ArbiterIO_10 {
+  flip in: Vec(2, DecoupledIO_L1MetaWriteReq)
+  out: DecoupledIO_L1MetaWriteReq
+  chosen: U1
+}
+
+bundle BoomL1MetaReadReq {
+  req: Vec(1, L1MetaReadReq)
+}
+
+bundle DecoupledIO_BoomL1MetaReadReq {
+  flip ready: U1
+  valid: U1
+  bits: BoomL1MetaReadReq
+}
+
+bundle ArbiterIO_11 {
+  flip in: Vec(6, DecoupledIO_BoomL1MetaReadReq)
+  out: DecoupledIO_BoomL1MetaReadReq
+  chosen: U3
+}
+
+bundle Valid_L1DataReadReq {
+  valid: U1
+  bits: L1DataReadReq
+}
+
+bundle Valid_L1DataWriteReq {
+  valid: U1
+  bits: L1DataWriteReq
+}
+
+bundle Bundle_12 {
+  flip read: Vec(1, Valid_L1DataReadReq)
+  flip write: Valid_L1DataWriteReq
+  resp: Vec(1, Vec(8, U128))
+  nacks: Vec(1, U1)
+}
+
+bundle ArbiterIO_12 {
+  flip in: Vec(2, DecoupledIO_L1DataWriteReq)
+  out: DecoupledIO_L1DataWriteReq
+  chosen: U1
+}
+
+bundle BoomL1DataReadReq {
+  req: Vec(1, L1DataReadReq)
+  valid: Vec(1, U1)
+}
+
+bundle DecoupledIO_BoomL1DataReadReq {
+  flip ready: U1
+  valid: U1
+  bits: BoomL1DataReadReq
+}
+
+bundle ArbiterIO_13 {
+  flip in: Vec(3, DecoupledIO_BoomL1DataReadReq)
+  out: DecoupledIO_BoomL1DataReadReq
+  chosen: U2
+}
+
+bundle Valid {
+  valid: U1
+  bits: Vec(16, U1)
+}
+
+bundle PRNGIO {
+  flip seed: Valid
+  flip increment: U1
+  out: Vec(16, U1)
+}
+
+bundle ArbiterIO_14 {
+  flip in: Vec(2, DecoupledIO_WritebackReq)
+  out: DecoupledIO_WritebackReq
+  chosen: U1
+}
+
+bundle ArbiterIO_15 {
+  flip in: Vec(2, DecoupledIO_TLBundleC)
+  out: DecoupledIO_TLBundleC
+  chosen: U1
+}
+
+bundle Bundle_13 {
+  flip mask: U8
+  flip cmd: U5
+  flip lhs: U64
+  flip rhs: U64
+  out: U64
+  out_unmasked: U64
+}
+
+bundle AutoBundle_8 {
+  out: TLBundle
+}
+
+bundle DecoupledIO {
+  flip ready: U1
+  valid: U1
+  bits: Vec(1, Valid_BoomDCacheReq)
+}
+
+bundle Bundle_14 {
+  acquire: U1
+  release: U1
+}
+
+bundle LSUDMemIO {
+  req: DecoupledIO
+  s1_kill: Vec(1, U1)
+  flip resp: Vec(1, Valid_BoomDCacheResp)
+  flip nack: Vec(1, Valid_BoomDCacheReq)
+  brupdate: BrUpdateInfo
+  exception: U1
+  rob_pnr_idx: U7
+  rob_head_idx: U7
+  flip release: DecoupledIO_TLBundleC
+  force_order: U1
+  flip ordered: U1
+  flip perf: Bundle_14
+}
+
+bundle BoomDCacheBundle {
+  flip lsu: LSUDMemIO
+}
+
+bundle AutoBundle_9 {
+  master_out: TLBundle_2
+}
+
+bundle ICacheReq {
+  addr: U39
+}
+
+bundle DecoupledIO_ICacheReq {
+  flip ready: U1
+  valid: U1
+  bits: ICacheReq
+}
+
+bundle ICacheResp {
+  data: U128
+  replay: U1
+  ae: U1
+}
+
+bundle Valid_ICacheResp {
+  valid: U1
+  bits: ICacheResp
+}
+
+bundle Bundle_15 {
+  acquire: U1
+}
+
+bundle ICacheBundle {
+  flip req: DecoupledIO_ICacheReq
+  flip s1_paddr: U32
+  flip s1_kill: U1
+  flip s2_kill: U1
+  resp: Valid_ICacheResp
+  flip invalidate: U1
+  perf: Bundle_15
+}
+
+bundle Bundle_16 {
+  flip f2_req_valid: U1
+  flip f2_req_idx: U
+  flip f3_req_fire: U1
+  flip f3_pred_in: U1
+  f3_pred: U1
+  f3_meta: LoopMeta
+  flip update_mispredict: U1
+  flip update_repair: U1
+  flip update_idx: U
+  flip update_resolve_dir: U1
+  flip update_meta: LoopMeta
+}
+
+bundle Bundle_17 {
+  flip f0_valid: U1
+  flip f0_pc: U40
+  flip f0_mask: U4
+  flip f1_ghist: U64
+  flip f1_lhist: U1
+  flip resp_in: Vec(1, BranchPredictionBankResponse)
+  resp: BranchPredictionBankResponse
+  f3_meta: U120
+  flip f3_fire: U1
+  flip update: Valid_BranchPredictionBankUpdate
+}
+
+bundle Bundle_18 {
+  flip f1_req_valid: U1
+  flip f1_req_pc: U40
+  flip f1_req_ghist: U64
+  f3_resp: Vec(4, Valid_TageResp)
+  flip update_mask: Vec(4, U1)
+  flip update_taken: Vec(4, U1)
+  flip update_alloc: Vec(4, U1)
+  flip update_old_ctr: Vec(4, U3)
+  flip update_pc: U
+  flip update_hist: U
+  flip update_u_mask: Vec(4, U1)
+  flip update_u: Vec(4, U2)
+}
+
+bundle Valid_2 {
+  valid: U1
+  bits: Vec(6, U1)
+}
+
+bundle PRNGIO_2 {
+  flip seed: Valid_2
+  flip increment: U1
+  out: Vec(6, U1)
+}
+
+bundle Bundle_19 {
+  valid: U1
+  mispredict: U1
+  repair: U1
+  pc: U40
+  lhist: U1
+}
+
+bundle Bundle_20 {
+  flip f0_valid: U1
+  flip f0_pc: U40
+  f1_lhist: U1
+  f3_lhist: U1
+  flip f3_taken_br: U1
+  flip f3_fire: U1
+  flip update: Bundle_19
+}
+
+bundle BranchPredictionRequest {
+  pc: U40
+  ghist: GlobalHistory
+}
+
+bundle Valid_BranchPredictionRequest {
+  valid: U1
+  bits: BranchPredictionRequest
+}
+
+bundle Bundle_21 {
+  f1: BranchPredictionBundle
+  f2: BranchPredictionBundle
+  f3: BranchPredictionBundle
+}
+
+bundle Valid_BranchPredictionUpdate {
+  valid: U1
+  bits: BranchPredictionUpdate
+}
+
+bundle Bundle_22 {
+  flip f0_req: Valid_BranchPredictionRequest
+  resp: Bundle_21
+  flip f3_fire: U1
+  flip update: Valid_BranchPredictionUpdate
+}
+
+bundle Bundle_23 {
+  flip read_idx: U5
+  read_addr: U40
+  flip write_valid: U1
+  flip write_idx: U5
+  flip write_addr: U40
+}
+
+bundle Bundle_24 {
+  flip x: TLBEntryData
+  y: TLBEntryData
+}
+
+bundle Bundle_25 {
+  flip prv: U2
+  flip pmp: Vec(8, PMP)
+  flip addr: U32
+  flip size: U3
+  r: U1
+  w: U1
+  x: U1
+}
+
+bundle Bundle_26 {
+  cacheable: U1
+  r: U1
+  w: U1
+  pp: U1
+  al: U1
+  aa: U1
+  x: U1
+  eff: U1
+}
+
+bundle Bundle_27 {
+  flip paddr: U
+  resp: Bundle_26
+}
+
+bundle TLBReq {
+  vaddr: U40
+  passthrough: U1
+  size: U3
+  cmd: U5
+  prv: U2
+  v: U1
+}
+
+bundle DecoupledIO_TLBReq {
+  flip ready: U1
+  valid: U1
+  bits: TLBReq
+}
+
+bundle Valid_PTWReq {
+  valid: U1
+  bits: PTWReq
+}
+
+bundle DecoupledIO_Valid_PTWReq {
+  flip ready: U1
+  valid: U1
+  bits: Valid_PTWReq
+}
+
+bundle Valid_U39 {
+  valid: U1
+  bits: U39
+}
+
+bundle PTWResp {
+  ae_ptw: U1
+  ae_final: U1
+  pf: U1
+  gf: U1
+  hr: U1
+  hw: U1
+  hx: U1
+  pte: PTE
+  level: U2
+  fragmented_superpage: U1
+  homogeneous: U1
+  gpa: Valid_U39
+  gpa_is_pte: U1
+}
+
+bundle Valid_PTWResp {
+  valid: U1
+  bits: PTWResp
+}
+
+bundle TLBPTWIO {
+  req: DecoupledIO_Valid_PTWReq
+  flip resp: Valid_PTWResp
+  flip ptbr: PTBR
+  flip hgatp: PTBR
+  flip vsatp: PTBR
+  flip status: MStatus
+  flip hstatus: HStatus
+  flip gstatus: MStatus
+  flip pmp: Vec(8, PMP)
+  flip customCSRs: BoomCustomCSRs
+}
+
+bundle Bundle_28 {
+  flip req: DecoupledIO_TLBReq
+  resp: TLBResp
+  flip sfence: Valid_SFenceReq
+  ptw: TLBPTWIO
+  flip kill: U1
+}
+
+bundle DecoupledIO_FrontendResp {
+  flip ready: U1
+  valid: U1
+  bits: FrontendResp
+}
+
+bundle QueueIO {
+  flip enq: DecoupledIO_FrontendResp
+  deq: DecoupledIO_FrontendResp
+  count: U1
+}
+
+bundle DecoupledIO_BranchPredictionBundle {
+  flip ready: U1
+  valid: U1
+  bits: BranchPredictionBundle
+}
+
+bundle QueueIO_2 {
+  flip enq: DecoupledIO_BranchPredictionBundle
+  deq: DecoupledIO_BranchPredictionBundle
+  count: U1
+}
+
+bundle BPWatch_2 {
+  valid: Vec(1, U1)
+  rvalid: Vec(1, U1)
+  wvalid: Vec(1, U1)
+  ivalid: Vec(1, U1)
+  action: U3
+}
+
+bundle Bundle_29 {
+  flip status: MStatus
+  flip bp: Vec(0, BP)
+  flip pc: U39
+  flip ea: U39
+  flip mcontext: U0
+  flip scontext: U0
+  xcpt_if: U1
+  xcpt_ld: U1
+  xcpt_st: U1
+  debug_if: U1
+  debug_ld: U1
+  debug_st: U1
+  bpwatch: Vec(0, BPWatch_2)
+}
+
+bundle Bundle_30 {
+  flip in: U32
+  out: ExpandedInstruction
+  rvc: U1
+  ill: U1
+}
+
+bundle Bundle_31 {
+  flip inst: U32
+  flip pc: U40
+  out: BranchDecodeSignals
+}
+
+bundle DecoupledIO_BranchPredictionUpdate {
+  flip ready: U1
+  valid: U1
+  bits: BranchPredictionUpdate
+}
+
+bundle QueueIO_3 {
+  flip enq: DecoupledIO_BranchPredictionUpdate
+  deq: DecoupledIO_BranchPredictionUpdate
+  count: U2
+}
+
+bundle DecoupledIO_FetchBundle {
+  flip ready: U1
+  valid: U1
+  bits: FetchBundle
+}
+
+bundle QueueIO_4 {
+  flip enq: DecoupledIO_FetchBundle
+  deq: DecoupledIO_FetchBundle
+  count: U1
+}
+
+bundle FetchBufferResp {
+  uops: Vec(3, Valid_MicroOp)
+}
+
+bundle DecoupledIO_FetchBufferResp {
+  flip ready: U1
+  valid: U1
+  bits: FetchBufferResp
+}
+
+bundle Bundle_32 {
+  flip enq: DecoupledIO_FetchBundle
+  deq: DecoupledIO_FetchBufferResp
+  flip clear: U1
+}
+
+bundle GetPCFromFtqIO {
+  flip ftq_idx: U5
+  entry: FTQBundle
+  ghist: GlobalHistory
+  pc: U40
+  com_pc: U40
+  next_val: U1
+  next_pc: U40
+}
+
+bundle Bundle_33 {
+  flip enq: DecoupledIO_FetchBundle
+  enq_idx: U5
+  flip deq: Valid_U5
+  get_ftq_pc: Vec(2, GetPCFromFtqIO)
+  flip debug_ftq_idx: Vec(3, U5)
+  debug_fetch_pc: Vec(3, U40)
+  flip redirect: Valid_U5
+  flip brupdate: BrUpdateInfo
+  bpdupdate: Valid_BranchPredictionUpdate
+  ras_update: U1
+  ras_update_idx: U5
+  ras_update_pc: U40
+}
+
+bundle ArbiterIO_16 {
+  flip in: Vec(2, DecoupledIO_BranchPredictionUpdate)
+  out: DecoupledIO_BranchPredictionUpdate
+  chosen: U1
+}
+
+bundle AutoBundle_10 {
+  icache_master_out: TLBundle_2
+  flip reset_vector_sink_in: U32
+}
+
+bundle Valid_U32 {
+  valid: U1
+  bits: U32
+}
+
+bundle FrontendPerfEvents {
+  acquire: U1
+  tlbMiss: U1
+}
+
+bundle BoomFrontendIO {
+  flip fetchpacket: DecoupledIO_FetchBufferResp
+  flip get_pc: Vec(2, GetPCFromFtqIO)
+  debug_ftq_idx: Vec(3, U5)
+  flip debug_fetch_pc: Vec(3, U40)
+  status: MStatus
+  bp: Vec(0, BP)
+  mcontext: U0
+  scontext: U0
+  sfence: Valid_SFenceReq
+  brupdate: BrUpdateInfo
+  redirect_flush: U1
+  redirect_val: U1
+  redirect_pc: U
+  redirect_ftq_idx: U
+  redirect_ghist: GlobalHistory
+  commit: Valid_U32
+  flush_icache: U1
+  flip perf: FrontendPerfEvents
+}
+
+bundle BoomFrontendBundle {
+  flip cpu: BoomFrontendIO
+  ptw: TLBPTWIO
+}
+
+bundle AutoBundle_11 {
+  flip anon_in: TLBundle_2
+  anon_out: TLBundle_2
+}
+
+bundle AutoBundle_12 {
+  flip in: TLBundle_3
+  out: TLBundle_3
+}
+
+bundle DecoupledIO_FuncUnitReq {
+  flip ready: U1
+  valid: U1
+  bits: FuncUnitReq
+}
+
+bundle FuncUnitResp_2 {
+  uop: MicroOp
+  predicated: U1
+  data: U65
+  fflags: Valid_FFlagsResp
+  addr: U40
+  mxcpt: Valid_U25
+  sfence: Valid_SFenceReq
+}
+
+bundle DecoupledIO_FuncUnitResp_2 {
+  flip ready: U1
+  valid: U1
+  bits: FuncUnitResp_2
+}
+
+bundle Valid_ExeUnitResp {
+  valid: U1
+  bits: ExeUnitResp
+}
+
+bundle Bundle_34 {
+  flip req: DecoupledIO_FuncUnitReq
+  resp: DecoupledIO_FuncUnitResp_2
+  flip brupdate: BrUpdateInfo
+  bypass: Vec(0, Valid_ExeUnitResp)
+  flip status: MStatus
+  flip bp: Vec(0, BP)
+  flip mcontext: U0
+  flip scontext: U0
+}
+
+bundle DecoupledIO_ExeUnitResp {
+  flip ready: U1
+  valid: U1
+  bits: ExeUnitResp
+}
+
+bundle DecoupledIO_ExeUnitResp_2 {
+  flip ready: U1
+  valid: U1
+  bits: ExeUnitResp_2
+}
+
+bundle LSUExeIO {
+  flip req: Valid_FuncUnitResp
+  iresp: DecoupledIO_ExeUnitResp_2
+  fresp: DecoupledIO_ExeUnitResp
+}
+
+bundle Bundle_35 {
+  fu_types: U10
+  flip req: DecoupledIO_FuncUnitReq
+  ll_iresp: DecoupledIO_ExeUnitResp
+  ll_fresp: DecoupledIO_ExeUnitResp
+  bypass: Vec(0, Valid_ExeUnitResp)
+  flip brupdate: BrUpdateInfo
+  flip status: MStatus
+  flip lsu_io: LSUExeIO
+  flip bp: Vec(0, BP)
+  flip mcontext: U0
+  flip scontext: U0
+  flip com_exception: U1
+}
+
+bundle Bundle_36 {
+  flip dw: U1
+  flip fn: U5
+  flip in2: U64
+  flip in1: U64
+  out: U64
+  adder_out: U64
+  cmp_out: U1
+}
+
+bundle FuncUnitReq_2 {
+  uop: MicroOp
+  rs1_data: U64
+  rs2_data: U64
+  rs3_data: U64
+  pred_data: U1
+  kill: U1
+}
+
+bundle DecoupledIO_FuncUnitReq_2 {
+  flip ready: U1
+  valid: U1
+  bits: FuncUnitReq_2
+}
+
+bundle DecoupledIO_FuncUnitResp {
+  flip ready: U1
+  valid: U1
+  bits: FuncUnitResp
+}
+
+bundle Bundle_37 {
+  flip req: DecoupledIO_FuncUnitReq_2
+  resp: DecoupledIO_FuncUnitResp
+  flip brupdate: BrUpdateInfo
+  bypass: Vec(1, Valid_ExeUnitResp_2)
+  brinfo: BrResolutionInfo
+  flip get_ftq_pc: GetPCFromFtqIO
+}
+
+bundle DecoupledIO_MultiplierReq {
+  flip ready: U1
+  valid: U1
+  bits: MultiplierReq
+}
+
+bundle MultiplierResp {
+  data: U64
+  full_data: U128
+  tag: U5
+}
+
+bundle DecoupledIO_MultiplierResp {
+  flip ready: U1
+  valid: U1
+  bits: MultiplierResp
+}
+
+bundle MultiplierIO {
+  flip req: DecoupledIO_MultiplierReq
+  flip kill: U1
+  resp: DecoupledIO_MultiplierResp
+}
+
+bundle Bundle_38 {
+  flip req: DecoupledIO_FuncUnitReq_2
+  resp: DecoupledIO_FuncUnitResp
+  flip brupdate: BrUpdateInfo
+  bypass: Vec(0, Valid_ExeUnitResp_2)
+}
+
+bundle Bundle_39 {
+  fu_types: U10
+  flip req: DecoupledIO_FuncUnitReq
+  iresp: DecoupledIO_ExeUnitResp
+  bypass: Vec(1, Valid_ExeUnitResp)
+  flip brupdate: BrUpdateInfo
+  brinfo: BrResolutionInfo
+  flip get_ftq_pc: GetPCFromFtqIO
+  flip status: MStatus
+}
+
+bundle Bundle_40 {
+  flip req: DecoupledIO_FuncUnitReq_2
+  resp: DecoupledIO_FuncUnitResp
+  flip brupdate: BrUpdateInfo
+  bypass: Vec(1, Valid_ExeUnitResp_2)
+  brinfo: BrResolutionInfo
+}
+
+bundle FPUCtrlSigs {
+  ldst: U1
+  wen: U1
+  ren1: U1
+  ren2: U1
+  ren3: U1
+  swap12: U1
+  swap23: U1
+  typeTagIn: U2
+  typeTagOut: U2
+  fromint: U1
+  toint: U1
+  fastpipe: U1
+  fma: U1
+  div: U1
+  sqrt: U1
+  wflags: U1
+  vec: U1
+}
+
+bundle Bundle_41 {
+  flip uopc: U7
+  sigs: FPUCtrlSigs
+}
+
+bundle Bundle_42 {
+  flip invalidExc: U1
+  flip infiniteExc: U1
+  flip in: RawFloat
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U33
+  exceptionFlags: U5
+}
+
+bundle Bundle_43 {
+  flip signedIn: U1
+  flip in: U64
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U33
+  exceptionFlags: U5
+}
+
+bundle Bundle_44 {
+  flip invalidExc: U1
+  flip infiniteExc: U1
+  flip in: RawFloat
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U65
+  exceptionFlags: U5
+}
+
+bundle Bundle_45 {
+  flip signedIn: U1
+  flip in: U64
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U65
+  exceptionFlags: U5
+}
+
+bundle Bundle_46 {
+  flip in: Valid_IntToFPInput
+  out: Valid_FPResult
+}
+
+bundle Bundle_47 {
+  flip req: DecoupledIO_FuncUnitReq
+  resp: DecoupledIO_FuncUnitResp_2
+  flip brupdate: BrUpdateInfo
+  bypass: Vec(0, Valid_ExeUnitResp)
+  flip fcsr_rm: U3
+}
+
+bundle Bundle_48 {
+  flip enq: DecoupledIO_ExeUnitResp
+  deq: DecoupledIO_ExeUnitResp
+  flip brupdate: BrUpdateInfo
+  flip flush: U1
+  empty: U1
+  count: U3
+}
+
+bundle Bundle_49 {
+  fu_types: U10
+  flip req: DecoupledIO_FuncUnitReq
+  iresp: DecoupledIO_ExeUnitResp
+  ll_fresp: DecoupledIO_ExeUnitResp
+  bypass: Vec(1, Valid_ExeUnitResp)
+  flip brupdate: BrUpdateInfo
+  brinfo: BrResolutionInfo
+  flip status: MStatus
+  flip fcsr_rm: U3
+}
+
+bundle Bundle_50 {
+  flip req: DecoupledIO_FuncUnitReq_2
+  resp: DecoupledIO_FuncUnitResp
+  flip brupdate: BrUpdateInfo
+  bypass: Vec(3, Valid_ExeUnitResp_2)
+  brinfo: BrResolutionInfo
+}
+
+bundle Valid_MultiplierResp {
+  valid: U1
+  bits: MultiplierResp
+}
+
+bundle Bundle_51 {
+  flip req: Valid_MultiplierReq
+  resp: Valid_MultiplierResp
+}
+
+bundle Bundle_52 {
+  fu_types: U10
+  flip req: DecoupledIO_FuncUnitReq
+  iresp: DecoupledIO_ExeUnitResp
+  bypass: Vec(3, Valid_ExeUnitResp)
+  flip brupdate: BrUpdateInfo
+  brinfo: BrResolutionInfo
+  flip status: MStatus
+}
+
+bundle Bundle_53 {
+  flip op: U2
+  flip a: U65
+  flip b: U65
+  flip c: U65
+  mulAddA: U53
+  mulAddB: U53
+  mulAddC: U106
+  toPostMul: MulAddRecFN_interIo
+}
+
+bundle Bundle_54 {
+  flip fromPreMul: MulAddRecFN_interIo
+  flip mulAddResult: U107
+  flip roundingMode: U3
+  invalidExc: U1
+  rawOut: RawFloat_4
+}
+
+bundle Bundle_55 {
+  flip invalidExc: U1
+  flip infiniteExc: U1
+  flip in: RawFloat_4
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U65
+  exceptionFlags: U5
+}
+
+bundle Bundle_56 {
+  flip validin: U1
+  flip op: U2
+  flip a: U65
+  flip b: U65
+  flip c: U65
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U65
+  exceptionFlags: U5
+  validout: U1
+}
+
+bundle Bundle_57 {
+  flip in: Valid_FPInput
+  out: Valid_FPResult
+}
+
+bundle Bundle_58 {
+  flip uopc: U7
+  cmd: U2
+}
+
+bundle Bundle_59 {
+  flip op: U2
+  flip a: U33
+  flip b: U33
+  flip c: U33
+  mulAddA: U24
+  mulAddB: U24
+  mulAddC: U48
+  toPostMul: MulAddRecFN_interIo_2
+}
+
+bundle Bundle_60 {
+  flip fromPreMul: MulAddRecFN_interIo_2
+  flip mulAddResult: U49
+  flip roundingMode: U3
+  invalidExc: U1
+  rawOut: RawFloat_5
+}
+
+bundle Bundle_61 {
+  flip invalidExc: U1
+  flip infiniteExc: U1
+  flip in: RawFloat_5
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U33
+  exceptionFlags: U5
+}
+
+bundle Bundle_62 {
+  flip validin: U1
+  flip op: U2
+  flip a: U33
+  flip b: U33
+  flip c: U33
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U33
+  exceptionFlags: U5
+  validout: U1
+}
+
+bundle Bundle_63 {
+  flip a: U65
+  flip b: U65
+  flip signaling: U1
+  lt: U1
+  eq: U1
+  gt: U1
+  exceptionFlags: U5
+}
+
+bundle Bundle_64 {
+  flip in: U65
+  flip roundingMode: U3
+  flip signedOut: U1
+  out: U64
+  intExceptionFlags: U3
+}
+
+bundle Bundle_65 {
+  flip in: U65
+  flip roundingMode: U3
+  flip signedOut: U1
+  out: U32
+  intExceptionFlags: U3
+}
+
+bundle Bundle_66 {
+  flip in: Valid_FPInput
+  out: Valid_Output
+}
+
+bundle Bundle_67 {
+  flip invalidExc: U1
+  flip infiniteExc: U1
+  flip in: RawFloat_2
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U33
+  exceptionFlags: U5
+}
+
+bundle Bundle_68 {
+  flip in: U65
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U33
+  exceptionFlags: U5
+}
+
+bundle Bundle_69 {
+  flip in: Valid_FPInput
+  out: Valid_FPResult
+  flip lt: U1
+}
+
+bundle FpuReq {
+  uop: MicroOp
+  rs1_data: U65
+  rs2_data: U65
+  rs3_data: U65
+  fcsr_rm: U3
+}
+
+bundle Valid_FpuReq {
+  valid: U1
+  bits: FpuReq
+}
+
+bundle Bundle_70 {
+  flip req: Valid_FpuReq
+  resp: Valid_ExeUnitResp
+}
+
+bundle Bundle_71 {
+  flip invalidExc: U1
+  flip infiniteExc: U1
+  flip in: RawFloat_3
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U65
+  exceptionFlags: U5
+}
+
+bundle Bundle_72 {
+  flip in: U33
+  flip roundingMode: U3
+  flip detectTininess: U1
+  out: U65
+  exceptionFlags: U5
+}
+
+bundle Bundle_73 {
+  inReady_div: U1
+  inReady_sqrt: U1
+  flip inValid: U1
+  flip sqrtOp: U1
+  flip a: U65
+  flip b: U65
+  flip roundingMode: U3
+  usingMulAdd: U4
+  latchMulAddA_0: U1
+  mulAddA_0: U54
+  latchMulAddB_0: U1
+  mulAddB_0: U54
+  mulAddC_2: U105
+  flip mulAddResult_3: U105
+  rawOutValid_div: U1
+  rawOutValid_sqrt: U1
+  roundingModeOut: U3
+  invalidExc: U1
+  infiniteExc: U1
+  rawOut: RawFloat_4
+}
+
+bundle Bundle_74 {
+  inReady_div: U1
+  inReady_sqrt: U1
+  flip inValid: U1
+  flip sqrtOp: U1
+  flip a: U65
+  flip b: U65
+  flip roundingMode: U3
+  flip detectTininess: U1
+  usingMulAdd: U4
+  latchMulAddA_0: U1
+  mulAddA_0: U54
+  latchMulAddB_0: U1
+  mulAddB_0: U54
+  mulAddC_2: U105
+  flip mulAddResult_3: U105
+  outValid_div: U1
+  outValid_sqrt: U1
+  out: U65
+  exceptionFlags: U5
+}
+
+bundle Bundle_75 {
+  flip val_s0: U1
+  flip latch_a_s0: U1
+  flip a_s0: U54
+  flip latch_b_s0: U1
+  flip b_s0: U54
+  flip c_s2: U105
+  result_s3: U105
+}
+
+bundle Bundle_76 {
+  inReady_div: U1
+  inReady_sqrt: U1
+  flip inValid: U1
+  flip sqrtOp: U1
+  flip a: U65
+  flip b: U65
+  flip roundingMode: U3
+  flip detectTininess: U1
+  outValid_div: U1
+  outValid_sqrt: U1
+  out: U65
+  exceptionFlags: U5
+}
+
+bundle Bundle_77 {
+  flip enq: DecoupledIO_ExeUnitResp
+  deq: DecoupledIO_ExeUnitResp
+  flip brupdate: BrUpdateInfo
+  flip flush: U1
+  empty: U1
+  count: U2
+}
+
+bundle ArbiterIO_17 {
+  flip in: Vec(2, DecoupledIO_ExeUnitResp)
+  out: DecoupledIO_ExeUnitResp
+  chosen: U1
+}
+
+bundle Bundle_78 {
+  fu_types: U10
+  flip req: DecoupledIO_FuncUnitReq
+  fresp: DecoupledIO_ExeUnitResp
+  ll_iresp: DecoupledIO_ExeUnitResp
+  bypass: Vec(0, Valid_ExeUnitResp)
+  flip brupdate: BrUpdateInfo
+  flip status: MStatus
+  flip fcsr_rm: U3
+}
+
+bundle DecoupledIO_MicroOp {
+  flip ready: U1
+  valid: U1
+  bits: MicroOp
+}
+
+bundle IssueUnitIO {
+  flip dis_uops: Vec(3, DecoupledIO_MicroOp)
+  iss_valids: Vec(1, U1)
+  iss_uops: Vec(1, MicroOp)
+  flip wakeup_ports: Vec(2, Valid_IqWakeup)
+  flip pred_wakeup_port: Valid_U5
+  flip spec_ld_wakeup: Vec(1, Valid_U7)
+  flip fu_types: Vec(1, U10)
+  flip brupdate: BrUpdateInfo
+  flip flush_pipeline: U1
+  flip ld_miss: U1
+  event_empty: U1
+  flip tsc_reg: U64
+}
+
+bundle RegisterFileReadPortIO {
+  flip addr: U7
+  data: U65
+}
+
+bundle Bundle_79 {
+  read_ports: Vec(3, RegisterFileReadPortIO)
+  flip write_ports: Vec(2, Valid_RegisterFileWritePort)
+}
+
+bundle Bundle_80 {
+  flip iss_valid: U1
+  flip iss_uop: MicroOp
+  rrd_valid: U1
+  rrd_uop: MicroOp
+}
+
+bundle RegisterFileReadPortIO_2 {
+  flip addr: U5
+  data: U1
+}
+
+bundle Bundle_81 {
+  flip iss_valids: Vec(1, U1)
+  flip iss_uops: Vec(1, MicroOp)
+  flip rf_read_ports: Vec(3, RegisterFileReadPortIO)
+  flip prf_read_ports: Vec(1, RegisterFileReadPortIO_2)
+  flip bypass: Vec(0, Valid_ExeUnitResp)
+  flip pred_bypass: Vec(0, Valid_ExeUnitResp_3)
+  exe_reqs: Vec(1, DecoupledIO_FuncUnitReq)
+  flip kill: U1
+  flip brupdate: BrUpdateInfo
+}
+
+bundle Bundle_82 {
+  flip brupdate: BrUpdateInfo
+  flip flush_pipeline: U1
+  flip fcsr_rm: U3
+  flip status: MStatus
+  flip dis_uops: Vec(3, DecoupledIO_MicroOp)
+  flip ll_wports: Vec(1, DecoupledIO_ExeUnitResp)
+  flip from_int: DecoupledIO_ExeUnitResp
+  to_sdq: DecoupledIO_ExeUnitResp_2
+  to_int: DecoupledIO_ExeUnitResp_2
+  wakeups: Vec(2, Valid_ExeUnitResp)
+  flip wb_valids: Vec(2, U1)
+  flip wb_pdsts: Vec(2, U7)
+  flip debug_tsc_reg: U64
+  debug_wb_wdata: Vec(2, U65)
+}
+
+bundle Bundle_83 {
+  flip uop: MicroOp
+}
+
+bundle Bundle_84 {
+  uop: MicroOp
+}
+
+bundle CSRDecodeIO {
+  flip inst: U32
+  fp_illegal: U1
+  vector_illegal: U1
+  fp_csr: U1
+  vector_csr: U1
+  rocc_illegal: U1
+  read_illegal: U1
+  write_illegal: U1
+  write_flush: U1
+  system_illegal: U1
+  virtual_access_illegal: U1
+  virtual_system_illegal: U1
+}
+
+bundle DecodeUnitIo {
+  enq: Bundle_83
+  deq: Bundle_84
+  flip status: MStatus
+  flip csr_decode: CSRDecodeIO
+  flip interrupt: U1
+  flip interrupt_cause: U64
+}
+
+bundle Bundle_85 {
+  flip is_branch: Vec(3, U1)
+  flip will_fire: Vec(3, U1)
+  br_tag: Vec(3, U4)
+  br_mask: Vec(3, U16)
+  is_full: Vec(3, U1)
+  flip brupdate: BrUpdateInfo
+  flip flush_pipeline: U1
+  debug_branch_mask: U16
+}
+
+bundle MapResp {
+  prs1: U7
+  prs2: U7
+  prs3: U7
+  stale_pdst: U7
+}
+
+bundle Bundle_86 {
+  flip map_reqs: Vec(3, MapReq)
+  map_resps: Vec(3, MapResp)
+  flip remap_reqs: Vec(3, RemapReq)
+  flip ren_br_tags: Vec(3, Valid_U4)
+  flip brupdate: BrUpdateInfo
+  flip rollback: U1
+}
+
+bundle Bundle_87 {
+  flip pipeline_empty: U1
+  freelist: U100
+  isprlist: U100
+}
+
+bundle Bundle_88 {
+  flip reqs: Vec(3, U1)
+  alloc_pregs: Vec(3, Valid_U7)
+  flip dealloc_pregs: Vec(3, Valid_U7)
+  flip ren_br_tags: Vec(3, Valid_U4)
+  flip brupdate: BrUpdateInfo
+  debug: Bundle_87
+}
+
+bundle BusyResp {
+  prs1_busy: U1
+  prs2_busy: U1
+  prs3_busy: U1
+}
+
+bundle Bundle_89 {
+  busytable: U100
+}
+
+bundle Bundle_90 {
+  flip ren_uops: Vec(3, MicroOp)
+  busy_resps: Vec(3, BusyResp)
+  flip rebusy_reqs: Vec(3, U1)
+  flip wb_pdsts: Vec(7, U7)
+  flip wb_valids: Vec(7, U1)
+  debug: Bundle_89
+}
+
+bundle DebugRenameStageIO {
+  freelist: U100
+  isprlist: U100
+  busytable: U100
+}
+
+bundle Bundle_91 {
+  ren_stalls: Vec(3, U1)
+  flip kill: U1
+  flip dec_fire: Vec(3, U1)
+  flip dec_uops: Vec(3, MicroOp)
+  ren2_mask: Vec(3, U1)
+  ren2_uops: Vec(3, MicroOp)
+  flip brupdate: BrUpdateInfo
+  flip dis_fire: Vec(3, U1)
+  flip dis_ready: U1
+  flip wakeups: Vec(7, Valid_ExeUnitResp_2)
+  flip com_valids: Vec(3, U1)
+  flip com_uops: Vec(3, MicroOp)
+  flip rbk_valids: Vec(3, U1)
+  flip rollback: U1
+  flip debug_rob_empty: U1
+  debug: DebugRenameStageIO
+}
+
+bundle Bundle_92 {
+  flip pipeline_empty: U1
+  freelist: U96
+  isprlist: U96
+}
+
+bundle Bundle_93 {
+  flip reqs: Vec(3, U1)
+  alloc_pregs: Vec(3, Valid_U7)
+  flip dealloc_pregs: Vec(3, Valid_U7)
+  flip ren_br_tags: Vec(3, Valid_U4)
+  flip brupdate: BrUpdateInfo
+  debug: Bundle_92
+}
+
+bundle Bundle_94 {
+  busytable: U96
+}
+
+bundle Bundle_95 {
+  flip ren_uops: Vec(3, MicroOp)
+  busy_resps: Vec(3, BusyResp)
+  flip rebusy_reqs: Vec(3, U1)
+  flip wb_pdsts: Vec(2, U7)
+  flip wb_valids: Vec(2, U1)
+  debug: Bundle_94
+}
+
+bundle DebugRenameStageIO_2 {
+  freelist: U96
+  isprlist: U96
+  busytable: U96
+}
+
+bundle Bundle_96 {
+  ren_stalls: Vec(3, U1)
+  flip kill: U1
+  flip dec_fire: Vec(3, U1)
+  flip dec_uops: Vec(3, MicroOp)
+  ren2_mask: Vec(3, U1)
+  ren2_uops: Vec(3, MicroOp)
+  flip brupdate: BrUpdateInfo
+  flip dis_fire: Vec(3, U1)
+  flip dis_ready: U1
+  flip wakeups: Vec(2, Valid_ExeUnitResp_2)
+  flip com_valids: Vec(3, U1)
+  flip com_uops: Vec(3, MicroOp)
+  flip rbk_valids: Vec(3, U1)
+  flip rollback: U1
+  flip debug_rob_empty: U1
+  debug: DebugRenameStageIO_2
+}
+
+bundle DebugRenameStageIO_3 {
+  freelist: U32
+  isprlist: U32
+  busytable: U32
+}
+
+bundle Bundle_97 {
+  ren_stalls: Vec(3, U1)
+  flip kill: U1
+  flip dec_fire: Vec(3, U1)
+  flip dec_uops: Vec(3, MicroOp)
+  ren2_mask: Vec(3, U1)
+  ren2_uops: Vec(3, MicroOp)
+  flip brupdate: BrUpdateInfo
+  flip dis_fire: Vec(3, U1)
+  flip dis_ready: U1
+  flip wakeups: Vec(1, Valid_ExeUnitResp_2)
+  flip com_valids: Vec(3, U1)
+  flip com_uops: Vec(3, MicroOp)
+  flip rbk_valids: Vec(3, U1)
+  flip rollback: U1
+  flip debug_rob_empty: U1
+  debug: DebugRenameStageIO_3
+}
+
+bundle IssueUnitIO_2 {
+  flip dis_uops: Vec(3, DecoupledIO_MicroOp)
+  iss_valids: Vec(1, U1)
+  iss_uops: Vec(1, MicroOp)
+  flip wakeup_ports: Vec(7, Valid_IqWakeup)
+  flip pred_wakeup_port: Valid_U5
+  flip spec_ld_wakeup: Vec(1, Valid_U7)
+  flip fu_types: Vec(1, U10)
+  flip brupdate: BrUpdateInfo
+  flip flush_pipeline: U1
+  flip ld_miss: U1
+  event_empty: U1
+  flip tsc_reg: U64
+}
+
+bundle IssueUnitIO_3 {
+  flip dis_uops: Vec(3, DecoupledIO_MicroOp)
+  iss_valids: Vec(3, U1)
+  iss_uops: Vec(3, MicroOp)
+  flip wakeup_ports: Vec(7, Valid_IqWakeup)
+  flip pred_wakeup_port: Valid_U5
+  flip spec_ld_wakeup: Vec(1, Valid_U7)
+  flip fu_types: Vec(3, U10)
+  flip brupdate: BrUpdateInfo
+  flip flush_pipeline: U1
+  flip ld_miss: U1
+  event_empty: U1
+  flip tsc_reg: U64
+}
+
+bundle MixedVec {
+  2: Vec(3, DecoupledIO_MicroOp)
+  1: Vec(3, DecoupledIO_MicroOp)
+  0: Vec(3, DecoupledIO_MicroOp)
+}
+
+bundle DispatchIO {
+  flip ren_uops: Vec(3, DecoupledIO_MicroOp)
+  dis_uops: MixedVec
+}
+
+bundle RegisterFileReadPortIO_3 {
+  flip addr: U7
+  data: U64
+}
+
+bundle Bundle_98 {
+  read_ports: Vec(8, RegisterFileReadPortIO_3)
+  flip write_ports: Vec(4, Valid_RegisterFileWritePort_2)
+}
+
+bundle RegisterFileReadPortIO_4 {
+  flip addr: U7
+  data: U1
+}
+
+bundle RegisterFileWritePort_3 {
+  addr: U7
+  data: U1
+}
+
+bundle Valid_RegisterFileWritePort_3 {
+  valid: U1
+  bits: RegisterFileWritePort_3
+}
+
+bundle Bundle_99 {
+  read_ports: Vec(4, RegisterFileReadPortIO_4)
+  flip write_ports: Vec(1, Valid_RegisterFileWritePort_3)
+}
+
+bundle ArbiterIO_18 {
+  flip in: Vec(2, DecoupledIO_ExeUnitResp_2)
+  out: DecoupledIO_ExeUnitResp_2
+  chosen: U1
+}
+
+bundle Bundle_100 {
+  flip iss_valids: Vec(4, U1)
+  flip iss_uops: Vec(4, MicroOp)
+  flip rf_read_ports: Vec(8, RegisterFileReadPortIO_3)
+  flip prf_read_ports: Vec(4, RegisterFileReadPortIO_2)
+  flip bypass: Vec(5, Valid_ExeUnitResp_2)
+  flip pred_bypass: Vec(1, Valid_ExeUnitResp_3)
+  exe_reqs: Vec(4, DecoupledIO_FuncUnitReq_2)
+  flip kill: U1
+  flip brupdate: BrUpdateInfo
+}
+
+bundle Valid_Exception {
+  valid: U1
+  bits: Exception
+}
+
+bundle CommitSignals {
+  valids: Vec(3, U1)
+  arch_valids: Vec(3, U1)
+  uops: Vec(3, MicroOp)
+  fflags: Valid_U5
+  debug_insts: Vec(3, U32)
+  rbk_valids: Vec(3, U1)
+  rollback: U1
+  debug_wdata: Vec(3, U64)
+}
+
+bundle CommitExceptionSignals {
+  ftq_idx: U5
+  edge_inst: U1
+  is_rvc: U1
+  pc_lob: U6
+  cause: U64
+  badvaddr: U64
+  flush_typ: U3
+}
+
+bundle Valid_CommitExceptionSignals {
+  valid: U1
+  bits: CommitExceptionSignals
+}
+
+bundle RobIo {
+  flip enq_valids: Vec(3, U1)
+  flip enq_uops: Vec(3, MicroOp)
+  flip enq_partial_stall: U1
+  flip xcpt_fetch_pc: U40
+  rob_tail_idx: U7
+  rob_pnr_idx: U7
+  rob_head_idx: U7
+  flip brupdate: BrUpdateInfo
+  flip wb_resps: Vec(6, Valid_ExeUnitResp)
+  flip lsu_clr_bsy: Vec(2, Valid_U7)
+  flip lsu_clr_unsafe: Vec(1, Valid_U7)
+  flip debug_wb_valids: Vec(6, U1)
+  flip debug_wb_wdata: Vec(6, U64)
+  flip fflags: Vec(2, Valid_FFlagsResp)
+  flip lxcpt: Valid_Exception
+  flip csr_replay: Valid_Exception
+  commit: CommitSignals
+  com_load_is_at_rob_head: U1
+  com_xcpt: Valid_CommitExceptionSignals
+  flip csr_stall: U1
+  flush: Valid_CommitExceptionSignals
+  empty: U1
+  ready: U1
+  flush_frontend: U1
+  flip debug_tsc: U64
+}
+
+bundle CoreInterrupts {
+  debug: U1
+  mtip: U1
+  msip: U1
+  meip: U1
+  seip: U1
+  lip: Vec(0, U1)
+}
+
+bundle Bundle_101 {
+  flip addr: U12
+  flip cmd: U3
+  rdata: U64
+  flip wdata: U64
+}
+
+bundle PerfCounterIO {
+  eventSel: U64
+  flip inc: U2
+}
+
+bundle Bundle_102 {
+  flip ungated_clock: Clock
+  flip interrupts: CoreInterrupts
+  flip hartid: U10
+  rw: Bundle_101
+  decode: Vec(3, CSRDecodeIO)
+  csr_stall: U1
+  rw_stall: U1
+  eret: U1
+  trap_return: U1
+  singleStep: U1
+  status: MStatus
+  hstatus: HStatus
+  gstatus: MStatus
+  ptbr: PTBR
+  hgatp: PTBR
+  vsatp: PTBR
+  evec: U40
+  flip exception: U1
+  flip retire: U2
+  flip cause: U64
+  flip pc: U40
+  flip tval: U40
+  flip htval: U40
+  flip mhtinst_read_pseudo: U1
+  flip gva: U1
+  time: U64
+  fcsr_rm: U3
+  flip fcsr_flags: Valid_U5
+  flip set_fs_dirty: U1
+  flip rocc_interrupt: U1
+  interrupt: U1
+  interrupt_cause: U64
+  bp: Vec(0, BP)
+  pmp: Vec(8, PMP)
+  counters: Vec(0, PerfCounterIO)
+  csrw_counter: U32
+  inhibit_cycle: U1
+  flip inst: Vec(3, U32)
+  trace: Vec(3, TracedInstruction)
+  mcontext: U0
+  scontext: U0
+  fiom: U1
+  customCSRs: Vec(2, CustomCSRIO)
+  roccCSRs: Vec(0, CustomCSRIO)
+}
+
+bundle ArbiterIO_19 {
+  flip in: Vec(3, DecoupledIO_U5)
+  out: DecoupledIO_U5
+  chosen: U2
+}
+
+bundle PTWPerfEvents {
+  l2miss: U1
+  l2hit: U1
+  pte_miss: U1
+  pte_hit: U1
+}
+
+bundle DatapathPTWIO {
+  flip ptbr: PTBR
+  flip hgatp: PTBR
+  flip vsatp: PTBR
+  flip sfence: Valid_SFenceReq
+  flip status: MStatus
+  flip hstatus: HStatus
+  flip gstatus: MStatus
+  flip pmp: Vec(8, PMP)
+  perf: PTWPerfEvents
+  flip customCSRs: BoomCustomCSRs
+  clock_enabled: U1
+}
+
+bundle RoCCInstruction {
+  funct: U7
+  rs2: U5
+  rs1: U5
+  xd: U1
+  xs1: U1
+  xs2: U1
+  rd: U5
+  opcode: U7
+}
+
+bundle RoCCCommand {
+  inst: RoCCInstruction
+  rs1: U64
+  rs2: U64
+  status: MStatus
+}
+
+bundle DecoupledIO_RoCCCommand {
+  flip ready: U1
+  valid: U1
+  bits: RoCCCommand
+}
+
+bundle RoCCResponse {
+  rd: U5
+  data: U64
+}
+
+bundle DecoupledIO_RoCCResponse {
+  flip ready: U1
+  valid: U1
+  bits: RoCCResponse
+}
+
+bundle DecoupledIO_HellaCacheReq {
+  flip ready: U1
+  valid: U1
+  bits: HellaCacheReq
+}
+
+bundle HellaCacheResp {
+  addr: U40
+  tag: U7
+  cmd: U5
+  size: U2
+  signed: U1
+  dprv: U2
+  dv: U1
+  data: U64
+  mask: U8
+  replay: U1
+  has_data: U1
+  data_word_bypass: U64
+  data_raw: U64
+  store_data: U64
+}
+
+bundle Valid_HellaCacheResp {
+  valid: U1
+  bits: HellaCacheResp
+}
+
+bundle HellaCachePerfEvents {
+  acquire: U1
+  release: U1
+  grant: U1
+  tlbMiss: U1
+  blocked: U1
+  canAcceptStoreThenLoad: U1
+  canAcceptStoreThenRMW: U1
+  canAcceptLoadThenLoad: U1
+  storeBufferEmptyAfterLoad: U1
+  storeBufferEmptyAfterStore: U1
+}
+
+bundle HellaCacheIO {
+  req: DecoupledIO_HellaCacheReq
+  s1_kill: U1
+  s1_data: HellaCacheWriteData
+  flip s2_nack: U1
+  flip s2_nack_cause_raw: U1
+  s2_kill: U1
+  flip s2_uncached: U1
+  flip s2_paddr: U32
+  flip resp: Valid_HellaCacheResp
+  flip replay_next: U1
+  flip s2_xcpt: HellaCacheExceptions
+  flip s2_gpa: U40
+  flip s2_gpa_is_pte: U1
+  flip ordered: U1
+  flip store_pending: U1
+  flip perf: HellaCachePerfEvents
+  keep_clock_enabled: U1
+  flip clock_enabled: U1
+}
+
+bundle RoCCCoreIO {
+  flip cmd: DecoupledIO_RoCCCommand
+  resp: DecoupledIO_RoCCResponse
+  mem: HellaCacheIO
+  busy: U1
+  interrupt: U1
+  flip exception: U1
+  flip csrs: Vec(0, CustomCSRIO)
+}
+
+bundle Bundle_103 {
+  acquire: U1
+  release: U1
+  tlbMiss: U1
+}
+
+bundle LSUCoreIO {
+  exe: Vec(1, LSUExeIO)
+  flip dis_uops: Vec(3, Valid_MicroOp)
+  dis_ldq_idx: Vec(3, U5)
+  dis_stq_idx: Vec(3, U5)
+  ldq_full: Vec(3, U1)
+  stq_full: Vec(3, U1)
+  flip fp_stdata: DecoupledIO_ExeUnitResp_2
+  flip commit: CommitSignals
+  flip commit_load_at_rob_head: U1
+  clr_bsy: Vec(2, Valid_U7)
+  clr_unsafe: Vec(1, Valid_U7)
+  flip fence_dmem: U1
+  spec_ld_wakeup: Vec(1, Valid_U7)
+  ld_miss: U1
+  flip brupdate: BrUpdateInfo
+  flip rob_pnr_idx: U7
+  flip rob_head_idx: U7
+  flip exception: U1
+  fencei_rdy: U1
+  lxcpt: Valid_Exception
+  flip tsc_reg: U
+  perf: Bundle_103
+}
+
+bundle Bundle_104 {
+  flip hartid: U10
+  flip interrupts: CoreInterrupts
+  ifu: BoomFrontendIO
+  flip ptw: DatapathPTWIO
+  flip rocc: RoCCCoreIO
+  flip lsu: LSUCoreIO
+  ptw_tlb: TLBPTWIO
+  trace: TraceBundle
+  fcsr_rm: U3
+}
+
+bundle Bundle_105 {
+  flip x: EntryData
+  y: EntryData
+}
+
+bundle Bundle_106 {
+  flip prv: U2
+  flip pmp: Vec(8, PMP)
+  flip addr: U32
+  flip size: U2
+  r: U1
+  w: U1
+  x: U1
+}
+
+bundle TLBReq_2 {
+  vaddr: U40
+  passthrough: U1
+  size: U2
+  cmd: U5
+  prv: U2
+  v: U1
+}
+
+bundle DecoupledIO_TLBReq_2 {
+  flip ready: U1
+  valid: U1
+  bits: TLBReq_2
+}
+
+bundle TLBResp_2 {
+  miss: U1
+  paddr: U32
+  gpa: U40
+  gpa_is_pte: U1
+  pf: TLBExceptions
+  gf: TLBExceptions
+  ae: TLBExceptions
+  ma: TLBExceptions
+  cacheable: U1
+  must_alloc: U1
+  prefetchable: U1
+  size: U2
+  cmd: U5
+}
+
+bundle Bundle_107 {
+  flip req: Vec(1, DecoupledIO_TLBReq_2)
+  miss_rdy: U1
+  resp: Vec(1, TLBResp_2)
+  flip sfence: Valid_SFenceReq
+  ptw: TLBPTWIO
+  flip kill: U1
+}
+
+bundle Bundle_108 {
+  flip addr_matches: U24
+  flip youngest_st_idx: U5
+  forwarding_val: U1
+  forwarding_idx: U5
+}
+
+bundle LSUIO {
+  ptw: TLBPTWIO
+  core: LSUCoreIO
+  dmem: LSUDMemIO
+  flip hellacache: HellaCacheIO
+}
+
+bundle ArbiterIO_20 {
+  flip in: Vec(3, DecoupledIO_Valid_PTWReq)
+  out: DecoupledIO_Valid_PTWReq
+  chosen: U2
+}
+
+bundle Bundle_109 {
+  flip x: U
+  y: U
+}
+
+bundle Bundle_110 {
+  flip x: PTE
+  y: PTE
+}
+
+bundle Bundle_111 {
+  flip requestor: Vec(3, TLBPTWIO)
+  mem: HellaCacheIO
+  dpath: DatapathPTWIO
+}
+
+bundle Bundle_112 {
+  flip requestor: Vec(1, HellaCacheIO)
+  mem: HellaCacheIO
+}
+
+bundle AutoBundle_13 {
+  buffer_out: TLBundle_3
+  wfi_out: Vec(1, U1)
+  cease_out: Vec(1, U1)
+  halt_out: Vec(1, U1)
+  flip int_local_in_3: Vec(1, U1)
+  flip int_local_in_2: Vec(1, U1)
+  flip int_local_in_1: Vec(2, U1)
+  flip int_local_in_0: Vec(1, U1)
+  trace_core_source_out: TraceCoreInterface
+  trace_source_out: TraceBundle
+  flip reset_vector_in: U32
+  flip hartid_in: U10
+}

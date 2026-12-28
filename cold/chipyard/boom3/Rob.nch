@@ -1,0 +1,3280 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/rob.scala 211:7
+class Rob as Rob {
+  input clock: Clock
+  input reset: Reset
+  output io: RobIo
+  val rob_state = RegInit(U2, clock, reset, 0.U(2.W))
+  val rob_head = RegInit(U5, clock, reset, 0.U(5.W))
+  val rob_head_lsb = RegInit(U2, clock, reset, 0.U(2.W))
+  val rob_head_idx = cat(rob_head, rob_head_lsb)
+  val rob_tail = RegInit(U5, clock, reset, 0.U(5.W))
+  val rob_tail_lsb = RegInit(U2, clock, reset, 0.U(2.W))
+  val rob_tail_idx = cat(rob_tail, rob_tail_lsb)
+  val rob_pnr = RegInit(U5, clock, reset, 0.U(5.W))
+  val rob_pnr_lsb = RegInit(U2, clock, reset, 0.U(2.W))
+  val rob_pnr_idx = cat(rob_pnr, rob_pnr_lsb)
+  val _com_idx_T = eq(rob_state, 2.U(2.W))
+  val com_idx = mux(_com_idx_T, rob_tail, rob_head)
+  val maybe_full = RegInit(U1, clock, reset, 0.U(1.W))
+  val full = Wire(U1)
+  val empty = Wire(U1)
+  val will_commit = Wire(Vec(3, U1))
+  val can_commit = Wire(Vec(3, U1))
+  val can_throw_exception = Wire(Vec(3, U1))
+  val rob_pnr_unsafe = Wire(Vec(3, U1))
+  val rob_head_vals = Wire(Vec(3, U1))
+  val rob_tail_vals = Wire(Vec(3, U1))
+  val rob_head_uses_stq = Wire(Vec(3, U1))
+  val rob_head_uses_ldq = Wire(Vec(3, U1))
+  val rob_head_fflags = Wire(Vec(3, U5))
+  val exception_thrown = Wire(U1)
+  val r_xcpt_val = RegInit(U1, clock, reset, 0.U(1.W))
+  val r_xcpt_uop = Reg(MicroOp, clock)
+  val r_xcpt_badvaddr = Reg(U40, clock)
+  io.flush_frontend := r_xcpt_val
+  val debug_entry = Wire(Vec(96, DebugRobBundle))
+  for i in 0 until 96 {
+    invalidate(DebugRobBundle, debug_entry[${i}])
+  }
+  val _rob_unsafe_masked_WIRE = Wire(Vec(128, U1))
+  for i in 0 until 128 {
+    _rob_unsafe_masked_WIRE[${i}] := 0.U(1.W)
+  }
+  val rob_unsafe_masked = Wire(Vec(128, U1))
+  rob_unsafe_masked := _rob_unsafe_masked_WIRE
+  val rob_debug_inst_mem = SyncReadMem(32, Vec(3, U32))
+  val _rob_debug_inst_wmask_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _rob_debug_inst_wmask_WIRE[${i}] := 0.U(1.W)
+  }
+  val rob_debug_inst_wmask = Wire(Vec(3, U1))
+  rob_debug_inst_wmask := _rob_debug_inst_wmask_WIRE
+  val rob_debug_inst_wdata = Wire(Vec(3, U32))
+  val MPORT = memPort(rob_debug_inst_mem, write, rob_tail, clock)
+  for i in 0 until 3 {
+    when (rob_debug_inst_wmask[${i}]) {
+      MPORT[${i}] := rob_debug_inst_wdata[${i}]
+    }
+  }
+  val _rob_debug_inst_rdata_T = or(will_commit[0], will_commit[1])
+  val _rob_debug_inst_rdata_T_1 = or(_rob_debug_inst_rdata_T, will_commit[2])
+  val _rob_debug_inst_rdata_WIRE = Wire(U5)
+  _rob_debug_inst_rdata_WIRE := DontCare
+  when (_rob_debug_inst_rdata_T_1) {
+    _rob_debug_inst_rdata_WIRE := rob_head
+    val rob_debug_inst_rdata = memPort(rob_debug_inst_mem, read, _rob_debug_inst_rdata_WIRE, clock)
+  }
+  for i in 0 until 3 {
+    val rob_fflags_${i} = Reg(Vec(32, U5), clock)
+  }
+  val _rob_val_WIRE = Wire(Vec(32, U1))
+  for i in 0 until 32 {
+    _rob_val_WIRE[${i}] := 0.U(1.W)
+  }
+  val rob_val = RegInit(Vec(32, U1), clock, reset, _rob_val_WIRE)
+  val rob_bsy = Reg(Vec(32, U1), clock)
+  val rob_unsafe = Reg(Vec(32, U1), clock)
+  val rob_uop = Reg(Vec(32, MicroOp), clock)
+  val rob_exception = Reg(Vec(32, U1), clock)
+  val rob_predicated = Reg(Vec(32, U1), clock)
+  val rob_debug_wdata = Mem(32, U64)
+  rob_debug_inst_wmask[0] := io.enq_valids[0]
+  rob_debug_inst_wdata[0] := io.enq_uops[0].debug_inst
+  when (io.enq_valids[0]) {
+    rob_val[rob_tail] := 1.U(1.W)
+    val _rob_bsy_T = or(io.enq_uops[0].is_fence, io.enq_uops[0].is_fencei)
+    val _rob_bsy_T_1 = eq(_rob_bsy_T, 0.U(1.W))
+    rob_bsy[rob_tail] := _rob_bsy_T_1
+    val _rob_unsafe_T = eq(io.enq_uops[0].is_fence, 0.U(1.W))
+    val _rob_unsafe_T_1 = and(io.enq_uops[0].uses_stq, _rob_unsafe_T)
+    val _rob_unsafe_T_2 = or(io.enq_uops[0].uses_ldq, _rob_unsafe_T_1)
+    val _rob_unsafe_T_3 = or(_rob_unsafe_T_2, io.enq_uops[0].is_br)
+    val _rob_unsafe_T_4 = or(_rob_unsafe_T_3, io.enq_uops[0].is_jalr)
+    rob_unsafe[rob_tail] := _rob_unsafe_T_4
+    rob_uop[rob_tail] := io.enq_uops[0]
+    rob_exception[rob_tail] := io.enq_uops[0].exception
+    rob_predicated[rob_tail] := 0.U(1.W)
+    rob_fflags_0[rob_tail] := 0.U(1.W)
+    val _T = eq(rob_val[rob_tail], 0.U(1.W))
+    val _T_1 = asUInt(reset)
+    val _T_2 = eq(_T_1, 0.U(1.W))
+    when (_T_2) {
+      val _T_3 = eq(_T, 0.U(1.W))
+      when (_T_3) {
+        val printf = printf(clock, "Assertion failed: [rob] overwriting a valid entry.\n    at rob.scala:333 assert (rob_val(rob_tail) === false.B, \"[rob] overwriting a valid entry.\")\n")
+      }
+      val assert = assert(clock, _T, "")
+    }
+    val _T_4 = shr(io.enq_uops[0].rob_idx, 2)
+    val _T_5 = eq(_T_4, rob_tail)
+    val _T_6 = asUInt(reset)
+    val _T_7 = eq(_T_6, 0.U(1.W))
+    when (_T_7) {
+      val _T_8 = eq(_T_5, 0.U(1.W))
+      when (_T_8) {
+        val printf_1 = printf(clock, "Assertion failed\n    at rob.scala:334 assert ((io.enq_uops(w).rob_idx >> log2Ceil(coreWidth)) === rob_tail)\n")
+      }
+      val assert_1 = assert(clock, _T_5, "")
+    }
+  } else {
+    val _T_9 = or(io.enq_valids[0], io.enq_valids[1])
+    val _T_10 = or(_T_9, io.enq_valids[2])
+    val _T_11 = eq(rob_val[rob_tail], 0.U(1.W))
+    val _T_12 = and(_T_10, _T_11)
+    when (_T_12) {
+      rob_uop[rob_tail].debug_inst := 16435.U(32.W)
+    }
+  }
+  val row_idx = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+  val _T_13 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_14 = eq(_T_13, 0.U(1.W))
+  val _T_15 = and(io.wb_resps[0].valid, _T_14)
+  when (_T_15) {
+    val _T_16 = bits(row_idx, 4, 0)
+    rob_bsy[_T_16] := 0.U(1.W)
+    val _T_17 = bits(row_idx, 4, 0)
+    rob_unsafe[_T_17] := 0.U(1.W)
+    val _T_18 = bits(row_idx, 4, 0)
+    rob_predicated[_T_18] := io.wb_resps[0].bits.predicated
+  }
+  for i in 0 until 5 {
+    val row_idx_${i+1} = dshr(io.wb_resps[${i+1}].bits.uop.rob_idx, 2.U(2.W))
+    val _T_${i*6+19} = bits(io.wb_resps[${i+1}].bits.uop.rob_idx, 1, 0)
+    val _T_${i*6+20} = eq(_T_${i*6+19}, 0.U(1.W))
+    val _T_${i*6+21} = and(io.wb_resps[${i+1}].valid, _T_${i*6+20})
+    when (_T_${i*6+21}) {
+      val _T_${i*6+22} = bits(row_idx_${i+1}, 4, 0)
+      rob_bsy[_T_${i*6+22}] := 0.U(1.W)
+      val _T_${i*6+23} = bits(row_idx_${i+1}, 4, 0)
+      rob_unsafe[_T_${i*6+23}] := 0.U(1.W)
+      val _T_${i*6+24} = bits(row_idx_${i+1}, 4, 0)
+      rob_predicated[_T_${i*6+24}] := io.wb_resps[${i+1}].bits.predicated
+    }
+  }
+  val _T_49 = bits(io.lsu_clr_bsy[0].bits, 1, 0)
+  val _T_50 = eq(_T_49, 0.U(1.W))
+  val _T_51 = and(io.lsu_clr_bsy[0].valid, _T_50)
+  when (_T_51) {
+    val cidx = dshr(io.lsu_clr_bsy[0].bits, 2.U(2.W))
+    val _T_52 = bits(cidx, 4, 0)
+    rob_bsy[_T_52] := 0.U(1.W)
+    val _T_53 = bits(cidx, 4, 0)
+    rob_unsafe[_T_53] := 0.U(1.W)
+    val _T_54 = bits(cidx, 4, 0)
+    val _T_55 = eq(rob_val[_T_54], 1.U(1.W))
+    val _T_56 = asUInt(reset)
+    val _T_57 = eq(_T_56, 0.U(1.W))
+    when (_T_57) {
+      val _T_58 = eq(_T_55, 0.U(1.W))
+      when (_T_58) {
+        val printf_2 = printf(clock, "Assertion failed: [rob] store writing back to invalid entry.\n    at rob.scala:365 assert (rob_val(cidx) === true.B, \"[rob] store writing back to invalid entry.\")\n")
+      }
+      val assert_2 = assert(clock, _T_55, "")
+    }
+    val _T_59 = bits(cidx, 4, 0)
+    val _T_60 = eq(rob_bsy[_T_59], 1.U(1.W))
+    val _T_61 = asUInt(reset)
+    val _T_62 = eq(_T_61, 0.U(1.W))
+    when (_T_62) {
+      val _T_63 = eq(_T_60, 0.U(1.W))
+      when (_T_63) {
+        val printf_3 = printf(clock, "Assertion failed: [rob] store writing back to a not-busy entry.\n    at rob.scala:366 assert (rob_bsy(cidx) === true.B, \"[rob] store writing back to a not-busy entry.\")\n")
+      }
+      val assert_3 = assert(clock, _T_60, "")
+    }
+  }
+  val _T_64 = bits(io.lsu_clr_bsy[1].bits, 1, 0)
+  val _T_65 = eq(_T_64, 0.U(1.W))
+  val _T_66 = and(io.lsu_clr_bsy[1].valid, _T_65)
+  when (_T_66) {
+    val cidx_1 = dshr(io.lsu_clr_bsy[1].bits, 2.U(2.W))
+    val _T_67 = bits(cidx_1, 4, 0)
+    rob_bsy[_T_67] := 0.U(1.W)
+    val _T_68 = bits(cidx_1, 4, 0)
+    rob_unsafe[_T_68] := 0.U(1.W)
+    val _T_69 = bits(cidx_1, 4, 0)
+    val _T_70 = eq(rob_val[_T_69], 1.U(1.W))
+    val _T_71 = asUInt(reset)
+    val _T_72 = eq(_T_71, 0.U(1.W))
+    when (_T_72) {
+      val _T_73 = eq(_T_70, 0.U(1.W))
+      when (_T_73) {
+        val printf_4 = printf(clock, "Assertion failed: [rob] store writing back to invalid entry.\n    at rob.scala:365 assert (rob_val(cidx) === true.B, \"[rob] store writing back to invalid entry.\")\n")
+      }
+      val assert_4 = assert(clock, _T_70, "")
+    }
+    val _T_74 = bits(cidx_1, 4, 0)
+    val _T_75 = eq(rob_bsy[_T_74], 1.U(1.W))
+    val _T_76 = asUInt(reset)
+    val _T_77 = eq(_T_76, 0.U(1.W))
+    when (_T_77) {
+      val _T_78 = eq(_T_75, 0.U(1.W))
+      when (_T_78) {
+        val printf_5 = printf(clock, "Assertion failed: [rob] store writing back to a not-busy entry.\n    at rob.scala:366 assert (rob_bsy(cidx) === true.B, \"[rob] store writing back to a not-busy entry.\")\n")
+      }
+      val assert_5 = assert(clock, _T_75, "")
+    }
+  }
+  val _T_79 = bits(io.lsu_clr_unsafe[0].bits, 1, 0)
+  val _T_80 = eq(_T_79, 0.U(1.W))
+  val _T_81 = and(io.lsu_clr_unsafe[0].valid, _T_80)
+  when (_T_81) {
+    val cidx_2 = dshr(io.lsu_clr_unsafe[0].bits, 2.U(2.W))
+    val _T_82 = bits(cidx_2, 4, 0)
+    rob_unsafe[_T_82] := 0.U(1.W)
+  }
+  val _T_83 = bits(io.fflags[0].bits.uop.rob_idx, 1, 0)
+  val _T_84 = eq(_T_83, 0.U(1.W))
+  val _T_85 = and(io.fflags[0].valid, _T_84)
+  when (_T_85) {
+    val _T_86 = dshr(io.fflags[0].bits.uop.rob_idx, 2.U(2.W))
+    val _T_87 = bits(_T_86, 4, 0)
+    rob_fflags_0[_T_87] := io.fflags[0].bits.flags
+  }
+  val _T_88 = bits(io.fflags[1].bits.uop.rob_idx, 1, 0)
+  val _T_89 = eq(_T_88, 0.U(1.W))
+  val _T_90 = and(io.fflags[1].valid, _T_89)
+  when (_T_90) {
+    val _T_91 = dshr(io.fflags[1].bits.uop.rob_idx, 2.U(2.W))
+    val _T_92 = bits(_T_91, 4, 0)
+    rob_fflags_0[_T_92] := io.fflags[1].bits.flags
+  }
+  val _T_93 = bits(io.lxcpt.bits.uop.rob_idx, 1, 0)
+  val _T_94 = eq(_T_93, 0.U(1.W))
+  val _T_95 = and(io.lxcpt.valid, _T_94)
+  when (_T_95) {
+    val _T_96 = dshr(io.lxcpt.bits.uop.rob_idx, 2.U(2.W))
+    val _T_97 = bits(_T_96, 4, 0)
+    rob_exception[_T_97] := 1.U(1.W)
+    val _T_98 = neq(io.lxcpt.bits.cause, 16.U(5.W))
+    when (_T_98) {
+      val _T_99 = dshr(io.lxcpt.bits.uop.rob_idx, 2.U(2.W))
+      val _T_100 = bits(_T_99, 4, 0)
+      val _T_101 = asUInt(reset)
+      val _T_102 = eq(_T_101, 0.U(1.W))
+      when (_T_102) {
+        val _T_103 = eq(rob_unsafe[_T_100], 0.U(1.W))
+        when (_T_103) {
+          val printf_6 = printf(clock, "Assertion failed: An instruction marked as safe is causing an exception\n    at rob.scala:394 assert(rob_unsafe(GetRowIdx(io.lxcpt.bits.uop.rob_idx)),\n")
+        }
+        val assert_6 = assert(clock, rob_unsafe[_T_100], "")
+      }
+    }
+  }
+  val _T_104 = bits(io.csr_replay.bits.uop.rob_idx, 1, 0)
+  val _T_105 = eq(_T_104, 0.U(1.W))
+  val _T_106 = and(io.csr_replay.valid, _T_105)
+  when (_T_106) {
+    val _T_107 = dshr(io.csr_replay.bits.uop.rob_idx, 2.U(2.W))
+    val _T_108 = bits(_T_107, 4, 0)
+    rob_exception[_T_108] := 1.U(1.W)
+  }
+  val _can_throw_exception_0_T = and(rob_val[rob_head], rob_exception[rob_head])
+  can_throw_exception[0] := _can_throw_exception_0_T
+  val _can_commit_0_T = eq(rob_bsy[rob_head], 0.U(1.W))
+  val _can_commit_0_T_1 = and(rob_val[rob_head], _can_commit_0_T)
+  val _can_commit_0_T_2 = eq(io.csr_stall, 0.U(1.W))
+  val _can_commit_0_T_3 = and(_can_commit_0_T_1, _can_commit_0_T_2)
+  can_commit[0] := _can_commit_0_T_3
+  io.commit.valids[0] := will_commit[0]
+  val _io_commit_arch_valids_0_T = eq(rob_predicated[com_idx], 0.U(1.W))
+  val _io_commit_arch_valids_0_T_1 = and(will_commit[0], _io_commit_arch_valids_0_T)
+  io.commit.arch_valids[0] := _io_commit_arch_valids_0_T_1
+  io.commit.uops[0] := rob_uop[com_idx]
+  io.commit.debug_insts[0] := rob_debug_inst_rdata[0]
+  val _T_109 = bits(io.brupdate.b2.uop.rob_idx, 1, 0)
+  val _T_110 = eq(_T_109, 0.U(1.W))
+  val _T_111 = and(io.brupdate.b2.mispredict, _T_110)
+  val _T_112 = dshr(io.brupdate.b2.uop.rob_idx, 2.U(2.W))
+  val _T_113 = eq(_T_112, com_idx)
+  val _T_114 = and(_T_111, _T_113)
+  when (_T_114) {
+    io.commit.uops[0].debug_fsrc := 3.U(2.W)
+    io.commit.uops[0].taken := io.brupdate.b2.taken
+  }
+  val _rbk_row_T = eq(rob_state, 2.U(2.W))
+  val _rbk_row_T_1 = eq(full, 0.U(1.W))
+  val rbk_row = and(_rbk_row_T, _rbk_row_T_1)
+  val _io_commit_rbk_valids_0_T = and(rbk_row, rob_val[com_idx])
+  val _io_commit_rbk_valids_0_T_1 = eq(0.U(1.W), 0.U(1.W))
+  val _io_commit_rbk_valids_0_T_2 = and(_io_commit_rbk_valids_0_T, _io_commit_rbk_valids_0_T_1)
+  io.commit.rbk_valids[0] := _io_commit_rbk_valids_0_T_2
+  val _io_commit_rollback_T = eq(rob_state, 2.U(2.W))
+  io.commit.rollback := _io_commit_rollback_T
+  val _T_115 = or(io.commit.valids[0], io.commit.valids[1])
+  val _T_116 = or(_T_115, io.commit.valids[2])
+  val _T_117 = or(io.commit.rbk_valids[0], io.commit.rbk_valids[1])
+  val _T_118 = or(_T_117, io.commit.rbk_valids[2])
+  val _T_119 = and(_T_116, _T_118)
+  val _T_120 = eq(_T_119, 0.U(1.W))
+  val _T_121 = asUInt(reset)
+  val _T_122 = eq(_T_121, 0.U(1.W))
+  when (_T_122) {
+    val _T_123 = eq(_T_120, 0.U(1.W))
+    when (_T_123) {
+      val printf_7 = printf(clock, "Assertion failed: com_valids and rbk_valids are mutually exclusive\n    at rob.scala:434 assert (!(io.commit.valids.reduce(_||_) && io.commit.rbk_valids.reduce(_||_)),\n")
+    }
+    val assert_7 = assert(clock, _T_120, "")
+  }
+  when (rbk_row) {
+    rob_val[com_idx] := 0.U(1.W)
+    rob_exception[com_idx] := 0.U(1.W)
+  }
+  for i in 0 until 32 {
+    val _T_${i*2+124} = and(io.brupdate.b1.mispredict_mask, rob_uop[${i}].br_mask)
+    val _T_${i*2+125} = neq(_T_${i*2+124}, 0.U(1.W))
+    when (_T_${i*2+125}) {
+      rob_val[${i}] := 0.U(1.W)
+      rob_uop[${i}].debug_inst := 16435.U(32.W)
+    } else {
+      when (rob_val[${i}]) {
+        val _rob_uop_${i}_br_mask_T = not(io.brupdate.b1.resolve_mask)
+        val _rob_uop_${i}_br_mask_T_1 = and(rob_uop[${i}].br_mask, _rob_uop_${i}_br_mask_T)
+        rob_uop[${i}].br_mask := _rob_uop_${i}_br_mask_T_1
+      }
+    }
+  }
+  val _T_188 = bits(io.brupdate.b2.uop.rob_idx, 1, 0)
+  val _T_189 = eq(_T_188, 0.U(1.W))
+  val _T_190 = and(io.brupdate.b2.mispredict, _T_189)
+  when (_T_190) {
+    val _T_191 = dshr(io.brupdate.b2.uop.rob_idx, 2.U(2.W))
+    val _T_192 = bits(_T_191, 4, 0)
+    rob_uop[_T_192].debug_fsrc := 3.U(2.W)
+    val _T_193 = dshr(io.brupdate.b2.uop.rob_idx, 2.U(2.W))
+    val _T_194 = bits(_T_193, 4, 0)
+    rob_uop[_T_194].taken := io.brupdate.b2.taken
+  }
+  when (will_commit[0]) {
+    rob_val[rob_head] := 0.U(1.W)
+  }
+  rob_head_vals[0] := rob_val[rob_head]
+  rob_tail_vals[0] := rob_val[rob_tail]
+  rob_head_fflags[0] := rob_fflags_0[rob_head]
+  rob_head_uses_stq[0] := rob_uop[rob_head].uses_stq
+  rob_head_uses_ldq[0] := rob_uop[rob_head].uses_ldq
+  for i in 0 until 32 {
+    val _rob_unsafe_masked_${i*4}_T = or(rob_unsafe[${i}], rob_exception[${i}])
+    val _rob_unsafe_masked_${i*4}_T_1 = and(rob_val[${i}], _rob_unsafe_masked_${i*4}_T)
+    rob_unsafe_masked[${i*4}] := _rob_unsafe_masked_${i*4}_T_1
+  }
+  val _rob_pnr_unsafe_0_T = or(rob_unsafe[rob_pnr], rob_exception[rob_pnr])
+  val _rob_pnr_unsafe_0_T_1 = and(rob_val[rob_pnr], _rob_pnr_unsafe_0_T)
+  rob_pnr_unsafe[0] := _rob_pnr_unsafe_0_T_1
+  when (will_commit[0]) {
+    rob_uop[rob_head].debug_inst := 16435.U(32.W)
+  } else {
+    when (rbk_row) {
+      rob_uop[rob_tail].debug_inst := 16435.U(32.W)
+    }
+  }
+  val _T_195 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_196 = eq(_T_195, 0.U(1.W))
+  val _T_197 = and(io.debug_wb_valids[0], _T_196)
+  when (_T_197) {
+    val _T_198 = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+    val _T_199 = bits(_T_198, 4, 0)
+    val MPORT_1 = memPort(rob_debug_wdata, infer, _T_199, clock)
+    MPORT_1 := io.debug_wb_wdata[0]
+  }
+  val _temp_uop_T = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_1 = bits(_temp_uop_T, 4, 0)
+  val _T_200 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_201 = eq(_T_200, 0.U(1.W))
+  val _T_202 = and(io.wb_resps[0].valid, _T_201)
+  val _T_203 = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+  val _T_204 = bits(_T_203, 4, 0)
+  val _T_205 = eq(rob_val[_T_204], 0.U(1.W))
+  val _T_206 = and(_T_202, _T_205)
+  val _T_207 = eq(_T_206, 0.U(1.W))
+  val _T_208 = asUInt(reset)
+  val _T_209 = eq(_T_208, 0.U(1.W))
+  when (_T_209) {
+    val _T_210 = eq(_T_207, 0.U(1.W))
+    when (_T_210) {
+      val printf_8 = printf(clock, "Assertion failed: [rob] writeback (0) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_8 = assert(clock, _T_207, "")
+  }
+  val _T_211 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_212 = eq(_T_211, 0.U(1.W))
+  val _T_213 = and(io.wb_resps[0].valid, _T_212)
+  val _T_214 = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+  val _T_215 = bits(_T_214, 4, 0)
+  val _T_216 = eq(rob_bsy[_T_215], 0.U(1.W))
+  val _T_217 = and(_T_213, _T_216)
+  val _T_218 = eq(_T_217, 0.U(1.W))
+  val _T_219 = asUInt(reset)
+  val _T_220 = eq(_T_219, 0.U(1.W))
+  when (_T_220) {
+    val _T_221 = eq(_T_218, 0.U(1.W))
+    when (_T_221) {
+      val printf_9 = printf(clock, "Assertion failed: [rob] writeback (0) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_9 = assert(clock, _T_218, "")
+  }
+  val _T_222 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_223 = eq(_T_222, 0.U(1.W))
+  val _T_224 = and(io.wb_resps[0].valid, _T_223)
+  val _T_225 = and(_T_224, rob_uop[_temp_uop_T_1].ldst_val)
+  val _T_226 = neq(rob_uop[_temp_uop_T_1].pdst, io.wb_resps[0].bits.uop.pdst)
+  val _T_227 = and(_T_225, _T_226)
+  val _T_228 = eq(_T_227, 0.U(1.W))
+  val _T_229 = asUInt(reset)
+  val _T_230 = eq(_T_229, 0.U(1.W))
+  when (_T_230) {
+    val _T_231 = eq(_T_228, 0.U(1.W))
+    when (_T_231) {
+      val printf_10 = printf(clock, "Assertion failed: [rob] writeback (0) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_10 = assert(clock, _T_228, "")
+  }
+  val _T_232 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_233 = eq(_T_232, 0.U(1.W))
+  val _T_234 = and(io.debug_wb_valids[1], _T_233)
+  when (_T_234) {
+    val _T_235 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+    val _T_236 = bits(_T_235, 4, 0)
+    val MPORT_2 = memPort(rob_debug_wdata, infer, _T_236, clock)
+    MPORT_2 := io.debug_wb_wdata[1]
+  }
+  val _temp_uop_T_2 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_3 = bits(_temp_uop_T_2, 4, 0)
+  val _T_237 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_238 = eq(_T_237, 0.U(1.W))
+  val _T_239 = and(io.wb_resps[1].valid, _T_238)
+  val _T_240 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+  val _T_241 = bits(_T_240, 4, 0)
+  val _T_242 = eq(rob_val[_T_241], 0.U(1.W))
+  val _T_243 = and(_T_239, _T_242)
+  val _T_244 = eq(_T_243, 0.U(1.W))
+  val _T_245 = asUInt(reset)
+  val _T_246 = eq(_T_245, 0.U(1.W))
+  when (_T_246) {
+    val _T_247 = eq(_T_244, 0.U(1.W))
+    when (_T_247) {
+      val printf_11 = printf(clock, "Assertion failed: [rob] writeback (1) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_11 = assert(clock, _T_244, "")
+  }
+  val _T_248 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_249 = eq(_T_248, 0.U(1.W))
+  val _T_250 = and(io.wb_resps[1].valid, _T_249)
+  val _T_251 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+  val _T_252 = bits(_T_251, 4, 0)
+  val _T_253 = eq(rob_bsy[_T_252], 0.U(1.W))
+  val _T_254 = and(_T_250, _T_253)
+  val _T_255 = eq(_T_254, 0.U(1.W))
+  val _T_256 = asUInt(reset)
+  val _T_257 = eq(_T_256, 0.U(1.W))
+  when (_T_257) {
+    val _T_258 = eq(_T_255, 0.U(1.W))
+    when (_T_258) {
+      val printf_12 = printf(clock, "Assertion failed: [rob] writeback (1) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_12 = assert(clock, _T_255, "")
+  }
+  val _T_259 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_260 = eq(_T_259, 0.U(1.W))
+  val _T_261 = and(io.wb_resps[1].valid, _T_260)
+  val _T_262 = and(_T_261, rob_uop[_temp_uop_T_3].ldst_val)
+  val _T_263 = neq(rob_uop[_temp_uop_T_3].pdst, io.wb_resps[1].bits.uop.pdst)
+  val _T_264 = and(_T_262, _T_263)
+  val _T_265 = eq(_T_264, 0.U(1.W))
+  val _T_266 = asUInt(reset)
+  val _T_267 = eq(_T_266, 0.U(1.W))
+  when (_T_267) {
+    val _T_268 = eq(_T_265, 0.U(1.W))
+    when (_T_268) {
+      val printf_13 = printf(clock, "Assertion failed: [rob] writeback (1) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_13 = assert(clock, _T_265, "")
+  }
+  val _T_269 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_270 = eq(_T_269, 0.U(1.W))
+  val _T_271 = and(io.debug_wb_valids[2], _T_270)
+  when (_T_271) {
+    val _T_272 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+    val _T_273 = bits(_T_272, 4, 0)
+    val MPORT_3 = memPort(rob_debug_wdata, infer, _T_273, clock)
+    MPORT_3 := io.debug_wb_wdata[2]
+  }
+  val _temp_uop_T_4 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_5 = bits(_temp_uop_T_4, 4, 0)
+  val _T_274 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_275 = eq(_T_274, 0.U(1.W))
+  val _T_276 = and(io.wb_resps[2].valid, _T_275)
+  val _T_277 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+  val _T_278 = bits(_T_277, 4, 0)
+  val _T_279 = eq(rob_val[_T_278], 0.U(1.W))
+  val _T_280 = and(_T_276, _T_279)
+  val _T_281 = eq(_T_280, 0.U(1.W))
+  val _T_282 = asUInt(reset)
+  val _T_283 = eq(_T_282, 0.U(1.W))
+  when (_T_283) {
+    val _T_284 = eq(_T_281, 0.U(1.W))
+    when (_T_284) {
+      val printf_14 = printf(clock, "Assertion failed: [rob] writeback (2) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_14 = assert(clock, _T_281, "")
+  }
+  val _T_285 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_286 = eq(_T_285, 0.U(1.W))
+  val _T_287 = and(io.wb_resps[2].valid, _T_286)
+  val _T_288 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+  val _T_289 = bits(_T_288, 4, 0)
+  val _T_290 = eq(rob_bsy[_T_289], 0.U(1.W))
+  val _T_291 = and(_T_287, _T_290)
+  val _T_292 = eq(_T_291, 0.U(1.W))
+  val _T_293 = asUInt(reset)
+  val _T_294 = eq(_T_293, 0.U(1.W))
+  when (_T_294) {
+    val _T_295 = eq(_T_292, 0.U(1.W))
+    when (_T_295) {
+      val printf_15 = printf(clock, "Assertion failed: [rob] writeback (2) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_15 = assert(clock, _T_292, "")
+  }
+  val _T_296 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_297 = eq(_T_296, 0.U(1.W))
+  val _T_298 = and(io.wb_resps[2].valid, _T_297)
+  val _T_299 = and(_T_298, rob_uop[_temp_uop_T_5].ldst_val)
+  val _T_300 = neq(rob_uop[_temp_uop_T_5].pdst, io.wb_resps[2].bits.uop.pdst)
+  val _T_301 = and(_T_299, _T_300)
+  val _T_302 = eq(_T_301, 0.U(1.W))
+  val _T_303 = asUInt(reset)
+  val _T_304 = eq(_T_303, 0.U(1.W))
+  when (_T_304) {
+    val _T_305 = eq(_T_302, 0.U(1.W))
+    when (_T_305) {
+      val printf_16 = printf(clock, "Assertion failed: [rob] writeback (2) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_16 = assert(clock, _T_302, "")
+  }
+  val _T_306 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_307 = eq(_T_306, 0.U(1.W))
+  val _T_308 = and(io.debug_wb_valids[3], _T_307)
+  when (_T_308) {
+    val _T_309 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+    val _T_310 = bits(_T_309, 4, 0)
+    val MPORT_4 = memPort(rob_debug_wdata, infer, _T_310, clock)
+    MPORT_4 := io.debug_wb_wdata[3]
+  }
+  val _temp_uop_T_6 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_7 = bits(_temp_uop_T_6, 4, 0)
+  val _T_311 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_312 = eq(_T_311, 0.U(1.W))
+  val _T_313 = and(io.wb_resps[3].valid, _T_312)
+  val _T_314 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+  val _T_315 = bits(_T_314, 4, 0)
+  val _T_316 = eq(rob_val[_T_315], 0.U(1.W))
+  val _T_317 = and(_T_313, _T_316)
+  val _T_318 = eq(_T_317, 0.U(1.W))
+  val _T_319 = asUInt(reset)
+  val _T_320 = eq(_T_319, 0.U(1.W))
+  when (_T_320) {
+    val _T_321 = eq(_T_318, 0.U(1.W))
+    when (_T_321) {
+      val printf_17 = printf(clock, "Assertion failed: [rob] writeback (3) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_17 = assert(clock, _T_318, "")
+  }
+  val _T_322 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_323 = eq(_T_322, 0.U(1.W))
+  val _T_324 = and(io.wb_resps[3].valid, _T_323)
+  val _T_325 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+  val _T_326 = bits(_T_325, 4, 0)
+  val _T_327 = eq(rob_bsy[_T_326], 0.U(1.W))
+  val _T_328 = and(_T_324, _T_327)
+  val _T_329 = eq(_T_328, 0.U(1.W))
+  val _T_330 = asUInt(reset)
+  val _T_331 = eq(_T_330, 0.U(1.W))
+  when (_T_331) {
+    val _T_332 = eq(_T_329, 0.U(1.W))
+    when (_T_332) {
+      val printf_18 = printf(clock, "Assertion failed: [rob] writeback (3) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_18 = assert(clock, _T_329, "")
+  }
+  val _T_333 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_334 = eq(_T_333, 0.U(1.W))
+  val _T_335 = and(io.wb_resps[3].valid, _T_334)
+  val _T_336 = and(_T_335, rob_uop[_temp_uop_T_7].ldst_val)
+  val _T_337 = neq(rob_uop[_temp_uop_T_7].pdst, io.wb_resps[3].bits.uop.pdst)
+  val _T_338 = and(_T_336, _T_337)
+  val _T_339 = eq(_T_338, 0.U(1.W))
+  val _T_340 = asUInt(reset)
+  val _T_341 = eq(_T_340, 0.U(1.W))
+  when (_T_341) {
+    val _T_342 = eq(_T_339, 0.U(1.W))
+    when (_T_342) {
+      val printf_19 = printf(clock, "Assertion failed: [rob] writeback (3) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_19 = assert(clock, _T_339, "")
+  }
+  val _T_343 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_344 = eq(_T_343, 0.U(1.W))
+  val _T_345 = and(io.debug_wb_valids[4], _T_344)
+  when (_T_345) {
+    val _T_346 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+    val _T_347 = bits(_T_346, 4, 0)
+    val MPORT_5 = memPort(rob_debug_wdata, infer, _T_347, clock)
+    MPORT_5 := io.debug_wb_wdata[4]
+  }
+  val _temp_uop_T_8 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_9 = bits(_temp_uop_T_8, 4, 0)
+  val _T_348 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_349 = eq(_T_348, 0.U(1.W))
+  val _T_350 = and(io.wb_resps[4].valid, _T_349)
+  val _T_351 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+  val _T_352 = bits(_T_351, 4, 0)
+  val _T_353 = eq(rob_val[_T_352], 0.U(1.W))
+  val _T_354 = and(_T_350, _T_353)
+  val _T_355 = eq(_T_354, 0.U(1.W))
+  val _T_356 = asUInt(reset)
+  val _T_357 = eq(_T_356, 0.U(1.W))
+  when (_T_357) {
+    val _T_358 = eq(_T_355, 0.U(1.W))
+    when (_T_358) {
+      val printf_20 = printf(clock, "Assertion failed: [rob] writeback (4) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_20 = assert(clock, _T_355, "")
+  }
+  val _T_359 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_360 = eq(_T_359, 0.U(1.W))
+  val _T_361 = and(io.wb_resps[4].valid, _T_360)
+  val _T_362 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+  val _T_363 = bits(_T_362, 4, 0)
+  val _T_364 = eq(rob_bsy[_T_363], 0.U(1.W))
+  val _T_365 = and(_T_361, _T_364)
+  val _T_366 = eq(_T_365, 0.U(1.W))
+  val _T_367 = asUInt(reset)
+  val _T_368 = eq(_T_367, 0.U(1.W))
+  when (_T_368) {
+    val _T_369 = eq(_T_366, 0.U(1.W))
+    when (_T_369) {
+      val printf_21 = printf(clock, "Assertion failed: [rob] writeback (4) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_21 = assert(clock, _T_366, "")
+  }
+  val _T_370 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_371 = eq(_T_370, 0.U(1.W))
+  val _T_372 = and(io.wb_resps[4].valid, _T_371)
+  val _T_373 = and(_T_372, rob_uop[_temp_uop_T_9].ldst_val)
+  val _T_374 = neq(rob_uop[_temp_uop_T_9].pdst, io.wb_resps[4].bits.uop.pdst)
+  val _T_375 = and(_T_373, _T_374)
+  val _T_376 = eq(_T_375, 0.U(1.W))
+  val _T_377 = asUInt(reset)
+  val _T_378 = eq(_T_377, 0.U(1.W))
+  when (_T_378) {
+    val _T_379 = eq(_T_376, 0.U(1.W))
+    when (_T_379) {
+      val printf_22 = printf(clock, "Assertion failed: [rob] writeback (4) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_22 = assert(clock, _T_376, "")
+  }
+  val _T_380 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_381 = eq(_T_380, 0.U(1.W))
+  val _T_382 = and(io.debug_wb_valids[5], _T_381)
+  when (_T_382) {
+    val _T_383 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+    val _T_384 = bits(_T_383, 4, 0)
+    val MPORT_6 = memPort(rob_debug_wdata, infer, _T_384, clock)
+    MPORT_6 := io.debug_wb_wdata[5]
+  }
+  val _temp_uop_T_10 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_11 = bits(_temp_uop_T_10, 4, 0)
+  val _T_385 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_386 = eq(_T_385, 0.U(1.W))
+  val _T_387 = and(io.wb_resps[5].valid, _T_386)
+  val _T_388 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+  val _T_389 = bits(_T_388, 4, 0)
+  val _T_390 = eq(rob_val[_T_389], 0.U(1.W))
+  val _T_391 = and(_T_387, _T_390)
+  val _T_392 = eq(_T_391, 0.U(1.W))
+  val _T_393 = asUInt(reset)
+  val _T_394 = eq(_T_393, 0.U(1.W))
+  when (_T_394) {
+    val _T_395 = eq(_T_392, 0.U(1.W))
+    when (_T_395) {
+      val printf_23 = printf(clock, "Assertion failed: [rob] writeback (5) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_23 = assert(clock, _T_392, "")
+  }
+  val _T_396 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_397 = eq(_T_396, 0.U(1.W))
+  val _T_398 = and(io.wb_resps[5].valid, _T_397)
+  val _T_399 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+  val _T_400 = bits(_T_399, 4, 0)
+  val _T_401 = eq(rob_bsy[_T_400], 0.U(1.W))
+  val _T_402 = and(_T_398, _T_401)
+  val _T_403 = eq(_T_402, 0.U(1.W))
+  val _T_404 = asUInt(reset)
+  val _T_405 = eq(_T_404, 0.U(1.W))
+  when (_T_405) {
+    val _T_406 = eq(_T_403, 0.U(1.W))
+    when (_T_406) {
+      val printf_24 = printf(clock, "Assertion failed: [rob] writeback (5) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_24 = assert(clock, _T_403, "")
+  }
+  val _T_407 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_408 = eq(_T_407, 0.U(1.W))
+  val _T_409 = and(io.wb_resps[5].valid, _T_408)
+  val _T_410 = and(_T_409, rob_uop[_temp_uop_T_11].ldst_val)
+  val _T_411 = neq(rob_uop[_temp_uop_T_11].pdst, io.wb_resps[5].bits.uop.pdst)
+  val _T_412 = and(_T_410, _T_411)
+  val _T_413 = eq(_T_412, 0.U(1.W))
+  val _T_414 = asUInt(reset)
+  val _T_415 = eq(_T_414, 0.U(1.W))
+  when (_T_415) {
+    val _T_416 = eq(_T_413, 0.U(1.W))
+    when (_T_416) {
+      val printf_25 = printf(clock, "Assertion failed: [rob] writeback (5) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_25 = assert(clock, _T_413, "")
+  }
+  val io_commit_debug_wdata_0_MPORT = memPort(rob_debug_wdata, infer, rob_head, clock)
+  io.commit.debug_wdata[0] := io_commit_debug_wdata_0_MPORT
+  val _rob_val_WIRE_1 = Wire(Vec(32, U1))
+  for i in 0 until 32 {
+    _rob_val_WIRE_1[${i}] := 0.U(1.W)
+  }
+  val rob_val_1 = RegInit(Vec(32, U1), clock, reset, _rob_val_WIRE_1)
+  val rob_bsy_1 = Reg(Vec(32, U1), clock)
+  val rob_unsafe_1 = Reg(Vec(32, U1), clock)
+  val rob_uop_1 = Reg(Vec(32, MicroOp), clock)
+  val rob_exception_1 = Reg(Vec(32, U1), clock)
+  val rob_predicated_1 = Reg(Vec(32, U1), clock)
+  val rob_debug_wdata_1 = Mem(32, U64)
+  rob_debug_inst_wmask[1] := io.enq_valids[1]
+  rob_debug_inst_wdata[1] := io.enq_uops[1].debug_inst
+  when (io.enq_valids[1]) {
+    rob_val_1[rob_tail] := 1.U(1.W)
+    val _rob_bsy_T_2 = or(io.enq_uops[1].is_fence, io.enq_uops[1].is_fencei)
+    val _rob_bsy_T_3 = eq(_rob_bsy_T_2, 0.U(1.W))
+    rob_bsy_1[rob_tail] := _rob_bsy_T_3
+    val _rob_unsafe_T_5 = eq(io.enq_uops[1].is_fence, 0.U(1.W))
+    val _rob_unsafe_T_6 = and(io.enq_uops[1].uses_stq, _rob_unsafe_T_5)
+    val _rob_unsafe_T_7 = or(io.enq_uops[1].uses_ldq, _rob_unsafe_T_6)
+    val _rob_unsafe_T_8 = or(_rob_unsafe_T_7, io.enq_uops[1].is_br)
+    val _rob_unsafe_T_9 = or(_rob_unsafe_T_8, io.enq_uops[1].is_jalr)
+    rob_unsafe_1[rob_tail] := _rob_unsafe_T_9
+    rob_uop_1[rob_tail] := io.enq_uops[1]
+    rob_exception_1[rob_tail] := io.enq_uops[1].exception
+    rob_predicated_1[rob_tail] := 0.U(1.W)
+    rob_fflags_1[rob_tail] := 0.U(1.W)
+    val _T_417 = eq(rob_val_1[rob_tail], 0.U(1.W))
+    val _T_418 = asUInt(reset)
+    val _T_419 = eq(_T_418, 0.U(1.W))
+    when (_T_419) {
+      val _T_420 = eq(_T_417, 0.U(1.W))
+      when (_T_420) {
+        val printf_26 = printf(clock, "Assertion failed: [rob] overwriting a valid entry.\n    at rob.scala:333 assert (rob_val(rob_tail) === false.B, \"[rob] overwriting a valid entry.\")\n")
+      }
+      val assert_26 = assert(clock, _T_417, "")
+    }
+    val _T_421 = shr(io.enq_uops[1].rob_idx, 2)
+    val _T_422 = eq(_T_421, rob_tail)
+    val _T_423 = asUInt(reset)
+    val _T_424 = eq(_T_423, 0.U(1.W))
+    when (_T_424) {
+      val _T_425 = eq(_T_422, 0.U(1.W))
+      when (_T_425) {
+        val printf_27 = printf(clock, "Assertion failed\n    at rob.scala:334 assert ((io.enq_uops(w).rob_idx >> log2Ceil(coreWidth)) === rob_tail)\n")
+      }
+      val assert_27 = assert(clock, _T_422, "")
+    }
+  } else {
+    val _T_426 = or(io.enq_valids[0], io.enq_valids[1])
+    val _T_427 = or(_T_426, io.enq_valids[2])
+    val _T_428 = eq(rob_val_1[rob_tail], 0.U(1.W))
+    val _T_429 = and(_T_427, _T_428)
+    when (_T_429) {
+      rob_uop_1[rob_tail].debug_inst := 16435.U(32.W)
+    }
+  }
+  for i in 0 until 6 {
+    val row_idx_${i+6} = dshr(io.wb_resps[${i}].bits.uop.rob_idx, 2.U(2.W))
+    val _T_${i*6+430} = bits(io.wb_resps[${i}].bits.uop.rob_idx, 1, 0)
+    val _T_${i*6+431} = eq(_T_${i*6+430}, 1.U(1.W))
+    val _T_${i*6+432} = and(io.wb_resps[${i}].valid, _T_${i*6+431})
+    when (_T_${i*6+432}) {
+      val _T_${i*6+433} = bits(row_idx_${i+6}, 4, 0)
+      rob_bsy_1[_T_${i*6+433}] := 0.U(1.W)
+      val _T_${i*6+434} = bits(row_idx_${i+6}, 4, 0)
+      rob_unsafe_1[_T_${i*6+434}] := 0.U(1.W)
+      val _T_${i*6+435} = bits(row_idx_${i+6}, 4, 0)
+      rob_predicated_1[_T_${i*6+435}] := io.wb_resps[${i}].bits.predicated
+    }
+  }
+  val _T_466 = bits(io.lsu_clr_bsy[0].bits, 1, 0)
+  val _T_467 = eq(_T_466, 1.U(1.W))
+  val _T_468 = and(io.lsu_clr_bsy[0].valid, _T_467)
+  when (_T_468) {
+    val cidx_3 = dshr(io.lsu_clr_bsy[0].bits, 2.U(2.W))
+    val _T_469 = bits(cidx_3, 4, 0)
+    rob_bsy_1[_T_469] := 0.U(1.W)
+    val _T_470 = bits(cidx_3, 4, 0)
+    rob_unsafe_1[_T_470] := 0.U(1.W)
+    val _T_471 = bits(cidx_3, 4, 0)
+    val _T_472 = eq(rob_val_1[_T_471], 1.U(1.W))
+    val _T_473 = asUInt(reset)
+    val _T_474 = eq(_T_473, 0.U(1.W))
+    when (_T_474) {
+      val _T_475 = eq(_T_472, 0.U(1.W))
+      when (_T_475) {
+        val printf_28 = printf(clock, "Assertion failed: [rob] store writing back to invalid entry.\n    at rob.scala:365 assert (rob_val(cidx) === true.B, \"[rob] store writing back to invalid entry.\")\n")
+      }
+      val assert_28 = assert(clock, _T_472, "")
+    }
+    val _T_476 = bits(cidx_3, 4, 0)
+    val _T_477 = eq(rob_bsy_1[_T_476], 1.U(1.W))
+    val _T_478 = asUInt(reset)
+    val _T_479 = eq(_T_478, 0.U(1.W))
+    when (_T_479) {
+      val _T_480 = eq(_T_477, 0.U(1.W))
+      when (_T_480) {
+        val printf_29 = printf(clock, "Assertion failed: [rob] store writing back to a not-busy entry.\n    at rob.scala:366 assert (rob_bsy(cidx) === true.B, \"[rob] store writing back to a not-busy entry.\")\n")
+      }
+      val assert_29 = assert(clock, _T_477, "")
+    }
+  }
+  val _T_481 = bits(io.lsu_clr_bsy[1].bits, 1, 0)
+  val _T_482 = eq(_T_481, 1.U(1.W))
+  val _T_483 = and(io.lsu_clr_bsy[1].valid, _T_482)
+  when (_T_483) {
+    val cidx_4 = dshr(io.lsu_clr_bsy[1].bits, 2.U(2.W))
+    val _T_484 = bits(cidx_4, 4, 0)
+    rob_bsy_1[_T_484] := 0.U(1.W)
+    val _T_485 = bits(cidx_4, 4, 0)
+    rob_unsafe_1[_T_485] := 0.U(1.W)
+    val _T_486 = bits(cidx_4, 4, 0)
+    val _T_487 = eq(rob_val_1[_T_486], 1.U(1.W))
+    val _T_488 = asUInt(reset)
+    val _T_489 = eq(_T_488, 0.U(1.W))
+    when (_T_489) {
+      val _T_490 = eq(_T_487, 0.U(1.W))
+      when (_T_490) {
+        val printf_30 = printf(clock, "Assertion failed: [rob] store writing back to invalid entry.\n    at rob.scala:365 assert (rob_val(cidx) === true.B, \"[rob] store writing back to invalid entry.\")\n")
+      }
+      val assert_30 = assert(clock, _T_487, "")
+    }
+    val _T_491 = bits(cidx_4, 4, 0)
+    val _T_492 = eq(rob_bsy_1[_T_491], 1.U(1.W))
+    val _T_493 = asUInt(reset)
+    val _T_494 = eq(_T_493, 0.U(1.W))
+    when (_T_494) {
+      val _T_495 = eq(_T_492, 0.U(1.W))
+      when (_T_495) {
+        val printf_31 = printf(clock, "Assertion failed: [rob] store writing back to a not-busy entry.\n    at rob.scala:366 assert (rob_bsy(cidx) === true.B, \"[rob] store writing back to a not-busy entry.\")\n")
+      }
+      val assert_31 = assert(clock, _T_492, "")
+    }
+  }
+  val _T_496 = bits(io.lsu_clr_unsafe[0].bits, 1, 0)
+  val _T_497 = eq(_T_496, 1.U(1.W))
+  val _T_498 = and(io.lsu_clr_unsafe[0].valid, _T_497)
+  when (_T_498) {
+    val cidx_5 = dshr(io.lsu_clr_unsafe[0].bits, 2.U(2.W))
+    val _T_499 = bits(cidx_5, 4, 0)
+    rob_unsafe_1[_T_499] := 0.U(1.W)
+  }
+  val _T_500 = bits(io.fflags[0].bits.uop.rob_idx, 1, 0)
+  val _T_501 = eq(_T_500, 1.U(1.W))
+  val _T_502 = and(io.fflags[0].valid, _T_501)
+  when (_T_502) {
+    val _T_503 = dshr(io.fflags[0].bits.uop.rob_idx, 2.U(2.W))
+    val _T_504 = bits(_T_503, 4, 0)
+    rob_fflags_1[_T_504] := io.fflags[0].bits.flags
+  }
+  val _T_505 = bits(io.fflags[1].bits.uop.rob_idx, 1, 0)
+  val _T_506 = eq(_T_505, 1.U(1.W))
+  val _T_507 = and(io.fflags[1].valid, _T_506)
+  when (_T_507) {
+    val _T_508 = dshr(io.fflags[1].bits.uop.rob_idx, 2.U(2.W))
+    val _T_509 = bits(_T_508, 4, 0)
+    rob_fflags_1[_T_509] := io.fflags[1].bits.flags
+  }
+  val _T_510 = bits(io.lxcpt.bits.uop.rob_idx, 1, 0)
+  val _T_511 = eq(_T_510, 1.U(1.W))
+  val _T_512 = and(io.lxcpt.valid, _T_511)
+  when (_T_512) {
+    val _T_513 = dshr(io.lxcpt.bits.uop.rob_idx, 2.U(2.W))
+    val _T_514 = bits(_T_513, 4, 0)
+    rob_exception_1[_T_514] := 1.U(1.W)
+    val _T_515 = neq(io.lxcpt.bits.cause, 16.U(5.W))
+    when (_T_515) {
+      val _T_516 = dshr(io.lxcpt.bits.uop.rob_idx, 2.U(2.W))
+      val _T_517 = bits(_T_516, 4, 0)
+      val _T_518 = asUInt(reset)
+      val _T_519 = eq(_T_518, 0.U(1.W))
+      when (_T_519) {
+        val _T_520 = eq(rob_unsafe_1[_T_517], 0.U(1.W))
+        when (_T_520) {
+          val printf_32 = printf(clock, "Assertion failed: An instruction marked as safe is causing an exception\n    at rob.scala:394 assert(rob_unsafe(GetRowIdx(io.lxcpt.bits.uop.rob_idx)),\n")
+        }
+        val assert_32 = assert(clock, rob_unsafe_1[_T_517], "")
+      }
+    }
+  }
+  val _T_521 = bits(io.csr_replay.bits.uop.rob_idx, 1, 0)
+  val _T_522 = eq(_T_521, 1.U(1.W))
+  val _T_523 = and(io.csr_replay.valid, _T_522)
+  when (_T_523) {
+    val _T_524 = dshr(io.csr_replay.bits.uop.rob_idx, 2.U(2.W))
+    val _T_525 = bits(_T_524, 4, 0)
+    rob_exception_1[_T_525] := 1.U(1.W)
+  }
+  val _can_throw_exception_1_T = and(rob_val_1[rob_head], rob_exception_1[rob_head])
+  can_throw_exception[1] := _can_throw_exception_1_T
+  val _can_commit_1_T = eq(rob_bsy_1[rob_head], 0.U(1.W))
+  val _can_commit_1_T_1 = and(rob_val_1[rob_head], _can_commit_1_T)
+  val _can_commit_1_T_2 = eq(io.csr_stall, 0.U(1.W))
+  val _can_commit_1_T_3 = and(_can_commit_1_T_1, _can_commit_1_T_2)
+  can_commit[1] := _can_commit_1_T_3
+  io.commit.valids[1] := will_commit[1]
+  val _io_commit_arch_valids_1_T = eq(rob_predicated_1[com_idx], 0.U(1.W))
+  val _io_commit_arch_valids_1_T_1 = and(will_commit[1], _io_commit_arch_valids_1_T)
+  io.commit.arch_valids[1] := _io_commit_arch_valids_1_T_1
+  io.commit.uops[1] := rob_uop_1[com_idx]
+  io.commit.debug_insts[1] := rob_debug_inst_rdata[1]
+  val _T_526 = bits(io.brupdate.b2.uop.rob_idx, 1, 0)
+  val _T_527 = eq(_T_526, 1.U(1.W))
+  val _T_528 = and(io.brupdate.b2.mispredict, _T_527)
+  val _T_529 = dshr(io.brupdate.b2.uop.rob_idx, 2.U(2.W))
+  val _T_530 = eq(_T_529, com_idx)
+  val _T_531 = and(_T_528, _T_530)
+  when (_T_531) {
+    io.commit.uops[1].debug_fsrc := 3.U(2.W)
+    io.commit.uops[1].taken := io.brupdate.b2.taken
+  }
+  val _rbk_row_T_2 = eq(rob_state, 2.U(2.W))
+  val _rbk_row_T_3 = eq(full, 0.U(1.W))
+  val rbk_row_1 = and(_rbk_row_T_2, _rbk_row_T_3)
+  val _io_commit_rbk_valids_1_T = and(rbk_row_1, rob_val_1[com_idx])
+  val _io_commit_rbk_valids_1_T_1 = eq(0.U(1.W), 0.U(1.W))
+  val _io_commit_rbk_valids_1_T_2 = and(_io_commit_rbk_valids_1_T, _io_commit_rbk_valids_1_T_1)
+  io.commit.rbk_valids[1] := _io_commit_rbk_valids_1_T_2
+  val _io_commit_rollback_T_1 = eq(rob_state, 2.U(2.W))
+  io.commit.rollback := _io_commit_rollback_T_1
+  val _T_532 = or(io.commit.valids[0], io.commit.valids[1])
+  val _T_533 = or(_T_532, io.commit.valids[2])
+  val _T_534 = or(io.commit.rbk_valids[0], io.commit.rbk_valids[1])
+  val _T_535 = or(_T_534, io.commit.rbk_valids[2])
+  val _T_536 = and(_T_533, _T_535)
+  val _T_537 = eq(_T_536, 0.U(1.W))
+  val _T_538 = asUInt(reset)
+  val _T_539 = eq(_T_538, 0.U(1.W))
+  when (_T_539) {
+    val _T_540 = eq(_T_537, 0.U(1.W))
+    when (_T_540) {
+      val printf_33 = printf(clock, "Assertion failed: com_valids and rbk_valids are mutually exclusive\n    at rob.scala:434 assert (!(io.commit.valids.reduce(_||_) && io.commit.rbk_valids.reduce(_||_)),\n")
+    }
+    val assert_33 = assert(clock, _T_537, "")
+  }
+  when (rbk_row_1) {
+    rob_val_1[com_idx] := 0.U(1.W)
+    rob_exception_1[com_idx] := 0.U(1.W)
+  }
+  for i in 0 until 32 {
+    val _T_${i*2+541} = and(io.brupdate.b1.mispredict_mask, rob_uop_1[${i}].br_mask)
+    val _T_${i*2+542} = neq(_T_${i*2+541}, 0.U(1.W))
+    when (_T_${i*2+542}) {
+      rob_val_1[${i}] := 0.U(1.W)
+      rob_uop_1[${i}].debug_inst := 16435.U(32.W)
+    } else {
+      when (rob_val_1[${i}]) {
+        val _rob_uop_${i}_br_mask_T_2 = not(io.brupdate.b1.resolve_mask)
+        val _rob_uop_${i}_br_mask_T_3 = and(rob_uop_1[${i}].br_mask, _rob_uop_${i}_br_mask_T_2)
+        rob_uop_1[${i}].br_mask := _rob_uop_${i}_br_mask_T_3
+      }
+    }
+  }
+  val _T_605 = bits(io.brupdate.b2.uop.rob_idx, 1, 0)
+  val _T_606 = eq(_T_605, 1.U(1.W))
+  val _T_607 = and(io.brupdate.b2.mispredict, _T_606)
+  when (_T_607) {
+    val _T_608 = dshr(io.brupdate.b2.uop.rob_idx, 2.U(2.W))
+    val _T_609 = bits(_T_608, 4, 0)
+    rob_uop_1[_T_609].debug_fsrc := 3.U(2.W)
+    val _T_610 = dshr(io.brupdate.b2.uop.rob_idx, 2.U(2.W))
+    val _T_611 = bits(_T_610, 4, 0)
+    rob_uop_1[_T_611].taken := io.brupdate.b2.taken
+  }
+  when (will_commit[1]) {
+    rob_val_1[rob_head] := 0.U(1.W)
+  }
+  rob_head_vals[1] := rob_val_1[rob_head]
+  rob_tail_vals[1] := rob_val_1[rob_tail]
+  rob_head_fflags[1] := rob_fflags_1[rob_head]
+  rob_head_uses_stq[1] := rob_uop_1[rob_head].uses_stq
+  rob_head_uses_ldq[1] := rob_uop_1[rob_head].uses_ldq
+  for i in 0 until 32 {
+    val _rob_unsafe_masked_${i*4+1}_T = or(rob_unsafe_1[${i}], rob_exception_1[${i}])
+    val _rob_unsafe_masked_${i*4+1}_T_1 = and(rob_val_1[${i}], _rob_unsafe_masked_${i*4+1}_T)
+    rob_unsafe_masked[${i*4+1}] := _rob_unsafe_masked_${i*4+1}_T_1
+  }
+  val _rob_pnr_unsafe_1_T = or(rob_unsafe_1[rob_pnr], rob_exception_1[rob_pnr])
+  val _rob_pnr_unsafe_1_T_1 = and(rob_val_1[rob_pnr], _rob_pnr_unsafe_1_T)
+  rob_pnr_unsafe[1] := _rob_pnr_unsafe_1_T_1
+  when (will_commit[1]) {
+    rob_uop_1[rob_head].debug_inst := 16435.U(32.W)
+  } else {
+    when (rbk_row_1) {
+      rob_uop_1[rob_tail].debug_inst := 16435.U(32.W)
+    }
+  }
+  val _T_612 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_613 = eq(_T_612, 1.U(1.W))
+  val _T_614 = and(io.debug_wb_valids[0], _T_613)
+  when (_T_614) {
+    val _T_615 = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+    val _T_616 = bits(_T_615, 4, 0)
+    val MPORT_7 = memPort(rob_debug_wdata_1, infer, _T_616, clock)
+    MPORT_7 := io.debug_wb_wdata[0]
+  }
+  val _temp_uop_T_12 = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_13 = bits(_temp_uop_T_12, 4, 0)
+  val _T_617 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_618 = eq(_T_617, 1.U(1.W))
+  val _T_619 = and(io.wb_resps[0].valid, _T_618)
+  val _T_620 = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+  val _T_621 = bits(_T_620, 4, 0)
+  val _T_622 = eq(rob_val_1[_T_621], 0.U(1.W))
+  val _T_623 = and(_T_619, _T_622)
+  val _T_624 = eq(_T_623, 0.U(1.W))
+  val _T_625 = asUInt(reset)
+  val _T_626 = eq(_T_625, 0.U(1.W))
+  when (_T_626) {
+    val _T_627 = eq(_T_624, 0.U(1.W))
+    when (_T_627) {
+      val printf_34 = printf(clock, "Assertion failed: [rob] writeback (0) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_34 = assert(clock, _T_624, "")
+  }
+  val _T_628 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_629 = eq(_T_628, 1.U(1.W))
+  val _T_630 = and(io.wb_resps[0].valid, _T_629)
+  val _T_631 = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+  val _T_632 = bits(_T_631, 4, 0)
+  val _T_633 = eq(rob_bsy_1[_T_632], 0.U(1.W))
+  val _T_634 = and(_T_630, _T_633)
+  val _T_635 = eq(_T_634, 0.U(1.W))
+  val _T_636 = asUInt(reset)
+  val _T_637 = eq(_T_636, 0.U(1.W))
+  when (_T_637) {
+    val _T_638 = eq(_T_635, 0.U(1.W))
+    when (_T_638) {
+      val printf_35 = printf(clock, "Assertion failed: [rob] writeback (0) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_35 = assert(clock, _T_635, "")
+  }
+  val _T_639 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_640 = eq(_T_639, 1.U(1.W))
+  val _T_641 = and(io.wb_resps[0].valid, _T_640)
+  val _T_642 = and(_T_641, rob_uop_1[_temp_uop_T_13].ldst_val)
+  val _T_643 = neq(rob_uop_1[_temp_uop_T_13].pdst, io.wb_resps[0].bits.uop.pdst)
+  val _T_644 = and(_T_642, _T_643)
+  val _T_645 = eq(_T_644, 0.U(1.W))
+  val _T_646 = asUInt(reset)
+  val _T_647 = eq(_T_646, 0.U(1.W))
+  when (_T_647) {
+    val _T_648 = eq(_T_645, 0.U(1.W))
+    when (_T_648) {
+      val printf_36 = printf(clock, "Assertion failed: [rob] writeback (0) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_36 = assert(clock, _T_645, "")
+  }
+  val _T_649 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_650 = eq(_T_649, 1.U(1.W))
+  val _T_651 = and(io.debug_wb_valids[1], _T_650)
+  when (_T_651) {
+    val _T_652 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+    val _T_653 = bits(_T_652, 4, 0)
+    val MPORT_8 = memPort(rob_debug_wdata_1, infer, _T_653, clock)
+    MPORT_8 := io.debug_wb_wdata[1]
+  }
+  val _temp_uop_T_14 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_15 = bits(_temp_uop_T_14, 4, 0)
+  val _T_654 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_655 = eq(_T_654, 1.U(1.W))
+  val _T_656 = and(io.wb_resps[1].valid, _T_655)
+  val _T_657 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+  val _T_658 = bits(_T_657, 4, 0)
+  val _T_659 = eq(rob_val_1[_T_658], 0.U(1.W))
+  val _T_660 = and(_T_656, _T_659)
+  val _T_661 = eq(_T_660, 0.U(1.W))
+  val _T_662 = asUInt(reset)
+  val _T_663 = eq(_T_662, 0.U(1.W))
+  when (_T_663) {
+    val _T_664 = eq(_T_661, 0.U(1.W))
+    when (_T_664) {
+      val printf_37 = printf(clock, "Assertion failed: [rob] writeback (1) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_37 = assert(clock, _T_661, "")
+  }
+  val _T_665 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_666 = eq(_T_665, 1.U(1.W))
+  val _T_667 = and(io.wb_resps[1].valid, _T_666)
+  val _T_668 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+  val _T_669 = bits(_T_668, 4, 0)
+  val _T_670 = eq(rob_bsy_1[_T_669], 0.U(1.W))
+  val _T_671 = and(_T_667, _T_670)
+  val _T_672 = eq(_T_671, 0.U(1.W))
+  val _T_673 = asUInt(reset)
+  val _T_674 = eq(_T_673, 0.U(1.W))
+  when (_T_674) {
+    val _T_675 = eq(_T_672, 0.U(1.W))
+    when (_T_675) {
+      val printf_38 = printf(clock, "Assertion failed: [rob] writeback (1) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_38 = assert(clock, _T_672, "")
+  }
+  val _T_676 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_677 = eq(_T_676, 1.U(1.W))
+  val _T_678 = and(io.wb_resps[1].valid, _T_677)
+  val _T_679 = and(_T_678, rob_uop_1[_temp_uop_T_15].ldst_val)
+  val _T_680 = neq(rob_uop_1[_temp_uop_T_15].pdst, io.wb_resps[1].bits.uop.pdst)
+  val _T_681 = and(_T_679, _T_680)
+  val _T_682 = eq(_T_681, 0.U(1.W))
+  val _T_683 = asUInt(reset)
+  val _T_684 = eq(_T_683, 0.U(1.W))
+  when (_T_684) {
+    val _T_685 = eq(_T_682, 0.U(1.W))
+    when (_T_685) {
+      val printf_39 = printf(clock, "Assertion failed: [rob] writeback (1) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_39 = assert(clock, _T_682, "")
+  }
+  val _T_686 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_687 = eq(_T_686, 1.U(1.W))
+  val _T_688 = and(io.debug_wb_valids[2], _T_687)
+  when (_T_688) {
+    val _T_689 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+    val _T_690 = bits(_T_689, 4, 0)
+    val MPORT_9 = memPort(rob_debug_wdata_1, infer, _T_690, clock)
+    MPORT_9 := io.debug_wb_wdata[2]
+  }
+  val _temp_uop_T_16 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_17 = bits(_temp_uop_T_16, 4, 0)
+  val _T_691 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_692 = eq(_T_691, 1.U(1.W))
+  val _T_693 = and(io.wb_resps[2].valid, _T_692)
+  val _T_694 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+  val _T_695 = bits(_T_694, 4, 0)
+  val _T_696 = eq(rob_val_1[_T_695], 0.U(1.W))
+  val _T_697 = and(_T_693, _T_696)
+  val _T_698 = eq(_T_697, 0.U(1.W))
+  val _T_699 = asUInt(reset)
+  val _T_700 = eq(_T_699, 0.U(1.W))
+  when (_T_700) {
+    val _T_701 = eq(_T_698, 0.U(1.W))
+    when (_T_701) {
+      val printf_40 = printf(clock, "Assertion failed: [rob] writeback (2) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_40 = assert(clock, _T_698, "")
+  }
+  val _T_702 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_703 = eq(_T_702, 1.U(1.W))
+  val _T_704 = and(io.wb_resps[2].valid, _T_703)
+  val _T_705 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+  val _T_706 = bits(_T_705, 4, 0)
+  val _T_707 = eq(rob_bsy_1[_T_706], 0.U(1.W))
+  val _T_708 = and(_T_704, _T_707)
+  val _T_709 = eq(_T_708, 0.U(1.W))
+  val _T_710 = asUInt(reset)
+  val _T_711 = eq(_T_710, 0.U(1.W))
+  when (_T_711) {
+    val _T_712 = eq(_T_709, 0.U(1.W))
+    when (_T_712) {
+      val printf_41 = printf(clock, "Assertion failed: [rob] writeback (2) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_41 = assert(clock, _T_709, "")
+  }
+  val _T_713 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_714 = eq(_T_713, 1.U(1.W))
+  val _T_715 = and(io.wb_resps[2].valid, _T_714)
+  val _T_716 = and(_T_715, rob_uop_1[_temp_uop_T_17].ldst_val)
+  val _T_717 = neq(rob_uop_1[_temp_uop_T_17].pdst, io.wb_resps[2].bits.uop.pdst)
+  val _T_718 = and(_T_716, _T_717)
+  val _T_719 = eq(_T_718, 0.U(1.W))
+  val _T_720 = asUInt(reset)
+  val _T_721 = eq(_T_720, 0.U(1.W))
+  when (_T_721) {
+    val _T_722 = eq(_T_719, 0.U(1.W))
+    when (_T_722) {
+      val printf_42 = printf(clock, "Assertion failed: [rob] writeback (2) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_42 = assert(clock, _T_719, "")
+  }
+  val _T_723 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_724 = eq(_T_723, 1.U(1.W))
+  val _T_725 = and(io.debug_wb_valids[3], _T_724)
+  when (_T_725) {
+    val _T_726 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+    val _T_727 = bits(_T_726, 4, 0)
+    val MPORT_10 = memPort(rob_debug_wdata_1, infer, _T_727, clock)
+    MPORT_10 := io.debug_wb_wdata[3]
+  }
+  val _temp_uop_T_18 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_19 = bits(_temp_uop_T_18, 4, 0)
+  val _T_728 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_729 = eq(_T_728, 1.U(1.W))
+  val _T_730 = and(io.wb_resps[3].valid, _T_729)
+  val _T_731 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+  val _T_732 = bits(_T_731, 4, 0)
+  val _T_733 = eq(rob_val_1[_T_732], 0.U(1.W))
+  val _T_734 = and(_T_730, _T_733)
+  val _T_735 = eq(_T_734, 0.U(1.W))
+  val _T_736 = asUInt(reset)
+  val _T_737 = eq(_T_736, 0.U(1.W))
+  when (_T_737) {
+    val _T_738 = eq(_T_735, 0.U(1.W))
+    when (_T_738) {
+      val printf_43 = printf(clock, "Assertion failed: [rob] writeback (3) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_43 = assert(clock, _T_735, "")
+  }
+  val _T_739 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_740 = eq(_T_739, 1.U(1.W))
+  val _T_741 = and(io.wb_resps[3].valid, _T_740)
+  val _T_742 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+  val _T_743 = bits(_T_742, 4, 0)
+  val _T_744 = eq(rob_bsy_1[_T_743], 0.U(1.W))
+  val _T_745 = and(_T_741, _T_744)
+  val _T_746 = eq(_T_745, 0.U(1.W))
+  val _T_747 = asUInt(reset)
+  val _T_748 = eq(_T_747, 0.U(1.W))
+  when (_T_748) {
+    val _T_749 = eq(_T_746, 0.U(1.W))
+    when (_T_749) {
+      val printf_44 = printf(clock, "Assertion failed: [rob] writeback (3) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_44 = assert(clock, _T_746, "")
+  }
+  val _T_750 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_751 = eq(_T_750, 1.U(1.W))
+  val _T_752 = and(io.wb_resps[3].valid, _T_751)
+  val _T_753 = and(_T_752, rob_uop_1[_temp_uop_T_19].ldst_val)
+  val _T_754 = neq(rob_uop_1[_temp_uop_T_19].pdst, io.wb_resps[3].bits.uop.pdst)
+  val _T_755 = and(_T_753, _T_754)
+  val _T_756 = eq(_T_755, 0.U(1.W))
+  val _T_757 = asUInt(reset)
+  val _T_758 = eq(_T_757, 0.U(1.W))
+  when (_T_758) {
+    val _T_759 = eq(_T_756, 0.U(1.W))
+    when (_T_759) {
+      val printf_45 = printf(clock, "Assertion failed: [rob] writeback (3) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_45 = assert(clock, _T_756, "")
+  }
+  val _T_760 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_761 = eq(_T_760, 1.U(1.W))
+  val _T_762 = and(io.debug_wb_valids[4], _T_761)
+  when (_T_762) {
+    val _T_763 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+    val _T_764 = bits(_T_763, 4, 0)
+    val MPORT_11 = memPort(rob_debug_wdata_1, infer, _T_764, clock)
+    MPORT_11 := io.debug_wb_wdata[4]
+  }
+  val _temp_uop_T_20 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_21 = bits(_temp_uop_T_20, 4, 0)
+  val _T_765 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_766 = eq(_T_765, 1.U(1.W))
+  val _T_767 = and(io.wb_resps[4].valid, _T_766)
+  val _T_768 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+  val _T_769 = bits(_T_768, 4, 0)
+  val _T_770 = eq(rob_val_1[_T_769], 0.U(1.W))
+  val _T_771 = and(_T_767, _T_770)
+  val _T_772 = eq(_T_771, 0.U(1.W))
+  val _T_773 = asUInt(reset)
+  val _T_774 = eq(_T_773, 0.U(1.W))
+  when (_T_774) {
+    val _T_775 = eq(_T_772, 0.U(1.W))
+    when (_T_775) {
+      val printf_46 = printf(clock, "Assertion failed: [rob] writeback (4) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_46 = assert(clock, _T_772, "")
+  }
+  val _T_776 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_777 = eq(_T_776, 1.U(1.W))
+  val _T_778 = and(io.wb_resps[4].valid, _T_777)
+  val _T_779 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+  val _T_780 = bits(_T_779, 4, 0)
+  val _T_781 = eq(rob_bsy_1[_T_780], 0.U(1.W))
+  val _T_782 = and(_T_778, _T_781)
+  val _T_783 = eq(_T_782, 0.U(1.W))
+  val _T_784 = asUInt(reset)
+  val _T_785 = eq(_T_784, 0.U(1.W))
+  when (_T_785) {
+    val _T_786 = eq(_T_783, 0.U(1.W))
+    when (_T_786) {
+      val printf_47 = printf(clock, "Assertion failed: [rob] writeback (4) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_47 = assert(clock, _T_783, "")
+  }
+  val _T_787 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_788 = eq(_T_787, 1.U(1.W))
+  val _T_789 = and(io.wb_resps[4].valid, _T_788)
+  val _T_790 = and(_T_789, rob_uop_1[_temp_uop_T_21].ldst_val)
+  val _T_791 = neq(rob_uop_1[_temp_uop_T_21].pdst, io.wb_resps[4].bits.uop.pdst)
+  val _T_792 = and(_T_790, _T_791)
+  val _T_793 = eq(_T_792, 0.U(1.W))
+  val _T_794 = asUInt(reset)
+  val _T_795 = eq(_T_794, 0.U(1.W))
+  when (_T_795) {
+    val _T_796 = eq(_T_793, 0.U(1.W))
+    when (_T_796) {
+      val printf_48 = printf(clock, "Assertion failed: [rob] writeback (4) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_48 = assert(clock, _T_793, "")
+  }
+  val _T_797 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_798 = eq(_T_797, 1.U(1.W))
+  val _T_799 = and(io.debug_wb_valids[5], _T_798)
+  when (_T_799) {
+    val _T_800 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+    val _T_801 = bits(_T_800, 4, 0)
+    val MPORT_12 = memPort(rob_debug_wdata_1, infer, _T_801, clock)
+    MPORT_12 := io.debug_wb_wdata[5]
+  }
+  val _temp_uop_T_22 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_23 = bits(_temp_uop_T_22, 4, 0)
+  val _T_802 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_803 = eq(_T_802, 1.U(1.W))
+  val _T_804 = and(io.wb_resps[5].valid, _T_803)
+  val _T_805 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+  val _T_806 = bits(_T_805, 4, 0)
+  val _T_807 = eq(rob_val_1[_T_806], 0.U(1.W))
+  val _T_808 = and(_T_804, _T_807)
+  val _T_809 = eq(_T_808, 0.U(1.W))
+  val _T_810 = asUInt(reset)
+  val _T_811 = eq(_T_810, 0.U(1.W))
+  when (_T_811) {
+    val _T_812 = eq(_T_809, 0.U(1.W))
+    when (_T_812) {
+      val printf_49 = printf(clock, "Assertion failed: [rob] writeback (5) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_49 = assert(clock, _T_809, "")
+  }
+  val _T_813 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_814 = eq(_T_813, 1.U(1.W))
+  val _T_815 = and(io.wb_resps[5].valid, _T_814)
+  val _T_816 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+  val _T_817 = bits(_T_816, 4, 0)
+  val _T_818 = eq(rob_bsy_1[_T_817], 0.U(1.W))
+  val _T_819 = and(_T_815, _T_818)
+  val _T_820 = eq(_T_819, 0.U(1.W))
+  val _T_821 = asUInt(reset)
+  val _T_822 = eq(_T_821, 0.U(1.W))
+  when (_T_822) {
+    val _T_823 = eq(_T_820, 0.U(1.W))
+    when (_T_823) {
+      val printf_50 = printf(clock, "Assertion failed: [rob] writeback (5) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_50 = assert(clock, _T_820, "")
+  }
+  val _T_824 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_825 = eq(_T_824, 1.U(1.W))
+  val _T_826 = and(io.wb_resps[5].valid, _T_825)
+  val _T_827 = and(_T_826, rob_uop_1[_temp_uop_T_23].ldst_val)
+  val _T_828 = neq(rob_uop_1[_temp_uop_T_23].pdst, io.wb_resps[5].bits.uop.pdst)
+  val _T_829 = and(_T_827, _T_828)
+  val _T_830 = eq(_T_829, 0.U(1.W))
+  val _T_831 = asUInt(reset)
+  val _T_832 = eq(_T_831, 0.U(1.W))
+  when (_T_832) {
+    val _T_833 = eq(_T_830, 0.U(1.W))
+    when (_T_833) {
+      val printf_51 = printf(clock, "Assertion failed: [rob] writeback (5) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_51 = assert(clock, _T_830, "")
+  }
+  val io_commit_debug_wdata_1_MPORT = memPort(rob_debug_wdata_1, infer, rob_head, clock)
+  io.commit.debug_wdata[1] := io_commit_debug_wdata_1_MPORT
+  val _rob_val_WIRE_2 = Wire(Vec(32, U1))
+  for i in 0 until 32 {
+    _rob_val_WIRE_2[${i}] := 0.U(1.W)
+  }
+  val rob_val_2 = RegInit(Vec(32, U1), clock, reset, _rob_val_WIRE_2)
+  val rob_bsy_2 = Reg(Vec(32, U1), clock)
+  val rob_unsafe_2 = Reg(Vec(32, U1), clock)
+  val rob_uop_2 = Reg(Vec(32, MicroOp), clock)
+  val rob_exception_2 = Reg(Vec(32, U1), clock)
+  val rob_predicated_2 = Reg(Vec(32, U1), clock)
+  val rob_debug_wdata_2 = Mem(32, U64)
+  rob_debug_inst_wmask[2] := io.enq_valids[2]
+  rob_debug_inst_wdata[2] := io.enq_uops[2].debug_inst
+  when (io.enq_valids[2]) {
+    rob_val_2[rob_tail] := 1.U(1.W)
+    val _rob_bsy_T_4 = or(io.enq_uops[2].is_fence, io.enq_uops[2].is_fencei)
+    val _rob_bsy_T_5 = eq(_rob_bsy_T_4, 0.U(1.W))
+    rob_bsy_2[rob_tail] := _rob_bsy_T_5
+    val _rob_unsafe_T_10 = eq(io.enq_uops[2].is_fence, 0.U(1.W))
+    val _rob_unsafe_T_11 = and(io.enq_uops[2].uses_stq, _rob_unsafe_T_10)
+    val _rob_unsafe_T_12 = or(io.enq_uops[2].uses_ldq, _rob_unsafe_T_11)
+    val _rob_unsafe_T_13 = or(_rob_unsafe_T_12, io.enq_uops[2].is_br)
+    val _rob_unsafe_T_14 = or(_rob_unsafe_T_13, io.enq_uops[2].is_jalr)
+    rob_unsafe_2[rob_tail] := _rob_unsafe_T_14
+    rob_uop_2[rob_tail] := io.enq_uops[2]
+    rob_exception_2[rob_tail] := io.enq_uops[2].exception
+    rob_predicated_2[rob_tail] := 0.U(1.W)
+    rob_fflags_2[rob_tail] := 0.U(1.W)
+    val _T_834 = eq(rob_val_2[rob_tail], 0.U(1.W))
+    val _T_835 = asUInt(reset)
+    val _T_836 = eq(_T_835, 0.U(1.W))
+    when (_T_836) {
+      val _T_837 = eq(_T_834, 0.U(1.W))
+      when (_T_837) {
+        val printf_52 = printf(clock, "Assertion failed: [rob] overwriting a valid entry.\n    at rob.scala:333 assert (rob_val(rob_tail) === false.B, \"[rob] overwriting a valid entry.\")\n")
+      }
+      val assert_52 = assert(clock, _T_834, "")
+    }
+    val _T_838 = shr(io.enq_uops[2].rob_idx, 2)
+    val _T_839 = eq(_T_838, rob_tail)
+    val _T_840 = asUInt(reset)
+    val _T_841 = eq(_T_840, 0.U(1.W))
+    when (_T_841) {
+      val _T_842 = eq(_T_839, 0.U(1.W))
+      when (_T_842) {
+        val printf_53 = printf(clock, "Assertion failed\n    at rob.scala:334 assert ((io.enq_uops(w).rob_idx >> log2Ceil(coreWidth)) === rob_tail)\n")
+      }
+      val assert_53 = assert(clock, _T_839, "")
+    }
+  } else {
+    val _T_843 = or(io.enq_valids[0], io.enq_valids[1])
+    val _T_844 = or(_T_843, io.enq_valids[2])
+    val _T_845 = eq(rob_val_2[rob_tail], 0.U(1.W))
+    val _T_846 = and(_T_844, _T_845)
+    when (_T_846) {
+      rob_uop_2[rob_tail].debug_inst := 16435.U(32.W)
+    }
+  }
+  for i in 0 until 6 {
+    val row_idx_${i+12} = dshr(io.wb_resps[${i}].bits.uop.rob_idx, 2.U(2.W))
+    val _T_${i*6+847} = bits(io.wb_resps[${i}].bits.uop.rob_idx, 1, 0)
+    val _T_${i*6+848} = eq(_T_${i*6+847}, 2.U(2.W))
+    val _T_${i*6+849} = and(io.wb_resps[${i}].valid, _T_${i*6+848})
+    when (_T_${i*6+849}) {
+      val _T_${i*6+850} = bits(row_idx_${i+12}, 4, 0)
+      rob_bsy_2[_T_${i*6+850}] := 0.U(1.W)
+      val _T_${i*6+851} = bits(row_idx_${i+12}, 4, 0)
+      rob_unsafe_2[_T_${i*6+851}] := 0.U(1.W)
+      val _T_${i*6+852} = bits(row_idx_${i+12}, 4, 0)
+      rob_predicated_2[_T_${i*6+852}] := io.wb_resps[${i}].bits.predicated
+    }
+  }
+  val _T_883 = bits(io.lsu_clr_bsy[0].bits, 1, 0)
+  val _T_884 = eq(_T_883, 2.U(2.W))
+  val _T_885 = and(io.lsu_clr_bsy[0].valid, _T_884)
+  when (_T_885) {
+    val cidx_6 = dshr(io.lsu_clr_bsy[0].bits, 2.U(2.W))
+    val _T_886 = bits(cidx_6, 4, 0)
+    rob_bsy_2[_T_886] := 0.U(1.W)
+    val _T_887 = bits(cidx_6, 4, 0)
+    rob_unsafe_2[_T_887] := 0.U(1.W)
+    val _T_888 = bits(cidx_6, 4, 0)
+    val _T_889 = eq(rob_val_2[_T_888], 1.U(1.W))
+    val _T_890 = asUInt(reset)
+    val _T_891 = eq(_T_890, 0.U(1.W))
+    when (_T_891) {
+      val _T_892 = eq(_T_889, 0.U(1.W))
+      when (_T_892) {
+        val printf_54 = printf(clock, "Assertion failed: [rob] store writing back to invalid entry.\n    at rob.scala:365 assert (rob_val(cidx) === true.B, \"[rob] store writing back to invalid entry.\")\n")
+      }
+      val assert_54 = assert(clock, _T_889, "")
+    }
+    val _T_893 = bits(cidx_6, 4, 0)
+    val _T_894 = eq(rob_bsy_2[_T_893], 1.U(1.W))
+    val _T_895 = asUInt(reset)
+    val _T_896 = eq(_T_895, 0.U(1.W))
+    when (_T_896) {
+      val _T_897 = eq(_T_894, 0.U(1.W))
+      when (_T_897) {
+        val printf_55 = printf(clock, "Assertion failed: [rob] store writing back to a not-busy entry.\n    at rob.scala:366 assert (rob_bsy(cidx) === true.B, \"[rob] store writing back to a not-busy entry.\")\n")
+      }
+      val assert_55 = assert(clock, _T_894, "")
+    }
+  }
+  val _T_898 = bits(io.lsu_clr_bsy[1].bits, 1, 0)
+  val _T_899 = eq(_T_898, 2.U(2.W))
+  val _T_900 = and(io.lsu_clr_bsy[1].valid, _T_899)
+  when (_T_900) {
+    val cidx_7 = dshr(io.lsu_clr_bsy[1].bits, 2.U(2.W))
+    val _T_901 = bits(cidx_7, 4, 0)
+    rob_bsy_2[_T_901] := 0.U(1.W)
+    val _T_902 = bits(cidx_7, 4, 0)
+    rob_unsafe_2[_T_902] := 0.U(1.W)
+    val _T_903 = bits(cidx_7, 4, 0)
+    val _T_904 = eq(rob_val_2[_T_903], 1.U(1.W))
+    val _T_905 = asUInt(reset)
+    val _T_906 = eq(_T_905, 0.U(1.W))
+    when (_T_906) {
+      val _T_907 = eq(_T_904, 0.U(1.W))
+      when (_T_907) {
+        val printf_56 = printf(clock, "Assertion failed: [rob] store writing back to invalid entry.\n    at rob.scala:365 assert (rob_val(cidx) === true.B, \"[rob] store writing back to invalid entry.\")\n")
+      }
+      val assert_56 = assert(clock, _T_904, "")
+    }
+    val _T_908 = bits(cidx_7, 4, 0)
+    val _T_909 = eq(rob_bsy_2[_T_908], 1.U(1.W))
+    val _T_910 = asUInt(reset)
+    val _T_911 = eq(_T_910, 0.U(1.W))
+    when (_T_911) {
+      val _T_912 = eq(_T_909, 0.U(1.W))
+      when (_T_912) {
+        val printf_57 = printf(clock, "Assertion failed: [rob] store writing back to a not-busy entry.\n    at rob.scala:366 assert (rob_bsy(cidx) === true.B, \"[rob] store writing back to a not-busy entry.\")\n")
+      }
+      val assert_57 = assert(clock, _T_909, "")
+    }
+  }
+  val _T_913 = bits(io.lsu_clr_unsafe[0].bits, 1, 0)
+  val _T_914 = eq(_T_913, 2.U(2.W))
+  val _T_915 = and(io.lsu_clr_unsafe[0].valid, _T_914)
+  when (_T_915) {
+    val cidx_8 = dshr(io.lsu_clr_unsafe[0].bits, 2.U(2.W))
+    val _T_916 = bits(cidx_8, 4, 0)
+    rob_unsafe_2[_T_916] := 0.U(1.W)
+  }
+  val _T_917 = bits(io.fflags[0].bits.uop.rob_idx, 1, 0)
+  val _T_918 = eq(_T_917, 2.U(2.W))
+  val _T_919 = and(io.fflags[0].valid, _T_918)
+  when (_T_919) {
+    val _T_920 = dshr(io.fflags[0].bits.uop.rob_idx, 2.U(2.W))
+    val _T_921 = bits(_T_920, 4, 0)
+    rob_fflags_2[_T_921] := io.fflags[0].bits.flags
+  }
+  val _T_922 = bits(io.fflags[1].bits.uop.rob_idx, 1, 0)
+  val _T_923 = eq(_T_922, 2.U(2.W))
+  val _T_924 = and(io.fflags[1].valid, _T_923)
+  when (_T_924) {
+    val _T_925 = dshr(io.fflags[1].bits.uop.rob_idx, 2.U(2.W))
+    val _T_926 = bits(_T_925, 4, 0)
+    rob_fflags_2[_T_926] := io.fflags[1].bits.flags
+  }
+  val _T_927 = bits(io.lxcpt.bits.uop.rob_idx, 1, 0)
+  val _T_928 = eq(_T_927, 2.U(2.W))
+  val _T_929 = and(io.lxcpt.valid, _T_928)
+  when (_T_929) {
+    val _T_930 = dshr(io.lxcpt.bits.uop.rob_idx, 2.U(2.W))
+    val _T_931 = bits(_T_930, 4, 0)
+    rob_exception_2[_T_931] := 1.U(1.W)
+    val _T_932 = neq(io.lxcpt.bits.cause, 16.U(5.W))
+    when (_T_932) {
+      val _T_933 = dshr(io.lxcpt.bits.uop.rob_idx, 2.U(2.W))
+      val _T_934 = bits(_T_933, 4, 0)
+      val _T_935 = asUInt(reset)
+      val _T_936 = eq(_T_935, 0.U(1.W))
+      when (_T_936) {
+        val _T_937 = eq(rob_unsafe_2[_T_934], 0.U(1.W))
+        when (_T_937) {
+          val printf_58 = printf(clock, "Assertion failed: An instruction marked as safe is causing an exception\n    at rob.scala:394 assert(rob_unsafe(GetRowIdx(io.lxcpt.bits.uop.rob_idx)),\n")
+        }
+        val assert_58 = assert(clock, rob_unsafe_2[_T_934], "")
+      }
+    }
+  }
+  val _T_938 = bits(io.csr_replay.bits.uop.rob_idx, 1, 0)
+  val _T_939 = eq(_T_938, 2.U(2.W))
+  val _T_940 = and(io.csr_replay.valid, _T_939)
+  when (_T_940) {
+    val _T_941 = dshr(io.csr_replay.bits.uop.rob_idx, 2.U(2.W))
+    val _T_942 = bits(_T_941, 4, 0)
+    rob_exception_2[_T_942] := 1.U(1.W)
+  }
+  val _can_throw_exception_2_T = and(rob_val_2[rob_head], rob_exception_2[rob_head])
+  can_throw_exception[2] := _can_throw_exception_2_T
+  val _can_commit_2_T = eq(rob_bsy_2[rob_head], 0.U(1.W))
+  val _can_commit_2_T_1 = and(rob_val_2[rob_head], _can_commit_2_T)
+  val _can_commit_2_T_2 = eq(io.csr_stall, 0.U(1.W))
+  val _can_commit_2_T_3 = and(_can_commit_2_T_1, _can_commit_2_T_2)
+  can_commit[2] := _can_commit_2_T_3
+  io.commit.valids[2] := will_commit[2]
+  val _io_commit_arch_valids_2_T = eq(rob_predicated_2[com_idx], 0.U(1.W))
+  val _io_commit_arch_valids_2_T_1 = and(will_commit[2], _io_commit_arch_valids_2_T)
+  io.commit.arch_valids[2] := _io_commit_arch_valids_2_T_1
+  io.commit.uops[2] := rob_uop_2[com_idx]
+  io.commit.debug_insts[2] := rob_debug_inst_rdata[2]
+  val _T_943 = bits(io.brupdate.b2.uop.rob_idx, 1, 0)
+  val _T_944 = eq(_T_943, 2.U(2.W))
+  val _T_945 = and(io.brupdate.b2.mispredict, _T_944)
+  val _T_946 = dshr(io.brupdate.b2.uop.rob_idx, 2.U(2.W))
+  val _T_947 = eq(_T_946, com_idx)
+  val _T_948 = and(_T_945, _T_947)
+  when (_T_948) {
+    io.commit.uops[2].debug_fsrc := 3.U(2.W)
+    io.commit.uops[2].taken := io.brupdate.b2.taken
+  }
+  val _rbk_row_T_4 = eq(rob_state, 2.U(2.W))
+  val _rbk_row_T_5 = eq(full, 0.U(1.W))
+  val rbk_row_2 = and(_rbk_row_T_4, _rbk_row_T_5)
+  val _io_commit_rbk_valids_2_T = and(rbk_row_2, rob_val_2[com_idx])
+  val _io_commit_rbk_valids_2_T_1 = eq(0.U(1.W), 0.U(1.W))
+  val _io_commit_rbk_valids_2_T_2 = and(_io_commit_rbk_valids_2_T, _io_commit_rbk_valids_2_T_1)
+  io.commit.rbk_valids[2] := _io_commit_rbk_valids_2_T_2
+  val _io_commit_rollback_T_2 = eq(rob_state, 2.U(2.W))
+  io.commit.rollback := _io_commit_rollback_T_2
+  val _T_949 = or(io.commit.valids[0], io.commit.valids[1])
+  val _T_950 = or(_T_949, io.commit.valids[2])
+  val _T_951 = or(io.commit.rbk_valids[0], io.commit.rbk_valids[1])
+  val _T_952 = or(_T_951, io.commit.rbk_valids[2])
+  val _T_953 = and(_T_950, _T_952)
+  val _T_954 = eq(_T_953, 0.U(1.W))
+  val _T_955 = asUInt(reset)
+  val _T_956 = eq(_T_955, 0.U(1.W))
+  when (_T_956) {
+    val _T_957 = eq(_T_954, 0.U(1.W))
+    when (_T_957) {
+      val printf_59 = printf(clock, "Assertion failed: com_valids and rbk_valids are mutually exclusive\n    at rob.scala:434 assert (!(io.commit.valids.reduce(_||_) && io.commit.rbk_valids.reduce(_||_)),\n")
+    }
+    val assert_59 = assert(clock, _T_954, "")
+  }
+  when (rbk_row_2) {
+    rob_val_2[com_idx] := 0.U(1.W)
+    rob_exception_2[com_idx] := 0.U(1.W)
+  }
+  for i in 0 until 32 {
+    val _T_${i*2+958} = and(io.brupdate.b1.mispredict_mask, rob_uop_2[${i}].br_mask)
+    val _T_${i*2+959} = neq(_T_${i*2+958}, 0.U(1.W))
+    when (_T_${i*2+959}) {
+      rob_val_2[${i}] := 0.U(1.W)
+      rob_uop_2[${i}].debug_inst := 16435.U(32.W)
+    } else {
+      when (rob_val_2[${i}]) {
+        val _rob_uop_${i}_br_mask_T_4 = not(io.brupdate.b1.resolve_mask)
+        val _rob_uop_${i}_br_mask_T_5 = and(rob_uop_2[${i}].br_mask, _rob_uop_${i}_br_mask_T_4)
+        rob_uop_2[${i}].br_mask := _rob_uop_${i}_br_mask_T_5
+      }
+    }
+  }
+  val _T_1022 = bits(io.brupdate.b2.uop.rob_idx, 1, 0)
+  val _T_1023 = eq(_T_1022, 2.U(2.W))
+  val _T_1024 = and(io.brupdate.b2.mispredict, _T_1023)
+  when (_T_1024) {
+    val _T_1025 = dshr(io.brupdate.b2.uop.rob_idx, 2.U(2.W))
+    val _T_1026 = bits(_T_1025, 4, 0)
+    rob_uop_2[_T_1026].debug_fsrc := 3.U(2.W)
+    val _T_1027 = dshr(io.brupdate.b2.uop.rob_idx, 2.U(2.W))
+    val _T_1028 = bits(_T_1027, 4, 0)
+    rob_uop_2[_T_1028].taken := io.brupdate.b2.taken
+  }
+  when (will_commit[2]) {
+    rob_val_2[rob_head] := 0.U(1.W)
+  }
+  rob_head_vals[2] := rob_val_2[rob_head]
+  rob_tail_vals[2] := rob_val_2[rob_tail]
+  rob_head_fflags[2] := rob_fflags_2[rob_head]
+  rob_head_uses_stq[2] := rob_uop_2[rob_head].uses_stq
+  rob_head_uses_ldq[2] := rob_uop_2[rob_head].uses_ldq
+  for i in 0 until 32 {
+    val _rob_unsafe_masked_${i*4+2}_T = or(rob_unsafe_2[${i}], rob_exception_2[${i}])
+    val _rob_unsafe_masked_${i*4+2}_T_1 = and(rob_val_2[${i}], _rob_unsafe_masked_${i*4+2}_T)
+    rob_unsafe_masked[${i*4+2}] := _rob_unsafe_masked_${i*4+2}_T_1
+  }
+  val _rob_pnr_unsafe_2_T = or(rob_unsafe_2[rob_pnr], rob_exception_2[rob_pnr])
+  val _rob_pnr_unsafe_2_T_1 = and(rob_val_2[rob_pnr], _rob_pnr_unsafe_2_T)
+  rob_pnr_unsafe[2] := _rob_pnr_unsafe_2_T_1
+  when (will_commit[2]) {
+    rob_uop_2[rob_head].debug_inst := 16435.U(32.W)
+  } else {
+    when (rbk_row_2) {
+      rob_uop_2[rob_tail].debug_inst := 16435.U(32.W)
+    }
+  }
+  val _T_1029 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_1030 = eq(_T_1029, 2.U(2.W))
+  val _T_1031 = and(io.debug_wb_valids[0], _T_1030)
+  when (_T_1031) {
+    val _T_1032 = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+    val _T_1033 = bits(_T_1032, 4, 0)
+    val MPORT_13 = memPort(rob_debug_wdata_2, infer, _T_1033, clock)
+    MPORT_13 := io.debug_wb_wdata[0]
+  }
+  val _temp_uop_T_24 = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_25 = bits(_temp_uop_T_24, 4, 0)
+  val _T_1034 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_1035 = eq(_T_1034, 2.U(2.W))
+  val _T_1036 = and(io.wb_resps[0].valid, _T_1035)
+  val _T_1037 = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1038 = bits(_T_1037, 4, 0)
+  val _T_1039 = eq(rob_val_2[_T_1038], 0.U(1.W))
+  val _T_1040 = and(_T_1036, _T_1039)
+  val _T_1041 = eq(_T_1040, 0.U(1.W))
+  val _T_1042 = asUInt(reset)
+  val _T_1043 = eq(_T_1042, 0.U(1.W))
+  when (_T_1043) {
+    val _T_1044 = eq(_T_1041, 0.U(1.W))
+    when (_T_1044) {
+      val printf_60 = printf(clock, "Assertion failed: [rob] writeback (0) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_60 = assert(clock, _T_1041, "")
+  }
+  val _T_1045 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_1046 = eq(_T_1045, 2.U(2.W))
+  val _T_1047 = and(io.wb_resps[0].valid, _T_1046)
+  val _T_1048 = dshr(io.wb_resps[0].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1049 = bits(_T_1048, 4, 0)
+  val _T_1050 = eq(rob_bsy_2[_T_1049], 0.U(1.W))
+  val _T_1051 = and(_T_1047, _T_1050)
+  val _T_1052 = eq(_T_1051, 0.U(1.W))
+  val _T_1053 = asUInt(reset)
+  val _T_1054 = eq(_T_1053, 0.U(1.W))
+  when (_T_1054) {
+    val _T_1055 = eq(_T_1052, 0.U(1.W))
+    when (_T_1055) {
+      val printf_61 = printf(clock, "Assertion failed: [rob] writeback (0) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_61 = assert(clock, _T_1052, "")
+  }
+  val _T_1056 = bits(io.wb_resps[0].bits.uop.rob_idx, 1, 0)
+  val _T_1057 = eq(_T_1056, 2.U(2.W))
+  val _T_1058 = and(io.wb_resps[0].valid, _T_1057)
+  val _T_1059 = and(_T_1058, rob_uop_2[_temp_uop_T_25].ldst_val)
+  val _T_1060 = neq(rob_uop_2[_temp_uop_T_25].pdst, io.wb_resps[0].bits.uop.pdst)
+  val _T_1061 = and(_T_1059, _T_1060)
+  val _T_1062 = eq(_T_1061, 0.U(1.W))
+  val _T_1063 = asUInt(reset)
+  val _T_1064 = eq(_T_1063, 0.U(1.W))
+  when (_T_1064) {
+    val _T_1065 = eq(_T_1062, 0.U(1.W))
+    when (_T_1065) {
+      val printf_62 = printf(clock, "Assertion failed: [rob] writeback (0) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_62 = assert(clock, _T_1062, "")
+  }
+  val _T_1066 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_1067 = eq(_T_1066, 2.U(2.W))
+  val _T_1068 = and(io.debug_wb_valids[1], _T_1067)
+  when (_T_1068) {
+    val _T_1069 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+    val _T_1070 = bits(_T_1069, 4, 0)
+    val MPORT_14 = memPort(rob_debug_wdata_2, infer, _T_1070, clock)
+    MPORT_14 := io.debug_wb_wdata[1]
+  }
+  val _temp_uop_T_26 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_27 = bits(_temp_uop_T_26, 4, 0)
+  val _T_1071 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_1072 = eq(_T_1071, 2.U(2.W))
+  val _T_1073 = and(io.wb_resps[1].valid, _T_1072)
+  val _T_1074 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1075 = bits(_T_1074, 4, 0)
+  val _T_1076 = eq(rob_val_2[_T_1075], 0.U(1.W))
+  val _T_1077 = and(_T_1073, _T_1076)
+  val _T_1078 = eq(_T_1077, 0.U(1.W))
+  val _T_1079 = asUInt(reset)
+  val _T_1080 = eq(_T_1079, 0.U(1.W))
+  when (_T_1080) {
+    val _T_1081 = eq(_T_1078, 0.U(1.W))
+    when (_T_1081) {
+      val printf_63 = printf(clock, "Assertion failed: [rob] writeback (1) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_63 = assert(clock, _T_1078, "")
+  }
+  val _T_1082 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_1083 = eq(_T_1082, 2.U(2.W))
+  val _T_1084 = and(io.wb_resps[1].valid, _T_1083)
+  val _T_1085 = dshr(io.wb_resps[1].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1086 = bits(_T_1085, 4, 0)
+  val _T_1087 = eq(rob_bsy_2[_T_1086], 0.U(1.W))
+  val _T_1088 = and(_T_1084, _T_1087)
+  val _T_1089 = eq(_T_1088, 0.U(1.W))
+  val _T_1090 = asUInt(reset)
+  val _T_1091 = eq(_T_1090, 0.U(1.W))
+  when (_T_1091) {
+    val _T_1092 = eq(_T_1089, 0.U(1.W))
+    when (_T_1092) {
+      val printf_64 = printf(clock, "Assertion failed: [rob] writeback (1) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_64 = assert(clock, _T_1089, "")
+  }
+  val _T_1093 = bits(io.wb_resps[1].bits.uop.rob_idx, 1, 0)
+  val _T_1094 = eq(_T_1093, 2.U(2.W))
+  val _T_1095 = and(io.wb_resps[1].valid, _T_1094)
+  val _T_1096 = and(_T_1095, rob_uop_2[_temp_uop_T_27].ldst_val)
+  val _T_1097 = neq(rob_uop_2[_temp_uop_T_27].pdst, io.wb_resps[1].bits.uop.pdst)
+  val _T_1098 = and(_T_1096, _T_1097)
+  val _T_1099 = eq(_T_1098, 0.U(1.W))
+  val _T_1100 = asUInt(reset)
+  val _T_1101 = eq(_T_1100, 0.U(1.W))
+  when (_T_1101) {
+    val _T_1102 = eq(_T_1099, 0.U(1.W))
+    when (_T_1102) {
+      val printf_65 = printf(clock, "Assertion failed: [rob] writeback (1) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_65 = assert(clock, _T_1099, "")
+  }
+  val _T_1103 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_1104 = eq(_T_1103, 2.U(2.W))
+  val _T_1105 = and(io.debug_wb_valids[2], _T_1104)
+  when (_T_1105) {
+    val _T_1106 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+    val _T_1107 = bits(_T_1106, 4, 0)
+    val MPORT_15 = memPort(rob_debug_wdata_2, infer, _T_1107, clock)
+    MPORT_15 := io.debug_wb_wdata[2]
+  }
+  val _temp_uop_T_28 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_29 = bits(_temp_uop_T_28, 4, 0)
+  val _T_1108 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_1109 = eq(_T_1108, 2.U(2.W))
+  val _T_1110 = and(io.wb_resps[2].valid, _T_1109)
+  val _T_1111 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1112 = bits(_T_1111, 4, 0)
+  val _T_1113 = eq(rob_val_2[_T_1112], 0.U(1.W))
+  val _T_1114 = and(_T_1110, _T_1113)
+  val _T_1115 = eq(_T_1114, 0.U(1.W))
+  val _T_1116 = asUInt(reset)
+  val _T_1117 = eq(_T_1116, 0.U(1.W))
+  when (_T_1117) {
+    val _T_1118 = eq(_T_1115, 0.U(1.W))
+    when (_T_1118) {
+      val printf_66 = printf(clock, "Assertion failed: [rob] writeback (2) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_66 = assert(clock, _T_1115, "")
+  }
+  val _T_1119 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_1120 = eq(_T_1119, 2.U(2.W))
+  val _T_1121 = and(io.wb_resps[2].valid, _T_1120)
+  val _T_1122 = dshr(io.wb_resps[2].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1123 = bits(_T_1122, 4, 0)
+  val _T_1124 = eq(rob_bsy_2[_T_1123], 0.U(1.W))
+  val _T_1125 = and(_T_1121, _T_1124)
+  val _T_1126 = eq(_T_1125, 0.U(1.W))
+  val _T_1127 = asUInt(reset)
+  val _T_1128 = eq(_T_1127, 0.U(1.W))
+  when (_T_1128) {
+    val _T_1129 = eq(_T_1126, 0.U(1.W))
+    when (_T_1129) {
+      val printf_67 = printf(clock, "Assertion failed: [rob] writeback (2) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_67 = assert(clock, _T_1126, "")
+  }
+  val _T_1130 = bits(io.wb_resps[2].bits.uop.rob_idx, 1, 0)
+  val _T_1131 = eq(_T_1130, 2.U(2.W))
+  val _T_1132 = and(io.wb_resps[2].valid, _T_1131)
+  val _T_1133 = and(_T_1132, rob_uop_2[_temp_uop_T_29].ldst_val)
+  val _T_1134 = neq(rob_uop_2[_temp_uop_T_29].pdst, io.wb_resps[2].bits.uop.pdst)
+  val _T_1135 = and(_T_1133, _T_1134)
+  val _T_1136 = eq(_T_1135, 0.U(1.W))
+  val _T_1137 = asUInt(reset)
+  val _T_1138 = eq(_T_1137, 0.U(1.W))
+  when (_T_1138) {
+    val _T_1139 = eq(_T_1136, 0.U(1.W))
+    when (_T_1139) {
+      val printf_68 = printf(clock, "Assertion failed: [rob] writeback (2) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_68 = assert(clock, _T_1136, "")
+  }
+  val _T_1140 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_1141 = eq(_T_1140, 2.U(2.W))
+  val _T_1142 = and(io.debug_wb_valids[3], _T_1141)
+  when (_T_1142) {
+    val _T_1143 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+    val _T_1144 = bits(_T_1143, 4, 0)
+    val MPORT_16 = memPort(rob_debug_wdata_2, infer, _T_1144, clock)
+    MPORT_16 := io.debug_wb_wdata[3]
+  }
+  val _temp_uop_T_30 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_31 = bits(_temp_uop_T_30, 4, 0)
+  val _T_1145 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_1146 = eq(_T_1145, 2.U(2.W))
+  val _T_1147 = and(io.wb_resps[3].valid, _T_1146)
+  val _T_1148 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1149 = bits(_T_1148, 4, 0)
+  val _T_1150 = eq(rob_val_2[_T_1149], 0.U(1.W))
+  val _T_1151 = and(_T_1147, _T_1150)
+  val _T_1152 = eq(_T_1151, 0.U(1.W))
+  val _T_1153 = asUInt(reset)
+  val _T_1154 = eq(_T_1153, 0.U(1.W))
+  when (_T_1154) {
+    val _T_1155 = eq(_T_1152, 0.U(1.W))
+    when (_T_1155) {
+      val printf_69 = printf(clock, "Assertion failed: [rob] writeback (3) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_69 = assert(clock, _T_1152, "")
+  }
+  val _T_1156 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_1157 = eq(_T_1156, 2.U(2.W))
+  val _T_1158 = and(io.wb_resps[3].valid, _T_1157)
+  val _T_1159 = dshr(io.wb_resps[3].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1160 = bits(_T_1159, 4, 0)
+  val _T_1161 = eq(rob_bsy_2[_T_1160], 0.U(1.W))
+  val _T_1162 = and(_T_1158, _T_1161)
+  val _T_1163 = eq(_T_1162, 0.U(1.W))
+  val _T_1164 = asUInt(reset)
+  val _T_1165 = eq(_T_1164, 0.U(1.W))
+  when (_T_1165) {
+    val _T_1166 = eq(_T_1163, 0.U(1.W))
+    when (_T_1166) {
+      val printf_70 = printf(clock, "Assertion failed: [rob] writeback (3) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_70 = assert(clock, _T_1163, "")
+  }
+  val _T_1167 = bits(io.wb_resps[3].bits.uop.rob_idx, 1, 0)
+  val _T_1168 = eq(_T_1167, 2.U(2.W))
+  val _T_1169 = and(io.wb_resps[3].valid, _T_1168)
+  val _T_1170 = and(_T_1169, rob_uop_2[_temp_uop_T_31].ldst_val)
+  val _T_1171 = neq(rob_uop_2[_temp_uop_T_31].pdst, io.wb_resps[3].bits.uop.pdst)
+  val _T_1172 = and(_T_1170, _T_1171)
+  val _T_1173 = eq(_T_1172, 0.U(1.W))
+  val _T_1174 = asUInt(reset)
+  val _T_1175 = eq(_T_1174, 0.U(1.W))
+  when (_T_1175) {
+    val _T_1176 = eq(_T_1173, 0.U(1.W))
+    when (_T_1176) {
+      val printf_71 = printf(clock, "Assertion failed: [rob] writeback (3) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_71 = assert(clock, _T_1173, "")
+  }
+  val _T_1177 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_1178 = eq(_T_1177, 2.U(2.W))
+  val _T_1179 = and(io.debug_wb_valids[4], _T_1178)
+  when (_T_1179) {
+    val _T_1180 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+    val _T_1181 = bits(_T_1180, 4, 0)
+    val MPORT_17 = memPort(rob_debug_wdata_2, infer, _T_1181, clock)
+    MPORT_17 := io.debug_wb_wdata[4]
+  }
+  val _temp_uop_T_32 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_33 = bits(_temp_uop_T_32, 4, 0)
+  val _T_1182 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_1183 = eq(_T_1182, 2.U(2.W))
+  val _T_1184 = and(io.wb_resps[4].valid, _T_1183)
+  val _T_1185 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1186 = bits(_T_1185, 4, 0)
+  val _T_1187 = eq(rob_val_2[_T_1186], 0.U(1.W))
+  val _T_1188 = and(_T_1184, _T_1187)
+  val _T_1189 = eq(_T_1188, 0.U(1.W))
+  val _T_1190 = asUInt(reset)
+  val _T_1191 = eq(_T_1190, 0.U(1.W))
+  when (_T_1191) {
+    val _T_1192 = eq(_T_1189, 0.U(1.W))
+    when (_T_1192) {
+      val printf_72 = printf(clock, "Assertion failed: [rob] writeback (4) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_72 = assert(clock, _T_1189, "")
+  }
+  val _T_1193 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_1194 = eq(_T_1193, 2.U(2.W))
+  val _T_1195 = and(io.wb_resps[4].valid, _T_1194)
+  val _T_1196 = dshr(io.wb_resps[4].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1197 = bits(_T_1196, 4, 0)
+  val _T_1198 = eq(rob_bsy_2[_T_1197], 0.U(1.W))
+  val _T_1199 = and(_T_1195, _T_1198)
+  val _T_1200 = eq(_T_1199, 0.U(1.W))
+  val _T_1201 = asUInt(reset)
+  val _T_1202 = eq(_T_1201, 0.U(1.W))
+  when (_T_1202) {
+    val _T_1203 = eq(_T_1200, 0.U(1.W))
+    when (_T_1203) {
+      val printf_73 = printf(clock, "Assertion failed: [rob] writeback (4) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_73 = assert(clock, _T_1200, "")
+  }
+  val _T_1204 = bits(io.wb_resps[4].bits.uop.rob_idx, 1, 0)
+  val _T_1205 = eq(_T_1204, 2.U(2.W))
+  val _T_1206 = and(io.wb_resps[4].valid, _T_1205)
+  val _T_1207 = and(_T_1206, rob_uop_2[_temp_uop_T_33].ldst_val)
+  val _T_1208 = neq(rob_uop_2[_temp_uop_T_33].pdst, io.wb_resps[4].bits.uop.pdst)
+  val _T_1209 = and(_T_1207, _T_1208)
+  val _T_1210 = eq(_T_1209, 0.U(1.W))
+  val _T_1211 = asUInt(reset)
+  val _T_1212 = eq(_T_1211, 0.U(1.W))
+  when (_T_1212) {
+    val _T_1213 = eq(_T_1210, 0.U(1.W))
+    when (_T_1213) {
+      val printf_74 = printf(clock, "Assertion failed: [rob] writeback (4) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_74 = assert(clock, _T_1210, "")
+  }
+  val _T_1214 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_1215 = eq(_T_1214, 2.U(2.W))
+  val _T_1216 = and(io.debug_wb_valids[5], _T_1215)
+  when (_T_1216) {
+    val _T_1217 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+    val _T_1218 = bits(_T_1217, 4, 0)
+    val MPORT_18 = memPort(rob_debug_wdata_2, infer, _T_1218, clock)
+    MPORT_18 := io.debug_wb_wdata[5]
+  }
+  val _temp_uop_T_34 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+  val _temp_uop_T_35 = bits(_temp_uop_T_34, 4, 0)
+  val _T_1219 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_1220 = eq(_T_1219, 2.U(2.W))
+  val _T_1221 = and(io.wb_resps[5].valid, _T_1220)
+  val _T_1222 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1223 = bits(_T_1222, 4, 0)
+  val _T_1224 = eq(rob_val_2[_T_1223], 0.U(1.W))
+  val _T_1225 = and(_T_1221, _T_1224)
+  val _T_1226 = eq(_T_1225, 0.U(1.W))
+  val _T_1227 = asUInt(reset)
+  val _T_1228 = eq(_T_1227, 0.U(1.W))
+  when (_T_1228) {
+    val _T_1229 = eq(_T_1226, 0.U(1.W))
+    when (_T_1229) {
+      val printf_75 = printf(clock, "Assertion failed: [rob] writeback (5) occurred to an invalid ROB entry.\n    at rob.scala:518 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_75 = assert(clock, _T_1226, "")
+  }
+  val _T_1230 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_1231 = eq(_T_1230, 2.U(2.W))
+  val _T_1232 = and(io.wb_resps[5].valid, _T_1231)
+  val _T_1233 = dshr(io.wb_resps[5].bits.uop.rob_idx, 2.U(2.W))
+  val _T_1234 = bits(_T_1233, 4, 0)
+  val _T_1235 = eq(rob_bsy_2[_T_1234], 0.U(1.W))
+  val _T_1236 = and(_T_1232, _T_1235)
+  val _T_1237 = eq(_T_1236, 0.U(1.W))
+  val _T_1238 = asUInt(reset)
+  val _T_1239 = eq(_T_1238, 0.U(1.W))
+  when (_T_1239) {
+    val _T_1240 = eq(_T_1237, 0.U(1.W))
+    when (_T_1240) {
+      val printf_76 = printf(clock, "Assertion failed: [rob] writeback (5) occurred to a not-busy ROB entry.\n    at rob.scala:521 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_76 = assert(clock, _T_1237, "")
+  }
+  val _T_1241 = bits(io.wb_resps[5].bits.uop.rob_idx, 1, 0)
+  val _T_1242 = eq(_T_1241, 2.U(2.W))
+  val _T_1243 = and(io.wb_resps[5].valid, _T_1242)
+  val _T_1244 = and(_T_1243, rob_uop_2[_temp_uop_T_35].ldst_val)
+  val _T_1245 = neq(rob_uop_2[_temp_uop_T_35].pdst, io.wb_resps[5].bits.uop.pdst)
+  val _T_1246 = and(_T_1244, _T_1245)
+  val _T_1247 = eq(_T_1246, 0.U(1.W))
+  val _T_1248 = asUInt(reset)
+  val _T_1249 = eq(_T_1248, 0.U(1.W))
+  when (_T_1249) {
+    val _T_1250 = eq(_T_1247, 0.U(1.W))
+    when (_T_1250) {
+      val printf_77 = printf(clock, "Assertion failed: [rob] writeback (5) occurred to the wrong pdst.\n    at rob.scala:524 assert (!(io.wb_resps(i).valid && MatchBank(GetBankIdx(rob_idx)) &&\n")
+    }
+    val assert_77 = assert(clock, _T_1247, "")
+  }
+  val io_commit_debug_wdata_2_MPORT = memPort(rob_debug_wdata_2, infer, rob_head, clock)
+  io.commit.debug_wdata[2] := io_commit_debug_wdata_2_MPORT
+  val _block_commit_T = neq(rob_state, 1.U(2.W))
+  val _block_commit_T_1 = neq(rob_state, 3.U(2.W))
+  val _block_commit_T_2 = and(_block_commit_T, _block_commit_T_1)
+  val block_commit_REG = Reg(U1, clock)
+  block_commit_REG := exception_thrown
+  val _block_commit_T_3 = or(_block_commit_T_2, block_commit_REG)
+  val block_commit_REG_1 = Reg(U1, clock)
+  block_commit_REG_1 := exception_thrown
+  val block_commit_REG_2 = Reg(U1, clock)
+  block_commit_REG_2 := block_commit_REG_1
+  val block_commit = or(_block_commit_T_3, block_commit_REG_2)
+  val _T_1251 = eq(block_commit, 0.U(1.W))
+  val _T_1252 = and(can_throw_exception[0], _T_1251)
+  val _T_1253 = eq(0.U(1.W), 0.U(1.W))
+  val _T_1254 = and(_T_1252, _T_1253)
+  val _T_1255 = or(_T_1254, 0.U(1.W))
+  val _will_commit_0_T = eq(can_throw_exception[0], 0.U(1.W))
+  val _will_commit_0_T_1 = and(can_commit[0], _will_commit_0_T)
+  val _will_commit_0_T_2 = eq(block_commit, 0.U(1.W))
+  val _will_commit_0_T_3 = and(_will_commit_0_T_1, _will_commit_0_T_2)
+  will_commit[0] := _will_commit_0_T_3
+  val _T_1256 = eq(can_commit[0], 0.U(1.W))
+  val _T_1257 = or(_T_1256, can_throw_exception[0])
+  val _T_1258 = and(rob_head_vals[0], _T_1257)
+  val _T_1259 = or(_T_1258, block_commit)
+  val _T_1260 = eq(_T_1259, 0.U(1.W))
+  val _T_1261 = and(can_throw_exception[1], _T_1260)
+  val _T_1262 = eq(will_commit[0], 0.U(1.W))
+  val _T_1263 = and(_T_1261, _T_1262)
+  val _T_1264 = or(_T_1263, _T_1255)
+  val _will_commit_1_T = eq(can_throw_exception[1], 0.U(1.W))
+  val _will_commit_1_T_1 = and(can_commit[1], _will_commit_1_T)
+  val _will_commit_1_T_2 = eq(_T_1259, 0.U(1.W))
+  val _will_commit_1_T_3 = and(_will_commit_1_T_1, _will_commit_1_T_2)
+  will_commit[1] := _will_commit_1_T_3
+  val _T_1265 = eq(can_commit[1], 0.U(1.W))
+  val _T_1266 = or(_T_1265, can_throw_exception[1])
+  val _T_1267 = and(rob_head_vals[1], _T_1266)
+  val _T_1268 = or(_T_1267, _T_1259)
+  val _T_1269 = eq(_T_1268, 0.U(1.W))
+  val _T_1270 = and(can_throw_exception[2], _T_1269)
+  val _T_1271 = eq(will_commit[1], 0.U(1.W))
+  val _T_1272 = and(_T_1270, _T_1271)
+  val _T_1273 = or(_T_1272, _T_1264)
+  val _will_commit_2_T = eq(can_throw_exception[2], 0.U(1.W))
+  val _will_commit_2_T_1 = and(can_commit[2], _will_commit_2_T)
+  val _will_commit_2_T_2 = eq(_T_1268, 0.U(1.W))
+  val _will_commit_2_T_3 = and(_will_commit_2_T_1, _will_commit_2_T_2)
+  will_commit[2] := _will_commit_2_T_3
+  val _T_1274 = eq(can_commit[2], 0.U(1.W))
+  val _T_1275 = or(_T_1274, can_throw_exception[2])
+  val _T_1276 = and(rob_head_vals[2], _T_1275)
+  val _T_1277 = or(_T_1276, _T_1268)
+  exception_thrown := _T_1273
+  val _is_mini_exception_T = eq(io.com_xcpt.bits.cause, 16.U(5.W))
+  val _is_mini_exception_T_1 = eq(io.com_xcpt.bits.cause, 17.U(5.W))
+  val is_mini_exception = or(_is_mini_exception_T, _is_mini_exception_T_1)
+  val _io_com_xcpt_valid_T = eq(is_mini_exception, 0.U(1.W))
+  val _io_com_xcpt_valid_T_1 = and(exception_thrown, _io_com_xcpt_valid_T)
+  io.com_xcpt.valid := _io_com_xcpt_valid_T_1
+  invalidate(CommitExceptionSignals, io.com_xcpt.bits)
+  io.com_xcpt.bits.cause := r_xcpt_uop.exc_cause
+  val _io_com_xcpt_bits_badvaddr_T = bits(r_xcpt_badvaddr, 39, 39)
+  val _io_com_xcpt_bits_badvaddr_T_1 = mux(_io_com_xcpt_bits_badvaddr_T, 16777215.U(24.W), 0.U(24.W))
+  val _io_com_xcpt_bits_badvaddr_T_2 = cat(_io_com_xcpt_bits_badvaddr_T_1, r_xcpt_badvaddr)
+  io.com_xcpt.bits.badvaddr := _io_com_xcpt_bits_badvaddr_T_2
+  val _insn_sys_pc2epc_T = or(rob_head_vals[0], rob_head_vals[1])
+  val _insn_sys_pc2epc_T_1 = or(_insn_sys_pc2epc_T, rob_head_vals[2])
+  val _insn_sys_pc2epc_T_2 = mux(rob_head_vals[1], io.commit.uops[1].is_sys_pc2epc, io.commit.uops[2].is_sys_pc2epc)
+  val _insn_sys_pc2epc_T_3 = mux(rob_head_vals[0], io.commit.uops[0].is_sys_pc2epc, _insn_sys_pc2epc_T_2)
+  val insn_sys_pc2epc = and(_insn_sys_pc2epc_T_1, _insn_sys_pc2epc_T_3)
+  val refetch_inst = or(exception_thrown, insn_sys_pc2epc)
+  val _com_xcpt_uop_T = mux(rob_head_vals[1], io.commit.uops[1], io.commit.uops[2])
+  val com_xcpt_uop = mux(rob_head_vals[0], io.commit.uops[0], _com_xcpt_uop_T)
+  io.com_xcpt.bits.ftq_idx := com_xcpt_uop.ftq_idx
+  io.com_xcpt.bits.edge_inst := com_xcpt_uop.edge_inst
+  io.com_xcpt.bits.is_rvc := com_xcpt_uop.is_rvc
+  io.com_xcpt.bits.pc_lob := com_xcpt_uop.pc_lob
+  for i in 0 until 3 {
+    val flush_commit_mask_${i} = and(io.commit.valids[${i}], io.commit.uops[${i}].flush_on_commit)
+  }
+  val _flush_commit_T = or(flush_commit_mask_0, flush_commit_mask_1)
+  val flush_commit = or(_flush_commit_T, flush_commit_mask_2)
+  val flush_val = or(exception_thrown, flush_commit)
+  val _T_1278 = add(flush_commit_mask_1, flush_commit_mask_2)
+  val _T_1279 = bits(_T_1278, 1, 0)
+  val _T_1280 = add(flush_commit_mask_0, _T_1279)
+  val _T_1281 = bits(_T_1280, 1, 0)
+  val _T_1282 = gt(_T_1281, 1.U(1.W))
+  val _T_1283 = eq(_T_1282, 0.U(1.W))
+  val _T_1284 = asUInt(reset)
+  val _T_1285 = eq(_T_1284, 0.U(1.W))
+  when (_T_1285) {
+    val _T_1286 = eq(_T_1283, 0.U(1.W))
+    when (_T_1286) {
+      val printf_78 = printf(clock, "Assertion failed: [rob] Can't commit multiple flush_on_commit instructions on one cycle\n    at rob.scala:580 assert(!(PopCount(flush_commit_mask) > 1.U),\n")
+    }
+    val assert_78 = assert(clock, _T_1283, "")
+  }
+  val _flush_uop_WIRE = Wire(MicroOp)
+  val _flush_uop_T = mux(flush_commit_mask_0, io.commit.uops[0].debug_tsrc, 0.U(1.W))
+  val _flush_uop_T_1 = mux(flush_commit_mask_1, io.commit.uops[1].debug_tsrc, 0.U(1.W))
+  val _flush_uop_T_2 = mux(flush_commit_mask_2, io.commit.uops[2].debug_tsrc, 0.U(1.W))
+  val _flush_uop_T_3 = or(_flush_uop_T, _flush_uop_T_1)
+  val _flush_uop_T_4 = or(_flush_uop_T_3, _flush_uop_T_2)
+  val _flush_uop_WIRE_1 = Wire(U2)
+  _flush_uop_WIRE_1 := _flush_uop_T_4
+  _flush_uop_WIRE.debug_tsrc := _flush_uop_WIRE_1
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+5} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].debug_fsrc, 0.U(1.W))
+  }
+  val _flush_uop_T_8 = or(_flush_uop_T_5, _flush_uop_T_6)
+  val _flush_uop_T_9 = or(_flush_uop_T_8, _flush_uop_T_7)
+  val _flush_uop_WIRE_2 = Wire(U2)
+  _flush_uop_WIRE_2 := _flush_uop_T_9
+  _flush_uop_WIRE.debug_fsrc := _flush_uop_WIRE_2
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+10} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].bp_xcpt_if, 0.U(1.W))
+  }
+  val _flush_uop_T_13 = or(_flush_uop_T_10, _flush_uop_T_11)
+  val _flush_uop_T_14 = or(_flush_uop_T_13, _flush_uop_T_12)
+  val _flush_uop_WIRE_3 = Wire(U1)
+  _flush_uop_WIRE_3 := _flush_uop_T_14
+  _flush_uop_WIRE.bp_xcpt_if := _flush_uop_WIRE_3
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+15} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].bp_debug_if, 0.U(1.W))
+  }
+  val _flush_uop_T_18 = or(_flush_uop_T_15, _flush_uop_T_16)
+  val _flush_uop_T_19 = or(_flush_uop_T_18, _flush_uop_T_17)
+  val _flush_uop_WIRE_4 = Wire(U1)
+  _flush_uop_WIRE_4 := _flush_uop_T_19
+  _flush_uop_WIRE.bp_debug_if := _flush_uop_WIRE_4
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+20} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].xcpt_ma_if, 0.U(1.W))
+  }
+  val _flush_uop_T_23 = or(_flush_uop_T_20, _flush_uop_T_21)
+  val _flush_uop_T_24 = or(_flush_uop_T_23, _flush_uop_T_22)
+  val _flush_uop_WIRE_5 = Wire(U1)
+  _flush_uop_WIRE_5 := _flush_uop_T_24
+  _flush_uop_WIRE.xcpt_ma_if := _flush_uop_WIRE_5
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+25} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].xcpt_ae_if, 0.U(1.W))
+  }
+  val _flush_uop_T_28 = or(_flush_uop_T_25, _flush_uop_T_26)
+  val _flush_uop_T_29 = or(_flush_uop_T_28, _flush_uop_T_27)
+  val _flush_uop_WIRE_6 = Wire(U1)
+  _flush_uop_WIRE_6 := _flush_uop_T_29
+  _flush_uop_WIRE.xcpt_ae_if := _flush_uop_WIRE_6
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+30} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].xcpt_pf_if, 0.U(1.W))
+  }
+  val _flush_uop_T_33 = or(_flush_uop_T_30, _flush_uop_T_31)
+  val _flush_uop_T_34 = or(_flush_uop_T_33, _flush_uop_T_32)
+  val _flush_uop_WIRE_7 = Wire(U1)
+  _flush_uop_WIRE_7 := _flush_uop_T_34
+  _flush_uop_WIRE.xcpt_pf_if := _flush_uop_WIRE_7
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+35} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].fp_single, 0.U(1.W))
+  }
+  val _flush_uop_T_38 = or(_flush_uop_T_35, _flush_uop_T_36)
+  val _flush_uop_T_39 = or(_flush_uop_T_38, _flush_uop_T_37)
+  val _flush_uop_WIRE_8 = Wire(U1)
+  _flush_uop_WIRE_8 := _flush_uop_T_39
+  _flush_uop_WIRE.fp_single := _flush_uop_WIRE_8
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+40} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].fp_val, 0.U(1.W))
+  }
+  val _flush_uop_T_43 = or(_flush_uop_T_40, _flush_uop_T_41)
+  val _flush_uop_T_44 = or(_flush_uop_T_43, _flush_uop_T_42)
+  val _flush_uop_WIRE_9 = Wire(U1)
+  _flush_uop_WIRE_9 := _flush_uop_T_44
+  _flush_uop_WIRE.fp_val := _flush_uop_WIRE_9
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+45} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].frs3_en, 0.U(1.W))
+  }
+  val _flush_uop_T_48 = or(_flush_uop_T_45, _flush_uop_T_46)
+  val _flush_uop_T_49 = or(_flush_uop_T_48, _flush_uop_T_47)
+  val _flush_uop_WIRE_10 = Wire(U1)
+  _flush_uop_WIRE_10 := _flush_uop_T_49
+  _flush_uop_WIRE.frs3_en := _flush_uop_WIRE_10
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+50} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].lrs2_rtype, 0.U(1.W))
+  }
+  val _flush_uop_T_53 = or(_flush_uop_T_50, _flush_uop_T_51)
+  val _flush_uop_T_54 = or(_flush_uop_T_53, _flush_uop_T_52)
+  val _flush_uop_WIRE_11 = Wire(U2)
+  _flush_uop_WIRE_11 := _flush_uop_T_54
+  _flush_uop_WIRE.lrs2_rtype := _flush_uop_WIRE_11
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+55} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].lrs1_rtype, 0.U(1.W))
+  }
+  val _flush_uop_T_58 = or(_flush_uop_T_55, _flush_uop_T_56)
+  val _flush_uop_T_59 = or(_flush_uop_T_58, _flush_uop_T_57)
+  val _flush_uop_WIRE_12 = Wire(U2)
+  _flush_uop_WIRE_12 := _flush_uop_T_59
+  _flush_uop_WIRE.lrs1_rtype := _flush_uop_WIRE_12
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+60} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].dst_rtype, 0.U(1.W))
+  }
+  val _flush_uop_T_63 = or(_flush_uop_T_60, _flush_uop_T_61)
+  val _flush_uop_T_64 = or(_flush_uop_T_63, _flush_uop_T_62)
+  val _flush_uop_WIRE_13 = Wire(U2)
+  _flush_uop_WIRE_13 := _flush_uop_T_64
+  _flush_uop_WIRE.dst_rtype := _flush_uop_WIRE_13
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+65} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ldst_val, 0.U(1.W))
+  }
+  val _flush_uop_T_68 = or(_flush_uop_T_65, _flush_uop_T_66)
+  val _flush_uop_T_69 = or(_flush_uop_T_68, _flush_uop_T_67)
+  val _flush_uop_WIRE_14 = Wire(U1)
+  _flush_uop_WIRE_14 := _flush_uop_T_69
+  _flush_uop_WIRE.ldst_val := _flush_uop_WIRE_14
+  for i in 0 until 3 {
+    val _flush_uop_T_${i*5+70} = mux(flush_commit_mask_0, io.commit.uops[0].lrs${i*-1+3}, 0.U(1.W))
+    val _flush_uop_T_${i*5+71} = mux(flush_commit_mask_1, io.commit.uops[1].lrs${i*-1+3}, 0.U(1.W))
+    val _flush_uop_T_${i*5+72} = mux(flush_commit_mask_2, io.commit.uops[2].lrs${i*-1+3}, 0.U(1.W))
+    val _flush_uop_T_${i*5+73} = or(_flush_uop_T_${i*5+70}, _flush_uop_T_${i*5+71})
+    val _flush_uop_T_${i*5+74} = or(_flush_uop_T_${i*5+73}, _flush_uop_T_${i*5+72})
+    val _flush_uop_WIRE_${i+15} = Wire(U6)
+    _flush_uop_WIRE_${i+15} := _flush_uop_T_${i*5+74}
+    _flush_uop_WIRE.lrs${i*-1+3} := _flush_uop_WIRE_${i+15}
+  }
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+85} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ldst, 0.U(1.W))
+  }
+  val _flush_uop_T_88 = or(_flush_uop_T_85, _flush_uop_T_86)
+  val _flush_uop_T_89 = or(_flush_uop_T_88, _flush_uop_T_87)
+  val _flush_uop_WIRE_18 = Wire(U6)
+  _flush_uop_WIRE_18 := _flush_uop_T_89
+  _flush_uop_WIRE.ldst := _flush_uop_WIRE_18
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+90} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ldst_is_rs1, 0.U(1.W))
+  }
+  val _flush_uop_T_93 = or(_flush_uop_T_90, _flush_uop_T_91)
+  val _flush_uop_T_94 = or(_flush_uop_T_93, _flush_uop_T_92)
+  val _flush_uop_WIRE_19 = Wire(U1)
+  _flush_uop_WIRE_19 := _flush_uop_T_94
+  _flush_uop_WIRE.ldst_is_rs1 := _flush_uop_WIRE_19
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+95} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].flush_on_commit, 0.U(1.W))
+  }
+  val _flush_uop_T_98 = or(_flush_uop_T_95, _flush_uop_T_96)
+  val _flush_uop_T_99 = or(_flush_uop_T_98, _flush_uop_T_97)
+  val _flush_uop_WIRE_20 = Wire(U1)
+  _flush_uop_WIRE_20 := _flush_uop_T_99
+  _flush_uop_WIRE.flush_on_commit := _flush_uop_WIRE_20
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+100} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].is_unique, 0.U(1.W))
+  }
+  val _flush_uop_T_103 = or(_flush_uop_T_100, _flush_uop_T_101)
+  val _flush_uop_T_104 = or(_flush_uop_T_103, _flush_uop_T_102)
+  val _flush_uop_WIRE_21 = Wire(U1)
+  _flush_uop_WIRE_21 := _flush_uop_T_104
+  _flush_uop_WIRE.is_unique := _flush_uop_WIRE_21
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+105} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].is_sys_pc2epc, 0.U(1.W))
+  }
+  val _flush_uop_T_108 = or(_flush_uop_T_105, _flush_uop_T_106)
+  val _flush_uop_T_109 = or(_flush_uop_T_108, _flush_uop_T_107)
+  val _flush_uop_WIRE_22 = Wire(U1)
+  _flush_uop_WIRE_22 := _flush_uop_T_109
+  _flush_uop_WIRE.is_sys_pc2epc := _flush_uop_WIRE_22
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+110} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].uses_stq, 0.U(1.W))
+  }
+  val _flush_uop_T_113 = or(_flush_uop_T_110, _flush_uop_T_111)
+  val _flush_uop_T_114 = or(_flush_uop_T_113, _flush_uop_T_112)
+  val _flush_uop_WIRE_23 = Wire(U1)
+  _flush_uop_WIRE_23 := _flush_uop_T_114
+  _flush_uop_WIRE.uses_stq := _flush_uop_WIRE_23
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+115} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].uses_ldq, 0.U(1.W))
+  }
+  val _flush_uop_T_118 = or(_flush_uop_T_115, _flush_uop_T_116)
+  val _flush_uop_T_119 = or(_flush_uop_T_118, _flush_uop_T_117)
+  val _flush_uop_WIRE_24 = Wire(U1)
+  _flush_uop_WIRE_24 := _flush_uop_T_119
+  _flush_uop_WIRE.uses_ldq := _flush_uop_WIRE_24
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+120} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].is_amo, 0.U(1.W))
+  }
+  val _flush_uop_T_123 = or(_flush_uop_T_120, _flush_uop_T_121)
+  val _flush_uop_T_124 = or(_flush_uop_T_123, _flush_uop_T_122)
+  val _flush_uop_WIRE_25 = Wire(U1)
+  _flush_uop_WIRE_25 := _flush_uop_T_124
+  _flush_uop_WIRE.is_amo := _flush_uop_WIRE_25
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+125} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].is_fencei, 0.U(1.W))
+  }
+  val _flush_uop_T_128 = or(_flush_uop_T_125, _flush_uop_T_126)
+  val _flush_uop_T_129 = or(_flush_uop_T_128, _flush_uop_T_127)
+  val _flush_uop_WIRE_26 = Wire(U1)
+  _flush_uop_WIRE_26 := _flush_uop_T_129
+  _flush_uop_WIRE.is_fencei := _flush_uop_WIRE_26
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+130} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].is_fence, 0.U(1.W))
+  }
+  val _flush_uop_T_133 = or(_flush_uop_T_130, _flush_uop_T_131)
+  val _flush_uop_T_134 = or(_flush_uop_T_133, _flush_uop_T_132)
+  val _flush_uop_WIRE_27 = Wire(U1)
+  _flush_uop_WIRE_27 := _flush_uop_T_134
+  _flush_uop_WIRE.is_fence := _flush_uop_WIRE_27
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+135} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].mem_signed, 0.U(1.W))
+  }
+  val _flush_uop_T_138 = or(_flush_uop_T_135, _flush_uop_T_136)
+  val _flush_uop_T_139 = or(_flush_uop_T_138, _flush_uop_T_137)
+  val _flush_uop_WIRE_28 = Wire(U1)
+  _flush_uop_WIRE_28 := _flush_uop_T_139
+  _flush_uop_WIRE.mem_signed := _flush_uop_WIRE_28
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+140} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].mem_size, 0.U(1.W))
+  }
+  val _flush_uop_T_143 = or(_flush_uop_T_140, _flush_uop_T_141)
+  val _flush_uop_T_144 = or(_flush_uop_T_143, _flush_uop_T_142)
+  val _flush_uop_WIRE_29 = Wire(U2)
+  _flush_uop_WIRE_29 := _flush_uop_T_144
+  _flush_uop_WIRE.mem_size := _flush_uop_WIRE_29
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+145} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].mem_cmd, 0.U(1.W))
+  }
+  val _flush_uop_T_148 = or(_flush_uop_T_145, _flush_uop_T_146)
+  val _flush_uop_T_149 = or(_flush_uop_T_148, _flush_uop_T_147)
+  val _flush_uop_WIRE_30 = Wire(U5)
+  _flush_uop_WIRE_30 := _flush_uop_T_149
+  _flush_uop_WIRE.mem_cmd := _flush_uop_WIRE_30
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+150} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].bypassable, 0.U(1.W))
+  }
+  val _flush_uop_T_153 = or(_flush_uop_T_150, _flush_uop_T_151)
+  val _flush_uop_T_154 = or(_flush_uop_T_153, _flush_uop_T_152)
+  val _flush_uop_WIRE_31 = Wire(U1)
+  _flush_uop_WIRE_31 := _flush_uop_T_154
+  _flush_uop_WIRE.bypassable := _flush_uop_WIRE_31
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+155} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].exc_cause, 0.U(1.W))
+  }
+  val _flush_uop_T_158 = or(_flush_uop_T_155, _flush_uop_T_156)
+  val _flush_uop_T_159 = or(_flush_uop_T_158, _flush_uop_T_157)
+  val _flush_uop_WIRE_32 = Wire(U64)
+  _flush_uop_WIRE_32 := _flush_uop_T_159
+  _flush_uop_WIRE.exc_cause := _flush_uop_WIRE_32
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+160} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].exception, 0.U(1.W))
+  }
+  val _flush_uop_T_163 = or(_flush_uop_T_160, _flush_uop_T_161)
+  val _flush_uop_T_164 = or(_flush_uop_T_163, _flush_uop_T_162)
+  val _flush_uop_WIRE_33 = Wire(U1)
+  _flush_uop_WIRE_33 := _flush_uop_T_164
+  _flush_uop_WIRE.exception := _flush_uop_WIRE_33
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+165} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].stale_pdst, 0.U(1.W))
+  }
+  val _flush_uop_T_168 = or(_flush_uop_T_165, _flush_uop_T_166)
+  val _flush_uop_T_169 = or(_flush_uop_T_168, _flush_uop_T_167)
+  val _flush_uop_WIRE_34 = Wire(U7)
+  _flush_uop_WIRE_34 := _flush_uop_T_169
+  _flush_uop_WIRE.stale_pdst := _flush_uop_WIRE_34
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+170} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ppred_busy, 0.U(1.W))
+  }
+  val _flush_uop_T_173 = or(_flush_uop_T_170, _flush_uop_T_171)
+  val _flush_uop_T_174 = or(_flush_uop_T_173, _flush_uop_T_172)
+  val _flush_uop_WIRE_35 = Wire(U1)
+  _flush_uop_WIRE_35 := _flush_uop_T_174
+  _flush_uop_WIRE.ppred_busy := _flush_uop_WIRE_35
+  for i in 0 until 3 {
+    val _flush_uop_T_${i*5+175} = mux(flush_commit_mask_0, io.commit.uops[0].prs${i*-1+3}_busy, 0.U(1.W))
+    val _flush_uop_T_${i*5+176} = mux(flush_commit_mask_1, io.commit.uops[1].prs${i*-1+3}_busy, 0.U(1.W))
+    val _flush_uop_T_${i*5+177} = mux(flush_commit_mask_2, io.commit.uops[2].prs${i*-1+3}_busy, 0.U(1.W))
+    val _flush_uop_T_${i*5+178} = or(_flush_uop_T_${i*5+175}, _flush_uop_T_${i*5+176})
+    val _flush_uop_T_${i*5+179} = or(_flush_uop_T_${i*5+178}, _flush_uop_T_${i*5+177})
+    val _flush_uop_WIRE_${i+36} = Wire(U1)
+    _flush_uop_WIRE_${i+36} := _flush_uop_T_${i*5+179}
+    _flush_uop_WIRE.prs${i*-1+3}_busy := _flush_uop_WIRE_${i+36}
+  }
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+190} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ppred, 0.U(1.W))
+  }
+  val _flush_uop_T_193 = or(_flush_uop_T_190, _flush_uop_T_191)
+  val _flush_uop_T_194 = or(_flush_uop_T_193, _flush_uop_T_192)
+  val _flush_uop_WIRE_39 = Wire(U5)
+  _flush_uop_WIRE_39 := _flush_uop_T_194
+  _flush_uop_WIRE.ppred := _flush_uop_WIRE_39
+  for i in 0 until 3 {
+    val _flush_uop_T_${i*5+195} = mux(flush_commit_mask_0, io.commit.uops[0].prs${i*-1+3}, 0.U(1.W))
+    val _flush_uop_T_${i*5+196} = mux(flush_commit_mask_1, io.commit.uops[1].prs${i*-1+3}, 0.U(1.W))
+    val _flush_uop_T_${i*5+197} = mux(flush_commit_mask_2, io.commit.uops[2].prs${i*-1+3}, 0.U(1.W))
+    val _flush_uop_T_${i*5+198} = or(_flush_uop_T_${i*5+195}, _flush_uop_T_${i*5+196})
+    val _flush_uop_T_${i*5+199} = or(_flush_uop_T_${i*5+198}, _flush_uop_T_${i*5+197})
+    val _flush_uop_WIRE_${i+40} = Wire(U7)
+    _flush_uop_WIRE_${i+40} := _flush_uop_T_${i*5+199}
+    _flush_uop_WIRE.prs${i*-1+3} := _flush_uop_WIRE_${i+40}
+  }
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+210} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].pdst, 0.U(1.W))
+  }
+  val _flush_uop_T_213 = or(_flush_uop_T_210, _flush_uop_T_211)
+  val _flush_uop_T_214 = or(_flush_uop_T_213, _flush_uop_T_212)
+  val _flush_uop_WIRE_43 = Wire(U7)
+  _flush_uop_WIRE_43 := _flush_uop_T_214
+  _flush_uop_WIRE.pdst := _flush_uop_WIRE_43
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+215} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].rxq_idx, 0.U(1.W))
+  }
+  val _flush_uop_T_218 = or(_flush_uop_T_215, _flush_uop_T_216)
+  val _flush_uop_T_219 = or(_flush_uop_T_218, _flush_uop_T_217)
+  val _flush_uop_WIRE_44 = Wire(U2)
+  _flush_uop_WIRE_44 := _flush_uop_T_219
+  _flush_uop_WIRE.rxq_idx := _flush_uop_WIRE_44
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+220} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].stq_idx, 0.U(1.W))
+  }
+  val _flush_uop_T_223 = or(_flush_uop_T_220, _flush_uop_T_221)
+  val _flush_uop_T_224 = or(_flush_uop_T_223, _flush_uop_T_222)
+  val _flush_uop_WIRE_45 = Wire(U5)
+  _flush_uop_WIRE_45 := _flush_uop_T_224
+  _flush_uop_WIRE.stq_idx := _flush_uop_WIRE_45
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+225} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ldq_idx, 0.U(1.W))
+  }
+  val _flush_uop_T_228 = or(_flush_uop_T_225, _flush_uop_T_226)
+  val _flush_uop_T_229 = or(_flush_uop_T_228, _flush_uop_T_227)
+  val _flush_uop_WIRE_46 = Wire(U5)
+  _flush_uop_WIRE_46 := _flush_uop_T_229
+  _flush_uop_WIRE.ldq_idx := _flush_uop_WIRE_46
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+230} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].rob_idx, 0.U(1.W))
+  }
+  val _flush_uop_T_233 = or(_flush_uop_T_230, _flush_uop_T_231)
+  val _flush_uop_T_234 = or(_flush_uop_T_233, _flush_uop_T_232)
+  val _flush_uop_WIRE_47 = Wire(U7)
+  _flush_uop_WIRE_47 := _flush_uop_T_234
+  _flush_uop_WIRE.rob_idx := _flush_uop_WIRE_47
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+235} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].csr_addr, 0.U(1.W))
+  }
+  val _flush_uop_T_238 = or(_flush_uop_T_235, _flush_uop_T_236)
+  val _flush_uop_T_239 = or(_flush_uop_T_238, _flush_uop_T_237)
+  val _flush_uop_WIRE_48 = Wire(U12)
+  _flush_uop_WIRE_48 := _flush_uop_T_239
+  _flush_uop_WIRE.csr_addr := _flush_uop_WIRE_48
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+240} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].imm_packed, 0.U(1.W))
+  }
+  val _flush_uop_T_243 = or(_flush_uop_T_240, _flush_uop_T_241)
+  val _flush_uop_T_244 = or(_flush_uop_T_243, _flush_uop_T_242)
+  val _flush_uop_WIRE_49 = Wire(U20)
+  _flush_uop_WIRE_49 := _flush_uop_T_244
+  _flush_uop_WIRE.imm_packed := _flush_uop_WIRE_49
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+245} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].taken, 0.U(1.W))
+  }
+  val _flush_uop_T_248 = or(_flush_uop_T_245, _flush_uop_T_246)
+  val _flush_uop_T_249 = or(_flush_uop_T_248, _flush_uop_T_247)
+  val _flush_uop_WIRE_50 = Wire(U1)
+  _flush_uop_WIRE_50 := _flush_uop_T_249
+  _flush_uop_WIRE.taken := _flush_uop_WIRE_50
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+250} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].pc_lob, 0.U(1.W))
+  }
+  val _flush_uop_T_253 = or(_flush_uop_T_250, _flush_uop_T_251)
+  val _flush_uop_T_254 = or(_flush_uop_T_253, _flush_uop_T_252)
+  val _flush_uop_WIRE_51 = Wire(U6)
+  _flush_uop_WIRE_51 := _flush_uop_T_254
+  _flush_uop_WIRE.pc_lob := _flush_uop_WIRE_51
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+255} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].edge_inst, 0.U(1.W))
+  }
+  val _flush_uop_T_258 = or(_flush_uop_T_255, _flush_uop_T_256)
+  val _flush_uop_T_259 = or(_flush_uop_T_258, _flush_uop_T_257)
+  val _flush_uop_WIRE_52 = Wire(U1)
+  _flush_uop_WIRE_52 := _flush_uop_T_259
+  _flush_uop_WIRE.edge_inst := _flush_uop_WIRE_52
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+260} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ftq_idx, 0.U(1.W))
+  }
+  val _flush_uop_T_263 = or(_flush_uop_T_260, _flush_uop_T_261)
+  val _flush_uop_T_264 = or(_flush_uop_T_263, _flush_uop_T_262)
+  val _flush_uop_WIRE_53 = Wire(U5)
+  _flush_uop_WIRE_53 := _flush_uop_T_264
+  _flush_uop_WIRE.ftq_idx := _flush_uop_WIRE_53
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+265} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].br_tag, 0.U(1.W))
+  }
+  val _flush_uop_T_268 = or(_flush_uop_T_265, _flush_uop_T_266)
+  val _flush_uop_T_269 = or(_flush_uop_T_268, _flush_uop_T_267)
+  val _flush_uop_WIRE_54 = Wire(U4)
+  _flush_uop_WIRE_54 := _flush_uop_T_269
+  _flush_uop_WIRE.br_tag := _flush_uop_WIRE_54
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+270} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].br_mask, 0.U(1.W))
+  }
+  val _flush_uop_T_273 = or(_flush_uop_T_270, _flush_uop_T_271)
+  val _flush_uop_T_274 = or(_flush_uop_T_273, _flush_uop_T_272)
+  val _flush_uop_WIRE_55 = Wire(U16)
+  _flush_uop_WIRE_55 := _flush_uop_T_274
+  _flush_uop_WIRE.br_mask := _flush_uop_WIRE_55
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+275} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].is_sfb, 0.U(1.W))
+  }
+  val _flush_uop_T_278 = or(_flush_uop_T_275, _flush_uop_T_276)
+  val _flush_uop_T_279 = or(_flush_uop_T_278, _flush_uop_T_277)
+  val _flush_uop_WIRE_56 = Wire(U1)
+  _flush_uop_WIRE_56 := _flush_uop_T_279
+  _flush_uop_WIRE.is_sfb := _flush_uop_WIRE_56
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+280} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].is_jal, 0.U(1.W))
+  }
+  val _flush_uop_T_283 = or(_flush_uop_T_280, _flush_uop_T_281)
+  val _flush_uop_T_284 = or(_flush_uop_T_283, _flush_uop_T_282)
+  val _flush_uop_WIRE_57 = Wire(U1)
+  _flush_uop_WIRE_57 := _flush_uop_T_284
+  _flush_uop_WIRE.is_jal := _flush_uop_WIRE_57
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+285} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].is_jalr, 0.U(1.W))
+  }
+  val _flush_uop_T_288 = or(_flush_uop_T_285, _flush_uop_T_286)
+  val _flush_uop_T_289 = or(_flush_uop_T_288, _flush_uop_T_287)
+  val _flush_uop_WIRE_58 = Wire(U1)
+  _flush_uop_WIRE_58 := _flush_uop_T_289
+  _flush_uop_WIRE.is_jalr := _flush_uop_WIRE_58
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+290} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].is_br, 0.U(1.W))
+  }
+  val _flush_uop_T_293 = or(_flush_uop_T_290, _flush_uop_T_291)
+  val _flush_uop_T_294 = or(_flush_uop_T_293, _flush_uop_T_292)
+  val _flush_uop_WIRE_59 = Wire(U1)
+  _flush_uop_WIRE_59 := _flush_uop_T_294
+  _flush_uop_WIRE.is_br := _flush_uop_WIRE_59
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+295} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].iw_p2_poisoned, 0.U(1.W))
+  }
+  val _flush_uop_T_298 = or(_flush_uop_T_295, _flush_uop_T_296)
+  val _flush_uop_T_299 = or(_flush_uop_T_298, _flush_uop_T_297)
+  val _flush_uop_WIRE_60 = Wire(U1)
+  _flush_uop_WIRE_60 := _flush_uop_T_299
+  _flush_uop_WIRE.iw_p2_poisoned := _flush_uop_WIRE_60
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+300} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].iw_p1_poisoned, 0.U(1.W))
+  }
+  val _flush_uop_T_303 = or(_flush_uop_T_300, _flush_uop_T_301)
+  val _flush_uop_T_304 = or(_flush_uop_T_303, _flush_uop_T_302)
+  val _flush_uop_WIRE_61 = Wire(U1)
+  _flush_uop_WIRE_61 := _flush_uop_T_304
+  _flush_uop_WIRE.iw_p1_poisoned := _flush_uop_WIRE_61
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+305} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].iw_state, 0.U(1.W))
+  }
+  val _flush_uop_T_308 = or(_flush_uop_T_305, _flush_uop_T_306)
+  val _flush_uop_T_309 = or(_flush_uop_T_308, _flush_uop_T_307)
+  val _flush_uop_WIRE_62 = Wire(U2)
+  _flush_uop_WIRE_62 := _flush_uop_T_309
+  _flush_uop_WIRE.iw_state := _flush_uop_WIRE_62
+  val _flush_uop_WIRE_63 = Wire(CtrlSignals)
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+310} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ctrl.is_std, 0.U(1.W))
+  }
+  val _flush_uop_T_313 = or(_flush_uop_T_310, _flush_uop_T_311)
+  val _flush_uop_T_314 = or(_flush_uop_T_313, _flush_uop_T_312)
+  val _flush_uop_WIRE_64 = Wire(U1)
+  _flush_uop_WIRE_64 := _flush_uop_T_314
+  _flush_uop_WIRE_63.is_std := _flush_uop_WIRE_64
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+315} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ctrl.is_sta, 0.U(1.W))
+  }
+  val _flush_uop_T_318 = or(_flush_uop_T_315, _flush_uop_T_316)
+  val _flush_uop_T_319 = or(_flush_uop_T_318, _flush_uop_T_317)
+  val _flush_uop_WIRE_65 = Wire(U1)
+  _flush_uop_WIRE_65 := _flush_uop_T_319
+  _flush_uop_WIRE_63.is_sta := _flush_uop_WIRE_65
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+320} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ctrl.is_load, 0.U(1.W))
+  }
+  val _flush_uop_T_323 = or(_flush_uop_T_320, _flush_uop_T_321)
+  val _flush_uop_T_324 = or(_flush_uop_T_323, _flush_uop_T_322)
+  val _flush_uop_WIRE_66 = Wire(U1)
+  _flush_uop_WIRE_66 := _flush_uop_T_324
+  _flush_uop_WIRE_63.is_load := _flush_uop_WIRE_66
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+325} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ctrl.csr_cmd, 0.U(1.W))
+  }
+  val _flush_uop_T_328 = or(_flush_uop_T_325, _flush_uop_T_326)
+  val _flush_uop_T_329 = or(_flush_uop_T_328, _flush_uop_T_327)
+  val _flush_uop_WIRE_67 = Wire(U3)
+  _flush_uop_WIRE_67 := _flush_uop_T_329
+  _flush_uop_WIRE_63.csr_cmd := _flush_uop_WIRE_67
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+330} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ctrl.fcn_dw, 0.U(1.W))
+  }
+  val _flush_uop_T_333 = or(_flush_uop_T_330, _flush_uop_T_331)
+  val _flush_uop_T_334 = or(_flush_uop_T_333, _flush_uop_T_332)
+  val _flush_uop_WIRE_68 = Wire(U1)
+  _flush_uop_WIRE_68 := _flush_uop_T_334
+  _flush_uop_WIRE_63.fcn_dw := _flush_uop_WIRE_68
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+335} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ctrl.op_fcn, 0.U(1.W))
+  }
+  val _flush_uop_T_338 = or(_flush_uop_T_335, _flush_uop_T_336)
+  val _flush_uop_T_339 = or(_flush_uop_T_338, _flush_uop_T_337)
+  val _flush_uop_WIRE_69 = Wire(U5)
+  _flush_uop_WIRE_69 := _flush_uop_T_339
+  _flush_uop_WIRE_63.op_fcn := _flush_uop_WIRE_69
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+340} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ctrl.imm_sel, 0.U(1.W))
+  }
+  val _flush_uop_T_343 = or(_flush_uop_T_340, _flush_uop_T_341)
+  val _flush_uop_T_344 = or(_flush_uop_T_343, _flush_uop_T_342)
+  val _flush_uop_WIRE_70 = Wire(U3)
+  _flush_uop_WIRE_70 := _flush_uop_T_344
+  _flush_uop_WIRE_63.imm_sel := _flush_uop_WIRE_70
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+345} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ctrl.op2_sel, 0.U(1.W))
+  }
+  val _flush_uop_T_348 = or(_flush_uop_T_345, _flush_uop_T_346)
+  val _flush_uop_T_349 = or(_flush_uop_T_348, _flush_uop_T_347)
+  val _flush_uop_WIRE_71 = Wire(U3)
+  _flush_uop_WIRE_71 := _flush_uop_T_349
+  _flush_uop_WIRE_63.op2_sel := _flush_uop_WIRE_71
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+350} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ctrl.op1_sel, 0.U(1.W))
+  }
+  val _flush_uop_T_353 = or(_flush_uop_T_350, _flush_uop_T_351)
+  val _flush_uop_T_354 = or(_flush_uop_T_353, _flush_uop_T_352)
+  val _flush_uop_WIRE_72 = Wire(U2)
+  _flush_uop_WIRE_72 := _flush_uop_T_354
+  _flush_uop_WIRE_63.op1_sel := _flush_uop_WIRE_72
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+355} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].ctrl.br_type, 0.U(1.W))
+  }
+  val _flush_uop_T_358 = or(_flush_uop_T_355, _flush_uop_T_356)
+  val _flush_uop_T_359 = or(_flush_uop_T_358, _flush_uop_T_357)
+  val _flush_uop_WIRE_73 = Wire(U4)
+  _flush_uop_WIRE_73 := _flush_uop_T_359
+  _flush_uop_WIRE_63.br_type := _flush_uop_WIRE_73
+  _flush_uop_WIRE.ctrl := _flush_uop_WIRE_63
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+360} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].fu_code, 0.U(1.W))
+  }
+  val _flush_uop_T_363 = or(_flush_uop_T_360, _flush_uop_T_361)
+  val _flush_uop_T_364 = or(_flush_uop_T_363, _flush_uop_T_362)
+  val _flush_uop_WIRE_74 = Wire(U10)
+  _flush_uop_WIRE_74 := _flush_uop_T_364
+  _flush_uop_WIRE.fu_code := _flush_uop_WIRE_74
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+365} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].iq_type, 0.U(1.W))
+  }
+  val _flush_uop_T_368 = or(_flush_uop_T_365, _flush_uop_T_366)
+  val _flush_uop_T_369 = or(_flush_uop_T_368, _flush_uop_T_367)
+  val _flush_uop_WIRE_75 = Wire(U3)
+  _flush_uop_WIRE_75 := _flush_uop_T_369
+  _flush_uop_WIRE.iq_type := _flush_uop_WIRE_75
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+370} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].debug_pc, 0.U(1.W))
+  }
+  val _flush_uop_T_373 = or(_flush_uop_T_370, _flush_uop_T_371)
+  val _flush_uop_T_374 = or(_flush_uop_T_373, _flush_uop_T_372)
+  val _flush_uop_WIRE_76 = Wire(U40)
+  _flush_uop_WIRE_76 := _flush_uop_T_374
+  _flush_uop_WIRE.debug_pc := _flush_uop_WIRE_76
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+375} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].is_rvc, 0.U(1.W))
+  }
+  val _flush_uop_T_378 = or(_flush_uop_T_375, _flush_uop_T_376)
+  val _flush_uop_T_379 = or(_flush_uop_T_378, _flush_uop_T_377)
+  val _flush_uop_WIRE_77 = Wire(U1)
+  _flush_uop_WIRE_77 := _flush_uop_T_379
+  _flush_uop_WIRE.is_rvc := _flush_uop_WIRE_77
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+380} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].debug_inst, 0.U(1.W))
+  }
+  val _flush_uop_T_383 = or(_flush_uop_T_380, _flush_uop_T_381)
+  val _flush_uop_T_384 = or(_flush_uop_T_383, _flush_uop_T_382)
+  val _flush_uop_WIRE_78 = Wire(U32)
+  _flush_uop_WIRE_78 := _flush_uop_T_384
+  _flush_uop_WIRE.debug_inst := _flush_uop_WIRE_78
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+385} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].inst, 0.U(1.W))
+  }
+  val _flush_uop_T_388 = or(_flush_uop_T_385, _flush_uop_T_386)
+  val _flush_uop_T_389 = or(_flush_uop_T_388, _flush_uop_T_387)
+  val _flush_uop_WIRE_79 = Wire(U32)
+  _flush_uop_WIRE_79 := _flush_uop_T_389
+  _flush_uop_WIRE.inst := _flush_uop_WIRE_79
+  for i in 0 until 3 {
+    val _flush_uop_T_${i+390} = mux(flush_commit_mask_${i}, io.commit.uops[${i}].uopc, 0.U(1.W))
+  }
+  val _flush_uop_T_393 = or(_flush_uop_T_390, _flush_uop_T_391)
+  val _flush_uop_T_394 = or(_flush_uop_T_393, _flush_uop_T_392)
+  val _flush_uop_WIRE_80 = Wire(U7)
+  _flush_uop_WIRE_80 := _flush_uop_T_394
+  _flush_uop_WIRE.uopc := _flush_uop_WIRE_80
+  val flush_uop = mux(exception_thrown, com_xcpt_uop, _flush_uop_WIRE)
+  io.flush.valid := flush_val
+  invalidate(CommitExceptionSignals, io.flush.bits)
+  io.flush.bits.ftq_idx := flush_uop.ftq_idx
+  io.flush.bits.pc_lob := flush_uop.pc_lob
+  io.flush.bits.edge_inst := flush_uop.edge_inst
+  io.flush.bits.is_rvc := flush_uop.is_rvc
+  val _io_flush_bits_flush_typ_T = eq(is_mini_exception, 0.U(1.W))
+  val _io_flush_bits_flush_typ_T_1 = and(exception_thrown, _io_flush_bits_flush_typ_T)
+  val _io_flush_bits_flush_typ_T_2 = eq(flush_uop.uopc, 106.U(7.W))
+  val _io_flush_bits_flush_typ_T_3 = and(flush_commit, _io_flush_bits_flush_typ_T_2)
+  val _io_flush_bits_flush_typ_ret_T = eq(flush_val, 0.U(1.W))
+  val _io_flush_bits_flush_typ_ret_T_1 = mux(refetch_inst, 2.U(2.W), 4.U(3.W))
+  val _io_flush_bits_flush_typ_ret_T_2 = mux(_io_flush_bits_flush_typ_T_1, 1.U(1.W), _io_flush_bits_flush_typ_ret_T_1)
+  val _io_flush_bits_flush_typ_ret_T_3 = mux(_io_flush_bits_flush_typ_T_3, 3.U(2.W), _io_flush_bits_flush_typ_ret_T_2)
+  val io_flush_bits_flush_typ_ret = mux(_io_flush_bits_flush_typ_ret_T, 0.U(1.W), _io_flush_bits_flush_typ_ret_T_3)
+  io.flush.bits.flush_typ := io_flush_bits_flush_typ_ret
+  val fflags_val = Wire(Vec(3, U1))
+  val fflags = Wire(Vec(3, U5))
+  val _fflags_val_0_T = and(io.commit.valids[0], io.commit.uops[0].fp_val)
+  val _fflags_val_0_T_1 = eq(io.commit.uops[0].uses_stq, 0.U(1.W))
+  val _fflags_val_0_T_2 = and(_fflags_val_0_T, _fflags_val_0_T_1)
+  fflags_val[0] := _fflags_val_0_T_2
+  val _fflags_0_T = mux(fflags_val[0], rob_head_fflags[0], 0.U(1.W))
+  fflags[0] := _fflags_0_T
+  val _T_1287 = eq(io.commit.uops[0].fp_val, 0.U(1.W))
+  val _T_1288 = and(io.commit.valids[0], _T_1287)
+  val _T_1289 = neq(rob_head_fflags[0], 0.U(1.W))
+  val _T_1290 = and(_T_1288, _T_1289)
+  val _T_1291 = eq(_T_1290, 0.U(1.W))
+  val _T_1292 = asUInt(reset)
+  val _T_1293 = eq(_T_1292, 0.U(1.W))
+  when (_T_1293) {
+    val _T_1294 = eq(_T_1291, 0.U(1.W))
+    when (_T_1294) {
+      val printf_79 = printf(clock, "Assertion failed: Committed non-FP instruction has non-zero fflag bits.\n    at rob.scala:613 assert (!(io.commit.valids(w) &&\n")
+    }
+    val assert_79 = assert(clock, _T_1291, "")
+  }
+  val _T_1295 = and(io.commit.valids[0], io.commit.uops[0].fp_val)
+  val _T_1296 = or(io.commit.uops[0].uses_ldq, io.commit.uops[0].uses_stq)
+  val _T_1297 = and(_T_1295, _T_1296)
+  val _T_1298 = neq(rob_head_fflags[0], 0.U(1.W))
+  val _T_1299 = and(_T_1297, _T_1298)
+  val _T_1300 = eq(_T_1299, 0.U(1.W))
+  val _T_1301 = asUInt(reset)
+  val _T_1302 = eq(_T_1301, 0.U(1.W))
+  when (_T_1302) {
+    val _T_1303 = eq(_T_1300, 0.U(1.W))
+    when (_T_1303) {
+      val printf_80 = printf(clock, "Assertion failed: Committed FP load or store has non-zero fflag bits.\n    at rob.scala:617 assert (!(io.commit.valids(w) &&\n")
+    }
+    val assert_80 = assert(clock, _T_1300, "")
+  }
+  val _fflags_val_1_T = and(io.commit.valids[1], io.commit.uops[1].fp_val)
+  val _fflags_val_1_T_1 = eq(io.commit.uops[1].uses_stq, 0.U(1.W))
+  val _fflags_val_1_T_2 = and(_fflags_val_1_T, _fflags_val_1_T_1)
+  fflags_val[1] := _fflags_val_1_T_2
+  val _fflags_1_T = mux(fflags_val[1], rob_head_fflags[1], 0.U(1.W))
+  fflags[1] := _fflags_1_T
+  val _T_1304 = eq(io.commit.uops[1].fp_val, 0.U(1.W))
+  val _T_1305 = and(io.commit.valids[1], _T_1304)
+  val _T_1306 = neq(rob_head_fflags[1], 0.U(1.W))
+  val _T_1307 = and(_T_1305, _T_1306)
+  val _T_1308 = eq(_T_1307, 0.U(1.W))
+  val _T_1309 = asUInt(reset)
+  val _T_1310 = eq(_T_1309, 0.U(1.W))
+  when (_T_1310) {
+    val _T_1311 = eq(_T_1308, 0.U(1.W))
+    when (_T_1311) {
+      val printf_81 = printf(clock, "Assertion failed: Committed non-FP instruction has non-zero fflag bits.\n    at rob.scala:613 assert (!(io.commit.valids(w) &&\n")
+    }
+    val assert_81 = assert(clock, _T_1308, "")
+  }
+  val _T_1312 = and(io.commit.valids[1], io.commit.uops[1].fp_val)
+  val _T_1313 = or(io.commit.uops[1].uses_ldq, io.commit.uops[1].uses_stq)
+  val _T_1314 = and(_T_1312, _T_1313)
+  val _T_1315 = neq(rob_head_fflags[1], 0.U(1.W))
+  val _T_1316 = and(_T_1314, _T_1315)
+  val _T_1317 = eq(_T_1316, 0.U(1.W))
+  val _T_1318 = asUInt(reset)
+  val _T_1319 = eq(_T_1318, 0.U(1.W))
+  when (_T_1319) {
+    val _T_1320 = eq(_T_1317, 0.U(1.W))
+    when (_T_1320) {
+      val printf_82 = printf(clock, "Assertion failed: Committed FP load or store has non-zero fflag bits.\n    at rob.scala:617 assert (!(io.commit.valids(w) &&\n")
+    }
+    val assert_82 = assert(clock, _T_1317, "")
+  }
+  val _fflags_val_2_T = and(io.commit.valids[2], io.commit.uops[2].fp_val)
+  val _fflags_val_2_T_1 = eq(io.commit.uops[2].uses_stq, 0.U(1.W))
+  val _fflags_val_2_T_2 = and(_fflags_val_2_T, _fflags_val_2_T_1)
+  fflags_val[2] := _fflags_val_2_T_2
+  val _fflags_2_T = mux(fflags_val[2], rob_head_fflags[2], 0.U(1.W))
+  fflags[2] := _fflags_2_T
+  val _T_1321 = eq(io.commit.uops[2].fp_val, 0.U(1.W))
+  val _T_1322 = and(io.commit.valids[2], _T_1321)
+  val _T_1323 = neq(rob_head_fflags[2], 0.U(1.W))
+  val _T_1324 = and(_T_1322, _T_1323)
+  val _T_1325 = eq(_T_1324, 0.U(1.W))
+  val _T_1326 = asUInt(reset)
+  val _T_1327 = eq(_T_1326, 0.U(1.W))
+  when (_T_1327) {
+    val _T_1328 = eq(_T_1325, 0.U(1.W))
+    when (_T_1328) {
+      val printf_83 = printf(clock, "Assertion failed: Committed non-FP instruction has non-zero fflag bits.\n    at rob.scala:613 assert (!(io.commit.valids(w) &&\n")
+    }
+    val assert_83 = assert(clock, _T_1325, "")
+  }
+  val _T_1329 = and(io.commit.valids[2], io.commit.uops[2].fp_val)
+  val _T_1330 = or(io.commit.uops[2].uses_ldq, io.commit.uops[2].uses_stq)
+  val _T_1331 = and(_T_1329, _T_1330)
+  val _T_1332 = neq(rob_head_fflags[2], 0.U(1.W))
+  val _T_1333 = and(_T_1331, _T_1332)
+  val _T_1334 = eq(_T_1333, 0.U(1.W))
+  val _T_1335 = asUInt(reset)
+  val _T_1336 = eq(_T_1335, 0.U(1.W))
+  when (_T_1336) {
+    val _T_1337 = eq(_T_1334, 0.U(1.W))
+    when (_T_1337) {
+      val printf_84 = printf(clock, "Assertion failed: Committed FP load or store has non-zero fflag bits.\n    at rob.scala:617 assert (!(io.commit.valids(w) &&\n")
+    }
+    val assert_84 = assert(clock, _T_1334, "")
+  }
+  val _io_commit_fflags_valid_T = or(fflags_val[0], fflags_val[1])
+  val _io_commit_fflags_valid_T_1 = or(_io_commit_fflags_valid_T, fflags_val[2])
+  io.commit.fflags.valid := _io_commit_fflags_valid_T_1
+  val _io_commit_fflags_bits_T = or(fflags[0], fflags[1])
+  val _io_commit_fflags_bits_T_1 = or(_io_commit_fflags_bits_T, fflags[2])
+  io.commit.fflags.bits := _io_commit_fflags_bits_T_1
+  val next_xcpt_uop = Wire(MicroOp)
+  next_xcpt_uop := r_xcpt_uop
+  val enq_xcpts = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    val _enq_xcpts_${i}_T = and(io.enq_valids[${i}], io.enq_uops[${i}].exception)
+    enq_xcpts[${i}] := _enq_xcpts_${i}_T
+  }
+  val _T_1338 = or(io.flush.valid, exception_thrown)
+  val _T_1339 = eq(_T_1338, 0.U(1.W))
+  val _T_1340 = neq(rob_state, 2.U(2.W))
+  val _T_1341 = and(_T_1339, _T_1340)
+  when (_T_1341) {
+    val new_xcpt_valid = or(io.lxcpt.valid, io.csr_replay.valid)
+    val _lxcpt_older_T = eq(io.csr_replay.valid, 0.U(1.W))
+    val _lxcpt_older_T_1 = lt(io.lxcpt.bits.uop.rob_idx, io.csr_replay.bits.uop.rob_idx)
+    val _lxcpt_older_T_2 = lt(io.lxcpt.bits.uop.rob_idx, rob_head_idx)
+    val _lxcpt_older_T_3 = xor(_lxcpt_older_T_1, _lxcpt_older_T_2)
+    val _lxcpt_older_T_4 = lt(io.csr_replay.bits.uop.rob_idx, rob_head_idx)
+    val _lxcpt_older_T_5 = xor(_lxcpt_older_T_3, _lxcpt_older_T_4)
+    val _lxcpt_older_T_6 = and(_lxcpt_older_T_5, io.lxcpt.valid)
+    val lxcpt_older = or(_lxcpt_older_T, _lxcpt_older_T_6)
+    val new_xcpt = mux(lxcpt_older, io.lxcpt.bits, io.csr_replay.bits)
+    when (new_xcpt_valid) {
+      val _T_1342 = eq(r_xcpt_val, 0.U(1.W))
+      val _T_1343 = lt(new_xcpt.uop.rob_idx, r_xcpt_uop.rob_idx)
+      val _T_1344 = lt(new_xcpt.uop.rob_idx, rob_head_idx)
+      val _T_1345 = xor(_T_1343, _T_1344)
+      val _T_1346 = lt(r_xcpt_uop.rob_idx, rob_head_idx)
+      val _T_1347 = xor(_T_1345, _T_1346)
+      val _T_1348 = or(_T_1342, _T_1347)
+      when (_T_1348) {
+        r_xcpt_val := 1.U(1.W)
+        next_xcpt_uop := new_xcpt.uop
+        next_xcpt_uop.exc_cause := new_xcpt.cause
+        r_xcpt_badvaddr := new_xcpt.badvaddr
+      }
+    } else {
+      val _T_1349 = eq(r_xcpt_val, 0.U(1.W))
+      val _T_1350 = or(enq_xcpts[0], enq_xcpts[1])
+      val _T_1351 = or(_T_1350, enq_xcpts[2])
+      val _T_1352 = and(_T_1349, _T_1351)
+      when (_T_1352) {
+        val _idx_T = mux(enq_xcpts[1], 1.U(1.W), 2.U(2.W))
+        val idx = mux(enq_xcpts[0], 0.U(1.W), _idx_T)
+        r_xcpt_val := 1.U(1.W)
+        next_xcpt_uop := io.enq_uops[idx]
+        val _r_xcpt_badvaddr_T = not(io.xcpt_fetch_pc)
+        val _r_xcpt_badvaddr_T_1 = or(_r_xcpt_badvaddr_T, 63.U(6.W))
+        val _r_xcpt_badvaddr_T_2 = not(_r_xcpt_badvaddr_T_1)
+        val _r_xcpt_badvaddr_T_3 = or(_r_xcpt_badvaddr_T_2, io.enq_uops[idx].pc_lob)
+        r_xcpt_badvaddr := _r_xcpt_badvaddr_T_3
+      }
+    }
+  }
+  r_xcpt_uop := next_xcpt_uop
+  val _r_xcpt_uop_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _r_xcpt_uop_br_mask_T_1 = and(next_xcpt_uop.br_mask, _r_xcpt_uop_br_mask_T)
+  r_xcpt_uop.br_mask := _r_xcpt_uop_br_mask_T_1
+  val _T_1353 = and(io.brupdate.b1.mispredict_mask, next_xcpt_uop.br_mask)
+  val _T_1354 = neq(_T_1353, 0.U(1.W))
+  val _T_1355 = or(io.flush.valid, _T_1354)
+  when (_T_1355) {
+    r_xcpt_val := 0.U(1.W)
+  }
+  val _T_1356 = eq(r_xcpt_val, 0.U(1.W))
+  val _T_1357 = and(exception_thrown, _T_1356)
+  val _T_1358 = eq(_T_1357, 0.U(1.W))
+  val _T_1359 = asUInt(reset)
+  val _T_1360 = eq(_T_1359, 0.U(1.W))
+  when (_T_1360) {
+    val _T_1361 = eq(_T_1358, 0.U(1.W))
+    when (_T_1361) {
+      val printf_85 = printf(clock, "Assertion failed: ROB trying to throw an exception, but it doesn't have a valid xcpt_cause\n    at rob.scala:667 assert (!(exception_thrown && !r_xcpt_val),\n")
+    }
+    val assert_85 = assert(clock, _T_1358, "")
+  }
+  val _T_1362 = and(empty, r_xcpt_val)
+  val _T_1363 = eq(_T_1362, 0.U(1.W))
+  val _T_1364 = asUInt(reset)
+  val _T_1365 = eq(_T_1364, 0.U(1.W))
+  when (_T_1365) {
+    val _T_1366 = eq(_T_1363, 0.U(1.W))
+    when (_T_1366) {
+      val printf_86 = printf(clock, "Assertion failed: ROB is empty, but believes it has an outstanding exception.\n    at rob.scala:670 assert (!(empty && r_xcpt_val),\n")
+    }
+    val assert_86 = assert(clock, _T_1363, "")
+  }
+  val _T_1367 = dshr(r_xcpt_uop.rob_idx, 2.U(2.W))
+  val _T_1368 = neq(_T_1367, rob_head)
+  val _T_1369 = and(_T_1273, _T_1368)
+  val _T_1370 = eq(_T_1369, 0.U(1.W))
+  val _T_1371 = asUInt(reset)
+  val _T_1372 = eq(_T_1371, 0.U(1.W))
+  when (_T_1372) {
+    val _T_1373 = eq(_T_1370, 0.U(1.W))
+    when (_T_1373) {
+      val printf_87 = printf(clock, "Assertion failed: ROB is throwing an exception, but the stored exception information's rob_idx does not match the rob_head\n    at rob.scala:673 assert (!(will_throw_exception && (GetRowIdx(r_xcpt_uop.rob_idx) =/= rob_head)),\n")
+    }
+    val assert_87 = assert(clock, _T_1370, "")
+  }
+  val rob_deq = Wire(U1)
+  rob_deq := 0.U(1.W)
+  val r_partial_row = RegInit(U1, clock, reset, 0.U(1.W))
+  val _T_1374 = or(io.enq_valids[0], io.enq_valids[1])
+  val _T_1375 = or(_T_1374, io.enq_valids[2])
+  when (_T_1375) {
+    r_partial_row := io.enq_partial_stall
+  }
+  val finished_committing_row_hi = cat(io.commit.valids[2], io.commit.valids[1])
+  val _finished_committing_row_T = cat(finished_committing_row_hi, io.commit.valids[0])
+  val _finished_committing_row_T_1 = neq(_finished_committing_row_T, 0.U(1.W))
+  val finished_committing_row_hi_1 = cat(will_commit[2], will_commit[1])
+  val _finished_committing_row_T_2 = cat(finished_committing_row_hi_1, will_commit[0])
+  val finished_committing_row_hi_2 = cat(rob_head_vals[2], rob_head_vals[1])
+  val _finished_committing_row_T_3 = cat(finished_committing_row_hi_2, rob_head_vals[0])
+  val _finished_committing_row_T_4 = xor(_finished_committing_row_T_2, _finished_committing_row_T_3)
+  val _finished_committing_row_T_5 = eq(_finished_committing_row_T_4, 0.U(1.W))
+  val _finished_committing_row_T_6 = and(_finished_committing_row_T_1, _finished_committing_row_T_5)
+  val _finished_committing_row_T_7 = eq(rob_head, rob_tail)
+  val _finished_committing_row_T_8 = and(r_partial_row, _finished_committing_row_T_7)
+  val _finished_committing_row_T_9 = eq(maybe_full, 0.U(1.W))
+  val _finished_committing_row_T_10 = and(_finished_committing_row_T_8, _finished_committing_row_T_9)
+  val _finished_committing_row_T_11 = eq(_finished_committing_row_T_10, 0.U(1.W))
+  val finished_committing_row = and(_finished_committing_row_T_6, _finished_committing_row_T_11)
+  when (finished_committing_row) {
+    val _rob_head_T = add(rob_head, 1.U(1.W))
+    val _rob_head_T_1 = tail(_rob_head_T, 1)
+    val _rob_head_T_2 = bits(_rob_head_T_1, 4, 0)
+    rob_head := _rob_head_T_2
+    rob_head_lsb := 0.U(1.W)
+    rob_deq := 1.U(1.W)
+  } else {
+    val rob_head_lsb_hi = cat(rob_head_vals[2], rob_head_vals[1])
+    val _rob_head_lsb_T = cat(rob_head_lsb_hi, rob_head_vals[0])
+    for i in 0 until 3 {
+      val _rob_head_lsb_T_${i+1} = bits(_rob_head_lsb_T, ${i}, ${i})
+    }
+    val _rob_head_lsb_T_4 = mux(_rob_head_lsb_T_3, 4.U(3.W), 0.U(3.W))
+    val _rob_head_lsb_T_5 = mux(_rob_head_lsb_T_2, 2.U(3.W), _rob_head_lsb_T_4)
+    val _rob_head_lsb_T_6 = mux(_rob_head_lsb_T_1, 1.U(3.W), _rob_head_lsb_T_5)
+    val rob_head_lsb_hi_1 = bits(_rob_head_lsb_T_6, 2, 2)
+    val rob_head_lsb_lo = bits(_rob_head_lsb_T_6, 1, 0)
+    val _rob_head_lsb_T_7 = orr(rob_head_lsb_hi_1)
+    val _rob_head_lsb_T_8 = or(rob_head_lsb_hi_1, rob_head_lsb_lo)
+    val _rob_head_lsb_T_9 = bits(_rob_head_lsb_T_8, 1, 1)
+    val _rob_head_lsb_T_10 = cat(_rob_head_lsb_T_7, _rob_head_lsb_T_9)
+    rob_head_lsb := _rob_head_lsb_T_10
+  }
+  val pnr_maybe_at_tail = RegInit(U1, clock, reset, 0.U(1.W))
+  val _safe_to_inc_T = eq(rob_state, 1.U(2.W))
+  val _safe_to_inc_T_1 = eq(rob_state, 3.U(2.W))
+  val safe_to_inc = or(_safe_to_inc_T, _safe_to_inc_T_1)
+  val _do_inc_row_T = or(rob_pnr_unsafe[0], rob_pnr_unsafe[1])
+  val _do_inc_row_T_1 = or(_do_inc_row_T, rob_pnr_unsafe[2])
+  val _do_inc_row_T_2 = eq(_do_inc_row_T_1, 0.U(1.W))
+  val _do_inc_row_T_3 = neq(rob_pnr, rob_tail)
+  val _do_inc_row_T_4 = eq(pnr_maybe_at_tail, 0.U(1.W))
+  val _do_inc_row_T_5 = and(full, _do_inc_row_T_4)
+  val _do_inc_row_T_6 = or(_do_inc_row_T_3, _do_inc_row_T_5)
+  val do_inc_row = and(_do_inc_row_T_2, _do_inc_row_T_6)
+  val hi = cat(io.enq_valids[2], io.enq_valids[1])
+  val _T_1376 = cat(hi, io.enq_valids[0])
+  val _T_1377 = neq(_T_1376, 0.U(1.W))
+  val _T_1378 = and(empty, _T_1377)
+  when (_T_1378) {
+    rob_pnr := rob_head
+    val _rob_pnr_lsb_T = mux(io.enq_valids[1], 1.U(1.W), 2.U(2.W))
+    val _rob_pnr_lsb_T_1 = mux(io.enq_valids[0], 0.U(1.W), _rob_pnr_lsb_T)
+    rob_pnr_lsb := _rob_pnr_lsb_T_1
+  } else {
+    val _T_1379 = and(safe_to_inc, do_inc_row)
+    when (_T_1379) {
+      val _rob_pnr_T = add(rob_pnr, 1.U(1.W))
+      val _rob_pnr_T_1 = tail(_rob_pnr_T, 1)
+      val _rob_pnr_T_2 = bits(_rob_pnr_T_1, 4, 0)
+      rob_pnr := _rob_pnr_T_2
+      rob_pnr_lsb := 0.U(1.W)
+    } else {
+      val _T_1380 = neq(rob_pnr, rob_tail)
+      val _T_1381 = eq(pnr_maybe_at_tail, 0.U(1.W))
+      val _T_1382 = and(full, _T_1381)
+      val _T_1383 = or(_T_1380, _T_1382)
+      val _T_1384 = and(safe_to_inc, _T_1383)
+      when (_T_1384) {
+        val _rob_pnr_lsb_T_2 = mux(rob_pnr_unsafe[1], 1.U(1.W), 2.U(2.W))
+        val _rob_pnr_lsb_T_3 = mux(rob_pnr_unsafe[0], 0.U(1.W), _rob_pnr_lsb_T_2)
+        rob_pnr_lsb := _rob_pnr_lsb_T_3
+      } else {
+        val _T_1385 = eq(full, 0.U(1.W))
+        val _T_1386 = and(safe_to_inc, _T_1385)
+        val _T_1387 = eq(empty, 0.U(1.W))
+        val _T_1388 = and(_T_1386, _T_1387)
+        when (_T_1388) {
+          val rob_pnr_lsb_hi = cat(rob_pnr_unsafe[2], rob_pnr_unsafe[1])
+          val _rob_pnr_lsb_T_4 = cat(rob_pnr_lsb_hi, rob_pnr_unsafe[0])
+          val rob_pnr_lsb_hi_1 = cat(rob_tail_vals[2], rob_tail_vals[1])
+          val _rob_pnr_lsb_T_5 = cat(rob_pnr_lsb_hi_1, rob_tail_vals[0])
+          val _rob_pnr_lsb_T_6 = dshr(_rob_pnr_lsb_T_5, 0.U(1.W))
+          val _rob_pnr_lsb_T_7 = dshr(_rob_pnr_lsb_T_5, 1.U(1.W))
+          val _rob_pnr_lsb_T_8 = dshr(_rob_pnr_lsb_T_5, 2.U(2.W))
+          val _rob_pnr_lsb_T_9 = or(_rob_pnr_lsb_T_6, _rob_pnr_lsb_T_7)
+          val _rob_pnr_lsb_T_10 = or(_rob_pnr_lsb_T_9, _rob_pnr_lsb_T_8)
+          val _rob_pnr_lsb_T_11 = not(_rob_pnr_lsb_T_10)
+          val _rob_pnr_lsb_T_12 = or(_rob_pnr_lsb_T_4, _rob_pnr_lsb_T_11)
+          for i in 0 until 3 {
+            val _rob_pnr_lsb_T_${i+13} = bits(_rob_pnr_lsb_T_12, ${i}, ${i})
+          }
+          val _rob_pnr_lsb_T_16 = mux(_rob_pnr_lsb_T_14, 1.U(1.W), 2.U(2.W))
+          val _rob_pnr_lsb_T_17 = mux(_rob_pnr_lsb_T_13, 0.U(1.W), _rob_pnr_lsb_T_16)
+          rob_pnr_lsb := _rob_pnr_lsb_T_17
+        } else {
+          val _T_1389 = and(full, pnr_maybe_at_tail)
+          when (_T_1389) {
+            rob_pnr_lsb := 0.U(1.W)
+          }
+        }
+      }
+    }
+  }
+  val _pnr_maybe_at_tail_T = eq(rob_deq, 0.U(1.W))
+  val _pnr_maybe_at_tail_T_1 = or(do_inc_row, pnr_maybe_at_tail)
+  val _pnr_maybe_at_tail_T_2 = and(_pnr_maybe_at_tail_T, _pnr_maybe_at_tail_T_1)
+  pnr_maybe_at_tail := _pnr_maybe_at_tail_T_2
+  val _T_1390 = lt(rob_pnr_idx, rob_head_idx)
+  val _T_1391 = lt(rob_pnr_idx, rob_tail_idx)
+  val _T_1392 = xor(_T_1390, _T_1391)
+  val _T_1393 = lt(rob_head_idx, rob_tail_idx)
+  val _T_1394 = xor(_T_1392, _T_1393)
+  val _T_1395 = eq(_T_1394, 0.U(1.W))
+  val _T_1396 = eq(rob_pnr_idx, rob_tail_idx)
+  val _T_1397 = or(_T_1395, _T_1396)
+  val _T_1398 = asUInt(reset)
+  val _T_1399 = eq(_T_1398, 0.U(1.W))
+  when (_T_1399) {
+    val _T_1400 = eq(_T_1397, 0.U(1.W))
+    when (_T_1400) {
+      val printf_88 = printf(clock, "Assertion failed\n    at rob.scala:749 assert(!IsOlder(rob_pnr_idx, rob_head_idx, rob_tail_idx) || rob_pnr_idx === rob_tail_idx)\n")
+    }
+    val assert_88 = assert(clock, _T_1397, "")
+  }
+  val _T_1401 = lt(rob_tail_idx, rob_pnr_idx)
+  val _T_1402 = lt(rob_tail_idx, rob_head_idx)
+  val _T_1403 = xor(_T_1401, _T_1402)
+  val _T_1404 = lt(rob_pnr_idx, rob_head_idx)
+  val _T_1405 = xor(_T_1403, _T_1404)
+  val _T_1406 = eq(_T_1405, 0.U(1.W))
+  val _T_1407 = or(_T_1406, full)
+  val _T_1408 = asUInt(reset)
+  val _T_1409 = eq(_T_1408, 0.U(1.W))
+  when (_T_1409) {
+    val _T_1410 = eq(_T_1407, 0.U(1.W))
+    when (_T_1410) {
+      val printf_89 = printf(clock, "Assertion failed\n    at rob.scala:752 assert(!IsOlder(rob_tail_idx, rob_pnr_idx, rob_head_idx) || full)\n")
+    }
+    val assert_89 = assert(clock, _T_1407, "")
+  }
+  val rob_enq = Wire(U1)
+  rob_enq := 0.U(1.W)
+  val _T_1411 = eq(rob_state, 2.U(2.W))
+  val _T_1412 = neq(rob_tail, rob_head)
+  val _T_1413 = or(_T_1412, maybe_full)
+  val _T_1414 = and(_T_1411, _T_1413)
+  when (_T_1414) {
+    val _rob_tail_T = sub(rob_tail, 1.U(1.W))
+    val _rob_tail_T_1 = tail(_rob_tail_T, 1)
+    val _rob_tail_T_2 = bits(_rob_tail_T_1, 4, 0)
+    rob_tail := _rob_tail_T_2
+    rob_tail_lsb := 2.U(2.W)
+    rob_deq := 1.U(1.W)
+  } else {
+    val _T_1415 = eq(rob_state, 2.U(2.W))
+    val _T_1416 = eq(rob_tail, rob_head)
+    val _T_1417 = and(_T_1415, _T_1416)
+    val _T_1418 = eq(maybe_full, 0.U(1.W))
+    val _T_1419 = and(_T_1417, _T_1418)
+    when (_T_1419) {
+      rob_tail_lsb := rob_head_lsb
+    } else {
+      when (io.brupdate.b2.mispredict) {
+        val _rob_tail_T_3 = dshr(io.brupdate.b2.uop.rob_idx, 2.U(2.W))
+        val _rob_tail_T_4 = add(_rob_tail_T_3, 1.U(1.W))
+        val _rob_tail_T_5 = tail(_rob_tail_T_4, 1)
+        val _rob_tail_T_6 = bits(_rob_tail_T_5, 4, 0)
+        rob_tail := _rob_tail_T_6
+        rob_tail_lsb := 0.U(1.W)
+      } else {
+        val hi_1 = cat(io.enq_valids[2], io.enq_valids[1])
+        val _T_1420 = cat(hi_1, io.enq_valids[0])
+        val _T_1421 = neq(_T_1420, 0.U(1.W))
+        val _T_1422 = eq(io.enq_partial_stall, 0.U(1.W))
+        val _T_1423 = and(_T_1421, _T_1422)
+        when (_T_1423) {
+          val _rob_tail_T_7 = add(rob_tail, 1.U(1.W))
+          val _rob_tail_T_8 = tail(_rob_tail_T_7, 1)
+          val _rob_tail_T_9 = bits(_rob_tail_T_8, 4, 0)
+          rob_tail := _rob_tail_T_9
+          rob_tail_lsb := 0.U(1.W)
+          rob_enq := 1.U(1.W)
+        } else {
+          val hi_2 = cat(io.enq_valids[2], io.enq_valids[1])
+          val _T_1424 = cat(hi_2, io.enq_valids[0])
+          val _T_1425 = neq(_T_1424, 0.U(1.W))
+          val _T_1426 = and(_T_1425, io.enq_partial_stall)
+          when (_T_1426) {
+            val rob_tail_lsb_hi = cat(io.enq_valids[2], io.enq_valids[1])
+            val _rob_tail_lsb_T = cat(rob_tail_lsb_hi, io.enq_valids[0])
+            val _rob_tail_lsb_T_1 = dshr(_rob_tail_lsb_T, 0.U(1.W))
+            val _rob_tail_lsb_T_2 = dshr(_rob_tail_lsb_T, 1.U(1.W))
+            val _rob_tail_lsb_T_3 = dshr(_rob_tail_lsb_T, 2.U(2.W))
+            val _rob_tail_lsb_T_4 = or(_rob_tail_lsb_T_1, _rob_tail_lsb_T_2)
+            val _rob_tail_lsb_T_5 = or(_rob_tail_lsb_T_4, _rob_tail_lsb_T_3)
+            val _rob_tail_lsb_T_6 = not(_rob_tail_lsb_T_5)
+            for i in 0 until 3 {
+              val _rob_tail_lsb_T_${i+7} = bits(_rob_tail_lsb_T_6, ${i}, ${i})
+            }
+            val _rob_tail_lsb_T_10 = mux(_rob_tail_lsb_T_8, 1.U(1.W), 2.U(2.W))
+            val _rob_tail_lsb_T_11 = mux(_rob_tail_lsb_T_7, 0.U(1.W), _rob_tail_lsb_T_10)
+            rob_tail_lsb := _rob_tail_lsb_T_11
+          }
+        }
+      }
+    }
+  }
+  val _maybe_full_T = eq(rob_deq, 0.U(1.W))
+  val _maybe_full_T_1 = or(rob_enq, maybe_full)
+  val _maybe_full_T_2 = and(_maybe_full_T, _maybe_full_T_1)
+  val _maybe_full_T_3 = neq(io.brupdate.b1.mispredict_mask, 0.U(1.W))
+  val _maybe_full_T_4 = or(_maybe_full_T_2, _maybe_full_T_3)
+  maybe_full := _maybe_full_T_4
+  val _full_T = eq(rob_tail, rob_head)
+  val _full_T_1 = and(_full_T, maybe_full)
+  full := _full_T_1
+  val _empty_T = eq(rob_head, rob_tail)
+  val empty_hi = cat(rob_head_vals[2], rob_head_vals[1])
+  val _empty_T_1 = cat(empty_hi, rob_head_vals[0])
+  val _empty_T_2 = eq(_empty_T_1, 0.U(1.W))
+  val _empty_T_3 = and(_empty_T, _empty_T_2)
+  empty := _empty_T_3
+  io.rob_head_idx := rob_head_idx
+  io.rob_tail_idx := rob_tail_idx
+  io.rob_pnr_idx := rob_pnr_idx
+  io.empty := empty
+  val _io_ready_T = eq(rob_state, 1.U(2.W))
+  val _io_ready_T_1 = eq(full, 0.U(1.W))
+  val _io_ready_T_2 = and(_io_ready_T, _io_ready_T_1)
+  val _io_ready_T_3 = eq(r_xcpt_val, 0.U(1.W))
+  val _io_ready_T_4 = and(_io_ready_T_2, _io_ready_T_3)
+  io.ready := _io_ready_T_4
+  val _T_1427 = eq(0.U(2.W), rob_state)
+  when (_T_1427) {
+    rob_state := 1.U(2.W)
+  } else {
+    val _T_1428 = eq(1.U(2.W), rob_state)
+    when (_T_1428) {
+      val REG = Reg(U1, clock)
+      REG := exception_thrown
+      val REG_1 = Reg(U1, clock)
+      REG_1 := REG
+      when (REG_1) {
+        rob_state := 2.U(2.W)
+      } else {
+        for i in 0 until 3 {
+          val _T_${i+1429} = and(io.enq_valids[${i}], io.enq_uops[${i}].is_unique)
+          when (_T_${i+1429}) {
+            rob_state := 3.U(2.W)
+          }
+        }
+      }
+    } else {
+      val _T_1432 = eq(2.U(2.W), rob_state)
+      when (_T_1432) {
+        when (empty) {
+          rob_state := 1.U(2.W)
+        }
+      } else {
+        val _T_1433 = eq(3.U(2.W), rob_state)
+        when (_T_1433) {
+          val REG_2 = Reg(U1, clock)
+          REG_2 := exception_thrown
+          when (REG_2) {
+            rob_state := 2.U(2.W)
+          } else {
+            when (empty) {
+              rob_state := 1.U(2.W)
+            }
+          }
+        }
+      }
+    }
+  }
+  val io_com_load_is_at_rob_head_hi = cat(rob_head_vals[2], rob_head_vals[1])
+  val _io_com_load_is_at_rob_head_T = cat(io_com_load_is_at_rob_head_hi, rob_head_vals[0])
+  for i in 0 until 3 {
+    val _io_com_load_is_at_rob_head_T_${i+1} = bits(_io_com_load_is_at_rob_head_T, ${i}, ${i})
+  }
+  val _io_com_load_is_at_rob_head_T_4 = mux(_io_com_load_is_at_rob_head_T_2, 1.U(1.W), 2.U(2.W))
+  val _io_com_load_is_at_rob_head_T_5 = mux(_io_com_load_is_at_rob_head_T_1, 0.U(1.W), _io_com_load_is_at_rob_head_T_4)
+  val _io_com_load_is_at_rob_head_T_6 = or(will_commit[0], will_commit[1])
+  val _io_com_load_is_at_rob_head_T_7 = or(_io_com_load_is_at_rob_head_T_6, will_commit[2])
+  val _io_com_load_is_at_rob_head_T_8 = eq(_io_com_load_is_at_rob_head_T_7, 0.U(1.W))
+  val _io_com_load_is_at_rob_head_T_9 = and(rob_head_uses_ldq[_io_com_load_is_at_rob_head_T_5], _io_com_load_is_at_rob_head_T_8)
+  val io_com_load_is_at_rob_head_REG = Reg(U1, clock)
+  io_com_load_is_at_rob_head_REG := _io_com_load_is_at_rob_head_T_9
+  io.com_load_is_at_rob_head := io_com_load_is_at_rob_head_REG
+}

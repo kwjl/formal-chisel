@@ -1,0 +1,69 @@
+// Derived from pinned Chisel sources. See README.md for attribution and licenses.
+// boom/src/main/scala/v3/exu/execution-units/functional-unit.scala 708:7
+class PipelinedMulUnit as PipelinedMulUnit {
+  input clock: Clock
+  input reset: Reset
+  output io: Bundle_38
+  io.resp.valid := 0.U(1.W)
+  invalidate(FuncUnitResp, io.resp.bits)
+  io.req.ready := 1.U(1.W)
+  val _r_valids_WIRE = Wire(Vec(3, U1))
+  for i in 0 until 3 {
+    _r_valids_WIRE[${i}] := 0.U(1.W)
+  }
+  val r_valids = RegInit(Vec(3, U1), clock, reset, _r_valids_WIRE)
+  val r_uops = Reg(Vec(3, MicroOp), clock)
+  val _r_valids_0_T = and(io.brupdate.b1.mispredict_mask, io.req.bits.uop.br_mask)
+  val _r_valids_0_T_1 = neq(_r_valids_0_T, 0.U(1.W))
+  val _r_valids_0_T_2 = eq(_r_valids_0_T_1, 0.U(1.W))
+  val _r_valids_0_T_3 = and(io.req.valid, _r_valids_0_T_2)
+  val _r_valids_0_T_4 = eq(io.req.bits.kill, 0.U(1.W))
+  val _r_valids_0_T_5 = and(_r_valids_0_T_3, _r_valids_0_T_4)
+  r_valids[0] := _r_valids_0_T_5
+  r_uops[0] := io.req.bits.uop
+  val _r_uops_0_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _r_uops_0_br_mask_T_1 = and(io.req.bits.uop.br_mask, _r_uops_0_br_mask_T)
+  r_uops[0].br_mask := _r_uops_0_br_mask_T_1
+  val _r_valids_1_T = and(io.brupdate.b1.mispredict_mask, r_uops[0].br_mask)
+  val _r_valids_1_T_1 = neq(_r_valids_1_T, 0.U(1.W))
+  val _r_valids_1_T_2 = eq(_r_valids_1_T_1, 0.U(1.W))
+  val _r_valids_1_T_3 = and(r_valids[0], _r_valids_1_T_2)
+  val _r_valids_1_T_4 = eq(io.req.bits.kill, 0.U(1.W))
+  val _r_valids_1_T_5 = and(_r_valids_1_T_3, _r_valids_1_T_4)
+  r_valids[1] := _r_valids_1_T_5
+  r_uops[1] := r_uops[0]
+  val _r_uops_1_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _r_uops_1_br_mask_T_1 = and(r_uops[0].br_mask, _r_uops_1_br_mask_T)
+  r_uops[1].br_mask := _r_uops_1_br_mask_T_1
+  val _r_valids_2_T = and(io.brupdate.b1.mispredict_mask, r_uops[1].br_mask)
+  val _r_valids_2_T_1 = neq(_r_valids_2_T, 0.U(1.W))
+  val _r_valids_2_T_2 = eq(_r_valids_2_T_1, 0.U(1.W))
+  val _r_valids_2_T_3 = and(r_valids[1], _r_valids_2_T_2)
+  val _r_valids_2_T_4 = eq(io.req.bits.kill, 0.U(1.W))
+  val _r_valids_2_T_5 = and(_r_valids_2_T_3, _r_valids_2_T_4)
+  r_valids[2] := _r_valids_2_T_5
+  r_uops[2] := r_uops[1]
+  val _r_uops_2_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _r_uops_2_br_mask_T_1 = and(r_uops[1].br_mask, _r_uops_2_br_mask_T)
+  r_uops[2].br_mask := _r_uops_2_br_mask_T_1
+  val _io_resp_valid_T = and(io.brupdate.b1.mispredict_mask, r_uops[2].br_mask)
+  val _io_resp_valid_T_1 = neq(_io_resp_valid_T, 0.U(1.W))
+  val _io_resp_valid_T_2 = eq(_io_resp_valid_T_1, 0.U(1.W))
+  val _io_resp_valid_T_3 = and(r_valids[2], _io_resp_valid_T_2)
+  io.resp.valid := _io_resp_valid_T_3
+  io.resp.bits.predicated := 0.U(1.W)
+  io.resp.bits.uop := r_uops[2]
+  val _io_resp_bits_uop_br_mask_T = not(io.brupdate.b1.resolve_mask)
+  val _io_resp_bits_uop_br_mask_T_1 = and(r_uops[2].br_mask, _io_resp_bits_uop_br_mask_T)
+  io.resp.bits.uop.br_mask := _io_resp_bits_uop_br_mask_T_1
+  val imul = Module(PipelinedMultiplier)
+  imul.clock := clock
+  imul.reset := reset
+  imul.io.req.valid := io.req.valid
+  imul.io.req.bits.fn := io.req.bits.uop.ctrl.op_fcn
+  imul.io.req.bits.dw := io.req.bits.uop.ctrl.fcn_dw
+  imul.io.req.bits.in1 := io.req.bits.rs1_data
+  imul.io.req.bits.in2 := io.req.bits.rs2_data
+  imul.io.req.bits.tag := DontCare
+  io.resp.bits.data := imul.io.resp.bits.data
+}

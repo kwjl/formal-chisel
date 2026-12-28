@@ -1,0 +1,144 @@
+// VexiiRiscv and SpinalHDL library. See LICENSE.vexii and LICENSE.spinal-lib.
+class StreamArbiter_6 as StreamArbiter_6 {
+  input io_inputs_0_valid: U1
+  output io_inputs_0_ready: U1
+  input io_inputs_0_payload_opcode: U3
+  input io_inputs_0_payload_param: U3
+  input io_inputs_0_payload_source: U4
+  input io_inputs_0_payload_address: U32
+  input io_inputs_0_payload_size: U3
+  input io_inputs_0_payload_mask: U16
+  input io_inputs_0_payload_data: U128
+  input io_inputs_0_payload_corrupt: U1
+  input io_inputs_1_valid: U1
+  output io_inputs_1_ready: U1
+  input io_inputs_1_payload_opcode: U3
+  input io_inputs_1_payload_param: U3
+  input io_inputs_1_payload_source: U4
+  input io_inputs_1_payload_address: U32
+  input io_inputs_1_payload_size: U3
+  input io_inputs_1_payload_mask: U16
+  input io_inputs_1_payload_data: U128
+  input io_inputs_1_payload_corrupt: U1
+  input io_inputs_2_valid: U1
+  output io_inputs_2_ready: U1
+  input io_inputs_2_payload_opcode: U3
+  input io_inputs_2_payload_param: U3
+  input io_inputs_2_payload_source: U4
+  input io_inputs_2_payload_address: U32
+  input io_inputs_2_payload_size: U3
+  input io_inputs_2_payload_mask: U16
+  input io_inputs_2_payload_data: U128
+  input io_inputs_2_payload_corrupt: U1
+  output io_output_valid: U1
+  input io_output_ready: U1
+  output io_output_payload_opcode: U3
+  output io_output_payload_param: U3
+  output io_output_payload_source: U4
+  output io_output_payload_address: U32
+  output io_output_payload_size: U3
+  output io_output_payload_mask: U16
+  output io_output_payload_data: U128
+  output io_output_payload_corrupt: U1
+  output io_chosen: U2
+  output io_chosenOH: U3
+  input clk: Clock
+  input reset: U1
+  for i in 0 until 3 {
+    io_inputs_${i}_ready := DontCare
+  }
+  io_output_valid := DontCare
+  io_output_payload_opcode := DontCare
+  io_output_payload_param := DontCare
+  io_output_payload_source := DontCare
+  io_output_payload_address := DontCare
+  io_output_payload_size := DontCare
+  io_output_payload_mask := DontCare
+  io_output_payload_data := DontCare
+  io_output_payload_corrupt := DontCare
+  io_chosen := DontCare
+  io_chosenOH := DontCare
+  val locked = RegInit(U1, clk, asAsyncReset(reset), 0.U(1.W))
+  for i in 0 until 3 {
+    val maskProposal_${i} = Wire(U1)
+    maskProposal_${i} := DontCare
+  }
+  val maskLocked_0 = RegInit(U1, clk, asAsyncReset(reset), 0.U(1.W))
+  val maskLocked_1 = RegInit(U1, clk, asAsyncReset(reset), 0.U(1.W))
+  val maskLocked_2 = RegInit(U1, clk, asAsyncReset(reset), 1.U(1.W))
+  for i in 0 until 3 {
+    val maskRouted_${i} = Wire(U1)
+    maskRouted_${i} := DontCare
+  }
+  val _zz_maskProposal_0 = Wire(U3)
+  _zz_maskProposal_0 := DontCare
+  val _zz_maskProposal_0_1 = Wire(U6)
+  _zz_maskProposal_0_1 := DontCare
+  val _zz_maskProposal_0_2 = Wire(U6)
+  _zz_maskProposal_0_2 := DontCare
+  val _zz_maskProposal_0_3 = Wire(U3)
+  _zz_maskProposal_0_3 := DontCare
+  val io_output_fire = Wire(U1)
+  io_output_fire := DontCare
+  val io_output_tracker_beat = RegInit(U2, clk, asAsyncReset(reset), 0.U(2.W))
+  val io_output_tracker_last = Wire(U1)
+  io_output_tracker_last := DontCare
+  val when_Stream_l794 = Wire(U1)
+  when_Stream_l794 := DontCare
+  val _zz_io_output_payload_param = Wire(U2)
+  _zz_io_output_payload_param := DontCare
+  val _zz_io_output_payload_opcode = Wire(U3)
+  _zz_io_output_payload_opcode := DontCare
+  val _zz_io_chosen = Wire(U1)
+  _zz_io_chosen := DontCare
+  val _zz_io_chosen_1 = Wire(U1)
+  _zz_io_chosen_1 := DontCare
+  for i in 0 until 3 {
+    maskRouted_${i} := mux(locked, maskLocked_${i}, maskProposal_${i})
+  }
+  when (io_output_valid) {
+    for i in 0 until 3 {
+      maskLocked_${i} := maskRouted_${i}
+    }
+  }
+  _zz_maskProposal_0 := cat(io_inputs_2_valid, cat(io_inputs_1_valid, io_inputs_0_valid))
+  _zz_maskProposal_0_1 := cat(_zz_maskProposal_0, _zz_maskProposal_0)
+  _zz_maskProposal_0_2 := and(_zz_maskProposal_0_1, not(bits(sub(_zz_maskProposal_0_1, pad(cat(maskLocked_1, cat(maskLocked_0, maskLocked_2)), 6)), 5, 0)))
+  _zz_maskProposal_0_3 := or(bits(_zz_maskProposal_0_2, 5, 3), bits(_zz_maskProposal_0_2, 2, 0))
+  for i in 0 until 3 {
+    maskProposal_${i} := bits(_zz_maskProposal_0_3, ${i}, ${i})
+  }
+  when (io_output_valid) {
+    locked := 1.U(1.W)
+  }
+  io_output_fire := and(io_output_valid, io_output_ready)
+  io_output_tracker_last := or(not(or(or(0.U(1.W), eq(0.U(3.W), io_output_payload_opcode)), eq(1.U(3.W), io_output_payload_opcode))), eq(io_output_tracker_beat, mux(bits(io_output_payload_size, 2, 2), mux(bits(io_output_payload_size, 1, 1), mux(bits(io_output_payload_size, 0, 0), 3.U(2.W), 3.U(2.W)), mux(bits(io_output_payload_size, 0, 0), 1.U(2.W), 0.U(2.W))), mux(bits(io_output_payload_size, 1, 1), mux(bits(io_output_payload_size, 0, 0), 0.U(2.W), 0.U(2.W)), mux(bits(io_output_payload_size, 0, 0), 0.U(2.W), 0.U(2.W))))))
+  when (io_output_fire) {
+    io_output_tracker_beat := bits(add(io_output_tracker_beat, 1.U(2.W)), 1, 0)
+    when (io_output_tracker_last) {
+      io_output_tracker_beat := 0.U(2.W)
+    }
+  }
+  when_Stream_l794 := and(io_output_fire, io_output_tracker_last)
+  when (when_Stream_l794) {
+    locked := 0.U(1.W)
+  }
+  io_output_valid := or(or(and(io_inputs_0_valid, maskRouted_0), and(io_inputs_1_valid, maskRouted_1)), and(io_inputs_2_valid, maskRouted_2))
+  _zz_io_output_payload_param := cat(maskRouted_2, maskRouted_1)
+  _zz_io_output_payload_opcode := mux(bits(_zz_io_output_payload_param, 1, 1), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_2_payload_opcode, io_inputs_2_payload_opcode), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_1_payload_opcode, io_inputs_0_payload_opcode))
+  io_output_payload_opcode := _zz_io_output_payload_opcode
+  io_output_payload_param := mux(bits(_zz_io_output_payload_param, 1, 1), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_2_payload_param, io_inputs_2_payload_param), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_1_payload_param, io_inputs_0_payload_param))
+  io_output_payload_source := mux(bits(_zz_io_output_payload_param, 1, 1), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_2_payload_source, io_inputs_2_payload_source), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_1_payload_source, io_inputs_0_payload_source))
+  io_output_payload_address := mux(bits(_zz_io_output_payload_param, 1, 1), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_2_payload_address, io_inputs_2_payload_address), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_1_payload_address, io_inputs_0_payload_address))
+  io_output_payload_size := mux(bits(_zz_io_output_payload_param, 1, 1), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_2_payload_size, io_inputs_2_payload_size), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_1_payload_size, io_inputs_0_payload_size))
+  io_output_payload_mask := mux(bits(_zz_io_output_payload_param, 1, 1), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_2_payload_mask, io_inputs_2_payload_mask), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_1_payload_mask, io_inputs_0_payload_mask))
+  io_output_payload_data := mux(bits(_zz_io_output_payload_param, 1, 1), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_2_payload_data, io_inputs_2_payload_data), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_1_payload_data, io_inputs_0_payload_data))
+  io_output_payload_corrupt := mux(bits(_zz_io_output_payload_param, 1, 1), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_2_payload_corrupt, io_inputs_2_payload_corrupt), mux(bits(_zz_io_output_payload_param, 0, 0), io_inputs_1_payload_corrupt, io_inputs_0_payload_corrupt))
+  for i in 0 until 3 {
+    io_inputs_${i}_ready := and(maskRouted_${i}, io_output_ready)
+  }
+  io_chosenOH := cat(maskRouted_2, cat(maskRouted_1, maskRouted_0))
+  _zz_io_chosen := bits(io_chosenOH, 1, 1)
+  _zz_io_chosen_1 := bits(io_chosenOH, 2, 2)
+  io_chosen := cat(_zz_io_chosen_1, _zz_io_chosen)
+}

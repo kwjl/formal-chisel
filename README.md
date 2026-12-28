@@ -17,14 +17,16 @@ The cluster paths compile one hardware definition and instantiate it across all 
 
 | Command | What it builds | JVM |
 | --- | --- | --- |
-| `make chipyard-cores` | 64-hart Big Rocket and Large BOOM v4 clusters, Ibex, CVA6 and six Sodor variants | No |
-| `make chipyard-native-systems` | 12 native systems with boot ROM, CLINT and PLIC, including mixed Rocket and BOOM | No |
+| `make chipyard-cores` | 64-hart Big Rocket and Large BOOM v4 clusters, Large BOOM v3, both Shuttle widths, VexiiRiscv, Ibex, CVA6 and six Sodor variants | No |
+| `make chipyard-native-systems` | 16 native systems with boot ROM, CLINT and PLIC, including mixed Rocket and BOOM | No |
 | `make chipyard-native-boom64` | 64 Large BOOM v4 harts on the native coherent fabric with AXI4 memory | No |
 | `make chipyard-soc-reference` | 15 integrated ChipyardSystem configurations, including BOOM v3, mixed Rocket and BOOM, two Shuttle widths and VexiiRiscv | Yes |
 | `make chipyard-boom64` | 64 Large BOOM v4 harts sharing a coherent memory system, with boot ROM and devices | Yes |
 | `make chipyard-all` | All standalone, native system and Scala reference targets | Yes |
 
-The native integrations use a separate system implementation. They do not reproduce the full upstream ChipyardSystem. BOOM v3, Shuttle, Shuttle3 and VexiiRiscv still require the Scala reference. The [native system guide](cold/chipyard/NATIVE.md) covers hardware differences, verification and the 64-hart benchmark.
+The native integrations use a separate system implementation. They do not reproduce the full upstream ChipyardSystem. BOOM v3, both Shuttle widths and VexiiRiscv now compile from native generator sources and selected upstream Scala constructs. The four ports are specialized to their pinned configurations. The [native system guide](cold/chipyard/NATIVE.md) covers hardware differences and verification.
+
+For the 64-hart Large BOOM v4 integrated system, [three paired cold runs](benchmarks/native-system.json) measured **5.188 s native and 45.915 s Scala Chisel** (8.85×). Both paths produced identical RTL, platform configuration, boot images and Lean proofs. Run `make bench-chipyard-native` to repeat the comparison.
 
 Run `make bootstrap` first. Select cores with `CY_CORES="ibex cva6 sodor5"` on either of the first two targets. Each output in `build/chipyard/` includes RTL, a relocatable file list, a checked Lean 4 proof and a manifest. Integrated systems also include the device tree. The [Chipyard build guide](cold/chipyard/README.md) lists dependencies, supported boundaries, the standalone Sodor adaptations and verification scope.
 
