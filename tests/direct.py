@@ -253,7 +253,43 @@ class Aliases extends Module {
   y := selected
 }
 """
+    # A live subtree can use an output as internal storage even when its
+    # parent never reads that port. A separate instance survives only via
+    # a preserved register. Exercise both kinds of roots and a dead sibling.
+    liveness = """import chisel3._
+class Fanout extends Module {
+  val i = IO(Input(UInt(8.W)))
+  val extra = IO(Input(UInt(8.W)))
+  val y = IO(Output(UInt(8.W)))
+  val discard = IO(Output(UInt(8.W)))
+  val temporary = IO(Output(UInt(8.W)))
+  temporary := i ^ 7.U
+  y := RegNext(temporary)
+  discard := extra + 1.U
+}
+class Observer extends Module {
+  val i = IO(Input(UInt(8.W)))
+  val y = IO(Output(UInt(8.W)))
+  val witness = RegNext(i)
+  dontTouch(witness)
+  y := i + 2.U
+}
+class Liveness extends Module {
+  val i = IO(Input(UInt(8.W)))
+  val y = IO(Output(UInt(8.W)))
+  val live = Module(new Fanout)
+  live.i := i
+  live.extra := i
+  val unused = Module(new Fanout)
+  unused.i := i
+  unused.extra := i
+  val watched = Module(new Observer)
+  watched.i := live.y
+  y := live.y
+}
+"""
     for top, source in (
+        ("Liveness", liveness),
         ("Shared", shared),
         ("Data", widths),
         ("Prepare", prepare),
@@ -272,8 +308,14 @@ class Aliases extends Module {
             directory = root / (top + "-" + profile)
             directory.mkdir()
             run = subprocess.run(
-                [BUILDER, events, profile], cwd=directory, check=True, capture_output=True, timeout=10
+                [BUILDER, events, profile, "--timing"],
+                cwd=directory,
+                check=True,
+                capture_output=True,
+                timeout=10,
             )
+            if (b"direct::IMDeadCodeElim" in run.stderr) != (profile == "fast"):
+                raise SystemExit(f"Unexpected dead code elimination pass for {profile}")
             if top == "Shared" and profile == "fast" and json.loads(run.stdout)["shared_modules"] != 1:
                 raise SystemExit("Constant propagation fixture failed to share its sinks")
             if top == "Prepare" and profile == "fast" and json.loads(run.stdout)["shared_modules"] != 0:
@@ -281,6 +323,14 @@ class Aliases extends Module {
             outputs[profile] = {f.name: f.read_bytes() for f in directory.glob("*.sv")}
         if top + ".sv" not in outputs["fast"] or outputs["fast"] != outputs["release"]:
             raise SystemExit(f"Fast pipeline changed {top} RTL")
+        if top == "Liveness":
+            rtl = outputs["fast"]
+            if (
+                b"witness" not in rtl.get("Observer.sv", b"")
+                or b"unused" in rtl["Liveness.sv"]
+                or any(port in rtl["Fanout.sv"] for port in (b"extra", b"temporary", b"discard"))
+            ):
+                raise SystemExit("DCE changed an annotated root or retained unused instances or ports")
         if top == "Prepare" and set(outputs["fast"]) != {"Prepare.sv", "Sum.sv", "Difference.sv"}:
             raise SystemExit("Deduplication merged the wrong modules")
         if top == "Aliases" and b"kept" not in outputs["fast"]["Aliases.sv"]:

@@ -17,7 +17,7 @@ elif [[ $(uname -s) == Darwin && ${FC_JEMALLOC:-auto} != 0 ]]; then
 fi
 "${CXX:-c++}" "${args[@]}" cold/direct/main.cpp -o "$out/direct.tmp" \
     -lCIRCT{Firtool,FIRRTL,FIRRTLTransforms,HW,HWTransforms,Seq,Comb,OM,SV,Debug,Sim,Emit,Verif,VerifTransforms,LTL,ImportFIRFile,Support,Transforms,FIRRTLToHW} \
-    -lMLIR{IR,Pass,Support,Transforms} -lLLVMSupport
+    -lMLIR{IR,Pass,Support,Transforms,SideEffectInterfaces} -lLLVMSupport
 # Some SDKs omit the optional Slang frontend. In that case leave the
 # standard circt-verilog command as the caller's verification path.
 if [[ -f "$sdk/include/circt/Conversion/ImportVerilog.h" &&

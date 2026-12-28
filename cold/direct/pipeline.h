@@ -3,6 +3,7 @@
 #pragma once
 
 #include "acyclic.h"
+#include "dce.h"
 #include "prepare.h"
 #include "propagate.h"
 
@@ -190,7 +191,10 @@ inline void populateBoomPipeline(mlir::PassManager &pm,
   // already been lowered. Preserve the reference simulation sequence.
   if (sim)
     circuit.nest<FModuleOp>().addPass(createSimpleCanonicalizerPass());
-  circuit.addPass(createIMDeadCodeElim());
+  if (sim)
+    circuit.addPass(createIMDeadCodeElim());
+  else
+    circuit.addPass(std::make_unique<direct::dce::IMDeadCodeElimPass>());
   auto &finish = circuit.nest<FModuleOp>();
   if (sim)
     finish.addPass(createMergeConnections());

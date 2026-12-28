@@ -95,6 +95,17 @@ struct BodyShape {
 };
 
 struct ShapeReader : Reader {
+  // Populate the context's string table in declaration order, before
+  // workers contend for it while creating operations in different bodies.
+  // Keep decoding the same bytes in Body, including all semantic checks.
+  mlir::MLIRContext *names = nullptr;
+
+  void declaration() {
+    auto id = str();
+    if (names)
+      (void)StringAttr::get(names, id);
+  }
+
   void skipType() {
     switch (tag()) {
     case 1:
@@ -169,23 +180,23 @@ struct ShapeReader : Reader {
       fail("excessive statement nesting");
     switch (tag()) {
     case 1:
-      str();
+      declaration();
       skipType();
       break;
     case 2:
-      str();
+      declaration();
       skipType();
       skipExpr();
       break;
     case 3:
-      str();
+      declaration();
       skipType();
       skipExpr();
       skipExpr();
       skipExpr();
       break;
     case 4: {
-      str();
+      declaration();
       auto literal = start.drop_back(bytes.size());
       auto ref = str();
       auto it = syms.find(ref);
@@ -197,7 +208,7 @@ struct ShapeReader : Reader {
       break;
     }
     case 5:
-      str();
+      declaration();
       skipExpr();
       break;
     case 6:
@@ -214,19 +225,19 @@ struct ShapeReader : Reader {
           statements(syms, result, start, depth + 1);
       break;
     case 9:
-      str();
+      declaration();
       skipType();
       take(6);
       break;
     case 10:
-      str();
+      declaration();
       str();
       tag();
       skipExpr();
       skipExpr();
       break;
     case 11:
-      str();
+      declaration();
       skipExpr();
       skipExpr();
       str();
@@ -234,13 +245,13 @@ struct ShapeReader : Reader {
         skipExpr();
       break;
     case 12:
-      str();
+      declaration();
       skipExpr();
       skipExpr();
       take(4);
       break;
     case 13:
-      str();
+      declaration();
       str();
       skipExpr();
       skipExpr();
@@ -725,23 +736,24 @@ inline mlir::ModuleOp construct(mlir::MLIRContext &ctx, StringRef input,
         }
       }
       BodyShape shape;
-      if (candidate) {
-        shape = ShapeReader{{body}}.shape(symbols);
-        if (!shape.pieces.empty()) {
-          for (auto &[pattern, op] : signature->variants)
-            if (shape == pattern) {
-              proto.op = op;
-              break;
-            }
-          if (proto.op) {
-            definitions.try_emplace(key, proto.op);
-            ++shared;
-            continue;
+      // Include unshared bodies in the name scan without admitting their
+      // shapes to the sharing table (in particular, annotated parents).
+      if (share)
+        shape = ShapeReader{{body}, &ctx}.shape(symbols);
+      if (candidate && !shape.pieces.empty()) {
+        for (auto &[pattern, op] : signature->variants)
+          if (shape == pattern) {
+            proto.op = op;
+            break;
           }
+        if (proto.op) {
+          definitions.try_emplace(key, proto.op);
+          ++shared;
+          continue;
         }
       }
       auto mod = FModuleOp::create(cb, loc, id, conv, ports, empty, empty);
-      if (!shape.pieces.empty())
+      if (candidate && !shape.pieces.empty())
         signature->variants.emplace_back(std::move(shape), mod);
       if (candidate)
         definitions.try_emplace(key, mod);

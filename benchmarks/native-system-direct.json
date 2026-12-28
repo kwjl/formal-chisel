@@ -1,138 +1,254 @@
 {
   "name": "boom",
+  "design": "WithNLargeBooms(64), BOOM v4 tile from cold/src/main/scala/Elaborate.scala",
+  "scope": "Prepared direct CIRCT fast backend. Each process reads fresh native events. Timing excludes frontend compilation, generation, system assembly, linked verification and Lean.",
+  "method": "cold/direct/bench.py alternates the reference and candidate each pair. Both run fast --timing and write a fresh output directory. Each events digest and the complete sorted filename to SHA256 map must match.",
+  "phases": {
+    "wall_ms": "Direct process from launch to exit, including timing output",
+    "mlir_ms": "Read events, construct FIRRTL dialect operations and verify initial MLIR",
+    "passes_ms": "Run the CIRCT pipeline through split SystemVerilog export",
+    "imdead_ms": "Intermodule dead code elimination within passes_ms, from the MLIR wall timer"
+  },
+  "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "design_sources": {
+    "cold/src/main/scala/Elaborate.scala": "18083fe5769a12ad4c742561f78f36512cc2b9f38be4465f3f28e0959aba52dc",
+    "cold/meta/large.json": "0ff3a165a3ff857bc662afcef03a4613a5ca4fe496d01ffaf5bb9154ca10d07a"
+  },
+  "baseline_commit": "f6902ac3c04238a3a6739826e4b11e2be91e8a82",
+  "direct_sources": {
+    "acyclic.h": "c124865a46cad8e1b6106baf8bab81b0a7f48ab26bcd5aa2edb27cc0c4357b49",
+    "bench.py": "fcad4957003ea06b99c970014ca0be98044cb1276ca1a2c1a1ce8ee6778ea362",
+    "build.sh": "9afef47dcc01258ec7be4519ee0663ebedef5970bee5f99be9311e6c5df81382",
+    "check-sv.cpp": "fcfeb6d15bfdf93d05842562da2eb11d0f46850045e445873623a21bc0fcf6b0",
+    "dce.h": "c24aba95409f75c1d632212f1b5b3be03224c3b18e1a20cfe34d9051cf7236f1",
+    "ir.h": "d9a004fea787e615abc6b0e4897a8d359ed43538418c6310db86f1c0cb829ac3",
+    "main.cpp": "3bfd3d2444c4636437dbd883e5bce5a669a06bd91493cd21445188f4d13f6777",
+    "pipeline.h": "9dadbd444158e27db1242bebd16a1e07a2bd7e2e180d67f39cadaa89c19697a2",
+    "prepare.h": "3d63a62cf77a6ef52ea61fd83c192c14e8f1219d9d205518f26c4b69e6479ef2",
+    "propagate.h": "a3308039d32656de71b17f7678dbe35930914c6e18f741a2aafae94e9545c87b"
+  },
+  "sdk_sha256": "2583aae320ffa75929862d6ff4065611848a214ea5393a40b1443ca32799da0c",
   "builders": {
-    "chisel": "66cdfc59a58a9e040732bce993d8555c3d97996d7beef2312525d93ae1b90a36",
-    "baseline": "04c1311b781dc06b524876d7da62c134616a11ff76dc52339636ae8ff3d474ba",
-    "direct": "cbf9534a826432ca7492a3c931fd7e7fcf28f0991d9b0fa51d2555fd6c7c4164"
+    "chisel": "66eceea8da809f3b623e020cb371645f0b804920a6c01bff5eaad56fba8cd9fa",
+    "baseline": "cbf9534a826432ca7492a3c931fd7e7fcf28f0991d9b0fa51d2555fd6c7c4164",
+    "direct": "b7cdf0c6da27c81467d1af223a4546cca3475903d3e1cdc9cfbe7c07c98792ca"
   },
   "samples": [
     {
       "tool": "baseline",
       "pair": 1,
-      "wall_ms": 2288.901708,
-      "mlir_ms": 287.4699,
-      "passes_ms": 1912.446,
-      "shared_modules": 209
+      "wall_ms": 1976.938167,
+      "mlir_ms": 245.3507,
+      "passes_ms": 1644.557,
+      "shared_modules": 209,
+      "imdead_ms": 231.0
     },
     {
       "tool": "direct",
       "pair": 1,
-      "wall_ms": 2243.191041,
-      "mlir_ms": 285.4252,
-      "passes_ms": 1860.179,
-      "shared_modules": 209
+      "wall_ms": 1937.589708,
+      "mlir_ms": 145.7971,
+      "passes_ms": 1703.497,
+      "shared_modules": 209,
+      "imdead_ms": 114.2
     },
     {
       "tool": "direct",
       "pair": 2,
-      "wall_ms": 2321.740375,
-      "mlir_ms": 301.8925,
-      "passes_ms": 1921.266,
-      "shared_modules": 209
+      "wall_ms": 1988.974583,
+      "mlir_ms": 167.4063,
+      "passes_ms": 1730.425,
+      "shared_modules": 209,
+      "imdead_ms": 112.1
     },
     {
       "tool": "baseline",
       "pair": 2,
-      "wall_ms": 3622.395708,
-      "mlir_ms": 345.0412,
-      "passes_ms": 3178.498,
-      "shared_modules": 209
+      "wall_ms": 2437.966542,
+      "mlir_ms": 306.2431,
+      "passes_ms": 2028.575,
+      "shared_modules": 209,
+      "imdead_ms": 266.4
     },
     {
       "tool": "baseline",
       "pair": 3,
-      "wall_ms": 3781.269417,
-      "mlir_ms": 643.983,
-      "passes_ms": 2993.991,
-      "shared_modules": 209
+      "wall_ms": 2153.925959,
+      "mlir_ms": 263.1349,
+      "passes_ms": 1799.667,
+      "shared_modules": 209,
+      "imdead_ms": 251.2
     },
     {
       "tool": "direct",
       "pair": 3,
-      "wall_ms": 2628.649958,
-      "mlir_ms": 279.5997,
-      "passes_ms": 2230.477,
-      "shared_modules": 209
+      "wall_ms": 1837.904041,
+      "mlir_ms": 147.4049,
+      "passes_ms": 1597.699,
+      "shared_modules": 209,
+      "imdead_ms": 106.9
     },
     {
       "tool": "direct",
       "pair": 4,
-      "wall_ms": 2319.522959,
-      "mlir_ms": 329.5992,
-      "passes_ms": 1888.622,
-      "shared_modules": 209
+      "wall_ms": 1950.113792,
+      "mlir_ms": 173.026,
+      "passes_ms": 1683.478,
+      "shared_modules": 209,
+      "imdead_ms": 110.3
     },
     {
       "tool": "baseline",
       "pair": 4,
-      "wall_ms": 2119.548416,
-      "mlir_ms": 247.4568,
-      "passes_ms": 1786.169,
-      "shared_modules": 209
+      "wall_ms": 2000.602042,
+      "mlir_ms": 259.533,
+      "passes_ms": 1648.407,
+      "shared_modules": 209,
+      "imdead_ms": 236.0
     },
     {
       "tool": "baseline",
       "pair": 5,
-      "wall_ms": 1959.119791,
-      "mlir_ms": 231.9368,
-      "passes_ms": 1640.491,
-      "shared_modules": 209
+      "wall_ms": 2305.242042,
+      "mlir_ms": 273.5467,
+      "passes_ms": 1941.754,
+      "shared_modules": 209,
+      "imdead_ms": 270.6
     },
     {
       "tool": "direct",
       "pair": 5,
-      "wall_ms": 2190.747625,
-      "mlir_ms": 274.7747,
-      "passes_ms": 1829.873,
-      "shared_modules": 209
+      "wall_ms": 1616.860125,
+      "mlir_ms": 141.2046,
+      "passes_ms": 1390.643,
+      "shared_modules": 209,
+      "imdead_ms": 93.6
     },
     {
       "tool": "direct",
       "pair": 6,
-      "wall_ms": 2159.175458,
-      "mlir_ms": 283.8482,
-      "passes_ms": 1786.835,
-      "shared_modules": 209
+      "wall_ms": 1661.717875,
+      "mlir_ms": 135.4438,
+      "passes_ms": 1444.416,
+      "shared_modules": 209,
+      "imdead_ms": 97.9
     },
     {
       "tool": "baseline",
       "pair": 6,
-      "wall_ms": 2245.324917,
-      "mlir_ms": 257.1187,
-      "passes_ms": 1897.579,
-      "shared_modules": 209
+      "wall_ms": 2264.734834,
+      "mlir_ms": 250.4122,
+      "passes_ms": 1930.907,
+      "shared_modules": 209,
+      "imdead_ms": 223.2
     },
     {
       "tool": "baseline",
       "pair": 7,
-      "wall_ms": 2309.423458,
-      "mlir_ms": 290.3745,
-      "passes_ms": 1926.916,
-      "shared_modules": 209
+      "wall_ms": 1831.875791,
+      "mlir_ms": 215.7943,
+      "passes_ms": 1534.828,
+      "shared_modules": 209,
+      "imdead_ms": 209.8
     },
     {
       "tool": "direct",
       "pair": 7,
-      "wall_ms": 2127.306625,
-      "mlir_ms": 235.7964,
-      "passes_ms": 1804.374,
-      "shared_modules": 209
+      "wall_ms": 1641.621333,
+      "mlir_ms": 139.368,
+      "passes_ms": 1424.063,
+      "shared_modules": 209,
+      "imdead_ms": 94.1
     },
     {
       "tool": "direct",
       "pair": 8,
-      "wall_ms": 2027.559,
-      "mlir_ms": 296.0075,
-      "passes_ms": 1644.762,
-      "shared_modules": 209
+      "wall_ms": 1529.254042,
+      "mlir_ms": 119.78,
+      "passes_ms": 1334.246,
+      "shared_modules": 209,
+      "imdead_ms": 90.6
     },
     {
       "tool": "baseline",
       "pair": 8,
-      "wall_ms": 2092.22325,
-      "mlir_ms": 257.647,
-      "passes_ms": 1753.082,
-      "shared_modules": 209
+      "wall_ms": 1784.394667,
+      "mlir_ms": 208.3967,
+      "passes_ms": 1499.661,
+      "shared_modules": 209,
+      "imdead_ms": 209.3
+    },
+    {
+      "tool": "baseline",
+      "pair": 9,
+      "wall_ms": 2012.570125,
+      "mlir_ms": 260.0127,
+      "passes_ms": 1670.316,
+      "shared_modules": 209,
+      "imdead_ms": 219.3
+    },
+    {
+      "tool": "direct",
+      "pair": 9,
+      "wall_ms": 1562.878542,
+      "mlir_ms": 124.674,
+      "passes_ms": 1358.264,
+      "shared_modules": 209,
+      "imdead_ms": 91.5
+    },
+    {
+      "tool": "direct",
+      "pair": 10,
+      "wall_ms": 1577.240709,
+      "mlir_ms": 131.84,
+      "passes_ms": 1364.508,
+      "shared_modules": 209,
+      "imdead_ms": 90.2
+    },
+    {
+      "tool": "baseline",
+      "pair": 10,
+      "wall_ms": 1864.793375,
+      "mlir_ms": 236.2904,
+      "passes_ms": 1550.715,
+      "shared_modules": 209,
+      "imdead_ms": 222.1
+    },
+    {
+      "tool": "baseline",
+      "pair": 11,
+      "wall_ms": 1872.496625,
+      "mlir_ms": 225.5659,
+      "passes_ms": 1567.021,
+      "shared_modules": 209,
+      "imdead_ms": 217.1
+    },
+    {
+      "tool": "direct",
+      "pair": 11,
+      "wall_ms": 1663.646667,
+      "mlir_ms": 143.6739,
+      "passes_ms": 1438.963,
+      "shared_modules": 209,
+      "imdead_ms": 92.5
+    },
+    {
+      "tool": "direct",
+      "pair": 12,
+      "wall_ms": 1568.85675,
+      "mlir_ms": 137.7149,
+      "passes_ms": 1352.334,
+      "shared_modules": 209,
+      "imdead_ms": 92.0
+    },
+    {
+      "tool": "baseline",
+      "pair": 12,
+      "wall_ms": 1855.42225,
+      "mlir_ms": 240.1262,
+      "passes_ms": 1533.812,
+      "shared_modules": 209,
+      "imdead_ms": 216.1
     }
   ],
   "identity": {
@@ -142,18 +258,16 @@
   },
   "medians": {
     "baseline": {
-      "wall_ms": 2267.1133124999997,
-      "mlir_ms": 272.55845,
-      "passes_ms": 1905.0124999999998
+      "wall_ms": 1988.7701045,
+      "mlir_ms": 247.88145,
+      "passes_ms": 1646.482,
+      "imdead_ms": 222.64999999999998
     },
     "direct": {
-      "wall_ms": 2216.969333,
-      "mlir_ms": 284.6367,
-      "passes_ms": 1845.026
+      "wall_ms": 1651.6696040000002,
+      "mlir_ms": 140.28629999999998,
+      "passes_ms": 1431.513,
+      "imdead_ms": 93.85
     }
-  },
-  "design": "Large BOOM v4, cold/src/main/scala/Elaborate.scala",
-  "scope": "Direct CIRCT fast profile only, fresh frontend events before each timed invocation. Pairs 1-4 include concurrent builds. Pairs 5-8 are a quieter rerun.",
-  "baseline_commit": "db3094c",
-  "direct_commit": "a536d8a"
+  }
 }

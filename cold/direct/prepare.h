@@ -24,6 +24,7 @@ using namespace circt::firrtl;
 class AggregateNames {
   llvm::DenseSet<std::pair<StringAttr, Type>> seen;
   MLIRContext *ctx;
+  StringAttr nameKey;
   SmallString<128> name;
 
   void visit(Type type) {
@@ -47,27 +48,39 @@ class AggregateNames {
   }
 
 public:
-  explicit AggregateNames(MLIRContext *ctx) : ctx(ctx) {}
+  explicit AggregateNames(MLIRContext *ctx)
+      : ctx(ctx), nameKey(StringAttr::get(ctx, "name")) {}
 
-  using Declaration = std::pair<StringAttr, Type>;
+  struct Declaration {
+    StringAttr root;
+    Type type;
+    bool node;
+  };
 
   static void collect(Operation &op, SmallVectorImpl<Declaration> &snapshot) {
     if (op.getNumResults() != 1)
       return;
     auto type = op.getResult(0).getType();
-    if (!isa<BundleType, FVectorType>(type) ||
-        !isa<WireOp, RegOp, RegResetOp, NodeOp>(op))
+    bool node = isa<NodeOp>(op);
+    if (!node && (!isa<BundleType, FVectorType>(type) ||
+                  !isa<WireOp, RegOp, RegResetOp>(op)))
       return;
     auto root = op.getAttrOfType<StringAttr>("name");
     if (root && !root.getValue().empty())
-      snapshot.emplace_back(root, type);
+      snapshot.push_back({root, type, node});
   }
 
   void intern(Declaration decl) {
-    if (!seen.insert(decl).second)
+    // FoldNodeName frequently moves a node name onto a primitive that
+    // has no other discardable attributes. Intern that common dictionary
+    // here while inference runs. CIRCT still decides every actual rename.
+    if (decl.node)
+      (void)DictionaryAttr::get(ctx, {NamedAttribute(nameKey, decl.root)});
+    if (!isa<BundleType, FVectorType>(decl.type) ||
+        !seen.insert({decl.root, decl.type}).second)
       return;
-    name = decl.first.getValue();
-    visit(decl.second);
+    name = decl.root.getValue();
+    visit(decl.type);
   }
 };
 } // namespace preparation
@@ -103,8 +116,9 @@ public:
       for (auto mod : circuit.getOps<FModuleOp>())
         work.push_back({mod, {}});
       mlir::parallelForEach(ctx, work, [](Work &w) {
-        for (auto &op : *w.mod.getBodyBlock())
-          preparation::AggregateNames::collect(op, w.snapshot);
+        w.mod.walk([&](Operation *op) {
+          preparation::AggregateNames::collect(*op, w.snapshot);
+        });
       });
       pending = ctx->getThreadPool().async([&] {
         preparation::AggregateNames names(ctx);
