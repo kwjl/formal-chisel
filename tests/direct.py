@@ -107,10 +107,123 @@ def check_sharing(root):
             raise SystemExit(f"Unexpected sharing for {label}: {result.stdout!r}")
 
 
+def check_propagation(root):
+    """Require the fast solver to preserve the stock RTL across module boundaries."""
+    # A common value is reached via a wire, a child output and an expression.
+    # The other bindings disagree or depend on an input and must stay dynamic.
+    shared = """import chisel3._
+
+class Sink extends Module {
+  val common = IO(Input(UInt(4.W)))
+  val mixed = IO(Input(UInt(4.W)))
+  val different = IO(Input(UInt(4.W)))
+  val data = IO(Input(UInt(4.W)))
+  val y = IO(Output(UInt(4.W)))
+  val bypass = Wire(UInt(4.W))
+  bypass := common
+  val q = RegNext(data)
+  y := Mux(mixed === q, bypass, data ^ different)
+}
+
+class Source extends Module {
+  val x = IO(Input(UInt(4.W)))
+  val y = IO(Output(UInt(4.W)))
+  y := x + 1.U
+}
+
+class Shared extends Module {
+  val a = IO(Input(UInt(4.W)))
+  val b = IO(Input(UInt(4.W)))
+  val x = IO(Output(UInt(4.W)))
+  val y = IO(Output(UInt(4.W)))
+  val source = Module(new Source)
+  source.x := 2.U(4.W)
+  val left = Module(new Sink)
+  val right = Module(new Sink)
+  left.data := a
+  right.data := b
+  left.mixed := 1.U(4.W)
+  right.mixed := a
+  left.common := source.y
+  right.common := 3.U(4.W)
+  left.different := 9.U(4.W)
+  right.different := 7.U(4.W)
+  x := left.y
+  y := right.y
+}
+"""
+    # Signed extension must be left to CIRCT. Writes of a constant do not
+    # imply a constant memory read, even when the address ports are identical.
+    widths = """import chisel3._
+
+class Extend extends Module {
+  val q = IO(Input(SInt(6.W)))
+  val addr = IO(Input(UInt(3.W)))
+  val e = IO(Input(Bool()))
+  val value = IO(Output(SInt(6.W)))
+  val mem = Mem(8, SInt(6.W))
+  when(e) { mem(addr) := q }
+  value := Mux(e, q, mem(addr))
+}
+class Data extends Module {
+  val a = IO(Input(UInt(3.W)))
+  val z = IO(Input(Bool()))
+  val y = IO(Output(SInt(6.W)))
+  val store = Module(new Extend)
+  store.q := (-2).S(3.W)
+  store.addr := a
+  store.e := z
+  y := store.value
+}
+"""
+    for top, source in (("Shared", shared), ("Data", widths)):
+        scala = root / (top + ".scala")
+        scala.write_text(source)
+        events = root / (top + ".fcb")
+        subprocess.run(
+            [BUILDER.parent / "chisel", "--generate", events, top, scala],
+            cwd=root,
+            check=True,
+        )
+        outputs = {}
+        for profile in ("fast", "release"):
+            directory = root / (top + "-" + profile)
+            directory.mkdir()
+            run = subprocess.run(
+                [BUILDER, events, profile], cwd=directory, check=True, capture_output=True, timeout=10
+            )
+            if top == "Shared" and profile == "fast" and json.loads(run.stdout)["shared_modules"] != 1:
+                raise SystemExit("Constant propagation fixture failed to share its sinks")
+            outputs[profile] = {f.name: f.read_bytes() for f in directory.glob("*.sv")}
+        if top + ".sv" not in outputs["fast"] or outputs["fast"] != outputs["release"]:
+            raise SystemExit(f"Inter-module constant propagation changed {top} RTL")
+        if top == "Shared":
+            sink = outputs["fast"]["Sink.sv"]
+            if b"common" in sink or b"mixed" not in sink or b"different" not in sink:
+                raise SystemExit("Failed to distinguish uniform, dynamic and conflicting sources")
+            # A preserved port must remain even when its value is known at all sites.
+            scala.write_text(source.replace("bypass := common", "bypass := dontTouch(common)"))
+            subprocess.run(
+                [BUILDER.parent / "chisel", "--generate", events, top, scala],
+                cwd=root,
+                check=True,
+            )
+            raw = events.read_bytes()
+            for target in (b"~Shared|Sink>common", b"~Shared|Sink_1>common"):
+                if target not in raw:
+                    raise SystemExit(f"Missing dontTouch annotation for {target!r}")
+            kept = root / "kept"
+            kept.mkdir()
+            subprocess.run([BUILDER, events, "fast"], cwd=kept, check=True, capture_output=True, timeout=10)
+            if b"common" not in (kept / "Sink.sv").read_bytes():
+                raise SystemExit("Constant propagation removed a preserved port")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="fc-verify-") as tmp:
         root = Path(tmp)
         check_sharing(root)
+        check_propagation(root)
         invalid = root / "invalid"
         for bad in [b"FIRRTL version 3.3.0\n", b"FCB1\0\0\0\x08Boom"]:
             invalid.write_bytes(bad)

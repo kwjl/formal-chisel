@@ -2,6 +2,8 @@
 // The caller adds HW to SV lowering and export after this function.
 #pragma once
 
+#include "propagate.h"
+
 #include "circt/Conversion/Passes.h"
 #include "circt/Dialect/FIRRTL/FIRRTLOps.h"
 #include "circt/Dialect/FIRRTL/Passes.h"
@@ -95,7 +97,10 @@ inline void populateBoomPipeline(mlir::PassManager &pm,
     canonical.addPass(createRegisterOptimizer());
     canonical.addPass(createEliminateWires());
   }
-  circuit.addPass(createIMConstProp());
+  if (sim)
+    circuit.addPass(createIMConstProp());
+  else
+    circuit.addPass(std::make_unique<direct::PropagatePortConstants>());
 
   auto &cleanup = circuit.nest<FModuleOp>();
   if (sim)
@@ -104,7 +109,10 @@ inline void populateBoomPipeline(mlir::PassManager &pm,
   if (sim)
     cleanup.addPass(createRegisterOptimizer());
   // Canonicalization can expose more constants at module boundaries.
-  circuit.addPass(createIMConstProp());
+  if (sim)
+    circuit.addPass(createIMConstProp());
+  else
+    circuit.addPass(std::make_unique<direct::PropagatePortConstants>());
   // In release builds the final canonicalizer can consume the remaining
   // material from propagation after DCE. All aggregate connections have
   // already been lowered. Preserve the reference simulation sequence.
