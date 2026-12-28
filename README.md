@@ -5,40 +5,53 @@ Build RISC-V SystemVerilog through CIRCT. The Rust binary `fc` supports the foll
 | Command | Hardware | Configuration |
 | --- | --- | --- |
 | `fc config` | [Native CDE evaluation and Diplomacy](cold/meta/README.md) for selected BOOM and Rocket sources | Constructor fields and negotiated boundary as JSON |
-| `fc module` | Compile a supported unmodified Scala Chisel class directly through CIRCT | Standalone SystemVerilog, integer parameters |
-| `fc cold` | Large BOOM v4 using the [hybrid frontend](cold/meta/README.md), [native port](cold/boom/LargeBoom.nch) or [Scala Chisel reference](cold/src/main/scala/Elaborate.scala) | Fixed 64-tile benchmark with mandatory Lean 4 verification |
+| `fc module` | Compile Scala Chisel classes and child modules from one or more files | Standalone SystemVerilog with constructor arguments |
+| `fc cold` | Large BOOM v4 or Big Rocket using the [hybrid frontend](cold/meta/README.md), [native port](cold/boom/LargeBoom.nch) or [Scala Chisel reference](cold/src/main/scala/Elaborate.scala) | Fixed 64-tile benchmark with mandatory Lean 4 verification |
 | `fc boom` | Berkeley Large BOOM v4 from a pinned Chisel FIRRTL snapshot | 1–1024 identical tiles, each with a distinct hart ID and its own TileLink port |
 | `fc build` | An original speculative RV64 integer core written in the [embedded Rust HDL](src/dsl/mod.rs) | 1–1024 harts, power-of-two ROB depth 4–256, issue width 1–8 bounded by depth |
 | `fc lower` | Existing self-contained FIRRTL, including the original Chipyard test harness | FIRRTL and optional annotation files supplied by the caller |
 
-All three cluster paths compile one hardware definition and instantiate it across all harts. **The clusters require an external memory system.** They expose independent interfaces and omit a shared coherent fabric and platform peripherals. `fc boom` and `fc build` can reuse a compiled tile across count changes. `fc cold` always elaborates and lowers from scratch.
+The cluster paths compile one hardware definition and instantiate it across all harts. **The clusters require an external memory system.** They expose independent interfaces and omit a shared coherent fabric and platform peripherals. `fc boom` and `fc build` can reuse a compiled tile across count changes. `fc cold` always elaborates and lowers from scratch.
 
-## Cold builds of 64 Large BOOM tiles
+## Cold builds of 64 Large BOOM or Rocket tiles
 
-Use **`make check-hybrid`** to compile the pinned 64-tile Large BOOM configuration from unchanged upstream BOOM, Rocket and HardFloat sources without a JVM. The [native frontend](cold/meta/README.md) generates all **192 class specializations**, including BoomCore, ROB, LSU and Rocket CSRFile. It uses selected Scala interpreters, native constructors, a shared bundle schema and annotations. It reads no specialized class files, manifest or pre-elaborated FIRRTL. This covers the Rocket components used by BOOM. A standalone RocketTile and general Scala generator support remain outside the supported configuration.
+Use **`make check-hybrid`** to compile the pinned 64-tile Large BOOM configuration from unchanged upstream BOOM, Rocket and HardFloat sources without a JVM. The [native frontend](cold/meta/README.md) generates all **192 class specializations**, including BoomCore, ROB, LSU and Rocket CSRFile. It uses selected Scala interpreters, native constructors, a shared bundle schema and annotations. It reads no specialized class files, manifest or pre-elaborated FIRRTL.
 
-On an Apple M4 Pro, [three clean builds per case](benchmarks/datapath-source.json) gave medians of **4.165 s JVM-free** and **43.997 s Scala Chisel** with standard firtool, a **10.56×** speedup. With the same direct fast CIRCT backend, clean Scala took 37.887 s, giving **9.10×**. Each build includes fresh extraction, generator compilation, elaboration, CIRCT, linking and Lean 4. Both paths reuse installed compilers and downloaded archives. Both produced identical circuit events, SystemVerilog and hart-ID proofs.
+Use **`make check-rocket`** for the [64-hart Big Rocket design](examples/RocketBoundary.scala). It generates all 78 class specializations in the RocketTile hierarchy and writes `RocketCluster.sv` in `build/rocket64/`. With the optional Scala reference installed, `make verify-rocket-scala` compares the hierarchy and runs paired SystemVerilog simulations.
 
-**The 100× goal remains open.** It requires 440 ms end to end against the release baseline. The JVM-free CIRCT stage alone took 3.590 s. [Rebuilding both C++ tools](benchmarks/datapath-tools.json) as well took 15.186 s total against 41.557 s for Scala in one run. With [precompiled Scala classes and the same direct backend](benchmarks/datapath.json), the medians were 4.223 s JVM-free and 8.188 s for Scala, or 1.94×.
+The [native interpreter](cold/meta/interpreter.cpp) can also compile user-defined classes with traits, functions, collections, generator loops and child modules. Try the [multi-file example](examples/RotatingXor.scala) after `make hybrid-tools`.
+
+```sh
+target/release/fc module --class RotatingXor --param n=3 --param width=12 \
+  examples/RotatingXor.scala examples/Lane.scala
+```
+
+The frontend implements a Scala and Chisel subset. Full tile builds use native implementations of selected library operations and constructors. Edits outside the interpreted code can be rejected or go undetected. Support for other Scala macros, compiler plugins or third-party LazyModules can require frontend changes.
+
+On an Apple M4 Pro, [three cold builds per case](benchmarks/rocket-source.json) gave medians of **3.910 s JVM-free** and **38.038 s Scala Chisel** with standard firtool, a **9.73×** speedup on 64 Large BOOM harts. With the same direct fast CIRCT backend, Scala took 41.704 s, giving **10.66×**. Each run included fresh extraction, generator compilation, elaboration, CIRCT, linking and Lean 4. Both paths reused installed compilers and downloaded archives. Both produced identical direct circuit events, SystemVerilog and hart-ID proofs.
+
+**The 100× goal remains open.** It requires 380 ms end to end against the release baseline. The JVM-free CIRCT stage alone took 3.430 s. [Rebuilding both C++ tools](benchmarks/rocket-tools.json) as well took 16.203 s total against 37.754 s for Scala in one run. With [precompiled Scala classes and the same direct backend](benchmarks/rocket.json), the medians were 3.517 s JVM-free and 6.655 s for Scala, or 1.89×.
 
 ```sh
 make bootstrap                     # provision CIRCT and Lean 4
 make -j3 hybrid-tools              # C++20 tools, Rust driver, pinned Scala source trees
 target/release/fc config --expression 'new WithNLargeBooms(2) ++ new WithNBigCores(3)'
 target/release/fc config --design examples/RocketBoundary.scala
-make check-hybrid                  # compile, prove and import the 64-tile cluster
+make check-hybrid                  # compile, prove and import Large BOOM
+make check-rocket                  # compile, prove and import Big Rocket
 make verify-meta                   # test config, negotiation, standalone modules and source changes
 make check-jvm-free                # rebuild native tools in isolation with JVM launchers blocked
 make boot-hybrid                   # run an Icarus program on one tile at three hart IDs
 ```
 
-`make check-hybrid` writes `BoomCluster.sv`, `negotiation.json`, `HartId.lean`, `Diplomacy.lean` and `metrics.json` in `build/hybrid64/`. Lean checks distinct ten-bit hart IDs and disjoint TileLink transaction IDs at the tile's master crossbar. These are properties of the identifiers and negotiated parameters. The report lists all generated classes and an empty ported class set. `make verify-meta` also checks generated fixed-priority arbiters, 71 minimized instruction outputs and all 152 mapped CSR addresses in Lean. These checks leave instruction execution and protocol correctness unproved.
+`make check-hybrid` writes `BoomCluster.sv`, `negotiation.json`, `HartId.lean`, `Diplomacy.lean` and `metrics.json` in `build/hybrid64/`. For either design Lean checks distinct ten-bit hart IDs, disjoint TileLink transaction IDs at the tile's master crossbar and the two-region address decoder. These are properties of the identifiers and negotiated parameters. The report lists all generated classes and an empty ported class set. `make verify-meta` also checks generated fixed-priority arbiters, 132 minimized instruction outputs and all 152 mapped CSR addresses in Lean. These checks leave instruction execution and protocol correctness unproved.
 
 The default `make cold` still builds the [original specialized port](cold/native/README.md) in `build/cold64/`. Both native paths construct MLIR directly and require no GraalVM, pre-elaborated FIRRTL or hardware cache. See the [benchmark protocol](cold/README.md) for measurement boundaries and the [license notices](cold/boom-licenses/README.md) for upstream code.
 
 The following comparisons require a JDK for the independent Scala reference.
 
 ```sh
+make verify-rocket-scala PROVE=1   # Icarus checks and two Rocket buffer proofs with Z3
 make verify-config                 # compare configuration fields and negotiated ports
 make verify-datapath               # compare edited sources with a fresh Scala elaboration
 make bench-hybrid                  # three clean builds per case, including matched CIRCT

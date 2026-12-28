@@ -1,6 +1,6 @@
 # Native configuration, Diplomacy and Chisel
 
-This frontend evaluates a subset of the pinned BOOM v4 and Rocket Scala sources. It has three entry points. Each works without a JDK or Scala installation. Run the commands from the repository root.
+This frontend evaluates a subset of the pinned BOOM v4 and Rocket Scala sources. It offers configuration inspection, standalone module compilation and full tile generation. Each works without a JDK or Scala installation. Run the commands from the repository root.
 
 ```sh
 make bootstrap
@@ -11,6 +11,7 @@ fc=target/release/fc
 "$fc" config > build/design.json
 "$fc" config --design examples/RocketBoundary.scala > build/rocket.json
 "$fc" cold --frontend hybrid --out build/hybrid64
+"$fc" cold --frontend hybrid --design examples/RocketBoundary.scala --out build/rocket64
 ```
 
 The [source provisioner](../prepare.py) fetches the BOOM, Rocket and HardFloat archives for this frontend, checks their SHA-256 against [sources.lock](../sources.lock) and extracts them into `.tools/upstream`. Supply your own trees as `--upstream DIR`, with `boom/src`, `rocket-chip/src` and `hardfloat/hardfloat/src` underneath. Keep changes outside `.tools`, which the provisioner may replace.
@@ -23,7 +24,29 @@ The [source provisioner](../prepare.py) fetches the BOOM, Rocket and HardFloat a
 
 `fc config` reads the [benchmark entry point](../src/main/scala/Elaborate.scala) or a file specified with `--design FILE.scala`. It evaluates the configuration, then negotiates the first homogeneous tile's connections. The JSON contains `config` and `boundary`. The [Rocket example](../../examples/RocketBoundary.scala) selects `WithNBigCores`, collects `RocketTileAttachParams` and supplies `PriorityMuxHartIdFromSeq(Seq(first.tileParams))` when instantiating the tile. The [differential test](../../tests/config_oracle.py) compiles the same boundary with Scala for comparison.
 
-[The graph solver](diplomacy.cpp) handles clients, managers, adapters, width changes, crossbars, fixed bindings and star bindings. It propagates parameters in both directions, checks cardinalities and cycles, and computes widths, transaction-ID offsets, latency and coherence support. The BOOM and Rocket source readers recognize the specific connection chains, interrupt bindings and bundle bridges used here. The benchmark BOOM port has 128 data bits, four source bits and a source ID limit of nine. The Big Rocket port has two source bits and a limit of three.
+[The graph solver](diplomacy.cpp) handles clients, managers, adapters, width changes, crossbars, fixed bindings and star bindings. It propagates parameters in both directions, checks cardinalities and cycles, and computes widths, transaction-ID offsets, latency and coherence support. The [Scala graph evaluator](diplomacy.h) resolves node values by name, including aliases and lazy values. It evaluates user-defined functions, captures and collections such as `Seq.fill` and `foldRight` before solving the graph. The [tests](../../tests/diplomacy.cpp) build new adapter chains, rename nodes, change port cardinalities and exercise failing bindings. The integration with each tile supplies its interrupt bindings, bundle bridges and TileLink endpoints. The benchmark BOOM port has 128 data bits, four source bits and a source ID limit of nine. The Big Rocket port has two source bits and a limit of three.
+
+For example, the graph test creates clients with one and five source IDs, a manager with a 16-byte bus, and an eight-byte width widget per client. The following Scala statements exercise the higher-order bindings in that test.
+
+```scala
+val fabric = LazyModule(new TLXbar)
+val make = (bytes: Int) => LazyModule(new Path(bytes)).node
+val ports = Seq(cpu.i, dataPort).map(p => connect(p, make))
+ports.foreach { p => fabric.node :=* p }
+```
+
+Here `connect` calls the factory once per client. The clients negotiate 64-bit data on their side of the widgets. The crossbar assigns disjoint ID offsets of 8 and 0 before the manager receives a 128-bit data bus. The [complete test](../../tests/diplomacy.cpp) supplies the graph endpoints and checks the resulting edges. This API solves the graph. Each full design also needs hardware constructors for its node types.
+
+## Compile a multi-file Chisel generator
+
+```sh
+target/release/fc module --class RotatingXor --param n=3 --param width=12 \
+    examples/RotatingXor.scala examples/Lane.scala
+```
+
+[RotatingXor](../../examples/RotatingXor.scala) tabulates three [Lane](../../examples/Lane.scala) instances with a named constructor argument and passes a two-argument closure to a reduction. Each lane inherits a rotate function from a trait. Change `n` and `width` to regenerate the hierarchy. `build/modules/RotatingXor.sv` contains the top and all referenced modules.
+
+The [interpreter](interpreter.cpp) indexes declarations across the supplied files and elaborates reachable methods and constructors. It separates host values, including collections, options, closures, implicit arguments, case classes and copies, from Chisel Data. It supports selected inherited parameters, lazy values, higher-order operations, pattern matches, IO, registers, memories, muxes and conditional wiring. Constructor and inherited integer parameters can use dotted paths. The CLI selects this evaluator for new top names. Pass `--interpret` to force it for a name also recognized by the specialized compiler. The [interpreter tests](../../tests/interpreter.cpp) cover custom classes, source changes, optional hardware and unchanged upstream examples.
 
 ## Compile unchanged individual modules
 
@@ -42,7 +65,13 @@ target/release/fc module --class ForwardingAgeLogic --param n=24 "$boom/lsu/lsu.
 
 The compiler selects the named class, accepts integer constructor or inherited values, elaborates the supported Chisel statements, builds MLIR directly and writes `build/modules/CLASS.sv`. It does not read the port. These standalone builds have no cluster-level Lean obligations. Unsupported class bodies such as `BoomCore` fail. The [Scala subset](../native/scala.cpp) covers IO, register and wire construction, vectors, conditionals, integer loops, selected sequence operations and recursive hardware functions used by these examples. For `RocketALU`, the Scala class is `ALU`. The compiler evaluates its inherited IO, operator definitions, tuple bindings, feature conditionals, lookup tables, reductions and bit operations. Specify RV32 or RV64 via `xLen`, and use 0 or 1 for each feature flag.
 
-## Build the 64-tile cluster
+## Build 64 Big Rocket tiles
+
+`make check-rocket` uses the [Rocket boundary](../../examples/RocketBoundary.scala), runs the native CDE and Diplomacy evaluators, compiles RocketTile and elaborates 64 instances with independent TileLink interfaces. The native build reads unchanged Rocket Chip and HardFloat sources, the shared bundle schema and the boundary file. It builds its annotations from the Rocket hierarchy and resource. The [entry point](api.cpp) combines the source interpreter for Rocket, Frontend, IBuf, BTB and ShiftQueue with native constructors for the TileLink network, memory system, FP units and other modules. The [FPU](rocket_fpu.inc) evaluates pipe predicates, latencies, scoreboard state and writeback from the upstream expressions. Rocket and BOOM share the page-table walker, PMP, HardFloat operations, CSR logic and decoder minimization.
+
+The [reference comparison](../../tests/verify_rocket.py) generates Scala Chisel events from scratch, then compares 127 module interfaces, instance connections and 33 annotations. 122 bodies match byte for byte. The five interpreted modules have differences in temporary names and how hardware expressions are decomposed. [Paired Icarus simulations](../../tests/interpreter_sv.py) compare every output of those modules over 2,000 cycles each. A separate 500-cycle program test compares the full tile, including instruction fetch, arithmetic, branches and MMIO. The tested program retires 281 instructions and stores 42 and 43. Simulation covers only the applied stimuli.
+
+## Build 64 Large BOOM tiles
 
 `make check-hybrid` produces `build/hybrid64/BoomCluster.sv` and imports it with CIRCT to check the 64 instances. The default `fc cold` continues to build the original specialized port. Select `--frontend hybrid` for the source-backed configuration and graph. This defaults to `build/hybrid64`. A native or JVM reference build rejects an explicit `--out` containing a hybrid proof or negotiation report to avoid leaving stale evidence beside unrelated RTL. Both compile one tile and instantiate it 64 times with separate memory interfaces.
 
@@ -90,15 +119,17 @@ for group in ("generatedClasses", "portedClasses"):
 PYTHON
 ```
 
-**Compatibility limit.** Coverage of all 192 entries applies to the pinned Large BOOM tile, including the Rocket components it uses. The compiler reads selected declarations. Some constructors and wiring are implemented in C++, so edits outside the interpreted expressions may be ignored or rejected. The shared bundle schema and annotations were derived from the original design. The frontend lacks a general Scala typechecker, compiler plugin, macro expansion and arbitrary LazyModule execution. It can negotiate the standalone Rocket boundary but cannot generate a complete RocketTile. Other tile configurations require more frontend work.
+**Compatibility limit.** The supported full designs are the pinned homogeneous Large BOOM and Big Rocket configurations. Other Scala Chisel modules can use the supported interpreter subset. Configuration inspection covers more combinations than hardware generation. Some constructors and wiring are implemented in C++, so edits outside interpreted expressions may be ignored or rejected. The frontend lacks a complete Scala typechecker, arbitrary macro and plugin execution, and general support for third-party LazyModules.
 
 ## Verification
 
-* Lean checks [hart IDs](../../formal/HartId.lean) and [TileLink source ID translation](../../formal/Diplomacy.lean) before publication. The generated `Diplomacy.lean` proves that the two negotiated intervals, `[0, 6)` and `[8, 9)`, cannot alias when truncated to the four-bit source port. The proof uses the negotiated graph. RTL routing, coherence and processor correctness remain outside its scope.
+* `make verify-rocket-scala` runs the Rocket comparison and source mutation tests. It requires the Scala toolchain and Icarus. Add `PROVE=1` for a separate CIRCT and Z3 check of the instruction buffer and shift queue. With matching initial register values, the proof compares all outputs and 59 next-state register values for every binary input including reset. The [checker](../../tests/interpreter_sv.py) matches state by name and width, with an explicit mapping from `_reg` to `nBufValid` in IBuf. It assumes two-state logic and excludes power-up and X/Z behavior.
+
+* Lean checks [hart IDs](../../formal/HartId.lean) and [TileLink source ID translation](../../formal/Diplomacy.lean) before publication. The generated `Diplomacy.lean` proves that the two negotiated intervals, `[0, 6)` and `[8, 9)`, cannot alias when truncated to the four-bit source port. Rocket uses the disjoint intervals `[0, 2)` and `[2, 3)` on its two-bit source port. [Address proofs](../../src/address.rs) also check that exactly one region matches every physical address and that its fast test agrees with the negotiated address set. RTL routing, coherence and processor correctness remain outside its scope.
 * `make verify-meta` runs evaluator, negotiation, module and mutation tests. It removes the manifest and every class file from a temporary port and checks the complete circuit against the original. It also forces a failure of the second Lean proof and checks publication is blocked.
 * As part of `make verify-meta`, [the arbiter test](../../tests/arbiter.py) translates the generated priority logic into `build/meta/Arbiter.lean`. Lean checks the chosen index, payload source, output validity and all handshakes for 25 specializations at eight fan-ins, including wider cache tests. This is a test of the generated statements before CIRCT lowering. The translation and the downstream compiler remain trusted.
-* [The decoder test](../../tests/decoder.py) exports the source truth tables and the minimized terms from the native generators. Lean checks 71 branch, instruction and system output bits over all 32-bit instructions, subject to each table's specified bits and defaults. It also checks all 152 output bits at every mapped CSR address. This covers the 12-bit address table. Unmapped addresses, virtualization, classification and subsequent selection are outside this proof. These checks run in `make verify-meta` and exclude the translator, emitted wiring and CIRCT.
+* [The decoder test](../../tests/decoder.py) exports the source truth tables and the minimized terms from the native generators. Lean checks 132 branch, instruction, floating-point and system output bits over all 32-bit instructions, subject to each table's specified bits and defaults. It also checks all 152 output bits at every mapped CSR address. This covers the 12-bit address table. Unmapped addresses, virtualization, classification and subsequent selection are outside this proof. These checks run in `make verify-meta` and exclude the translator, emitted wiring and CIRCT.
 * `make verify-datapath` applies eight edits to temporary Scala sources. It requires each edit to change native events and compares the cumulative result against Scala Chisel with the edited classes recompiled. This is a differential test, separate from the timed workload.
-* `make check-jvm-free` rebuilds the tools in isolation and compiles both native paths. `make boot-hybrid` runs a program on one tile with three different hart IDs.
-* `make verify-config` requires the optional Scala reference. It compares selected constructor fields, including queue parameters and cache geometry, across 14 configurations. It also checks negotiated channel widths, ID sets and interrupt counts for both tile families, plus standalone AMOALU events at 32, 64 and 128 bits. The integer ALU comparison covers all 16 combinations of register width, Zbb, Zbs and conditional zero.
+* `make check-jvm-free` rebuilds the tools in isolation and compiles all three native configurations with JVM launchers blocked. For the Rocket run it also removes the BOOM sources and annotations. `make boot-hybrid` runs a program on one tile with three different hart IDs.
+* `make verify-config` requires the optional Scala reference. It compares selected constructor fields, including queue parameters and cache geometry, across 14 configurations. It also checks negotiated channel widths, ID sets and interrupt counts for both tile families, plus standalone AMOALU events at 32, 64 and 128 bits. The integer ALU comparison covers all 16 combinations of register width, Zbb, Zbs and conditional zero. Icarus checks all 4,096 input combinations for three four-bit lanes of the multi-file RotatingXor example against the Scala build.
 * [The benchmark protocol](../README.md) explains the independent Scala baseline, direct event and RTL comparisons, timing boundaries and results.
