@@ -24,6 +24,39 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Compile a reusable Chisel module or ChipyardSystem generator without elaborating RTL.
+    CompileGenerator {
+        /// Chisel class name, or ChipyardSystem for the native Rocket/BOOM platform.
+        #[arg(long)]
+        top: String,
+        /// Scala source files or directories. For a system, pass one upstream source root.
+        #[arg(long, required = true, num_args = 1.., value_name = "PATH")]
+        sources: Vec<PathBuf>,
+        /// Replace the system's Scala Diplomacy binding graph.
+        #[arg(long, value_name = "FILE.scala")]
+        fabric: Option<PathBuf>,
+        /// Bundle a reusable Chisel module for the optional memory-mapped peripheral slot.
+        #[arg(long, value_name = "MODULE.fcgen")]
+        peripheral: Option<PathBuf>,
+        #[arg(long, value_name = "FILE.fcgen")]
+        output: PathBuf,
+    },
+    /// Check a generator archive and print its interface and contents.
+    InspectGenerator { generator: PathBuf },
+    /// Elaborate a compiled generator for a JSON or YAML product specification.
+    Elaborate {
+        generator: PathBuf,
+        #[arg(long, value_name = "FILE")]
+        spec: PathBuf,
+        /// Product directory. Defaults to build/products/<spec name>.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long, default_value = "systemverilog", value_parser = ["systemverilog"])]
+        emit: String,
+        /// Every published product requires Lean verification.
+        #[arg(long, default_value = "lean4", value_parser = ["lean4"])]
+        verify: String,
+    },
     /// Evaluate upstream CDE configuration or a complete tile boundary without the JVM.
     Config {
         /// Scala Config expression. Omit to evaluate the selected design and negotiate edges.
@@ -302,9 +335,61 @@ fn lower(
     })
 }
 
+fn generator_driver() -> Command {
+    let mut cmd = Command::new("python3");
+    cmd.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("cold/chipyard/generator.py"));
+    cmd
+}
+
 fn main() -> Result<()> {
     let start = Instant::now();
     let (entry, output) = match Cli::parse().action {
+        Action::CompileGenerator {
+            top,
+            sources,
+            fabric,
+            peripheral,
+            output,
+        } => {
+            let mut cmd = generator_driver();
+            cmd.arg("compile")
+                .arg("--top")
+                .arg(top)
+                .arg("--output")
+                .arg(output);
+            if let Some(graph) = fabric {
+                cmd.arg("--fabric").arg(graph);
+            }
+            if let Some(module) = peripheral {
+                cmd.arg("--peripheral").arg(module);
+            }
+            return checked(cmd.arg("--").args(sources));
+        }
+        Action::InspectGenerator { generator } => {
+            return checked(generator_driver().arg("inspect").arg("--").arg(generator))
+        }
+        Action::Elaborate {
+            generator,
+            spec,
+            out,
+            ..
+        } => {
+            let data = fs::read(&spec).with_context(|| format!("reading {}", spec.display()))?;
+            ensure!(data.len() <= 1 << 20, "product spec exceeds 1 MiB");
+            // Parse YAML into its own mapping first so duplicate keys fail.
+            // JSON uses the same schema and duplicate-key policy.
+            let value: serde_yaml::Value = serde_yaml::from_slice(&data)
+                .with_context(|| format!("parsing {}", spec.display()))?;
+            let mut stream = tempfile::tempfile()?;
+            serde_json::to_writer(&mut stream, &value)?;
+            std::io::Seek::rewind(&mut stream)?;
+            let mut cmd = generator_driver();
+            cmd.arg("elaborate").stdin(stream);
+            if let Some(path) = out {
+                cmd.arg("--out").arg(path);
+            }
+            return checked(cmd.arg("--").arg(generator));
+        }
         Action::Config {
             expression,
             upstream,

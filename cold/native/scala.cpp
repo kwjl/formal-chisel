@@ -2,6 +2,7 @@
 // expressions and for loops run here. Hardware expressions produce the same
 // module records as DirectEvents.scala, including source-ordered connects.
 #include "scala.h"
+#include "library_ir.h"
 
 #include <algorithm>
 #include <bit>
@@ -1527,7 +1528,84 @@ public:
 };
 } // namespace
 
+string library_ir::compileSyntax(string_view text) {
+  auto tokens = lex(text);
+  tokens.pop_back();
+  // Count the children of each group so the runtime can reconstruct a syntax
+  // tree without searching for matching delimiters or realigning line spans.
+  std::vector<unsigned> counts(tokens.size() + 1);
+  std::vector<size_t> parents{tokens.size()};
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    auto token = tokens[i].text;
+    if (token == ")" || token == "}" || token == "]") {
+      if (parents.size() < 2 ||
+          closeOf(tokens[parents.back()].text) != token.front())
+        error(tokens[i].line, "unmatched closing delimiter");
+      parents.pop_back();
+    } else {
+      ++counts[parents.back()];
+      if (closeOf(token)) {
+        if (parents.size() > maxDepth)
+          error(tokens[i].line, "too many nested delimiters");
+        parents.push_back(i);
+      }
+    }
+  }
+  if (parents.size() != 1)
+    error(tokens[parents.back()].line, "unclosed group");
+  string data;
+  data.reserve(tokens.size() * 3);
+  put(data, counts.back());
+  auto prev = text.data();
+  unsigned line = 1;
+  for (size_t i = 0; i < tokens.size(); ++i) {
+    const auto &t = tokens[i];
+    if (t.text == ")" || t.text == "}" || t.text == "]")
+      continue;
+    put(data, t.text.data() - prev);
+    put(data, t.text.size());
+    put(data, t.line - line);
+    if (closeOf(t.text))
+      put(data, counts[i]);
+    prev = t.text.data() + t.text.size();
+    line = t.line;
+  }
+  return data;
+}
+
+static std::shared_ptr<const std::vector<string>> cachedTokens(View source) {
+  using namespace library_ir;
+  if (!active || source.size() < 64)
+    return {};
+  const auto &index = active->byText;
+  auto found = index.find(source);
+  if (found == index.end())
+    return {};
+  const Unit &unit = *found->second;
+  std::call_once(unit.once, [&] {
+    struct Flat {
+      vector<string> items;
+      void begin(View text, unsigned, char) { items.emplace_back(text); }
+      void end(char close) { items.emplace_back(1, close); }
+    } flat;
+    flat.items.reserve(unit.syntax.size() / 3);
+    Syntax syntax{{unit.syntax}, unit.text};
+    syntax.group(flat);
+    syntax.finish();
+    unit.flat = std::make_shared<const vector<string>>(std::move(flat.items));
+  });
+  return unit.flat;
+}
+
+std::shared_ptr<const std::vector<string>> sharedScalaTokens(View source) {
+  if (auto compiled = cachedTokens(source))
+    return compiled;
+  return std::make_shared<const std::vector<string>>(scalaTokens(source));
+}
+
 std::vector<std::string> scalaTokens(std::string_view source) {
+  if (auto compiled = cachedTokens(source))
+    return *compiled;
   auto tokens = lex(source);
   tokens.pop_back();
   std::vector<std::string> result;

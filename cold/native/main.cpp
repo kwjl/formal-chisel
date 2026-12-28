@@ -4,6 +4,7 @@
 #include "../meta/diplomacy.h"
 #include "../meta/interpreter.h"
 #include "../meta/shuttle.h"
+#include "library_ir.h"
 #include "program.h"
 #include "scala.h"
 #include <algorithm>
@@ -628,10 +629,37 @@ int main(int argc, char **argv) {
   try {
     if (argc < 2)
       error("missing source directory or command");
+    if (string_view(argv[1]) == "--library") {
+      if (argc < 5)
+        error("usage: chisel --library artifact virtual-root command ...");
+      native::loadUpstreamLibrary(argv[2], argv[3]);
+      argc -= 3;
+      argv += 3;
+    }
     string_view mode = argv[1];
     Program program;
     string output;
-    if (mode == "--shuttle") {
+    if (mode == "--compile-library") {
+      if (argc < 4 || argc % 2)
+        error("usage: chisel --compile-library root output [key path]...");
+      map<string, filesystem::path> extra;
+      for (int i = 4; i < argc; i += 2)
+        if (!extra.emplace(argv[i], argv[i + 1]).second)
+          error("duplicate library input");
+      native::compileUpstreamLibrary(argv[2], argv[3], extra);
+      return 0;
+    } else if (mode == "--compile-module") {
+      if (argc < 5)
+        error("usage: chisel --compile-module output top source.scala...");
+      vector<filesystem::path> files(argv + 4, argv + argc);
+      native::upstream::compileModuleGenerator(files, argv[3], argv[2]);
+      return 0;
+    } else if (mode == "--inspect-module") {
+      if (argc != 3)
+        error("usage: chisel --inspect-module artifact");
+      cout << native::upstream::moduleGeneratorSignature(argv[2]) << "\n";
+      return 0;
+    } else if (mode == "--shuttle") {
       if (argc != 7)
         error("usage: chisel --shuttle sources nch-directory retireWidth "
               "report.json output.fcb");
@@ -647,7 +675,17 @@ int main(int argc, char **argv) {
                    : native::upstream::inspect(argv[2], argv[3]))
            << "\n";
       return 0;
-    } else if (mode == "--fabric") {
+    } else if (mode == "--fabric" || mode == "--fabric-mmio") {
+      int peripheral = 0;
+      if (mode == "--fabric-mmio") {
+        if (argc < 6)
+          error("expected a 4 KiB peripheral base address");
+        peripheral = native::program_detail::integer(argv[2]);
+        if (peripheral < 0x10000000 || (peripheral & 4095))
+          error("peripheral must be page-aligned in [0x10000000, 0x80000000)");
+        ++argv;
+        --argc;
+      }
       if (argc < 5 || argc > 68)
         error("usage: chisel --fabric fabric.scala memoryBytes sources...");
       auto number = [](const char *s) {
@@ -661,8 +699,17 @@ int main(int argc, char **argv) {
       string scala = "val clients = Seq(";
       bool coherent = false;
       for (int i = 4; i < argc; ++i) {
-        auto name = "tile" + to_string(i - 4);
-        int count = number(argv[i]);
+        // A hart's identity is independent of the crossbar binding order.
+        string_view arg = argv[i];
+        int id = i - 4;
+        if (size_t colon = arg.find(':'); colon != string_view::npos) {
+          id = native::program_detail::integer(arg.substr(0, colon));
+          if (id < 0 || id >= argc - 4)
+            error("invalid fabric hart ID");
+          arg.remove_prefix(colon + 1);
+        }
+        auto name = "tile" + to_string(id);
+        int count = native::program_detail::integer(arg);
         if (count < 1 || count > 16)
           error("invalid tile source limit");
         coherent |= count > 1;
@@ -680,6 +727,9 @@ int main(int argc, char **argv) {
           {0x10000, 0xffff, "UNCACHED", true, {}, {}, access, {}, {}, 0},
           {0x2000000, 0xffff, "UNCACHED", false, {}, {}, mmio, mmio, mmio, 0},
           {0xc000000, 0x3ffffff, "UNCACHED", false, {}, {}, mmio, mmio, mmio, 0}};
+      if (peripheral)
+        bus.regions.push_back({unsigned(peripheral), 0xfff, "UNCACHED", false,
+                               {}, {}, mmio, mmio, mmio, 0});
       graph.manager("manager", {{bus.regions, 16, coherent ? 16u : 0u, 1}});
       elaborate(graph, scala + ")\n" + native::program_detail::read(argv[2]));
       bus.edges = graph.resolve();
@@ -689,39 +739,64 @@ int main(int argc, char **argv) {
       static_cast<Bundle &>(bus) = bus.edges.back();
       cout << bus.json() << "\n";
       return 0;
-    } else if (mode == "--hybrid" || mode == "--system-tile") {
-      bool system = mode == "--system-tile";
-      if (argc != (system ? 8 : 7))
+    } else if (mode == "--hybrid" || mode == "--system-tile" ||
+               mode == "--product-tile") {
+      bool product = mode == "--product-tile";
+      bool system = mode != "--hybrid";
+      if (argc != (product ? 9 : system ? 8 : 7))
         error("usage: chisel --hybrid sources design.scala spec report "
-              "output.fcb | --system-tile ... output.fcb count");
+              "output.fcb | --system-tile ... count | --product-tile ... count config");
       int tiles = system ? native::program_detail::integer(argv[7]) : 64;
-      program = native::upstream::hybrid(argv[2], argv[3], argv[4], argv[5], tiles);
+      if (product && !*argv[8])
+        error("empty CDE configuration");
+      program = native::upstream::hybrid(argv[2], argv[3], argv[4], argv[5],
+                                        tiles, product ? argv[8] : "");
       output = argv[6];
-    } else if (mode == "--module" || mode == "--generate") {
-      if (argc < 5)
+    } else if (mode == "--module" || mode == "--generate" || mode == "--run-module") {
+      bool compiled = mode == "--run-module";
+      if (argc < (compiled ? 4 : 5))
         error("usage: chisel --generate output.fcb class file.scala... "
-              "[param=integer ...]");
+              "[param=integer ...] | --run-module output.fcb artifact [param=integer ...]");
       output = argv[2];
-      auto top = native::program_detail::name(argv[3]);
       vector<filesystem::path> files;
       map<string, int> params;
+      map<string, vector<int64_t>> sequences;
       for (int i = 4; i < argc; ++i) {
         string_view arg = argv[i];
-        if (arg.ends_with(".scala")) {
+        if (mode != "--module" && arg.starts_with("--sequence=")) {
+          auto [field, path] = native::program_detail::split(arg.substr(11), "=");
+          string key = native::program_detail::name(field);
+          auto data = native::program_detail::read(path);
+          if (data.size() % 4 || data.size() > 65536 * 4 ||
+              sequences.contains(key) || params.contains(key))
+            error("invalid or duplicate little-endian word sequence " + key);
+          auto &words = sequences[key];
+          for (size_t i = 0; i < data.size(); i += 4) {
+            int64_t value = 0;
+            for (unsigned j = 0; j < 4; ++j)
+              value |= int64_t(uint8_t(data[i+j])) << (8*j);
+            words.push_back(value);
+          }
+          continue;
+        }
+        if (!compiled && arg.ends_with(".scala")) {
           files.emplace_back(arg);
           continue;
         }
         auto [key, value] = native::program_detail::split(arg, "=");
-        if (key.empty() ||
+        if (key.empty() || sequences.contains(string(key)) ||
             !params.emplace(string(key), native::program_detail::integer(value))
                  .second)
           error("empty or duplicate parameter " + string(key));
       }
-      if (files.empty())
+      if (!compiled && files.empty())
         error("expected at least one .scala file");
-      if (mode == "--generate") {
-        program = native::upstream::interpret(files, top, params);
+      if (compiled) {
+        program = native::upstream::runModuleGenerator(argv[3], params, sequences);
+      } else if (mode == "--generate") {
+        program = native::upstream::interpret(files, argv[3], params, sequences);
       } else {
+        auto top = native::program_detail::name(argv[3]);
         program.top = top;
         program.annotations = "[]";
         auto &cls = program.classes[top];

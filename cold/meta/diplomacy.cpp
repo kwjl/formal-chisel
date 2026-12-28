@@ -1764,6 +1764,9 @@ struct BoundaryParser {
 
   Boundary run() {
     s.seek({"class", "Boundary"});
+    bool parameterized = s.peek(1) == "hartCount";
+    if (parameterized)
+      s.match({"(", "hartCount", ":", "Int", ")"});
     s.match({"(", "implicit", "p", ":", "Parameters", ")", "extends",
              "LazyModule", "with", "BindingScope", "{"});
     s.match({"val", "tiles", "=", "p", "(", "TilesLocated", "(", "InSubsystem",
@@ -1778,12 +1781,18 @@ struct BoundaryParser {
     s.need(id);
     s.need("}");
     s.match({"require", "(", "tiles", ".", "size", "=="});
-    auto count = s.number();
+    auto tileCount = [&]() -> unsigned {
+      if (!parameterized)
+        return s.number();
+      s.need("hartCount");
+      return params.tileIds.size();
+    };
+    auto count = tileCount();
     s.match({"&&", "tiles", ".", "map", "(", "_", ".", "tileParams", ".",
              "tileId", ")", "==", "("});
     unsigned start = s.number();
     s.need("until");
-    unsigned stop = s.number();
+    unsigned stop = tileCount();
     s.match({")", ")"});
     require(count && count == params.tileIds.size() && start <= stop &&
                 count == stop - start,

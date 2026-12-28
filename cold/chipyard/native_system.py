@@ -111,15 +111,28 @@ def namespace_rocket(out):
     p.write_text(rtl)
 
 
-def negotiate(out, tiles, limits):
+def negotiate(out, tiles, limits, *, product=None):
     size = 0x40000 if tiles[0].startswith("sodor") else 0x10000000
-    result = json.loads(subprocess.check_output(
-        [TOOLS / "chisel", "--fabric", HERE / "Fabric.scala", str(size), *map(str, limits)]))
+    command = [TOOLS / "chisel", "--fabric", HERE / "Fabric.scala"]
+    clients = list(map(str, limits))
+    if product:
+        size = product.memory
+        mode = ["--fabric-mmio", str(product.peripheral["address"])] if product.peripheral else ["--fabric"]
+        command = [*product.command, *mode, product.root / "Fabric.scala"]
+        clients = [f"{i}:{limits[i]}" for i in product.order]
+    result = json.loads(subprocess.check_output([*command, str(size), *clients]))
     ports = result["edges"][:-1]
+    if product:
+        # Keep the resolved crossbar slot. Index the edges by global hart
+        # identity so the linker can route any valid port permutation.
+        ports.sort(key=lambda edge: int(edge["source"].removeprefix("tile")))
+        result["edges"][:-1] = ports
     if (result["dataBits"] != 128 or len(ports) != len(tiles) or
             sorted(p["sinkPort"] for p in ports) != list(range(len(tiles)))):
         raise ValueError("Incompatible system fabric")
     result["tiles"] = tiles
+    if product and product.peripheral:
+        result["peripheral"] = product.peripheral
     for i, p in enumerate(ports):
         if p["source"] != "tile" + str(i) or p["endSourceId"] != limits[i]:
             raise ValueError("Unexpected source binding")
@@ -127,29 +140,43 @@ def negotiate(out, tiles, limits):
     return result
 
 
-def platform(work, out, bus):
+def platform(work, out, bus, *, product=None):
+    def run(name, *args):
+        directory = work / name
+        directory.mkdir()
+        events = directory / "events.fcb"
+        if product:
+            cmd = ["--run-module", events, product.assets / (name + ".ir")]
+        else:
+            cmd = ["--generate", events, name, HERE / (name + ".scala")]
+        subprocess.run([TOOLS / "chisel", *cmd, *args], check=True)
+        subprocess.run([TOOLS / "direct", events, "fast"], cwd=directory, check=True)
+        return contents(directory)
+
     raw = (out / "bootrom.bin").read_bytes()
-    # Form each beat from four 32-bit literals (the host parser takes i64).
-    words = []
-    for pos in range(0, len(raw), 16):
-        lanes = [int.from_bytes(raw[i:i + 4], "little") for i in range(pos, pos + 16, 4)]
-        words.append("Cat(" + ", ".join(f"{v}.U(32.W)" for v in reversed(lanes)) + ")")
-
-    def select(region):
+    # Compose little-endian 32-bit words into bus beats inside Chisel. Only
+    # the data and negotiated parameters vary across generator invocations.
+    words = work / "boot-words.bin"
+    words.write_bytes(raw + bytes(-len(raw) % 16))
+    params = [f"--sequence=bootWords={words}", f"cacheLines={product.lines if product else 1024}"]
+    regions = bus["regions"].copy()
+    if "peripheral" in bus:
+        window = regions.pop()
+        if window["base"] != bus["peripheral"]["address"] or window["mask"] != 4095:
+            raise ValueError("Incorrect MMIO window")
+        params.append(f"peripheralPage={window['base'] >> 12}")
+    for name, region in zip(("ram", "rom", "clint", "plic"), regions, strict=True):
         off = region["mask"].bit_length()
-        return f"(a(31,{off}) === {region['base'] >> off}.U)"
-
-    memory, rom, *devices = bus["regions"]
-    scala = (HERE / "NativePlatform.scala").read_text()
-    scala = scala.replace("InMemory", select(memory)).replace("InBootROM", select(rom))
-    scala = scala.replace("InDevices", " || ".join(map(select, devices))).replace("BootWords", ",\n".join(words))
-    body = generate(work / "platform", "NativePlatform", scala)
+        if region["mask"] != (1 << off) - 1 or region["base"] & region["mask"]:
+            raise ValueError("Non-contiguous or unaligned address window")
+        params.extend([f"{name}Lo={off}", f"{name}Prefix={region['base'] >> off}"])
+    body = run("NativePlatform", *params)
     data = re.findall(r"128'h([a-fA-F0-9]+)", body.split("'{", 1)[1].split("};", 1)[0])
     actual = b"".join(int(x, 16).to_bytes(16, "little") for x in reversed(data))
     if actual[:len(raw)] != raw:
         raise ValueError("CIRCT boot ROM differs from the expected program and device tree")
     (out / "NativePlatform.sv").write_text(body)
-    axi = generate(work / "axi", "NativeAXI", (HERE / "NativeAXI.scala").read_text())
+    axi = run("NativeAXI")
     (out / "NativeAXI.sv").write_text(axi)
     return axi
 
@@ -159,9 +186,9 @@ def instance(module, name, ports):
     return f"  {module} {name} (\n    {bindings}\n  );\n"
 
 
-def coherent(out, bus, boundaries):
+def coherent(out, bus, boundaries, assets=HERE):
     name = "NativeCoherence.sv"
-    shutil.copyfile(HERE / name, out / name)
+    shutil.copyfile(assets / name, out / name)
     count = len(bus["tiles"])
     hdr = (out / name).read_text().split(");", 1)[0]
     ports = re.findall(r"(input|output) wire \[N-1:0\](\[\d+:0\])? (auto_buffer_out_\w+)", hdr)
@@ -207,7 +234,7 @@ def manager(bus):
     return f"  NativeCoherence #(.N({len(bus['tiles'])}){extra}) manager (.*);\n"
 
 
-def wrapper(out, bus, boundaries, axi):
+def wrapper(out, bus, boundaries, axi, assets=HERE):
     count = len(bus["tiles"])
     first = bus["tiles"][0]
     master = {}
@@ -234,17 +261,33 @@ def wrapper(out, bus, boundaries, axi):
   wire [127:0] wdata, rdata, mem_rdata, device_rdata;
 """
     if boundaries:
-        rtl += coherent(out, bus, boundaries)
+        rtl += coherent(out, bus, boundaries, assets)
     else:
         adapter = "NativeIbex" if first == "ibex" else "NativeCVA6"
         shutil.copyfile(HERE / f"{adapter}.sv", out / f"{adapter}.sv")
         rtl += f"  {adapter} tile_0 (.*);\n  assign fault = 1'b0;\n"
     sup = int(first != "ibex")
+    valid, data, error = "device_valid", "device_rdata", "device_error"
+    if "peripheral" in bus:
+        module = bus["peripheral"]["top"]
+        page = bus["peripheral"]["address"] >> 12
+        valid, data, error = "device_valid && !selected", "onboard_data", "onboard_error"
+        rtl += f"""  wire [127:0] onboard_data, auxiliary_data;
+  wire onboard_error, auxiliary_error;
+  wire selected = address[31:12] == 20'h{page:x};
+  assign device_rdata = selected ? auxiliary_data : onboard_data;
+  assign device_error = selected ? auxiliary_error : onboard_error;
+  {module} peripheral (
+    .clock(clock), .reset(reset), .io_valid(device_valid && selected),
+    .io_address(address[11:0]), .io_wdata(wdata), .io_wmask(wmask),
+    .io_rdata(auxiliary_data), .io_error(auxiliary_error)
+  );
+"""
     rtl += f"""  NativeDevices #(.N({count}), .SUPERVISOR({sup})) devices (
     .clock(clock), .reset(reset), .external_irq(external_irq),
     .msip(msip), .mtip(mtip), .meip(meip), .seip(seip),
-    .valid(device_valid), .address(address), .wdata(wdata), .wmask(wmask),
-    .rdata(device_rdata), .error(device_error)
+    .valid({valid}), .address(address), .wdata(wdata), .wmask(wmask),
+    .rdata({data}), .error({error})
   );
 """
     common = {"clock": "clock", "reset": "reset", "io_address": "address", "io_wmask": "wmask"}
@@ -297,12 +340,18 @@ theorem tile_sources : Platform.Separate {width} [(0, {boundary["endSourceId"]})
     return top
 
 
-def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False):
-    if core == "mixed":
+def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, product=None):
+    if product:
+        if scala_tile:
+            raise ValueError("Cannot mix a generator library with the JVM frontend")
+        tiles = product.tiles
+    elif core == "mixed":
         tiles = ["rocket"] * (count - count // 2) + ["boom"] * (count // 2)
     else:
         tiles = [core] * count
-    write_tree(out, tiles)
+    assets = product.assets if product else HERE
+    write_tree(out, tiles, product.memory if product else 0x10000000,
+               product.peripheral if product else None)
     if core in sodor:
         import sodor_system
         return sodor_system.build(out, *sodor[core], bus=negotiate(out, tiles, [1]))
@@ -310,12 +359,19 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False):
         work = Path(tmp)
         files, boundaries = [], {}
         bus = None
-        lowering = None
-        if core in TILES:
+        lowerings = []
+        if product:
+            futures = {k: pool.submit(product.tile, k, work / k, out) for k in dict.fromkeys(tiles)}
+            for kind, future in futures.items():
+                boundaries[kind] = future.result()
+                lowerings.append(pool.submit(lower_tile, kind, work / kind, out, "fast"))
+                files.append(TILE_NAMES[kind] + ".sv")
+            limits = [boundaries[k]["endSourceId"] for k in tiles]
+        elif core in TILES:
             # The fabric needs negotiated IDs, not the tile's SystemVerilog.
             # Both frontends use the same schedule and join before linking.
             boundary = elaborate_tile(core, count, work / core, out, upstream, scala_tile)
-            lowering = pool.submit(lower_tile, core, work / core, out, "fast")
+            lowerings.append(pool.submit(lower_tile, core, work / core, out, "fast"))
             boundaries[core] = boundary
             limits = [boundary["endSourceId"]] * count
             files.append(TILE_NAMES[core] + ".sv")
@@ -333,23 +389,23 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False):
             futures = {k: pool.submit(compile_tile, k, tiles.count(k), work / k, out, upstream, scala_tile)
                        for k in dict.fromkeys(tiles)}
             boundaries = {k: job.result() for k, job in futures.items()}
-            if len(boundaries) == 2:
-                namespace_rocket(out)
             files.extend(TILE_NAMES[k] + ".sv" for k in boundaries)
             limits = [boundaries[k]["endSourceId"] for k in tiles]
         if bus is None:
-            bus = negotiate(out, tiles, limits)
-        axi = platform(work, out, bus)
-        if lowering:
+            bus = negotiate(out, tiles, limits, product=product)
+        axi = platform(work, out, bus, product=product)
+        for lowering in lowerings:
             lowering.result()
-        shutil.copyfile(HERE / "NativeDevices.sv", out / "NativeDevices.sv")
-        wrapper(out, bus, boundaries, axi)
+        if len(boundaries) == 2:
+            namespace_rocket(out)
+        shutil.copyfile(assets / "NativeDevices.sv", out / "NativeDevices.sv")
+        wrapper(out, bus, boundaries, axi, assets)
         files.extend(p.name for p in sorted(out.glob("Native*.sv")) if p.name != "NativeSystem.sv")
         (out / "filelist.f").write_text("\n".join(files + ["NativeSystem.sv"]) + "\n")
     return "NativeSystem"
 
 
-def certificate(out, tiles):
+def certificate(out, tiles, memory=0x10000000, cache_lines=1024, order=None):
     """Bind the proof to the emitted hart wiring, FDT and resolved bus."""
     sv = (out / "NativeSystem.sv").read_text()
     bus = json.loads((out / "fabric.json").read_text())
@@ -381,10 +437,38 @@ def certificate(out, tiles):
             raise ValueError("Missing CPU adapter")
         ids = list(map(int, re.findall(r"\.hart_id_i\((?:32|64)'d(\d+)\)", (out / f"{name}.sv").read_text())))
     from native_tree import platform as tree, serialize
-    dts, dtb = serialize(tree(tiles))
+    peripheral = bus.get("peripheral")
+    if peripheral:
+        base = peripheral["address"]
+        if (f"wire selected = address[31:12] == 20'h{base >> 12:x};" not in sv or
+                f"  {peripheral['top']} peripheral (" not in sv or
+                (bus["regions"][-1]["base"], bus["regions"][-1]["mask"]) != (base, 4095)):
+            raise ValueError("Peripheral routing mismatch")
+    dts, dtb = serialize(tree(tiles, memory, peripheral))
     if (ids != list(range(count)) or (out / "system.dts").read_text() != dts or
             (out / "system.dtb").read_bytes() != dtb or not (out / "bootrom.bin").read_bytes().endswith(dtb)):
         raise ValueError("Native hart ID or device tree mismatch")
+    geometry = ""
+    if tiles[0] in TILES:
+        ram = bus["regions"][0]
+        if (ram["base"], ram["mask"] + 1) != (0x80000000, memory):
+            raise ValueError("Memory map disagrees with the device tree")
+        slots = [e["sinkPort"] for e in bus["edges"][:-1]]
+        if order is not None and [slots[i] for i in order] != list(range(count)):
+            raise ValueError("Negotiated port order differs from the specification")
+        rtl = (out / "NativePlatform.sv").read_text()
+        (shape,) = re.findall(r"^module lines_(\d+)x(\d+)\(", rtl, re.M)
+        depth, entry = map(int, shape)
+        # 128 bits of data, the rest of the row is tag storage. Four
+        # address bits select a byte in the 16-byte sector.
+        index = cache_lines.bit_length() - 1
+        geometry = f"""
+def slots : List Nat := {slots}
+theorem slots_unique : slots.Nodup := by decide
+theorem slots_bound : slots.all (fun i => decide (i < {count})) = true := by decide
+theorem cache_geometry : {depth} = 2^{index} ∧ {index} + ({entry} - 128) + 4 = 32 ∧
+    16 * {depth} = {16 * cache_lines} := by decide
+"""
     ranges = sorted((e["sourceOffset"], e["endSourceId"]) for e in bus["edges"][:-1])
     width = bus["sourceBits"]
     regions = sorted((r["base"], r["mask"] + 1) for r in bus["regions"])
@@ -408,24 +492,21 @@ theorem sources_separate : Platform.Separate {width} sources :=
   Platform.checked (by decide)
 theorem addresses_separate : Platform.Separate 32 addresses :=
   Platform.checked (by decide)
-{proof}end NativeSystem
+{geometry}{proof}end NativeSystem
 """
 
 
-def verify(out, core, count, lean):
-    tiles = [core] * count
-    if core == "mixed":
+def verify(out, core, count, lean, *, product=None):
+    tiles = product.tiles if product else [core] * count
+    if not product and core == "mixed":
         tiles = ["rocket"] * (count - count // 2) + ["boom"] * (count // 2)
-    proof = certificate(out, tiles)
+    proof = (certificate(out, tiles, product.memory, product.lines, product.order)
+             if product else certificate(out, tiles))
+    if product and product.peripheral:
+        proof += product.proof.removeprefix("import Std")
     with ThreadPoolExecutor(max_workers=1) as pool:
         job = pool.submit(lean, out, "Platform.lean", proof)
-        checker = TOOLS / "check-sv"
-        if checker.is_file() and not os.getenv("CIRCT_VERILOG"):
-            inputs = (out / "filelist.f").read_text().splitlines()
-            subprocess.run([checker, "NativeSystem", *inputs], cwd=out, check=True)
-        else:
-            subprocess.run([circt_verilog(), "--import-only", "--single-unit", "-DSYNTHESIS",
-                            "--top=NativeSystem", "@filelist.f", "-o", os.devnull], cwd=out, check=True)
+        check_rtl(out, "NativeSystem")
         job.result()
     if core.startswith("sodor"):
         import sodor
@@ -436,3 +517,13 @@ def verify(out, core, count, lean):
     elif core == "cva6":
         import cva6
         lean(out, "MemoryMap.lean", cva6.proof(out))
+
+
+def check_rtl(out, top):
+    checker = TOOLS / "check-sv"
+    if checker.is_file() and not os.getenv("CIRCT_VERILOG"):
+        inputs = (out / "filelist.f").read_text().splitlines()
+        subprocess.run([checker, top, *inputs], cwd=out, check=True)
+    else:
+        subprocess.run([circt_verilog(), "--import-only", "--single-unit", "-DSYNTHESIS",
+                        f"--top={top}", "@filelist.f", "-o", os.devnull], cwd=out, check=True)

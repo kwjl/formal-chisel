@@ -28,7 +28,7 @@ def main():
         for name in ("src", "formal", "cold/native", "cold/direct", "cold/boom", "cold/meta"):
             shutil.copytree(ROOT / name, work / name)
         (work / "cold/chipyard").mkdir()
-        for name in ("build.py", "sources.py", "native_tree.py", "native_system.py", "Fabric.scala",
+        for name in ("build.py", "sources.py", "generator.py", "native_tree.py", "native_system.py", "Fabric.scala",
                      "system.lock", "vexii_sources.py", "NativeAXI.scala", "NativePlatform.scala", "NativeCoherence.sv", "NativeDevices.sv"):
             shutil.copy2(ROOT / "cold/chipyard" / name, work / "cold/chipyard" / name)
         # Only the pinned binary dependencies are provisioned. In particular
@@ -111,6 +111,11 @@ def main():
         subprocess.run(["python3", "cold/chipyard/build.py", "--native-system",
                         "--cores", "boom3", "shuttle", "shuttle3", "vexii"],
                        cwd=work, env=env, check=True)
+        driver = work / "target/release/fc"
+        package = work / "chipyard.fcgen"
+        subprocess.run([driver, "compile-generator", "--top", "ChipyardSystem",
+                        "--sources", ".tools/upstream", "--output", package],
+                       cwd=work, env=env, check=True)
         # Check that Rocket can stand alone without even BOOM source files
         shutil.rmtree(work / ".tools/upstream/boom")
         rocket = work / "build/rocket64"
@@ -146,6 +151,24 @@ def main():
             cwd=ROOT,
             check=True,
         )
+        # Leave the compiler, proofs and runtime in place, but remove the
+        # original sources and platform primitives from this isolated copy.
+        shutil.rmtree(work / ".tools/upstream")
+        shutil.rmtree(work / "cold/src")
+        shutil.rmtree(work / "cold/meta")
+        shutil.rmtree(work / "examples")
+        for ext in ("*.scala", "*.sv"):
+            for source in (work / "cold/chipyard").glob(ext):
+                source.unlink()
+        for name in ("mixed.yaml", "boom64.yaml"):
+            out_dir = work / "detached" / Path(name).stem
+            subprocess.run([driver, "elaborate", package, "--spec", ROOT / "examples/products" / name,
+                            "--out", out_dir], cwd=work, env=env, check=True)
+        detached = work / "detached/boom64"
+        for item in json.loads((system / "manifest.json").read_text())["sha256"]:
+            if (system / item).read_bytes() != (detached / item).read_bytes():
+                raise SystemExit(f"Detached generator changed BOOM-64 {item}")
+        print("PASS: detached JVM-free generator produced mixed and matched 64-hart products")
         if log.exists():
             raise SystemExit("Unexpected tool invocation " + log.read_text())
         out = work / "build/cold64"

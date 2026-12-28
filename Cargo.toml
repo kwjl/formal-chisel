@@ -15,3 +15,4 @@ tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 blake3 = { version = "1.8.9", features = ["rayon", "mmap"] }
+serde_yaml = { package = "serde_yaml_ng", version = "0.10" }

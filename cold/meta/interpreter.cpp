@@ -219,10 +219,36 @@ struct Scope {
     return nullptr;
   }
 };
+struct ConstructorPlan;
 struct Decl {
   string name, kind, path;
   bool product = false;
   Code constructor, context, parents, body;
+  const ConstructorPlan *plan = nullptr;
+};
+struct Formal {
+  string name;
+  bool mut;
+  Code type, fallback;
+};
+struct Method {
+  string name;
+  bool lazy, overrides;
+  vector<Code> groups;
+  Code expr;
+};
+// At compile time separate bindings that enter scope before any hardware
+// is constructed from the ordered statements with elaboration side effects.
+// A method's lexical environment is always captured at instance creation.
+struct BlockPlan {
+  vector<Decl> locals;
+  vector<Method> methods;
+  vector<Code> work;
+};
+struct ConstructorPlan {
+  vector<Formal> formals;
+  BlockPlan block;
+  bool hasApply;
 };
 using Args = vector<pair<string, V>>;
 struct Circuit {
@@ -349,6 +375,29 @@ struct Interpreter {
   map<string, std::function<bool(const Args &)>> linkedArguments;
   std::function<void(const V &, const V &)> decoder;
   map<Scope *, map<string, Decl>> localClasses;
+  Scope *localOwner(Scope *s, const string &name) const {
+    if (!localClasses.empty())
+      for (; s; s = s->outer)
+        if (auto it = localClasses.find(s);
+            it != localClasses.end() && it->second.contains(name))
+          return s;
+    return nullptr;
+  }
+  const Decl *product(Scope *s, const string &name) const {
+    auto *owner = localOwner(s, name);
+    const auto &table = owner ? localClasses.at(owner) : classes;
+    auto d = table.find(name);
+    return d != table.end() && d->second.product ? &d->second : nullptr;
+  }
+  bool implicitApply(Scope *s, const string &name) const {
+    if (!product(s, name))
+      return false;
+    auto obj = objects.find(name);
+    if (obj == objects.end() || localOwner(s, name))
+      return true;
+    const auto &d = obj->second;
+    return d.plan ? !d.plan->hasApply : find(d.body, "apply") == d.body.size();
+  }
   Decl parseDecl(Code code, const string &path);
   map<string, vector<int>> expectedArgs;
   map<string, string> aliases;
@@ -407,6 +456,15 @@ struct Interpreter {
   }
   std::deque<Source> sources;
   std::deque<Scope> scopes;
+  // Only artifact callers require exhaustively checked user bindings. Track
+  // inherited parameters at their leaf, so tile.width cannot hide tile.wdith.
+  bool strictInputs = false;
+  map<pair<size_t, string>, string> unusedInputs;
+  const V &readValue(Scope *s, const string &name) {
+    if (strictInputs)
+      unusedInputs.erase({s->id, name});
+    return s->vars.at(name);
+  }
   map<string, Decl> classes, objects;
   map<string, Scope *> objectValues;
   map<string, vector<pair<string, V>>> layouts;
@@ -518,8 +576,10 @@ struct Interpreter {
   V binary(string key, V a, V b);
   V primitive(string id, vector<V> args, string bind);
   void read(const fs::path &path);
-  void inputs(const map<string, int> &args);
-  void bind(Scope *s, Code params, Args args, bool top = false);
+  void inputs(const map<string, int> &args,
+              const map<string, vector<int64_t>> &sequences = {});
+  void bind(Scope *s, Code params, Args args, bool top = false,
+            const ConstructorPlan *plan = nullptr);
   V instantiate(string name, Args args, bool root = false);
   V construct(string name, Args args, Scope *local = nullptr);
   void init(const Decl &d, Scope *s, Args args, set<string> &seen,
@@ -574,6 +634,7 @@ struct Interpreter {
   }
   V block(Scope *s, Code c, const Decl *owner = nullptr,
           Initializers *defer = nullptr);
+  BlockPlan prepareBlock(Code c, const Decl *owner);
   V statements(Scope *s, const vector<Code> &work);
   V statement(Scope *s, Code c);
   Args arguments(Scope *s, Code c);
@@ -632,7 +693,7 @@ V Interpreter::select(V x, const string &key) {
   if (x.kind == V::Object || x.kind == V::Instance) {
     require(x.env && x.env->vars.contains(key),
             "unknown member " + x.name + "." + key);
-    auto m = x.env->vars.at(key);
+    auto m = readValue(x.env, key);
     if (x.kind == V::Instance && m.kind == V::Signal) {
       m.name = x.name + "." + key;
       m.flip = !m.flip;
@@ -699,7 +760,7 @@ V Interpreter::select(V x, const string &key) {
 }
 
 vector<V> Interpreter::items(V x) {
-  if (x.kind == V::List && x.name == "Array")
+  if (x.kind == V::List && (x.name == "Array" || x.name == "InputSeq"))
     return arrays.at(x.i);
   if (x.kind == V::List || x.kind == V::Option)
     return x.items;
@@ -729,7 +790,8 @@ V Interpreter::subscript(V x, vector<V> args) {
   if (mixed.contains(x.ty))
     return select(x, to_string(i.count()));
   if (x.kind == V::List) {
-    const auto &xs = x.name == "Array" ? arrays.at(x.i) : x.items;
+    const auto &xs =
+        x.name == "Array" || x.name == "InputSeq" ? arrays.at(x.i) : x.items;
     if (i.kind == V::Int) {
       require(size_t(i.count()) < xs.size(), "collection index out of range");
       return xs.at(i.count());
@@ -958,10 +1020,11 @@ V Interpreter::binary(string k, V a, V b) {
     return list({a, b});
   if ((k == "==" || k == "!=") && a.kind == V::Object && b.kind == V::Object) {
     bool equal = a.env == b.env;
-    if (!equal && a.name == b.name && classes.contains(a.name) &&
-        classes.at(a.name).product) {
+    auto *d = a.env ? product(a.env->outer, a.name) : nullptr;
+    if (!equal && d && b.env && a.name == b.name &&
+        d == product(b.env->outer, b.name)) {
       equal = true;
-      for (auto field : split(classes.at(a.name).constructor)) {
+      for (auto field : split(d->constructor)) {
         auto key = field.front().text;
         equal &= binary("==", a.env->vars.at(key), b.env->vars.at(key)).truth();
       }
@@ -1784,7 +1847,8 @@ Decl Interpreter::parseDecl(Code input, const string &path) {
   return d;
 }
 
-void Interpreter::inputs(const map<string, int> &params) {
+void Interpreter::inputs(const map<string, int> &params,
+                         const map<string, vector<int64_t>> &sequences) {
   for (auto &[key, n] : params) {
     auto *s = &global;
     size_t pos = 0;
@@ -1794,6 +1858,8 @@ void Interpreter::inputs(const map<string, int> &params) {
       if (end == string::npos) {
         require(s->vars.emplace(field, n).second,
                 "conflicting parameter " + key);
+        if (strictInputs)
+          unusedInputs.emplace(std::make_pair(s->id, field), key);
         break;
       }
       auto &value = s->vars[field];
@@ -1818,6 +1884,18 @@ void Interpreter::inputs(const map<string, int> &params) {
       }
     }
   }
+  // Input sequences live in the collection arena so an indexed ROM read
+  // copies one literal, not the full boot image. Updates require an Array.
+  for (const auto &[key, words] : sequences) {
+    require(words.size() <= 65536, "input sequence too large: " + key);
+    vector<V> values(words.begin(), words.end());
+    auto seq = array(std::move(values));
+    seq.name = "InputSeq";
+    require(global.vars.emplace(ident(key), std::move(seq)).second,
+            "conflicting parameter " + key);
+    if (strictInputs)
+      unusedInputs.emplace(std::make_pair(global.id, key), key);
+  }
   for (auto &[_, d] : objects)
     if (d.kind == "package") {
       set<string> visited;
@@ -1840,7 +1918,25 @@ Args Interpreter::arguments(Scope *s, Code c) {
   }
   return result;
 }
-void Interpreter::bind(Scope *s, Code params, Args args, bool top) {
+static Formal formal(Code c) {
+  Reader field{c};
+  field.take("override");
+  field.take("private");
+  field.take("val");
+  bool mut = field.take("var");
+  auto key = ident(field.next().text);
+  field.need(":");
+  auto at = find(field.code, "=");
+  require(at, "missing parameter type");
+  Code fallback;
+  if (at < field.code.size()) {
+    fallback = field.code.subspan(at + 1);
+    require(!fallback.empty(), "missing parameter default for " + key);
+  }
+  return {std::move(key), mut, field.code.first(at), fallback};
+}
+void Interpreter::bind(Scope *s, Code params, Args args, bool top,
+                       const ConstructorPlan *plan) {
   if (!params.empty() && params[0].text == "implicit") {
     for (auto param : split(params.subspan(1))) {
       Reader r{param};
@@ -1850,7 +1946,7 @@ void Interpreter::bind(Scope *s, Code params, Args args, bool top) {
       if (r.take("Parameters"))
         s->vars[id] = V(V::Params, id);
       else if (global.vars.contains(id))
-        s->vars[id] = global.vars.at(id);
+        s->vars[id] = readValue(&global, id);
       else
         reject("missing implicit parameter " + id);
     }
@@ -1862,17 +1958,8 @@ void Interpreter::bind(Scope *s, Code params, Args args, bool top) {
   for (auto &[key, value] : args)
     if (!key.empty())
       require(named.emplace(key, value).second, "duplicate argument " + key);
-  for (auto c : split(params)) {
-    Reader field{c};
-    field.take("override");
-    field.take("private");
-    field.take("val");
-    bool mut = field.take("var");
-    auto key = ident(field.next().text);
-    field.need(":");
-    auto at = find(field.code, "=");
-    auto type = field.code.first(at);
-    require(!type.empty(), "missing parameter type");
+  auto assign = [&](const Formal &arg) {
+    const auto &[key, mut, type, fallback] = arg;
     V v;
     if (pos < args.size() && args[pos].first.empty())
       v = args[pos++].second;
@@ -1880,16 +1967,21 @@ void Interpreter::bind(Scope *s, Code params, Args args, bool top) {
       v = named.at(key);
       named.erase(key);
     } else if (top && global.vars.contains(key)) {
-      v = global.vars.at(key);
+      v = readValue(&global, key);
+      if (v.name == "InputSeq" || (standalone && type[0].text == "Seq"))
+        require(v.name == "InputSeq" && type.size() == 2 &&
+                    type[0].text == "Seq" && type[1].text == "[" &&
+                    type[1].args.size() == 1 && type[1].args[0].text == "Long",
+                "expected Seq[Long] binding for " + key);
       if (type.size() == 1 && (type[0].text == "T" || type[0].text == "Data" ||
                                type[0].text == "UInt")) {
         require(v.count() > 0, "type argument needs positive UInt width");
         v = data(bits(v.count()));
       }
     } else {
-      require(at < field.code.size(),
+      require(!fallback.empty(),
               "missing constructor or method argument " + key);
-      v = evaluate(s, field.code.subspan(at + 1));
+      v = evaluate(s, fallback);
     }
     if (type.size() == 1) {
       auto &t = type[0].text;
@@ -1909,12 +2001,31 @@ void Interpreter::bind(Scope *s, Code params, Args args, bool top) {
     s->vars[key] = std::move(v);
     if (mut)
       s->mutableVars.insert(key);
-  }
+  };
+  if (plan) {
+    for (const auto &arg : plan->formals)
+      assign(arg);
+  } else
+    for (auto c : split(params))
+      assign(formal(c));
   require(named.empty() &&
               (pos == args.size() ||
                std::all_of(args.begin() + pos, args.end(),
                            [](auto &a) { return !a.first.empty(); })),
           "unknown or extra argument");
+}
+
+static bool implicitConstructor(const Decl &d) {
+  return !d.constructor.empty() && d.constructor.front().text == "implicit";
+}
+static Code initializerBody(const Decl &d) {
+  Code body = d.body;
+  if (!body.empty() && body.front().text == "this") {
+    auto n = find(body, "=>");
+    require(n < body.size(), "invalid self type");
+    body = body.subspan(n + 1);
+  }
+  return body;
 }
 
 void Interpreter::init(const Decl &d, Scope *s, Args args, set<string> &seen,
@@ -1924,7 +2035,7 @@ void Interpreter::init(const Decl &d, Scope *s, Args args, set<string> &seen,
     require(d.kind == "trait", "cyclic or duplicate parent " + d.name);
     return;
   }
-  bind(s, d.constructor, std::move(args), root);
+  bind(s, d.constructor, std::move(args), root, d.plan);
   if (d.product) {
     V self(V::Object, d.name);
     self.env = s;
@@ -1984,12 +2095,7 @@ void Interpreter::init(const Decl &d, Scope *s, Args args, set<string> &seen,
     if (!parents.code.empty())
       parents.need("with");
   }
-  Code body = d.body;
-  if (!body.empty() && body.front().text == "this") {
-    auto n = find(body, "=>");
-    require(n < body.size(), "invalid self type");
-    body = body.subspan(n + 1);
-  }
+  Code body = initializerBody(d);
   // Only the outermost initializer runs the inherited bodies. RawModule
   // supplies no implicit clock or reset, and may declare ports named either.
   if (defer == &initializers && seen.contains("RawModule")) {
@@ -2017,10 +2123,7 @@ V Interpreter::construct(string name, Args args, Scope *local) {
             "unexpected linked type arguments for " + name);
     return data(typeLinks.at(name));
   }
-  auto *owner = local;
-  while (owner && (!localClasses.contains(owner) ||
-                   !localClasses.at(owner).contains(name)))
-    owner = owner->outer;
+  auto *owner = localOwner(local, name);
   require(owner || classes.contains(name), "unknown class " + name);
   auto *s = scope(owner ? owner : &global);
   auto &decl = owner ? localClasses.at(owner).at(name) : classes.at(name);
@@ -2032,17 +2135,19 @@ V Interpreter::construct(string name, Args args, Scope *local) {
   };
   if (!args.empty() && args.front().second.kind == V::Int &&
       firstType(decl.constructor, "Range")) {
-    auto work = decl.body;
-    while (!work.empty()) {
-      Reader aux{statementOf(work)};
-      if (!aux.take("def") || !aux.take("this"))
+    BlockPlan scanned;
+    if (!decl.plan)
+      scanned = prepareBlock(decl.body, &decl);
+    auto &body = decl.plan ? decl.plan->block : scanned;
+    for (const auto &method : body.methods) {
+      if (method.name != "this" || method.groups.size() != 1)
         continue;
-      auto formals = aux.need("(");
+      auto formals = method.groups.front();
       if (!firstType(formals, "Int"))
         continue;
       auto *local = scope(s->outer);
       bind(local, formals, std::move(args));
-      aux.need("=");
+      Reader aux{method.expr};
       Reader delegate{aux.is("{") ? aux.need("{") : aux.code};
       delegate.need("this");
       args = arguments(local, delegate.need("("));
@@ -2269,7 +2374,7 @@ V Interpreter::build(const string &name, Args args, string bind) {
 
 V Interpreter::lookup(Scope *s, string key) {
   if (auto where = s->lookup(key))
-    return where->vars.at(key);
+    return readValue(where, key);
   if (objects.contains(key)) {
     if (!objectValues.contains(key)) {
       auto *env = scope(&global);
@@ -3107,11 +3212,8 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
   } else {
     if (r.is("["))
       r.need("[");
-    if (!s->lookup(id) && classes.contains(id) && classes.at(id).product &&
-        r.is("(") &&
-        (!objects.contains(id) ||
-         find(objects.at(id).body, "apply") == objects.at(id).body.size()))
-      v = construct(id, arguments(s, r.need("(")));
+    if (r.is("(") && !s->lookup(id) && implicitApply(s, id))
+      v = construct(id, arguments(s, r.need("(")), s);
     else if (s->lookup(id) ||
              (objects.contains(id) && id != "Decoupled" && id != "Valid"))
       v = lookup(s, id);
@@ -3208,11 +3310,12 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
       v = result.items[2];
       continue;
     }
-    if (method == "copy" && v.kind == V::Object && classes.contains(v.name) &&
-        classes.at(v.name).product) {
+    if (method == "copy" && v.kind == V::Object) {
+      auto *d = product(v.env->outer, v.name);
+      require(d, "copy requires a case class");
       Args args;
       auto supplied = arguments(s, r.need("("));
-      auto params = split(classes.at(v.name).constructor);
+      auto params = split(d->constructor);
       size_t pos = 0;
       for (auto param : params) {
         Reader field{param};
@@ -3235,7 +3338,7 @@ V Interpreter::evaluate(Scope *s, Code c, string bindName) {
                 "extra positional argument to copy");
         args.push_back(supplied[pos]);
       }
-      v = construct(v.name, std::move(args), s);
+      v = construct(v.name, std::move(args), v.env->outer);
       continue;
     }
     if (method == "decode" && decoder && v.ty == "IntCtrlSigs") {
@@ -3911,9 +4014,8 @@ V Interpreter::statement(Scope *s, Code code) {
   return evaluate(s, code);
 }
 
-V Interpreter::block(Scope *s, Code body, const Decl *owner,
-                     Initializers *defer) {
-  vector<Code> work;
+BlockPlan Interpreter::prepareBlock(Code body, const Decl *owner) {
+  BlockPlan plan;
   // Scala local methods may be called before their textual definitions.
   while (!body.empty()) {
     auto code = statementOf(body);
@@ -3923,23 +4025,21 @@ V Interpreter::block(Scope *s, Code body, const Decl *owner,
       if (r.is("["))
         r.need("[");
     }
+    bool product = r.take("case");
     if (r.is("class")) {
-      auto d = parseDecl(r.code, owner ? owner->path : "local");
-      require(localClasses[s].emplace(d.name, d).second,
-              "duplicate local class " + d.name);
+      plan.locals.push_back(parseDecl(r.code, owner ? owner->path : "local"));
+      plan.locals.back().product = product;
       continue;
     }
     bool lazy = r.take("lazy");
     if (lazy)
       r.need("val");
     else if (!r.take("def")) {
-      work.push_back(code);
+      plan.work.push_back(code);
       continue;
     }
     auto id = ident(r.next().text);
-    V fn(V::Function, id);
-    fn.lazy = lazy;
-    fn.env = s;
+    Method fn{id, lazy, find(code, "override") < code.size(), {}, {}};
     if (r.is("["))
       r.need("[");
     while (r.is("("))
@@ -3953,8 +4053,29 @@ V Interpreter::block(Scope *s, Code body, const Decl *owner,
     r.need("=");
     fn.expr = r.code;
     require(!fn.expr.empty(), "missing body for " + id);
+    plan.methods.push_back(std::move(fn));
+  }
+  return plan;
+}
+V Interpreter::block(Scope *s, Code body, const Decl *owner,
+                     Initializers *defer) {
+  BlockPlan scanned;
+  auto *plan = owner ? owner->plan : nullptr;
+  if (!plan)
+    scanned = prepareBlock(body, owner);
+  const auto &prepared = plan ? plan->block : scanned;
+  for (const auto &d : prepared.locals)
+    require(localClasses[s].emplace(d.name, d).second,
+            "duplicate local class " + d.name);
+  for (const auto &method : prepared.methods) {
+    const auto &id = method.name;
+    V fn(V::Function, id);
+    fn.lazy = method.lazy;
+    fn.env = s;
+    fn.groups = method.groups;
+    fn.expr = method.expr;
     if (s->vars.contains(id) && s->vars.at(id).kind == V::Function &&
-        find(code, "override") < code.size()) {
+        method.overrides) {
       if (!s->vars.contains("super")) {
         V parent(V::Object, "super");
         parent.env = scope(nullptr);
@@ -3971,10 +4092,13 @@ V Interpreter::block(Scope *s, Code body, const Decl *owner,
     s->vars[id] = fn;
   }
   if (defer) {
-    defer->emplace_back(owner, std::move(work));
+    if (plan)
+      defer->emplace_back(owner, prepared.work);
+    else
+      defer->emplace_back(owner, std::move(scanned.work));
     return {};
   }
-  return statements(s, work);
+  return statements(s, prepared.work);
 }
 V Interpreter::statements(Scope *s, const vector<Code> &work) {
   V result;
@@ -3988,10 +4112,72 @@ V Interpreter::statements(Scope *s, const vector<Code> &work) {
   }
   return result;
 }
+#include "module_ir.inc"
 } // namespace
 
+void compileModuleGenerator(const vector<fs::path> &files, const string &top,
+                            const fs::path &out) {
+  require(!files.empty(), "expected Scala source files");
+  Program p;
+  Interpreter i(p);
+  for (const auto &file : files)
+    i.read(file);
+  require(i.classes.contains(top) && i.classes.at(top).kind == "class",
+          "unknown top module " + top);
+  ModuleWriter writer{i};
+  library_ir::put(writer.data, top);
+  writer.count(i.classes.size() + i.objects.size());
+  for (auto *table : {&i.classes, &i.objects})
+    for (const auto &[name, decl] : *table)
+      try {
+        writer.declaration(decl);
+      } catch (const std::exception &ex) {
+        reject(decl.path + " (" + name + ") " + ex.what());
+      }
+  std::ofstream file(out, std::ios::binary);
+  file.exceptions(std::ios::failbit | std::ios::badbit);
+  file.write(writer.data.data(), writer.data.size());
+  file.close();
+}
+
+string moduleGeneratorSignature(const fs::path &artifact) {
+  ModuleReader reader(artifact);
+  Program p;
+  Interpreter i(p);
+  reader.load(i);
+  string result = "{\"top\":\"" + p.top + "\",\"parameters\":[";
+  for (const auto &f : i.classes.at(p.top).plan->formals) {
+    if (result.back() != '[')
+      result += ',';
+    result += "{\"name\":\"" + f.name +
+              "\",\"type\":" + displayExpression(f.type) + ",\"required\":";
+    if (f.fallback.empty())
+      result += "true";
+    else
+      result += "false,\"default\":" + displayExpression(f.fallback);
+    result += '}';
+  }
+  return result + "]}";
+}
+
+Program runModuleGenerator(const fs::path &artifact,
+                           const map<string, int> &params,
+                           const map<string, vector<int64_t>> &sequences) {
+  ModuleReader reader(artifact);
+  Program p;
+  Interpreter i(p);
+  reader.load(i);
+  i.strictInputs = true;
+  i.inputs(params, sequences);
+  i.instantiate(p.top, {}, true);
+  if (!i.unusedInputs.empty())
+    reject("unknown or unused parameter " + i.unusedInputs.begin()->second);
+  return p;
+}
+
 Program interpret(const vector<fs::path> &files, const string &top,
-                  const std::map<string, int> &params) {
+                  const std::map<string, int> &params,
+                  const std::map<string, vector<int64_t>> &sequences) {
   Program p;
   Interpreter i(p);
   require(!files.empty(), "expected Scala source files");
@@ -3999,7 +4185,7 @@ Program interpret(const vector<fs::path> &files, const string &top,
   i.program.annotations = "[]";
   for (auto &file : files)
     i.read(file);
-  i.inputs(params);
+  i.inputs(params, sequences);
   i.instantiate(top, {}, true);
   return p;
 }

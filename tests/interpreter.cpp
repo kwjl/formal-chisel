@@ -293,6 +293,11 @@ void parameters(TemporarySources &src) {
     }
   )");
   auto p = interpret({file}, "Sampling", {{"w", 5}, {"ExtraBits", 3}});
+  auto image = src.directory / "Sampling.bin";
+  compileModuleGenerator({file}, "Sampling", image);
+  auto replay = runModuleGenerator(image, {{"w", 5}, {"ExtraBits", 3}});
+  require(p.classes.at("Sampling").body == replay.classes.at("Sampling").body,
+          "implicit and inherited bindings survive compilation");
   const auto &body = p.classes.at("Sampling").body;
   require(std::count_if(body.begin(), body.end(),
                         [](const string &s) {
@@ -494,6 +499,84 @@ void diplomacyBody(const Tree &tree, TemporarySources &src) {
               contains(edited, "Switch", "d[2] := b[2]"),
           "crossbar wiring follows the Scala implementation");
 }
+void reusableGenerator(TemporarySources &src) {
+  auto helpers = src.write("Operators.scala", R"(
+    trait Operators {
+      def combine(xs: Seq[UInt])(f: (UInt, UInt) => UInt) = xs.reduce(f)
+    }
+  )");
+  auto top = src.write("Reusable.scala", R"(
+    class Reusable(n: Int, width: Int = 8) extends Module with Operators {
+      require(n > 1)
+      case class Shape(w: Int = width, count: Int = n)
+      val shape = Shape().copy(w = width + tile.extra)
+      val xs = IO(Input(Vec(shape.count, UInt(shape.w.W))))
+      val y = IO(Output(UInt(shape.w.W)))
+      y := combine(Seq.tabulate(shape.count) { i => xs(i) }) { (a, b) => a ^ b }
+    }
+  )");
+  using Params = std::map<string, int>;
+  Params small{{"n", 2}, {"tile.extra", 0}};
+  Params large{{"n", 5}, {"width", 15}, {"tile.extra", 1}};
+  auto a = interpret({top, helpers}, "Reusable", small);
+  auto b = interpret({top, helpers}, "Reusable", large);
+  auto path = src.directory / "Reusable.bin";
+  compileModuleGenerator({top, helpers}, "Reusable", path);
+  auto bytes = program_detail::read(path);
+  compileModuleGenerator({helpers, top}, "Reusable", path);
+  require(bytes == program_detail::read(path) &&
+              bytes.find(src.directory.string()) == string::npos,
+          "generator depends on input ordering or absolute path");
+  fs::remove(top);
+  fs::remove(helpers);
+  require(
+      moduleGeneratorSignature(path) ==
+          R"({"top":"Reusable","parameters":[{"name":"n","type":"Int","required":true},{"name":"width","type":"Int","required":false,"default":"8"}]})",
+      "compiled parameter names, types and unevaluated defaults");
+  auto compare = [&](const Params &args, const Program &expected) {
+    auto generated = runModuleGenerator(path, args);
+    auto &got = generated.classes.at("Reusable");
+    auto &ref = expected.classes.at("Reusable");
+    require(got.ports == ref.ports && got.body == ref.body,
+            "detached generator differs from fresh source elaboration");
+  };
+  require(a.classes.at("Reusable").ports != b.classes.at("Reusable").ports,
+          "different specs should change the elaborated interface");
+  compare(small, a);
+  compare(large, b);
+  compare(small, a);
+  auto bad = small;
+  bad["tile.exra"] = 1;
+  rejects([&] { runModuleGenerator(path, bad); }, "tile.exra");
+  bad = small;
+  bad["widht"] = 7;
+  rejects([&] { runModuleGenerator(path, bad); }, "widht");
+  bad = small;
+  bad["n"] = 1;
+  rejects([&] { runModuleGenerator(path, bad); }, "failed Scala requirement");
+  rejects([&] { runModuleGenerator(path, {}); }, "missing constructor");
+  src.write("Reusable.bin", bytes + "x");
+  rejects([&] { runModuleGenerator(path, small); }, "trailing data");
+  src.write("Reusable.bin", bytes.substr(0, bytes.size() - 1));
+  rejects([&] { runModuleGenerator(path, small); }, "truncated");
+  src.write("Reusable.bin", "bad-magic");
+  rejects([&] { runModuleGenerator(path, small); }, "incompatible");
+  auto word = src.write("Word.scala", R"(
+    class Word(words: Seq[Long], index: Int) extends Module {
+      val y = IO(Output(UInt(32.W)))
+      y := words(index).U(32.W)
+    }
+  )");
+  compileModuleGenerator({word}, "Word", path);
+  fs::remove(word);
+  require(moduleGeneratorSignature(path).find("Seq[Long]") != string::npos,
+          "generic constructor type in signature");
+  auto rom =
+      runModuleGenerator(path, {{"index", 1}}, {{"words", {0, 0xffffffffLL}}});
+  require(contains(rom, "Word", "4294967295.U(32.W)"),
+          "compiled Seq[Long] lost high word bit");
+}
+
 void examples(const Tree &tree, TemporarySources &src) {
   auto r = tree.rocket / "rocket", u = tree.rocket / "util";
   auto file = tree.boom / "ifu/bpd/ras.scala";
@@ -580,6 +663,7 @@ int main(int argc, char **argv) {
     custom(files);
     arraysAndRawModules(files);
     parameters(files);
+    reusableGenerator(files);
     linkedGenerators(Tree(argv[1]), files);
     templateIsolation(files);
     diplomacyBody(Tree(argv[1]), files);

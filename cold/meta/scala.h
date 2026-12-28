@@ -28,7 +28,7 @@ class Scala {
 
 public:
   explicit Scala(string_view source)
-      : tokens(std::make_shared<const vector<string>>(scalaTokens(source))) {}
+      : tokens(sharedScalaTokens(source)) {}
   [[noreturn]] void fail(const string &why) const {
     string near;
     for (size_t i = pos; i < std::min(tokens->size(), pos + 10); ++i)

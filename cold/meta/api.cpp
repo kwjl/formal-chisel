@@ -124,7 +124,8 @@ struct Design {
   Boundary boundary;
   bool boomV3 = false;
 
-  Design(const fs::path &sources, const fs::path &file) : tree(sources) {
+  Design(const fs::path &sources, const fs::path &file,
+         string_view productConfig = {}) : tree(sources) {
     string source = readSource(file);
     Scala decl(source);
     // Both packages expose WithNLargeBooms. Resolve the import before
@@ -137,9 +138,26 @@ struct Design {
       }
       imports.next();
     }
-    decl.seek("def design(): RawModule = { implicit val p: Parameters =");
-    string expr = decl.before("val boundary = LazyModule(new Boundary)");
-    cfg = meta::evaluate(sources, expr, 16, 64, 10, boomV3);
+    if (productConfig.empty()) {
+      decl.seek("def design(): RawModule = { implicit val p: Parameters =");
+      string expr = decl.before("val boundary = LazyModule(new Boundary)");
+      cfg = meta::evaluate(sources, expr, 16, 64, 10, boomV3);
+    } else {
+      // Resolve the complete CDE chain before projecting it onto a single
+      // homogeneous boundary. Hart IDs are inputs to the shared tile, so the
+      // linker retains the global IDs while the boundary uses local indices.
+      cfg = meta::evaluate(sources, productConfig, 16, 64, 10, boomV3);
+      const auto family = file.stem();
+      require(family == "boom" || family == "rocket", "invalid product boundary");
+      std::erase_if(cfg.tiles, [&](const auto &a) {
+        return a.type != (family == "boom" ? "BoomTileAttachParams"
+                                           : "RocketTileAttachParams");
+      });
+      cfg.numTiles = int(cfg.tiles.size());
+      for (int i = 0; i < cfg.numTiles; ++i)
+        cfg.tiles[i].fields.at("tileParams").fields.at("tileId") =
+            meta::Value::integer(i);
+    }
     require(!cfg.tiles.empty(), "no tiles to bind");
     const auto &first = cfg.tiles.front();
     const auto &tile = first.at("tileParams");
@@ -255,9 +273,9 @@ string inspect(const fs::path &sources, const fs::path &design) {
 
 Program hybrid(const fs::path &sources, const fs::path &design,
                const fs::path &spec, const fs::path &report,
-               int tileCount) {
+               int tileCount, string_view productConfig) {
   require(tileCount >= 1 && tileCount <= 64, "expected 1 to 64 tiles");
-  Design d(sources, design);
+  Design d(sources, design, productConfig);
   Program p;
   auto &tree = d.tree;
   auto &b = d.boundary;

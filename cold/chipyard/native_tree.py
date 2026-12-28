@@ -4,7 +4,7 @@ import struct
 from pathlib import Path
 
 
-def platform(tiles):
+def platform(tiles, memory_bytes=0x10000000, peripheral=None):
     cpus = {"#address-cells": 1, "#size-cells": 0, "timebase-frequency": 100000000}
     local, external = [], []
     scratch = tiles[0].startswith("sodor")
@@ -23,10 +23,10 @@ def platform(tiles):
         external += [i + 1, 11]
         if isa.startswith("rv64"):
             external += [i + 1, 9]
-    return {
+    tree = {
         "#address-cells": 1, "#size-cells": 1, "model": "Formal Chisel native system",
         "compatible": "formal-chisel,native", "cpus": cpus,
-        "memory@80000000": {"device_type": "memory", "reg": [0x80000000, 0x40000 if scratch else 0x10000000]},
+        "memory@80000000": {"device_type": "memory", "reg": [0x80000000, 0x40000 if scratch else memory_bytes]},
         "soc": {
             "#address-cells": 1, "#size-cells": 1, "compatible": "simple-bus", "ranges": None,
             "rom@10000": {"compatible": "sifive,rom0", "reg": [0x10000, 0x10000]},
@@ -39,6 +39,12 @@ def platform(tiles):
             },
         },
     }
+    if peripheral:
+        base = peripheral["address"]
+        tree["soc"][f"peripheral@{base:x}"] = {
+            "compatible": "formal-chisel," + peripheral["top"].lower(), "reg": [base, 4096],
+        }
+    return tree
 
 
 def serialize(root):
@@ -88,8 +94,8 @@ def serialize(root):
     return "\n".join(lines) + "\n", header + bytes(16) + tree + names
 
 
-def write_tree(out: Path, tiles: list[str]):
-    dts, dtb = serialize(platform(tiles))
+def write_tree(out: Path, tiles: list[str], memory_bytes=0x10000000, peripheral=None):
+    dts, dtb = serialize(platform(tiles, memory_bytes, peripheral))
     (out / "system.dts").write_text(dts)
     (out / "system.dtb").write_bytes(dtb)
     # RV32 and RV64. Pass a0=mhartid, a1=DTB and jump to 0x80000000.

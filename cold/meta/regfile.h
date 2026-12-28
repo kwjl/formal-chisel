@@ -37,10 +37,38 @@ struct Source {
     std::istringstream input(text);
     for (string line; std::getline(input, line);)
       lines.push_back(line);
+    struct Builder {
+      vector<vector<Node> *> stack;
+      void begin(string_view token, unsigned line, char close) {
+        auto &group = *stack.back();
+        if (!group.empty() &&
+            ((group.back().text == ">" && token == ">") ||
+             (group.back().text == "!" && token == "=") ||
+             (group.back().text == "<" && token == ">"))) {
+          group.back().text += token;
+        } else {
+          group.push_back({string(token), line, {}});
+          if (close)
+            stack.push_back(&group.back().args);
+        }
+      }
+      void end(char close) {
+        if (stack.size() == 1)
+          reject("unbalanced scopes");
+        stack.pop_back();
+        if (library_ir::closeOf(stack.back()->back().text) != close)
+          reject("mismatched delimiters");
+      }
+    } builder{{&root}};
+    if (const auto *unit = library_ir::lookup(path)) {
+      library_ir::Syntax syntax{{unit->syntax}, unit->text};
+      syntax.group(builder);
+      syntax.finish();
+      return;
+    }
     auto tokens = native::scalaTokens(text);
     size_t pos = 0;
     unsigned line = 1;
-    vector<vector<Node> *> stack{&root};
     auto advance = [&] {
       if (pos >= text.size())
         reject("source location lost");
@@ -74,29 +102,14 @@ struct Source {
       }
       if (!string_view(text).substr(pos).starts_with(token))
         reject("cannot align token " + token);
-      auto &group = *stack.back();
-      if (token == ")" || token == "]" || token == "}") {
-        if (stack.size() == 1)
-          reject("unbalanced scopes");
-        stack.pop_back();
-        auto &start = stack.back()->back().text;
-        if ((token == ")" && start != "(") || (token == "]" && start != "[") ||
-            (token == "}" && start != "{"))
-          reject("mismatched delimiters");
-      } else if (!group.empty() &&
-                 ((group.back().text == ">" && token == ">") ||
-                  (group.back().text == "!" && token == "=") ||
-                  (group.back().text == "<" && token == ">"))) {
-        group.back().text += token;
-      } else {
-        group.push_back({token, line, {}});
-        if (token == "(" || token == "[" || token == "{")
-          stack.push_back(&group.back().args);
-      }
+      if (token == ")" || token == "]" || token == "}")
+        builder.end(token.front());
+      else
+        builder.begin(token, line, library_ir::closeOf(token));
       for (size_t i = 0; i < token.size(); ++i)
         advance();
     }
-    if (stack.size() != 1)
+    if (builder.stack.size() != 1)
       reject("incomplete source");
   }
 };

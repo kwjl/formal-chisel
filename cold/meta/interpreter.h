@@ -1,5 +1,6 @@
 #pragma once
 #include "generator.h"
+#include <cstdint>
 #include <variant>
 
 namespace native::upstream {
@@ -7,7 +8,18 @@ namespace native::upstream {
 // names. Other entries bind inherited parameters (including dotted records).
 Program interpret(const std::vector<std::filesystem::path> &files,
                   const std::string &top,
-                  const std::map<std::string, int> &params = {});
+                  const std::map<std::string, int> &params = {},
+                  const std::map<string, vector<int64_t>> &sequences = {});
+// The artifact contains declarations and executable generator syntax. There
+// are no baked parameter values, hardware instances, or references to sources.
+void compileModuleGenerator(const vector<fs::path> &files, const string &top,
+                            const fs::path &out);
+// Describe explicit Scala constructor inputs without evaluating defaults.
+string moduleGeneratorSignature(const fs::path &artifact);
+Program
+runModuleGenerator(const fs::path &artifact,
+                   const std::map<string, int> &params,
+                   const std::map<string, vector<int64_t>> &sequences = {});
 // Import externally elaborated Chisel types and child modules. Arguments
 // are Scala integer values or Chisel data type names. Constructors with a
 // mismatched argument list fail before a child is instantiated.

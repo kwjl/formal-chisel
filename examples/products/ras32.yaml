@@ -1,0 +1,9 @@
+module:
+  name: ras32
+  parameters:
+    nRasEntries: 32
+    vaddrBitsExtended: 40
+  portWidths:
+    io_read_idx: 5
+    io_write_idx: 5
+    io_read_addr: 40

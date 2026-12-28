@@ -1,0 +1,7 @@
+{
+  "module": {
+    "name": "xor_wide",
+    "parameters": {"n": 5, "width": 20},
+    "portWidths": {"io_in_4": 20, "io_out": 20}
+  }
+}

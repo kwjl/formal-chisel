@@ -1,0 +1,8 @@
+{
+  "system": {
+    "name": "rocket_pair",
+    "cores": [{"generator": "BigRocket", "count": 2}],
+    "memory": {"size": "512MiB"},
+    "cache": {"shared": "32KiB"}
+  }
+}

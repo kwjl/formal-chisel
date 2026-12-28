@@ -1,7 +1,14 @@
 // The boot constants and address ranges come from the resolved system graph.
 // A request commits on valid && ready. MMIO never allocates in the shared
 // cache. RAM writes are write-through and invalidate matching read entries.
-class NativePlatform extends Module {
+import chisel3._
+import chisel3.util._
+
+class NativePlatform(
+    bootWords: Seq[Long], cacheLines: Int,
+    ramLo: Int, ramPrefix: Int, romLo: Int, romPrefix: Int,
+    clintLo: Int, clintPrefix: Int, plicLo: Int, plicPrefix: Int,
+    peripheralPage: Int = 0) extends Module {
   val io = IO(new Bundle {
     val valid = Input(Bool())
     val address = Input(UInt(32.W))
@@ -18,22 +25,28 @@ class NativePlatform extends Module {
     val device_error = Input(Bool())
   })
   val a = io.address
-  val ram = InMemory
-  val device = InDevices
-  val rom = InBootROM
+  val ram = a(31, ramLo) === ramPrefix.U
+  val onboard = (a(31, clintLo) === clintPrefix.U) || (a(31, plicLo) === plicPrefix.U)
+  val device = if (peripheralPage == 0) onboard else onboard || (a(31, 12) === peripheralPage.U)
+  val rom = a(31, romLo) === romPrefix.U
   val write = io.wmask.orR
-  val boot = VecInit(Seq(BootWords))
+  val boot = VecInit(Seq.tabulate(bootWords.size / 4) { i =>
+    Cat(bootWords(i * 4 + 3).U(32.W), bootWords(i * 4 + 2).U(32.W),
+        bootWords(i * 4 + 1).U(32.W), bootWords(i * 4).U(32.W))
+  })
   val bootData = Mux(a(15, 4) < boot.length.U, boot(a(15, 4)), 0.U(128.W))
 
-  // Direct-mapped cache of 1024 16-byte sectors. Clear only the valid bits
+  // Direct-mapped cache of 16-byte sectors. Clear only the valid bits
   // at reset. The tag and data arrays have one asynchronous read port.
-  val lines = Mem(1024, UInt(146.W))
-  val index = a(13, 4)
-  val tag = a(31, 14)
+  val tagLo = log2Ceil(cacheLines) + 4
+  val lineBits = 128 + (32 - tagLo)
+  val lines = Mem(cacheLines, UInt(lineBits.W))
+  val index = a(tagLo - 1, 4)
+  val tag = a(31, tagLo)
   val line = lines.read(index)
-  val present = RegInit(0.U(1024.W))
-  val hit = present(index) && line(145, 128) === tag
-  val select = (1.U(1024.W) << index)(1023, 0)
+  val present = RegInit(0.U(cacheLines.W))
+  val hit = present(index) && line(lineBits - 1, 128) === tag
+  val select = (1.U(cacheLines.W) << index)(cacheLines - 1, 0)
   val fill = !write && !hit
   io.mem_valid := io.valid && ram && (write || fill)
   when (io.mem_valid && io.mem_ready) {

@@ -1,0 +1,11 @@
+system:
+  name: boom64
+  cores:
+    - generator: LargeBoom
+      count: 64
+  memory:
+    size: 256MiB
+  cache:
+    shared: 16KiB
+  interconnect:
+    protocol: TileLink

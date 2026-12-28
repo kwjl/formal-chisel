@@ -1,0 +1,8 @@
+system:
+  name: peripheral
+  cores:
+    - generator: BigRocket
+  peripheral:
+    address: 0x10000000
+    parameters:
+      initial: 37

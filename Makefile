@@ -60,6 +60,34 @@ upstream-sources: .tools/upstream/.inputs
 
 hybrid-tools: cold-tools upstream-sources
 
+.PHONY: generators generator-products verify-generators boot-generators bench-generators
+generators: hybrid-tools
+	$(FC) compile-generator --top RotatingXor --sources examples/RotatingXor.scala examples/Lane.scala --output build/generators/rotate.fcgen
+	$(FC) compile-generator --top BoomRAS --sources .tools/upstream/boom/src/main/scala/v4/ifu/bpd/ras.scala --output build/generators/ras.fcgen
+	$(FC) compile-generator --top ProductRegister --sources examples/ProductRegister.scala --output build/generators/device.fcgen
+	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --output build/generators/chipyard.fcgen
+	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --peripheral build/generators/device.fcgen --output build/generators/board.fcgen
+
+generator-products: generators
+	$(FC) elaborate build/generators/rotate.fcgen --spec examples/products/xor-small.yaml
+	$(FC) elaborate build/generators/rotate.fcgen --spec examples/products/xor-wide.json
+	$(FC) elaborate build/generators/ras.fcgen --spec examples/products/ras16.yaml
+	$(FC) elaborate build/generators/ras.fcgen --spec examples/products/ras32.yaml
+	$(FC) elaborate build/generators/chipyard.fcgen --spec examples/products/rocket.json
+	$(FC) elaborate build/generators/chipyard.fcgen --spec examples/products/mixed.yaml
+	$(FC) elaborate build/generators/chipyard.fcgen --spec examples/products/boom64.yaml
+	$(FC) elaborate build/generators/board.fcgen --spec examples/products/peripheral.yaml
+
+verify-generators: hybrid-tools
+	python3 tests/library_ir.py
+	python3 tests/generators.py
+
+boot-generators: hybrid-tools
+	python3 tests/generators.py --boot
+
+bench-generators: hybrid-tools
+	python3 cold/chipyard/bench_system.py --generator --runs 3 --out build/chipyard/bench-generators.json
+
 hybrid: hybrid-tools
 	$(FC) cold --frontend hybrid --out build/hybrid64
 
@@ -86,7 +114,7 @@ verify-datapath: hybrid-tools scala-tools
 	python3 tests/datapath_oracle.py
 
 METAFLAGS := -std=c++20 -O2 -Wall -Wextra -Werror -I cold/native -I cold/meta
-build/meta/test-config: tests/config.cpp cold/meta/config.cpp cold/meta/config.h
+build/meta/test-config: tests/config.cpp cold/meta/config.cpp cold/meta/config.h cold/native/library_ir.h
 	mkdir -p build/meta
 	$(CXX) $(METAFLAGS) tests/config.cpp cold/meta/config.cpp -o $@
 
@@ -98,7 +126,7 @@ build/meta/test-rocket: tests/rocket.cpp cold/native/scala.cpp cold/native/gener
 	mkdir -p build/meta
 	$(CXX) $(METAFLAGS) tests/rocket.cpp cold/native/generic.cpp cold/native/scala.cpp -o $@
 
-build/meta/test-scala: tests/scala.cpp cold/native/scala.cpp cold/native/scala.h
+build/meta/test-scala: tests/scala.cpp cold/native/scala.cpp cold/native/scala.h cold/native/library_ir.h
 	mkdir -p build/meta
 	$(CXX) -std=c++20 -O2 -Wall -Wextra -Werror -I cold/native tests/scala.cpp cold/native/scala.cpp -o $@
 
@@ -108,7 +136,7 @@ build/meta/%.o: cold/meta/%.cpp $(META_HEADERS)
 	mkdir -p build/meta
 	$(CXX) $(METAFLAGS) -c $< -o $@
 
-build/meta/scala.o: cold/native/scala.cpp cold/native/scala.h
+build/meta/scala.o: cold/native/scala.cpp cold/native/scala.h cold/native/library_ir.h
 	mkdir -p build/meta
 	$(CXX) $(METAFLAGS) -c $< -o $@
 

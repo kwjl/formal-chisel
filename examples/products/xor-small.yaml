@@ -1,0 +1,8 @@
+module:
+  name: xor_small
+  parameters:
+    n: 3
+    width: 12
+  portWidths:
+    io_in_2: 12
+    io_out: 12

@@ -2,6 +2,7 @@
 // dependency order. Class bodies remain source statements for the elaborator.
 #pragma once
 
+#include "library_ir.h"
 #include "pla.h"
 
 #include <charconv>
@@ -58,6 +59,8 @@ using View = std::string_view;
 }
 
 inline string read(const std::filesystem::path &file) {
+  if (auto *unit = library_ir::lookup(file))
+    return string(unit->text);
   std::ifstream stream(file, std::ios::binary | std::ios::ate);
   auto size = stream.tellg();
   if (size < 0 || size > 64 * 1024 * 1024)

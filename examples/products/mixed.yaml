@@ -1,0 +1,10 @@
+system:
+  name: mixed
+  config: new WithNLargeBooms(1) ++ new WithNBigCores(2)
+  memory:
+    size: 64MiB
+  cache:
+    shared: 8KiB
+  interconnect:
+    protocol: TileLink
+    portOrder: [2, 0, 1]

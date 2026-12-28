@@ -1,6 +1,7 @@
 // A source evaluator for CDE configuration fragments. Only the selected
 // Config classes, demanded case bodies and their constructor defaults execute.
 #include "config.h"
+#include "../native/library_ir.h"
 #include <algorithm>
 #include <bit>
 #include <cctype>
@@ -372,14 +373,63 @@ int integer(string_view s) {
   return result;
 }
 
+// These are the common CDE import scopes. Both the library compiler and the
+// source fallback use the same lists. Each specialization still executes its
+// own constructors, keys and composition order.
+constexpr string_view rocketFiles[] = {
+    "rocket/Configs.scala", "rocket/RocketCore.scala", "rocket/HellaCache.scala",
+    "rocket/ICache.scala", "rocket/Multiplier.scala", "tile/FPU.scala",
+    "tile/RocketTile.scala", "subsystem/Configs.scala",
+    "subsystem/RocketSubsystem.scala"};
+constexpr string_view boomFiles[] = {
+    "common/config-mixins.scala", "common/parameters.scala",
+    "common/consts.scala", "common/tile.scala",
+    "exu/issue-units/issue-unit.scala", "ifu/fetch-target-queue.scala"};
+
+// CDE splits different operators from the Chisel lexer. Preserve the exact
+// token spelling, line and nesting expected by the configuration evaluator.
+void writeConfigTree(string &out, const vector<Token> &tokens) {
+  using native::library_ir::put;
+  put(out, tokens.size());
+  for (auto &t : tokens) {
+    put(out, t.name);
+    put(out, t.line);
+    if (native::library_ir::closeOf(t.name))
+      writeConfigTree(out, t.children);
+  }
+}
+
+vector<Token> readConfigTree(native::library_ir::Reader &in, unsigned depth = 0) {
+  auto n = in.number();
+  if (depth > native::library_ir::maxDepth || n > in.rest.size() / 3)
+    fail("invalid CDE syntax tree");
+  vector<Token> tokens;
+  for (unsigned i = 0; i < n; ++i) {
+    auto name = in.bytes();
+    auto line = in.number();
+    if (name.empty() || !line || line > native::library_ir::maxSource)
+      fail("invalid CDE token");
+    tokens.push_back({string(name), int(line), {}});
+    if (native::library_ir::closeOf(name))
+      tokens.back().children = readConfigTree(in, depth + 1);
+  }
+  return tokens;
+}
+
 void Evaluator::load(const path &file) {
-  std::ifstream stream(file);
-  if (!stream)
-    fail("cannot open " + file.string());
-  string text((std::istreambuf_iterator<char>(stream)),
-              std::istreambuf_iterator<char>());
   try {
-    files.push_back(Lexer{text}.group());
+    if (auto *unit = native::library_ir::lookup(file)) {
+      native::library_ir::Reader in{unit->config};
+      files.push_back(readConfigTree(in));
+      in.finish();
+    } else {
+      std::ifstream stream(file);
+      if (!stream)
+        fail("cannot open " + file.string());
+      string text((std::istreambuf_iterator<char>(stream)),
+                  std::istreambuf_iterator<char>());
+      files.push_back(Lexer{text}.group());
+    }
     Slice tokens(files.back());
     for (size_t i = 0; i < tokens.size(); ++i) {
       if (tokens[i].name != "class" || i + 2 >= tokens.size())
@@ -474,18 +524,15 @@ void Evaluator::load(const path &file) {
 // Rocket Chip supplies the base parameter classes for both tile families.
 // Bring BOOM into scope on demand, including in mixed Config compositions.
 void Evaluator::importBoom() {
-  if (boom.empty() || !std::filesystem::exists(boom))
+  if (boom.empty() || !native::library_ir::hasDirectory(boom))
     return;
-  for (auto path :
-       {"common/config-mixins.scala", "common/parameters.scala",
-        "common/consts.scala", "common/tile.scala",
-        "exu/issue-units/issue-unit.scala", "ifu/fetch-target-queue.scala"})
+  for (auto path : boomFiles)
     load(boom / path);
   boom.clear();
 }
 
 void Evaluator::importShuttle() {
-  if (shuttle.empty() || !std::filesystem::exists(shuttle))
+  if (shuttle.empty() || !native::library_ir::hasDirectory(shuttle))
     return;
   for (auto file : {"common/Configs.scala", "common/Parameters.scala",
                     "common/Tile.scala", "dmem/DCache.scala"})
@@ -499,11 +546,7 @@ Evaluator::Evaluator(const path &sources, int beat, int blockSize, int bits)
   shuttle = sources / "shuttle/src/main/scala";
   auto rocket = sources / "rocket-chip/src/main/scala";
   predictorSource = rocket / "rocket/BTB.scala";
-  for (auto path :
-       {"rocket/Configs.scala", "rocket/RocketCore.scala",
-        "rocket/HellaCache.scala", "rocket/ICache.scala",
-        "rocket/Multiplier.scala", "tile/FPU.scala", "tile/RocketTile.scala",
-        "subsystem/Configs.scala", "subsystem/RocketSubsystem.scala"})
+  for (auto path : rocketFiles)
     load(rocket / path);
   defaults.emplace("TilesLocated(InSubsystem)", V("Seq"));
   defaults.emplace("NumTiles", V::integer(0));
@@ -1325,3 +1368,19 @@ Config evaluate(const path &sources, string_view expression, int beat,
           lookup("MonitorsEnabled").asBool()};
 }
 } // namespace meta
+
+namespace native::library_ir {
+string compileConfig(string_view key, string_view text) {
+  auto in = [&](string_view prefix, auto &files) {
+    return key.starts_with(prefix) &&
+           std::find(std::begin(files), std::end(files),
+                     key.substr(prefix.size())) != std::end(files);
+  };
+  if (!in("rocket-chip/src/main/scala/", ::meta::rocketFiles) &&
+      !in("boom/src/main/scala/v4/", ::meta::boomFiles))
+    return {};
+  string out;
+  ::meta::writeConfigTree(out, ::meta::Lexer{text}.group());
+  return out;
+}
+} // namespace native::library_ir

@@ -1,0 +1,9 @@
+module:
+  name: ras16
+  parameters:
+    nRasEntries: 16
+    vaddrBitsExtended: 40
+  portWidths:
+    io_read_idx: 4
+    io_write_idx: 4
+    io_read_addr: 40

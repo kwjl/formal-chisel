@@ -59,6 +59,89 @@ target/release/fc module --class BufferedFanIn --param n=3 --param width=17 --pa
     examples/BufferedFanIn.scala "$util/Arbiter.scala" "$util/Decoupled.scala" "$util/Counter.scala"
 ```
 
+## Compile once and elaborate multiple specifications
+
+The [generator workflow](../chipyard/GENERATORS.md) covers the public
+`fc compile-generator`, `fc inspect-generator` and `fc elaborate` commands.
+For example, compile the queue and arbiter example once with its dependencies.
+The following two specifications bind different lane counts, data widths and
+queue depths. Run these commands after `make hybrid-tools`.
+
+```sh
+fc=target/release/fc
+util=.tools/upstream/chisel/src/chisel3/util
+"$fc" compile-generator --top BufferedFanIn --output build/fanin.fcgen \
+    --sources examples/BufferedFanIn.scala "$util/Arbiter.scala" \
+    "$util/Counter.scala" "$util/Decoupled.scala"
+"$fc" inspect-generator build/fanin.fcgen
+cat > build/three.json <<'EOF'
+{"module":{"name":"three","parameters":{"n":3,"width":17,"depth":3},
+           "portWidths":{"io_in_2_bits":17,"io_out_bits":17}}}
+EOF
+cat > build/five.json <<'EOF'
+{"module":{"name":"five","parameters":{"n":5,"width":9,"depth":4},
+           "portWidths":{"io_in_4_bits":9,"io_out_bits":9}}}
+EOF
+"$fc" elaborate build/fanin.fcgen --spec build/three.json
+"$fc" elaborate build/fanin.fcgen --spec build/five.json
+```
+
+Inspection reports the explicit constructor parameter names and types.
+Defaults appear as unevaluated expressions because they can depend on the
+other arguments. Inherited settings read during elaboration are outside
+that signature. Both product runs use the same archive.
+Inspect `BufferedFanIn.sv`, `filelist.f`
+and `ports.json` in `build/products/three/` and `build/products/five/`.
+Each product includes all referenced child definitions. The interface proof
+checks positive widths and the named constraints against the flattened ports
+extracted from the exported SystemVerilog. The extraction is trusted. A width
+proof does not establish queue behavior, arbitration fairness or timing.
+
+### What the standalone module compiler stores
+
+The [module IR codec](module_ir.inc) uses the version tag `FCMODI01`. This is
+the payload of `module.ir` inside a standalone `.fcgen` archive. The system
+archive also uses this representation for `NativePlatform` and `NativeAXI`.
+Its upstream Rocket and BOOM library has a [separate format](../native/library_ir.h).
+
+1. **Compile.** The native frontend lexes the supplied Scala files, groups
+   expressions and indexes classes, traits, objects and package objects by
+   simple name. It compiles each declaration into constructor argument
+   descriptors, parent expressions, local declarations, method and lazy
+   value bindings, and ordered initializer statements. Each argument records
+   its type and default expression, if present. Source basenames and line
+   numbers survive for diagnostics. The module image contains no absolute
+   source references, instantiated hardware, event streams, FIRRTL or RTL.
+2. **Bind.** A fresh native process reads that data directly. The
+   [interpreter](interpreter.cpp) binds constructor arguments, computes
+   omitted defaults and captures each method's lexical environment. It
+   executes the selected branches, loops, closures, child constructors and
+   Chisel operations. Integer parameters can also supply inherited values,
+   including dotted paths such as `tileParams.btb.get.nEntries`. A key must
+   bind a constructor argument or be read by the elaboration. Omit inactive
+   inherited settings. Misspelled and unused keys fail the product build.
+3. **Emit.** Each invocation specializes children and emits a fresh binary
+   event stream. Direct MLIR construction, CIRCT lowering, RTL import and
+   Lean checks run for each product. Programs with changed generator logic
+   require recompilation of the archive. Parameter changes only require
+   another elaboration.
+
+The compiled image targets the native Scala and Chisel subset. The evaluator
+interprets expressions at binding time. An unsupported operation can surface
+when a specification first takes a branch. Include all required files, avoid
+duplicate simple names across packages and use a class as the top. The
+standalone public specification accepts signed 32-bit integer bindings,
+including 0 and 1 for Boolean parameters. The platform additionally binds a
+`Seq[Long]` of unsigned boot words internally. Arbitrary Scala macros,
+compiler plugins and external JVM libraries remain outside this subset.
+Treat generator images like trusted build inputs. Version and length checks
+detect malformed records, and the archive checksums detect accidental changes.
+
+The [native interpreter tests](../../tests/interpreter.cpp) compile multi-file
+input in both orders, delete the sources and reuse one image under changing
+specifications. They compare ports and statements with fresh elaboration,
+including a nested case class, a curried closure and inherited parameters.
+
 ## Compile unchanged individual modules
 
 ```sh
