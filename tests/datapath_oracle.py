@@ -51,6 +51,22 @@ EDITS = (
     ),
     (ROCKET / "CSR.scala", "ECALL->       List(Y,N,N,N,N,N,N,N,N)", "ECALL->       List(N,Y,N,N,N,N,N,N,N)"),
     (FLOAT / "MulAddRecFN.scala", "rawA.sign ^ rawB.sign ^ io.op(1)", "rawA.sign ^ rawB.sign ^ io.op(0)"),
+    (
+        BOOM / "exu/register-read/regfile.scala",
+        "use_port || port_issued(j)",
+        "use_port && port_issued(j)",
+    ),
+    (
+        BOOM / "lsu/dcache.scala",
+        "io.write.bits.way_en(w) && io.write.valid",
+        "io.write.bits.way_en(w) || io.write.valid",
+    ),
+    (FLOAT / "CompareRecFN.scala", "io.lt := ordered && ordered_lt", "io.lt := ordered || ordered_lt"),
+    (
+        ROCKET.parent / "tilelink/WidthWidget.scala",
+        "out.e.valid := in.e.valid",
+        "out.e.valid := false.B",
+    ),
 )
 
 
@@ -124,7 +140,7 @@ def check(tmp):
             "-language:implicitConversions",
             "-d",
             classes,
-            *(source / path for path, _, _ in EDITS),
+            *dict.fromkeys(source / path for path, _, _ in EDITS),
         ],
         cwd=tmp,
         check=True,
