@@ -1,0 +1,97 @@
+{
+  "method": "Only direct fast CIRCT process time. Fresh native Large BOOM elaboration before every sample. Alternating order, no warmup. Excludes generator, Lean and cluster link. All event streams and all split output files checked outside timing.",
+  "baseline_revision": "e21f09975e4c382db61f7a1f2e5b24209400cf38",
+  "tools": {
+    "fc": "fc 0.1.0",
+    "direct_sdk_sha256": "2583aae320ffa75929862d6ff4065611848a214ea5393a40b1443ca32799da0c",
+    "direct_allocator": "libjemalloc.2.dylib",
+    "cxx": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "firtool": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1",
+    "circt-verilog": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1\nslang version 11.0.0+0",
+    "lean": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)"
+  },
+  "executables_sha256": {
+    "previous": "61c123e0dcb73ea2ef0d48f77984813a5f7a53d2c53166eb808aba6958494f83",
+    "current": "cb5b4446ad695366c26fa5c237d1df78b684fe3440ec2eceed0093a1fd3866a6"
+  },
+  "inputs_sha256": "a37d2d7af6bd23ffd14d42c4b474cdaa5b577c2218289dce4b8eb917043d2823",
+  "identical": {
+    "event_bytes": 50274571,
+    "event_sha256": "36af161236ef45b87c68005b40b405695a7248aa5d6796de8b1f5e15f81ac57b",
+    "files": 220,
+    "files_sha256": "f8d6f11b9c82b3006ee44ec223ee6c243827fb2cd8ac31ecc272bdf34b673f00"
+  },
+  "samples": [
+    {
+      "case": "previous",
+      "wall_ms": 5884.195042,
+      "mlir_ms": 337.7569,
+      "passes_ms": 5309.604,
+      "shared_modules": 209
+    },
+    {
+      "case": "current",
+      "wall_ms": 4824.250208,
+      "mlir_ms": 460.5724,
+      "passes_ms": 4204.902,
+      "shared_modules": 209
+    },
+    {
+      "case": "current",
+      "wall_ms": 4883.883667,
+      "mlir_ms": 409.8653,
+      "passes_ms": 4321.145,
+      "shared_modules": 209
+    },
+    {
+      "case": "previous",
+      "wall_ms": 4586.080625,
+      "mlir_ms": 499.3843,
+      "passes_ms": 3934.771,
+      "shared_modules": 209
+    },
+    {
+      "case": "previous",
+      "wall_ms": 4073.931375,
+      "mlir_ms": 310.8075,
+      "passes_ms": 3639.806,
+      "shared_modules": 209
+    },
+    {
+      "case": "current",
+      "wall_ms": 5244.951583,
+      "mlir_ms": 816.2445,
+      "passes_ms": 4257.025,
+      "shared_modules": 209
+    },
+    {
+      "case": "current",
+      "wall_ms": 4497.89925,
+      "mlir_ms": 385.2705,
+      "passes_ms": 3951.495,
+      "shared_modules": 209
+    },
+    {
+      "case": "previous",
+      "wall_ms": 5039.470959,
+      "mlir_ms": 616.0045,
+      "passes_ms": 4211.766,
+      "shared_modules": 209
+    }
+  ],
+  "medians": {
+    "previous": {
+      "wall_ms": 4812.775792,
+      "mlir_ms": 418.5706,
+      "passes_ms": 4073.2685,
+      "shared_modules": 209.0
+    },
+    "current": {
+      "wall_ms": 4854.0669375,
+      "mlir_ms": 435.21885,
+      "passes_ms": 4230.9635,
+      "shared_modules": 209.0
+    }
+  },
+  "speedup": 0.9914934948298703
+}

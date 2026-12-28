@@ -1,0 +1,170 @@
+{
+  "jvm_free_frontend": "hybrid",
+  "design": "Large BOOM v4",
+  "cores": 64,
+  "machine": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "tools": {
+    "java": "openjdk 27.0.1.0.3 2026-10-24\nOpenJDK Runtime Environment Homebrew (build 27.0.1.0.3)\nOpenJDK 64-Bit Server VM Homebrew (build 27.0.1.0.3, mixed mode, sharing)",
+    "fc": "fc 0.1.0",
+    "direct_sdk_sha256": "2583aae320ffa75929862d6ff4065611848a214ea5393a40b1443ca32799da0c",
+    "direct_allocator": "libjemalloc.2.dylib",
+    "cxx": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "firtool": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1",
+    "circt-verilog": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1\nslang version 11.0.0+0",
+    "lean": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+    "scala-compiler": "2.13.16",
+    "chisel_2.13": "6.7.0"
+  },
+  "runs_per_case": 1,
+  "method": "Fresh process and output directory per run, no warmups, OS caches retained. Wall time includes native source compilation within fc, elaboration, CIRCT, linking and Lean. Lean overlaps CIRCT on both paths. Downloads and independent SV and digest checks excluded. Clean Scala compilation included. Native C++ compilers preinstalled.",
+  "workload": "One homogeneous Large BOOM tile definition, 64 independent TileLink instances. The reference uses the upstream general-purpose Scala Chisel generator. Hybrid runs use the pinned upstream sources, a configuration-specific native frontend, source-derived interface types and annotations. The entire legacy port is excluded. They also verify TileLink ID separation and address decoding in Lean.",
+  "generator_inputs_sha256": {
+    "jvm": "aa3e31711b720b08dcd4cd0719f7ad4623a73254457164245f4177ce8bccf8b9",
+    "native": "a37d2d7af6bd23ffd14d42c4b474cdaa5b577c2218289dce4b8eb917043d2823"
+  },
+  "sources": {
+    "boom": "cf8e6d7ac36bd252ccc2a41767588634228da73b",
+    "rocket-chip": "8f1e33b253e3bce741861c0a2e3ba8b7ff85b292",
+    "diplomacy": "6590276fa4dac315ae7c7c01371b954c5687a473",
+    "hardfloat": "4225367ed282aadd70f4cbd131f6959f4d00c502",
+    "cde": "2bcaeae2b9914bd25497ce3c6fa62dc5ca80e09f"
+  },
+  "circt_profiles": {
+    "firrtl_release": [
+      "-O=release",
+      "--strip-debug-info",
+      "--disable-all-randomization",
+      "--lowering-options=disallowPortDeclSharing"
+    ],
+    "direct_fast": [
+      "fast"
+    ]
+  },
+  "inputs_by_ir": {
+    "firrtl": {
+      "input_digest": "f68cdd71abb568b87bef50179ad4a3ce76e1c7a7a801aeac0999e43d5a9eb69c",
+      "input_bytes": 88423457
+    },
+    "direct": {
+      "input_digest": "ceed6432930bafc41823f6e2e645516d24b9329a432a0ebd50058be0725bfd90",
+      "input_bytes": 50274571
+    }
+  },
+  "identical_outputs": {
+    "BoomCluster.sv_sha256": "37d1fddc64e3090dcae8eb72c78b6fadef25c5f1d95b935d52b9633a127a4d55",
+    "HartId.lean_sha256": "9a220ee168e9aa431c2273da9e44dc28d6460b73ce3c6789154654cd900f98b6"
+  },
+  "sv_elaboration_check": "passed",
+  "samples": [
+    {
+      "case": "jvm_firrtl_release",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 87614.077792,
+      "elaborate_ms": 9679.18,
+      "circt_ms": 18775.646875,
+      "link_ms": 16.531458,
+      "lean_ms": 2697.1200409999997,
+      "prepare_ms": 59103.359792,
+      "setup_seconds": {
+        "macros": 1.9308398750144988,
+        "classes": 51.56996079091914,
+        "driver": 4.776304250000976
+      }
+    },
+    {
+      "case": "jvm_direct_fast",
+      "heap_args": [
+        "-Xmx10g"
+      ],
+      "wall_ms": 76875.343541,
+      "elaborate_ms": 9441.653042,
+      "circt_ms": 6371.030792,
+      "link_ms": 12.173167000000001,
+      "lean_ms": 2565.9805,
+      "shared_modules": 209,
+      "mlir_ms": 585.2228,
+      "passes_ms": 4866.066,
+      "prepare_ms": 61008.165791,
+      "setup_seconds": {
+        "macros": 2.6934923749649897,
+        "classes": 51.795788625022396,
+        "driver": 5.331916208961047
+      }
+    },
+    {
+      "case": "hybrid_direct_fast",
+      "heap_args": [],
+      "wall_ms": 6457.584333,
+      "elaborate_ms": 441.378083,
+      "circt_ms": 5821.740292,
+      "link_ms": 13.9285,
+      "lean_ms": 504.60925000000003,
+      "diplomacy_lean_ms": 504.60925000000003,
+      "Diplomacy.lean_sha256": "9acfaa2e5f392040de6f4ee8daf30ccaa38cae314d8ad8e5b52da85c56f39b11",
+      "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073",
+      "generated_classes": 192,
+      "ported_classes": 0,
+      "shared_modules": 209,
+      "mlir_ms": 666.931,
+      "passes_ms": 4996.357,
+      "prepare_ms": 150.090292,
+      "setup_seconds": {
+        "extract": 0.15007008297834545
+      }
+    }
+  ],
+  "medians": {
+    "jvm_firrtl_release": {
+      "wall_ms": 87614.077792,
+      "prepare_ms": 59103.359792,
+      "elaborate_ms": 9679.18,
+      "circt_ms": 18775.646875,
+      "link_ms": 16.531458,
+      "lean_ms": 2697.1200409999997
+    },
+    "jvm_direct_fast": {
+      "wall_ms": 76875.343541,
+      "prepare_ms": 61008.165791,
+      "elaborate_ms": 9441.653042,
+      "circt_ms": 6371.030792,
+      "link_ms": 12.173167000000001,
+      "lean_ms": 2565.9805,
+      "mlir_ms": 585.2228,
+      "passes_ms": 4866.066
+    },
+    "hybrid_direct_fast": {
+      "wall_ms": 6457.584333,
+      "prepare_ms": 150.090292,
+      "elaborate_ms": 441.378083,
+      "circt_ms": 5821.740292,
+      "link_ms": 13.9285,
+      "lean_ms": 504.60925000000003,
+      "mlir_ms": 666.931,
+      "passes_ms": 4996.357
+    }
+  },
+  "speedup": {
+    "jvm_firrtl_release_over_hybrid_direct_fast": 13.567624249871333,
+    "jvm_direct_fast_over_hybrid_direct_fast": 11.904659633811708
+  },
+  "within_round_speedup": {
+    "jvm_firrtl_release_over_hybrid_direct_fast": {
+      "ratios": [
+        13.567624249871333
+      ],
+      "median": 13.567624249871333
+    },
+    "jvm_direct_fast_over_hybrid_direct_fast": {
+      "ratios": [
+        11.904659633811708
+      ],
+      "median": 11.904659633811708
+    }
+  },
+  "target_100x": {
+    "max_native_wall_ms": 876.14077792,
+    "met": false
+  }
+}

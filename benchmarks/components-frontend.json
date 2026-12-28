@@ -1,0 +1,82 @@
+{
+  "method": "Native frontend process time from extracted Scala sources through negotiation and event export. Fresh Large BOOM compilation and elaboration each sample. Alternating order, no warmup. Excludes extraction, CIRCT, Lean and cluster link. Event and negotiation digests checked outside timing.",
+  "baseline_revision": "e21f09975e4c382db61f7a1f2e5b24209400cf38",
+  "tools": {
+    "fc": "fc 0.1.0",
+    "direct_sdk_sha256": "2583aae320ffa75929862d6ff4065611848a214ea5393a40b1443ca32799da0c",
+    "direct_allocator": "libjemalloc.2.dylib",
+    "cxx": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "firtool": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1",
+    "circt-verilog": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1\nslang version 11.0.0+0",
+    "lean": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)"
+  },
+  "executables_sha256": {
+    "previous": "e24d6c829af1a01d79dbd504a567b00a13b53d6afb69cb9b12be0410b76c2890",
+    "current": "b27a621ad866eba6fbc58bc16d6b8af086e449610be037f7d814dfc9538c0e7a"
+  },
+  "inputs_sha256": "a37d2d7af6bd23ffd14d42c4b474cdaa5b577c2218289dce4b8eb917043d2823",
+  "identical": {
+    "event_bytes": 50274571,
+    "event_sha256": "36af161236ef45b87c68005b40b405695a7248aa5d6796de8b1f5e15f81ac57b",
+    "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073"
+  },
+  "samples": [
+    {
+      "case": "previous",
+      "wall_ms": 581.026416
+    },
+    {
+      "case": "current",
+      "wall_ms": 415.036291
+    },
+    {
+      "case": "current",
+      "wall_ms": 426.330209
+    },
+    {
+      "case": "previous",
+      "wall_ms": 414.525292
+    },
+    {
+      "case": "previous",
+      "wall_ms": 445.102917
+    },
+    {
+      "case": "current",
+      "wall_ms": 534.32025
+    },
+    {
+      "case": "current",
+      "wall_ms": 522.192625
+    },
+    {
+      "case": "previous",
+      "wall_ms": 458.219125
+    },
+    {
+      "case": "previous",
+      "wall_ms": 459.103459
+    },
+    {
+      "case": "current",
+      "wall_ms": 490.591042
+    },
+    {
+      "case": "current",
+      "wall_ms": 439.592042
+    },
+    {
+      "case": "previous",
+      "wall_ms": 428.711042
+    }
+  ],
+  "medians": {
+    "previous": {
+      "wall_ms": 451.661021
+    },
+    "current": {
+      "wall_ms": 465.091542
+    }
+  },
+  "speedup": 0.9711228440271227
+}

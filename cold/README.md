@@ -8,6 +8,35 @@
 
 ## Hybrid measurements
 
+The [current comparison](../benchmarks/components-source.json) ran one clean build per path on an Apple M4 Pro. Each process used the same 64-hart Large BOOM v4 design, a fresh source extraction and an empty output directory. The two Scala builds recompiled the generator independently. Native compilation and elaboration run together in the Chisel interpreter. Compilers, SDKs and downloaded archives were installed before timing. The OS file cache remained enabled.
+
+| Stage | Scala with standard firtool | Scala with direct CIRCT | JVM-free with direct CIRCT |
+| --- | ---: | ---: | ---: |
+| Extract and prepare sources | 59.103 s | 61.008 s | 0.150 s |
+| Elaborate | 9.679 s | 9.442 s | 0.441 s |
+| CIRCT | 18.776 s | 6.371 s | 5.822 s |
+| Lean 4, concurrent with CIRCT | 2.697 s | 2.566 s | 0.505 s |
+| Link | 0.017 s | 0.012 s | 0.014 s |
+| **Wall time** | **87.614 s** | **76.875 s** | **6.458 s** |
+| Speedup from using the JVM-free path | 13.57× | 11.90× | 1× |
+
+The direct inputs were byte-identical at 50,274,571 bytes. All three builds produced identical SystemVerilog and hart-ID proof files. The native build also checked negotiated address and source-ID ranges. The 64-hart import passed. The [workload](#workload) compiles one tile definition and instantiates it 64 times.
+
+A 100× speedup would require **876 ms** against standard firtool or **769 ms** against the matched backend. In this sample, the native process spent 667 ms on MLIR construction and verification and 4,996 ms on passes and export. These two stages dominate the remaining time. One round does not estimate run-to-run variation.
+
+### Changes relative to the preceding native compiler
+
+The paired tests alternated execution order against `e21f099` and verified equality outside the timed sections. Both native stages had slightly higher median times. These measurements do not establish a speedup from the latest changes.
+
+| Isolated stage | Pairs | Previous median | Current median | Output check |
+| --- | ---: | ---: | ---: | --- |
+| [Source through native event export](../benchmarks/components-frontend.json) | 6 | 451.7 ms | 465.1 ms | Events and negotiation report matched |
+| [Direct CIRCT through split SV export](../benchmarks/components-backend.json) | 4 | 4,812.8 ms | 4,854.1 ms | All 220 files matched |
+
+The direct builder decoded 165 distinct port signatures across 420 module entries. Both backends shared 209 definitions. The frontend comparison excludes source extraction, CIRCT, Lean and linking. The backend comparison starts the timer after regenerating the input in each fresh directory.
+
+### Previous hybrid measurements at `e21f099`
+
 The [cold comparison](../benchmarks/templates-source.json) used an Apple M4 Pro. Both sides extract sources into fresh trees and compile their generators for each sample. Installed compilers and downloaded archives are reused. OS file caches stay enabled. No earlier hardware outputs are consumed.
 
 | Round | Scala release | Scala direct fast | JVM-free direct fast | Release speedup | Matched speedup |
@@ -84,7 +113,9 @@ The recorded SystemVerilog SHA-256 is `37d1fddc64e3090dcae8eb72c78b6fadef25c5f1d
 | `firrtl` | `fast` | Previous text path with eight threads, source locations ignored and per-pass verification disabled |
 | Either | `icarus` | Simulation RTL with initialization macros and compatible lowering settings |
 
-The [specialized pass list](direct/pipeline.h) groups module-local transforms in parallel traversals. It leaves out work for unused constructs such as classes, domains, layers, optional instances and hierarchical metadata. It retains annotation lowering, width and reset inference, memory handling, deduplication, combinational-loop checking, canonicalization, intermodule constant propagation, dead code elimination and black-box emission. HW to SV lowering and Verilog export use the stock CIRCT APIs. In the fast hardware profile, leaf modules with single-entry memories defer early canonicalization until after constant propagation and wire removal. This avoids repeatedly traversing the many fields of one-entry fetch queues while their address and enable signals are still wires. The fast path also omits a redundant canonicalization just before dead code elimination and a connection merge after scalarization. Fast mode moves local register and wire cleanup into the parallel traversal ahead of the first intermodule constant propagation. The simulation profile retains its register randomization and original cleanup order. Stock and release profiles use the standard CIRCT passes.
+The [specialized pass list](direct/pipeline.h) groups module-local transforms in parallel traversals. It leaves out work for unused constructs such as classes, domains, layers, optional instances and hierarchical metadata. It retains annotation lowering, width and reset inference, memory handling, deduplication, combinational-loop checking, canonicalization, intermodule constant propagation, dead code elimination and black-box emission. HW to SV lowering and Verilog export use the stock CIRCT APIs. In the fast hardware profile, selected storage-heavy leaves defer canonicalization until after constant propagation and wire removal. These include leaves with a single-entry memory, leaves whose memories all have combinational reads, and memory-free leaves with more than 256 scalar registers. The threshold is a performance heuristic. Other modules retain early cleanup before read/write inference. The fast path also omits a redundant canonicalization just before dead code elimination and a connection merge after scalarization. Fast mode moves local register and wire cleanup into the parallel traversal ahead of the first intermodule constant propagation. The simulation profile retains its register randomization and original cleanup order. Stock and release profiles use the standard CIRCT passes.
+
+The [direct builder](direct/ir.h) interns identical binary port signatures within a single invocation. Different names can share the decoded MLIR types and port index lookup even when the modules have different bodies. Directions, names and nested field types participate in the byte comparison. Reusing the initial types leaves separate inference sites for modules with unresolved widths.
 
 The [fast cycle checker](direct/acyclic.h) visits the instance graph child-first and checks independent modules at the same depth in parallel. It computes a dependency graph for scalar values and uses CIRCT's register and memory dataflow semantics. Each parent consumes its children's port dependencies. Unsupported constructs and suspected cycles go through the standard CIRCT checker for diagnosis. The [regression tests](../tests/direct.py) include hierarchical feedback and asynchronous and synchronous memory reads.
 
@@ -136,6 +167,7 @@ make verify-rocket-scala PROVE=1
 make verify-config
 make verify-datapath
 make bench-hybrid
+python3 cold/bench.py --hybrid --from-source --match-backend --runs 1 --json build/cold/components-source.json
 python3 cold/bench.py --hybrid --runs 3 --json build/cold/hybrid.json
 python3 cold/bench.py --hybrid --rebuild-tools --runs 1 --json build/cold/hybrid-tools.json
 make verify-direct
@@ -158,15 +190,15 @@ Use the same SDK and compiler to build the earlier native compiler and direct ba
 ```sh
 mkdir -p build
 prev=$(mktemp -d "$PWD/build/previous.XXXXXXXX")
-git archive 75a8a1a cold/native cold/meta cold/direct | tar -xf - -C "$prev"
+git archive e21f099 cold/native cold/meta cold/direct | tar -xf - -C "$prev"
 mkdir -p "$prev/.tools"
 ln -s "$PWD/.tools/direct" "$prev/.tools/direct"
 "$prev/cold/native/build.sh"
 "$prev/cold/direct/build.sh"
 python3 cold/bench_backend.py --frontend --baseline "$prev/.tools/cold/chisel" \
-    --revision "$(git rev-parse 75a8a1a)" --pairs 10 --json build/cold/frontend.json
+    --revision "$(git rev-parse e21f099)" --pairs 6 --json build/cold/frontend.json
 python3 cold/bench_backend.py --baseline "$prev/.tools/cold/direct" \
-    --revision "$(git rev-parse 75a8a1a)" --pairs 4 --json build/cold/backend.json
+    --revision "$(git rev-parse e21f099)" --pairs 4 --json build/cold/backend.json
 ```
 
 ## Verification scope
