@@ -176,7 +176,39 @@ class Data extends Module {
   y := store.value
 }
 """
-    for top, source in (("Shared", shared), ("Data", widths)):
+    # All three leaves have the same operation count and port count. The
+    # first two differ only in a local name, which blocks early FCB sharing.
+    # CIRCT must still merge them, while keeping the subtraction separate.
+    leaves = "".join(
+        f"""
+class {name} extends Module {{
+  val i = IO(Input(UInt(8.W)))
+  val y = IO(Output(UInt(8.W)))
+  val {wire} = Wire(UInt(8.W))
+  {wire} := i {op} 1.U
+  y := {wire}
+}}
+"""
+        for name, wire, op in (("Sum", "a", "+"), ("SumAlias", "alias", "+"), ("Difference", "a", "-"))
+    )
+    prepare = "import chisel3._\n" + leaves + """
+class Prepare extends Module {
+  val x = IO(Input(Vec(3, UInt(8.W))))
+  val y = IO(Output(Vec(3, UInt(8.W))))
+  val sum = Module(new Sum)
+  val renamed = Module(new SumAlias)
+  val sub = Module(new Difference)
+  val lanes = Wire(Vec(3, UInt(8.W)))
+  sum.i := x(0)
+  renamed.i := x(1)
+  sub.i := x(2)
+  lanes(0) := sum.y
+  lanes(1) := renamed.y
+  lanes(2) := sub.y
+  y := RegNext(lanes)
+}
+"""
+    for top, source in (("Shared", shared), ("Data", widths), ("Prepare", prepare)):
         scala = root / (top + ".scala")
         scala.write_text(source)
         events = root / (top + ".fcb")
@@ -194,9 +226,13 @@ class Data extends Module {
             )
             if top == "Shared" and profile == "fast" and json.loads(run.stdout)["shared_modules"] != 1:
                 raise SystemExit("Constant propagation fixture failed to share its sinks")
+            if top == "Prepare" and profile == "fast" and json.loads(run.stdout)["shared_modules"] != 0:
+                raise SystemExit("Deduplication fixture did not reach the CIRCT pass unmerged")
             outputs[profile] = {f.name: f.read_bytes() for f in directory.glob("*.sv")}
         if top + ".sv" not in outputs["fast"] or outputs["fast"] != outputs["release"]:
-            raise SystemExit(f"Inter-module constant propagation changed {top} RTL")
+            raise SystemExit(f"Fast pipeline changed {top} RTL")
+        if top == "Prepare" and set(outputs["fast"]) != {"Prepare.sv", "Sum.sv", "Difference.sv"}:
+            raise SystemExit("Deduplication merged the wrong modules")
         if top == "Shared":
             sink = outputs["fast"]["Sink.sv"]
             if b"common" in sink or b"mixed" not in sink or b"different" not in sink:

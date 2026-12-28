@@ -3,6 +3,7 @@
 #pragma once
 
 #include "acyclic.h"
+#include "prepare.h"
 #include "propagate.h"
 
 #include "circt/Conversion/Passes.h"
@@ -87,7 +88,12 @@ inline void populateBoomPipeline(mlir::PassManager &pm,
   circuit.addPass(createInferWidths());
   circuit.addPass(createInferResets());
   circuit.addPass(createDropConst());
-  circuit.addPass(createDedup());
+  const bool sim =
+      opt.isRandomEnabled(firtool::FirtoolOptions::RandomKind::Reg);
+  if (sim)
+    circuit.addPass(createDedup());
+  else
+    circuit.addPass(std::make_unique<direct::PrepareDedup>());
   circuit.nest<FModuleOp>().addPass(createFlattenMemory());
   circuit.addPass(createLowerFIRRTLTypes(
       {PreserveAggregate::None, PreserveAggregate::None}));
@@ -95,8 +101,6 @@ inline void populateBoomPipeline(mlir::PassManager &pm,
   auto &expand = circuit.nest<FModuleOp>();
   expand.addPass(createExpandWhens());
   expand.addPass(createSFCCompat());
-  const bool sim =
-      opt.isRandomEnabled(firtool::FirtoolOptions::RandomKind::Reg);
   if (sim)
     circuit.addPass(createCheckCombLoops());
   else
