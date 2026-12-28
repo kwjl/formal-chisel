@@ -1,0 +1,114 @@
+{
+  "method": "Native frontend process time from extracted Scala sources through negotiation and event export. Fresh Large BOOM compilation and elaboration each sample. Alternating order, no warmup. Excludes extraction, CIRCT, Lean and cluster link. Event and negotiation digests checked outside timing.",
+  "baseline_revision": "75a8a1a5be73a0130fb4341fbc6426c95933b7b4",
+  "tools": {
+    "fc": "fc 0.1.0",
+    "direct_sdk_sha256": "2583aae320ffa75929862d6ff4065611848a214ea5393a40b1443ca32799da0c",
+    "direct_allocator": "libjemalloc.2.dylib",
+    "cxx": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "firtool": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1",
+    "circt-verilog": "LLVM (http://llvm.org/):\n  LLVM version 24.0.0git\n  Optimized build.\nCIRCT firtool-1.166.1\nslang version 11.0.0+0",
+    "lean": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)"
+  },
+  "executables_sha256": {
+    "previous": "52aeef7e3f84f52d01d9a5629b1db61558531b461ba53b9f3b1bcc7385d0fcaf",
+    "current": "e24d6c829af1a01d79dbd504a567b00a13b53d6afb69cb9b12be0410b76c2890"
+  },
+  "inputs_sha256": "82b5cdf6857eea4dddeaeca8a66a6557e4aa0c64fcf077e7d2b42e3436472ec5",
+  "identical": {
+    "event_bytes": 50274571,
+    "event_sha256": "36af161236ef45b87c68005b40b405695a7248aa5d6796de8b1f5e15f81ac57b",
+    "negotiation_sha256": "86061b8046c53476edbfc5fae7c497c56490deec866374a7d04bb94a0c395073"
+  },
+  "samples": [
+    {
+      "case": "previous",
+      "wall_ms": 2627.6045
+    },
+    {
+      "case": "current",
+      "wall_ms": 1184.7795
+    },
+    {
+      "case": "current",
+      "wall_ms": 1158.352334
+    },
+    {
+      "case": "previous",
+      "wall_ms": 2070.659958
+    },
+    {
+      "case": "previous",
+      "wall_ms": 2093.063
+    },
+    {
+      "case": "current",
+      "wall_ms": 1193.863084
+    },
+    {
+      "case": "current",
+      "wall_ms": 1131.111958
+    },
+    {
+      "case": "previous",
+      "wall_ms": 2138.430667
+    },
+    {
+      "case": "previous",
+      "wall_ms": 2033.622458
+    },
+    {
+      "case": "current",
+      "wall_ms": 1116.298833
+    },
+    {
+      "case": "current",
+      "wall_ms": 1106.335041
+    },
+    {
+      "case": "previous",
+      "wall_ms": 1916.781333
+    },
+    {
+      "case": "previous",
+      "wall_ms": 2172.553666
+    },
+    {
+      "case": "current",
+      "wall_ms": 1166.372375
+    },
+    {
+      "case": "current",
+      "wall_ms": 1077.843667
+    },
+    {
+      "case": "previous",
+      "wall_ms": 2052.962875
+    },
+    {
+      "case": "previous",
+      "wall_ms": 2031.721375
+    },
+    {
+      "case": "current",
+      "wall_ms": 1055.835666
+    },
+    {
+      "case": "current",
+      "wall_ms": 1131.476916
+    },
+    {
+      "case": "previous",
+      "wall_ms": 2155.776625
+    }
+  ],
+  "medians": {
+    "previous": {
+      "wall_ms": 2081.861479
+    },
+    "current": {
+      "wall_ms": 1131.294437
+    }
+  },
+  "speedup": 1.8402472520953448
+}

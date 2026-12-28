@@ -15,7 +15,7 @@ The cluster paths compile one hardware definition and instantiate it across all 
 
 ## Cold builds of 64 Large BOOM or Rocket tiles
 
-Use **`make check-hybrid`** to compile the pinned 64-tile Large BOOM configuration from unchanged upstream BOOM, Rocket and HardFloat sources without a JVM. The [native frontend](cold/meta/README.md) generates all **192 class specializations**, including BoomCore, ROB, LSU and Rocket CSRFile. The frontend evaluates Scala bundle declarations and Diplomacy edges, constructs annotations and builds MLIR directly from fresh Chisel events. Both upstream builds work with the entire legacy `cold/boom` directory removed. They use no pre-elaborated FIRRTL.
+Use **`make check-hybrid`** to compile the pinned 64-tile Large BOOM configuration from unchanged upstream BOOM, Rocket, HardFloat and Chisel utility sources without a JVM. The [native frontend](cold/meta/README.md) generates all **192 class specializations**, including BoomCore, ROB, LSU and Rocket CSRFile. The frontend evaluates Scala bundle declarations and Diplomacy edges, constructs annotations and builds MLIR directly from fresh Chisel events. Both upstream builds work with the entire legacy `cold/boom` directory removed. They use no pre-elaborated FIRRTL.
 
 Use **`make check-rocket`** for the [64-hart Big Rocket design](examples/RocketBoundary.scala). It generates all 78 class specializations in the RocketTile hierarchy and writes `RocketCluster.sv` in `build/rocket64/`. With the optional Scala reference installed, `make verify-rocket-scala` compares the hierarchy and runs paired SystemVerilog simulations.
 
@@ -26,11 +26,13 @@ target/release/fc module --class RotatingXor --param n=3 --param width=12 \
   examples/RotatingXor.scala examples/Lane.scala
 ```
 
-The frontend implements a Scala and Chisel subset. Full tile builds use native implementations of selected library operations and constructors. Edits outside the interpreted code can be rejected or go undetected. Support for other Scala macros, compiler plugins or third-party LazyModules can require frontend changes.
+[BufferedFanIn](examples/BufferedFanIn.scala) uses the same unmodified Chisel queue, counter and arbiter sources as the tile builds. [Compile the example](cold/meta/README.md#compile-a-multi-file-chisel-generator) with a different payload width, queue depth or number of inputs.
 
-On an Apple M4 Pro, [three cold builds per case](benchmarks/layout-source.json) gave medians of **3.100 s JVM-free** and **36.986 s Scala Chisel** with standard firtool, an **11.93×** speedup on 64 Large BOOM harts. With the same direct fast CIRCT backend, Scala took 29.921 s, giving **9.65×**. Each run included fresh extraction, generator compilation, elaboration, CIRCT, linking and Lean 4. Both paths reused installed compilers and downloaded archives. The direct paths produced identical circuit events. All three paths emitted identical SystemVerilog and hart-ID proofs.
+The frontend implements a Scala and Chisel subset. The pinned tile builds still use configuration-specific C++ constructors for parts of the core, caches, floating-point units and interconnect. Edits outside the interpreted code can be rejected or go undetected. Support for other Scala macros, compiler plugins or third-party LazyModules can require frontend changes.
 
-**The 100× goal remains open.** The time budget is 370 ms end to end against the release baseline. The JVM-free path spent 501 ms on extraction and generator execution before entering CIRCT, which took 2.579 s. In [one run that also rebuilt both C++ tools](benchmarks/layout-tools.json), the JVM-free build took 16.084 s against 36.604 s for Scala. With [precompiled Scala classes and the same direct backend](benchmarks/layout.json), the medians were 2.961 s JVM-free and 6.237 s for Scala, or 2.11×.
+On an Apple M4 Pro, [three cold rounds](benchmarks/templates-source.json) gave a median **14.68× speedup** over Scala Chisel with standard firtool and **12.32×** with the same direct fast backend. These are medians of speedups within each round. JVM-free times ranged from 3.184 s to 12.698 s. Host load changed during the benchmark. See [individual timings and limitations](cold/README.md#hybrid-measurements).
+
+**The 100× goal remains open.** Each cold run included extraction, generator compilation, elaboration, CIRCT, linking and Lean 4. The direct paths emitted identical events. All three produced byte-identical SystemVerilog and hart-ID proofs. They used installed compilers and downloaded archives. A [separate run rebuilding both C++ tools](benchmarks/templates-tools.json) took 87.390 s against 193.308 s for Scala.
 
 ```sh
 make bootstrap                     # provision CIRCT and Lean 4
