@@ -1,0 +1,103 @@
+import Latest
+import LoadMiss
+import LoadLSU
+
+namespace NativeSystem.CoreLoad
+open Data Load
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2500000
+
+-- One projection of the fast path including both histories up to the read edge.
+structure Fast where
+  e : Private.Event
+  initial : Private.Row
+  m : Memory
+  events : List (Private.Event × Writes)
+  i : Control
+  g : Gate
+  s : Sample
+  blocked : BitVec 1
+  w0 : Writes
+  w1 : Writes
+  w2 : Writes
+
+namespace Fast
+variable (f : Fast)
+def ws := f.events.map Prod.snd
+def addr := (launch (TagLoad.control f.e f.initial f.i)).q.addr.setWidth 32
+def old := f.events.foldl (fun row evt => Private.update evt.1 f.addr row) f.initial
+def r := launch (TagLoad.control f.e f.old f.i)
+def out := TagLoad.response f.e f.old f.i f.g f.s f.blocked (f.ws.foldl tick f.m) f.w0 f.w1 f.w2
+
+def hit (value : BitVec 64) :=
+  f.out.1 = 1 ∧ value = f.out.2.2 ∧
+  (Load.read f.r.q → aligned f.r.q →
+    let mask := ways f.r {f.s with tag := f.old}
+    accepted (TagLoad.control f.e f.old f.i) f.r ∧ f.out.2.1 = f.r.q.ldq ∧
+    f.r.q.addr.setWidth 32 = f.addr ∧
+    value = decode f.r.q (latest f.r.q f.w0 f.w1 f.w2
+      (word f.r.q (mux mask (image f.m (f.ws ++ [f.w0]) f.r.q)))) ∧
+    ∀ k : Way, mask = 1#8 <<< k →
+      ∃ v, Latest.Newest (Latest.timeline f.r.q k f.ws f.w0 f.w1 f.w2)
+        (word f.r.q (f.m k (f.r.q.addr.extractLsb' 4 8))) v ∧ value = decode f.r.q v)
+
+theorem served (v : f.out.1 = 1) : f.hit f.out.2.2 := by
+  refine ⟨v,rfl,fun cmd ok => ?_⟩
+  obtain ⟨a,id,last⟩ := Latest.load f.e f.old f.i f.g f.s f.blocked f.m f.ws f.w0 f.w1 f.w2 v cmd ok
+  obtain ⟨addr,data⟩ := TagLoad.history f.e f.initial f.events f.i f.g f.s f.blocked f.m
+    f.w0 f.w1 f.w2 v cmd ok
+  exact ⟨a,id,addr,data,last⟩
+end Fast
+
+open LoadMiss
+
+def slow (z : DeviceTrace) (s : Stream) (t : Nat) (value : BitVec 64) :=
+  let y := (z.connect s).result t
+  y.valid = 1 ∧ value = y.data ∧
+  ∃ u, u < t ∧ (z.connect s).placed u (s.i t).deq ∧
+    ((∃ j, LoadMiss.selected ((z.connect s).pins u) j = 1 ∧
+        let m := lane ((z.connect s).pins u) j
+        m.state = 3 ∧ m.valid = 1 ∧ (m.req.cmd = 0 ∨ m.req.cmd = 16) ∧
+        y.ldq = m.req.ldq ∧
+        (aligned m.req → value = decode m.req (word m.req (m.line.get (m.req.addr.extractLsb' 4 2))) ∧
+         ∀ data, Refill.Burst data 4 m.line →
+           value = decode m.req (word m.req (data (m.req.addr.extractLsb' 4 2))))) ∨
+     ((z.out u).reply = y ∧ (z.out u).reply.ldq = (z.run u).q.ldq ∧
+        (Load.read (z.run u).q → aligned (z.run u).q →
+          ∃ a b d, a < b ∧ b < d ∧ d < u ∧ z.accepted (z.run u).q a ∧ z.issued (z.run u).q b ∧
+          z.received d ∧ value = decode (z.run u).q (word (z.run u).q (z.input d).data))))
+
+theorem delayed (z : DeviceTrace) (s : Stream) (t : Nat)
+    (v : ((z.connect s).result t).valid = 1) :
+    slow z s t ((z.connect s).result t).data := by
+  obtain ⟨u,lt,put,which⟩ := z.uncached s t v
+  refine ⟨v,rfl,u,lt,put,?_⟩
+  rcases which with ⟨j,sel,valid,eq⟩|mmio
+  · let m := lane ((z.connect s).pins u) j
+    obtain ⟨a,b,c,id,d⟩ := drained m valid
+    refine .inl ⟨j,sel,a,b,c,?_,fun ok => ?_⟩
+    · rw [eq]; exact id
+    · rw [eq]; exact ⟨d ok,fun _ burst => grant_data m valid ok burst⟩
+  · exact .inr mmio
+
+-- Feed both response buses into the extracted LSU mux. Neither response
+-- valid bit nor the chosen writeback data can be supplied by the caller.
+def pins (i : LoadLSU.Inputs) (f : Fast) (z : DeviceTrace) (s : Stream) (t : Nat) :=
+  let y := (z.connect s).result t
+  {i with fast := {i.fast with valid := f.out.1, data := f.out.2.2},
+          slow := {i.slow with valid := y.valid, data := y.data}}
+
+theorem every (i : LoadLSU.Inputs) (f : Fast) (z : DeviceTrace) (s : Stream) (t : Nat)
+    (x : LoadLSU.Search) (value : BitVec 64)
+    (fires : let y := LoadLSU.result (pins i f z s t) x
+             (y.2.1 = 1 ∧ value = y.2.2.1) ∨ (y.2.2.2.1 = 1 ∧ value = y.2.2.2.2)) :
+    f.hit value ∨
+    (f.out.1 = 0 ∧ (LoadLSU.result (pins i f z s t) x).1 = 1 ∧ slow z s t value) ∨
+    (LoadLSU.youngest x ∧ (aligned i.q →
+      value = decode i.q (LoadLSU.expand (x.stores (LoadLSU.slot x))))) := by
+  rcases LoadLSU.to_core (pins i f z s t) x value fires with (⟨v,eq⟩|⟨off,v,r,eq⟩)|fw
+  · rw [eq]; exact .inl (f.served v)
+  · rw [eq]; exact .inr (.inl ⟨off,r,delayed z s t v⟩)
+  · exact .inr (.inr fw)
+
+end NativeSystem.CoreLoad

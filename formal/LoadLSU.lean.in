@@ -1,0 +1,135 @@
+import Load
+
+namespace NativeSystem.LoadLSU
+open Load
+set_option maxHeartbeats 3000000
+set_option maxRecDepth 4096
+
+@logic@
+
+abbrev Bit := BitVec 1
+abbrev Index := BitVec 5
+abbrev Mask := BitVec 24
+
+def member (m : Mask) (j : Index) := (m >>> (0#19 ++ j)).getLsbD 0 = true
+
+-- The queue is circular with 24 entries. Between equal wrap flags
+-- the larger slot is younger. Slots before the tail win on a wrap.
+def rank (tail j : Index) : BitVec 6 :=
+  (if j < tail then 1#1 else 0#1) ++ j
+
+theorem priority (m : Mask) (tail j : Index) :
+    let x := priorityHW m tail
+    x.1 = 1 → x.2 < 24 ∧ member m x.2 ∧ (member m j → rank tail j ≤ rank tail x.2) := by
+  dsimp only [priorityHW,member,rank]
+  bv_decide -structures -fixedInt -enums
+
+theorem enabled (a b u v : Bit) (x y : Index) :
+    enableHW a x b y u v = 1 → a = 1 ∧ b = 1 ∧ x = y ∧ u = 1 ∧ v = 0 := by
+  unfold enableHW
+  bv_decide
+
+structure Store where
+  data : BitVec 64
+  size : BitVec 2
+
+structure Search where
+  addr : Mask
+  older : Mask
+  live : Mask
+  dataValid : Mask
+  coverage : Mask
+  tail : Index
+  active : Bit
+  kill : Bit
+  stores : Index → Store
+
+def matchesAddr (x : Search) := x.addr &&& x.older &&& x.live
+def eligible (x : Search) := matchesAddr x &&& x.dataValid &&& x.coverage
+def slot (x : Search) := (priorityHW (eligible x) x.tail).2
+
+def forward (x : Search) :=
+  let a := priorityHW (matchesAddr x) x.tail
+  let b := priorityHW (eligible x) x.tail
+  enableHW a.1 a.2 b.1 b.2 x.active x.kill
+
+def youngest (x : Search) :=
+  slot x < 24 ∧ member (eligible x) (slot x) ∧
+    ∀ j, member (matchesAddr x) j → rank x.tail j ≤ rank x.tail (slot x)
+
+-- The chosen slot must be youngest among *all* matching stores, even
+-- those missing data or not covering the requested bytes.
+theorem forwarding (x : Search) (on : forward x = 1) : youngest x := by
+  obtain ⟨a,b,same,_⟩ := enabled _ _ _ _ _ _ on
+  obtain ⟨range,hit,_⟩ := priority (eligible x) x.tail 0 b
+  refine ⟨range,hit,fun j inside => ?_⟩
+  unfold slot
+  rw [← same]
+  exact (priority (matchesAddr x) x.tail j a).2.2 inside
+
+structure Port where
+  valid : Bit
+  data : BitVec 64
+  usesLoad : Bit
+  usesStore : Bit
+
+structure Inputs where
+  fast : Port
+  slow : Port
+  w1 : Bit
+  integer : Bit
+  floating : Bit
+  kills : BitVec 16
+  branch : BitVec 16
+  exception : Bit
+  dst : BitVec 2
+  q : Request
+
+def execute (i : Inputs) (f : Bit) (s : Store) :=
+  let a := i.fast
+  let b := i.slow
+  executeHW a.valid a.data a.usesLoad a.usesStore b.valid b.data b.usesLoad b.usesStore
+    i.w1 i.integer i.floating i.kills i.branch i.exception f i.dst i.q.size i.q.sign i.q.addr s.data s.size
+
+def expand (s : Store) : BitVec 64 :=
+  if s.size = 0 then BitVec.replicate 8 (s.data.extractLsb' 0 8)
+  else if s.size = 1 then BitVec.replicate 4 (s.data.extractLsb' 0 16)
+  else if s.size = 2 then BitVec.replicate 2 (s.data.extractLsb' 0 32)
+  else s.data
+
+def cache (i : Inputs) (ready : Bit) (value : BitVec 64) :=
+  (i.fast.valid = 1 ∧ value = i.fast.data) ∨
+  (i.fast.valid = 0 ∧ i.slow.valid = 1 ∧ ready = 1 ∧ value = i.slow.data)
+
+def selected (i : Inputs) (f : Bit) (s : Store) (ready : Bit) (value : BitVec 64) :=
+  cache i ready value ∨ (f = 1 ∧ (aligned i.q → value = decode i.q (expand s)))
+
+-- Integer data is observed after its register edge. Floating-point
+-- data is combinational. The slow DCache channel can only win on fire.
+theorem writeback (i : Inputs) (f : Bit) (s : Store) :
+    let y := execute i f s
+    y.1 = (~~~i.fast.valid &&& ~~~i.w1) ∧
+    (y.2.1 = 1 → selected i f s y.1 y.2.2.1) ∧
+    (y.2.2.2.1 = 1 → selected i f s y.1 y.2.2.2.2) := by
+  dsimp only [execute,executeHW,selected,cache,aligned,decode,expand]
+  bv_decide -structures -fixedInt -enums
+
+def result (i : Inputs) (x : Search) :=
+  execute i (forward x) (x.stores (slot x))
+
+-- Covers both result ports including simultaneous valid DCache inputs.
+-- Age, byte overlap, operand validity and address comparisons are inputs
+-- to this projection. No assumption of a forwarding winner is needed.
+theorem to_core (i : Inputs) (x : Search) (value : BitVec 64)
+    (fires : let y := result i x
+             (y.2.1 = 1 ∧ value = y.2.2.1) ∨ (y.2.2.2.1 = 1 ∧ value = y.2.2.2.2)) :
+    cache i (result i x).1 value ∨
+      (youngest x ∧ (aligned i.q → value = decode i.q (expand (x.stores (slot x))))) := by
+  have hw := writeback i (forward x) (x.stores (slot x))
+  have sel : selected i (forward x) (x.stores (slot x)) (result i x).1 value := by
+    rcases fires with ⟨v,eq⟩|⟨v,eq⟩
+    · rw [eq]; exact hw.2.1 v
+    · rw [eq]; exact hw.2.2 v
+  exact sel.imp_right (fun h => ⟨forwarding x h.1,h.2⟩)
+
+end NativeSystem.LoadLSU

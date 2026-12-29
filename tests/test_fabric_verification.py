@@ -126,6 +126,28 @@ class VerificationTest(unittest.TestCase):
             system.verified_build(self.out, "mixed", 2, {}, self.lean)
         self.assertFalse((self.out / "Coherence.lean").exists())
 
+    def test_boom_load_graph_required(self):
+        required = {
+            "ReplyManager.lean",
+            "Match.lean",
+            "TagLoad.lean",
+            "Latest.lean",
+            "CoreLoad.lean",
+            "LoadGrant.lean",
+        }
+        self.assertTrue(required.isdisjoint(system.cache_proofs(["rocket"])))
+        proofs = {name: name for name in system.cache_proofs(["rocket", "boom"])}
+        for missing in sorted(required):
+            with self.subTest(missing=missing):
+                incomplete = proofs.copy()
+                del incomplete[missing]
+                with (
+                    patch("fabric_proof.cache_certificates", return_value=incomplete),
+                    self.assertRaisesRegex(ValueError, "Missing cache proof"),
+                ):
+                    system.verified_build(self.out, "mixed", 2, {}, self.lean)
+                self.assertFalse((self.out / "Global.lean").exists())
+
     def test_overlap_from_same_snapshot(self):
         started = Event()
         calls = []
@@ -148,8 +170,9 @@ class VerificationTest(unittest.TestCase):
         def changed(src, *, extracted):
             return cache(src, extracted=extracted) | {"Permission.lean": "replaced"}
 
-        with patch("fabric_proof.cache_certificates", changed), self.assertRaisesRegex(
-            ValueError, "Changed cache proof"
+        with (
+            patch("fabric_proof.cache_certificates", changed),
+            self.assertRaisesRegex(ValueError, "Changed cache proof"),
         ):
             system.verified_build(self.out, "mixed", 2, {}, check)
 

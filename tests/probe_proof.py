@@ -14,6 +14,8 @@ sys.path.insert(0, str(ROOT / "cold/chipyard"))
 
 from probe_proof import certificate, modules
 
+from build import lean as compile_lean
+
 
 def check_modules(out):
     """Compile the exact product imports in a fresh module directory."""
@@ -43,9 +45,14 @@ def check_modules(out):
         list(pool.map(check, ["Probe.lean", "ProbeUnit.lean", "Writeback.lean"]))
 
 
-def prove(out, expected=()):
-    code = certificate(out)
-    src = out / "Probe.lean"
+def prove(out, expected=(), *, snoop=False):
+    if snoop:
+        compile_lean(out, "ProbeBase.lean", modules(out)["ProbeBase.lean"], module=True)
+        code = (ROOT / "formal/Snoop.lean.in").read_text()
+        src = out / "Snoop.lean"
+    else:
+        code = certificate(out)
+        src = out / "Probe.lean"
     src.write_text(code)
     lean = ROOT / ".tools/lean/bin/lean"
     proc = subprocess.run(
@@ -54,6 +61,7 @@ def prove(out, expected=()):
             "-DwarningAsError=true",
             src,
         ],
+        env=dict(os.environ, LEAN_PATH=str(out)),
         text=True,
         capture_output=True,
         timeout=90,
@@ -62,7 +70,7 @@ def prove(out, expected=()):
     diagnostics = proc.stdout + proc.stderr
     bad = set()
     for line in re.findall(
-        r"Probe.lean:(\d+):\d+: error: .*counterexample", diagnostics
+        re.escape(src.name) + r":(\d+):\d+: error: .*counterexample", diagnostics
     ):
         prefix = "\n".join(code.splitlines()[: int(line)])
         bad.add(re.findall(r"^theorem (\w+)", prefix, re.MULTILINE)[-1])
@@ -104,6 +112,17 @@ def test(product):
             altered = altered.replace(old, new, 1)
         src.write_text(altered)
         prove(out, ("toN", "reply_step", "buffer_step", "c_step", "dirty_barrier"))
+        # A corrupt captured address breaks tracking. A short C burst
+        # counter could charge a continuation as another probe response.
+        altered = tile
+        for old, new in [
+            ("req_address <= io_req_bits_address;", "req_address <= ~io_req_bits_address;"),
+            ("_wb_io_release_bits_opcode[0] ? 8'h3", "_wb_io_release_bits_opcode[0] ? 8'h2"),
+        ]:
+            assert altered.count(old) == 1
+            altered = altered.replace(old, new)
+        src.write_text(altered)
+        prove(out, ("step", "track"), snoop=True)
         key = "(s2_tag_match_way_0)"
         src.write_text(tile.replace(key, "(8'hFF)"))
         try:

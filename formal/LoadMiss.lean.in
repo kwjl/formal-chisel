@@ -1,0 +1,404 @@
+import Load
+import Refill
+
+namespace NativeSystem.LoadMiss
+open Data Load
+set_option maxRecDepth 4096
+set_option maxHeartbeats 3000000
+
+@logic@
+
+abbrev K := BitVec 2
+abbrev Bit := BitVec 1
+structure Reply where
+  valid : Bit
+  ldq : BitVec 6
+  data : BitVec 64
+
+structure Lane where
+  state : BitVec 5
+  valid : Bit
+  req : Request
+  old : BitVec 64
+  sector : K
+  line : Refill.Line
+
+def drain (m : Lane) :=
+  let q := m.req
+  let k := offsetHW m.state m.sector q.addr
+  let (v,h,d) := drainHW m.state m.valid q.addr q.size q.sign q.cmd q.ldq m.old (m.line.get k)
+  Reply.mk v h d
+
+private theorem from_line (q : Request) (s : BitVec 5) (v : Bit) (old : BitVec 64)
+    (b : Beat) (j : K) :
+    let x := drainHW s v q.addr q.size q.sign q.cmd q.ldq old b
+    x.1 = 1 → s = 3 ∧ v = 1 ∧ (q.cmd = 0 ∨ q.cmd = 16) ∧
+      x.2.1 = q.ldq ∧ offsetHW s j q.addr = q.addr.extractLsb' 4 2 ∧
+      (aligned q → x.2.2 = decode q (word q b)) := by
+  dsimp only [drainHW,offsetHW,aligned,decode,word]
+  bv_decide -structures -fixedInt -enums
+
+-- A dequeued MSHR load sees exactly the corresponding GrantData beat.
+-- This path may bypass both the refill write port and tag installation.
+theorem drained (m : Lane) (v : (drain m).valid = 1) :
+    m.state = 3 ∧ m.valid = 1 ∧ (m.req.cmd = 0 ∨ m.req.cmd = 16) ∧
+    (drain m).ldq = m.req.ldq ∧
+    (aligned m.req →
+      (drain m).data = decode m.req (word m.req (m.line.get (m.req.addr.extractLsb' 4 2)))) := by
+  let k := offsetHW m.state m.sector m.req.addr
+  obtain ⟨s,a,c,h,e,d⟩ := from_line m.req m.state m.valid m.old (m.line.get k) m.sector v
+  refine ⟨s,a,c,h, fun ok => (d ok).trans ?_⟩
+  rw [show k = _ from e]
+
+theorem grant_data (m : Lane) (v : (drain m).valid = 1) (ok : aligned m.req)
+    {data : K → Beat} (burst : Refill.Burst data 4 m.line) :
+    (drain m).data = decode m.req (word m.req (data (m.req.addr.extractLsb' 4 2))) := by
+  rw [(drained m v).2.2.2.2 ok, (Refill.captured burst _).2 (by omega)]
+
+structure Ports where
+  m0 : Lane
+  m1 : Lane
+  m2 : Lane
+  m3 : Lane
+  mmio : Reply
+
+def choose (a b c d u : Reply) (r : Bit) :=
+  let (v,h,x,p,q,s,t,z) := chooseHW a.valid a.ldq a.data b.valid b.ldq b.data
+    c.valid c.ldq c.data d.valid d.ldq d.data u.valid u.ldq u.data r
+  (Reply.mk v h x, p,q,s,t,z)
+
+def fromPort (x y : Reply) (r : Bit) := r = 1 ∧ y.valid = 1 ∧ x = y
+
+theorem winner (a b c d u : Reply) :
+    let y := choose a b c d u 1
+    y.1.valid = 1 →
+      fromPort y.1 a y.2.1 ∨ fromPort y.1 b y.2.2.1 ∨ fromPort y.1 c y.2.2.2.1 ∨
+      fromPort y.1 d y.2.2.2.2.1 ∨ fromPort y.1 u y.2.2.2.2.2 := by
+  dsimp only [fromPort,choose,chooseHW]
+  bv_decide
+
+def pick (p : Ports) := choose (drain p.m0) (drain p.m1) (drain p.m2) (drain p.m3) p.mmio 1
+
+-- The payload memory and LDQ registers update on different RTL paths.
+-- The queue carries four entries, each still subject to branch kills.
+structure Cell where
+  valid : Bit
+  ldq : BitVec 6
+  data : BitVec 65
+
+structure Queue where
+  a : Cell
+  b : Cell
+  c : Cell
+  d : Cell
+
+def get (x : Queue) (k : K) :=
+  if k = 0 then x.a else if k = 1 then x.b else if k = 2 then x.c else x.d
+
+structure Inputs where
+  enq : K
+  deq : K
+  full : Bit
+  ready : Bit
+  kills : BitVec 16
+  flush : Bit
+  mask : BitVec 16
+  uses : Bit
+  hella : Bit
+  ma : BitVec 16
+  mb : BitVec 16
+  mc : BitVec 16
+  md : BitVec 16
+  ua : Bit
+  ub : Bit
+  uc : Bit
+  ud : Bit
+
+def transition (x : Queue) (i : Inputs) (r : Reply) (rst : Bit) (k : K) :=
+  let (v,h,d,a,b,c,e,f) := queueHW rst i.enq i.deq i.full i.ready i.kills i.flush
+    i.mask i.uses i.hella i.ma i.mb i.mc i.md i.ua i.ub i.uc i.ud r.valid r.ldq r.data
+    x.a.valid x.b.valid x.c.valid x.d.valid x.a.ldq x.b.ldq x.c.ldq x.d.ldq k (get x k).data
+  (Cell.mk v h d, a,b,Reply.mk c e f)
+
+def paired (e : Cell) (r : Reply) :=
+  e.ldq = r.ldq ∧ e.data.extractLsb' 1 64 = r.data
+
+theorem entry (x : Queue) (i : Inputs) (r : Reply) (rst : Bit) (k : K) :
+    let y := transition x i r rst k
+    y.1.valid = 1 → rst = 0 ∧
+      ((y.2.1 = 1 ∧ y.2.2.1 = 1 ∧ r.valid = 1 ∧ paired y.1 r) ∨
+       ((get x k).valid = 1 ∧ y.1.ldq = (get x k).ldq ∧ y.1.data = (get x k).data)) := by
+  dsimp only [transition,queueHW,paired,get]
+  bv_decide
+
+theorem pop (x : Queue) (i : Inputs) (r : Reply) :
+    let y := (transition x i r 0 i.deq).2.2.2
+    y.valid = 1 → (get x i.deq).valid = 1 ∧ paired (get x i.deq) y := by
+  dsimp only [transition,queueHW,paired,get]
+  bv_decide
+
+-- The queue pointers, fullness bit and kill inputs can vary arbitrarily.
+-- Neither pointer fairness nor well-formedness is needed for provenance.
+def ready (i : Inputs) := BitVec.ofBool (((i.enq == i.deq) && i.full.getLsbD 0) ^^ true)
+
+theorem feedback (x : Queue) (i : Inputs) (r : Reply) (rst : Bit) (k : K) :
+    (transition x i r rst k).2.1 = ready i := by
+  rfl
+
+def candidate (i : Inputs) (p : Ports) :=
+  (choose (drain p.m0) (drain p.m1) (drain p.m2) (drain p.m3) p.mmio (ready i)).1
+
+def step (x : Queue) (i : Inputs) (p : Ports) (rst : Bit) :=
+  let f := transition x i (candidate i p) rst
+  Queue.mk (f 0).1 (f 1).1 (f 2).1 (f 3).1
+
+theorem cell_step (x : Queue) (i : Inputs) (p : Ports) (rst : Bit) (k : K) :
+    get (step x i p rst) k = (transition x i (candidate i p) rst k).1 := by
+  rcases show k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 by bv_decide with h|h|h|h <;>
+    subst k <;> rfl
+
+structure Stream where
+  seed : Queue
+  init : Inputs
+  initPins : Ports
+  i : Nat → Inputs
+  pins : Nat → Ports
+
+namespace Stream
+variable (s : Stream)
+
+def run : Nat → Queue
+  | 0 => step s.seed s.init s.initPins 1
+  | t+1 => step (run t) (s.i t) (s.pins t) 0
+
+def result (t : Nat) :=
+  let i := s.i t
+  (transition (s.run t) i (candidate i (s.pins t)) 0 i.deq).2.2.2
+
+def placed (u : Nat) (k : K) :=
+  let p := s.pins u
+  ready (s.i u) = 1 ∧ (pick p).1.valid = 1 ∧
+    (transition (s.run u) (s.i u) (pick p).1 0 k).2.2.1 = 1
+
+theorem previous (t : Nat) (k : K) (live : (get (s.run t) k).valid = 1) :
+    ∃ u, u < t ∧ s.placed u k ∧ paired (get (s.run t) k) (pick (s.pins u)).1 := by
+  induction t with
+  | zero =>
+    rw [run,cell_step] at live
+    exact absurd (entry _ _ _ _ _ live).1 (by decide)
+  | succ t ih =>
+    rw [run,cell_step] at live ⊢
+    obtain ⟨_,put|⟨old,tag,data⟩⟩ := entry _ _ _ _ _ live
+    · obtain ⟨r,p,v,pair⟩ := put
+      rw [feedback] at r
+      have chosen : candidate (s.i t) (s.pins t) = (pick (s.pins t)).1 := by
+        unfold candidate
+        rw [r]
+        rfl
+      rw [chosen] at p v pair ⊢
+      exact ⟨t,Nat.lt_succ_self t,⟨r,v,p⟩,pair⟩
+    · obtain ⟨u,lt,ins,stored⟩ := ih old
+      refine ⟨u,Nat.lt_succ_of_lt lt,ins,?_⟩
+      unfold paired
+      rw [tag,data]
+      exact stored
+
+theorem earlier (t : Nat) (v : (s.result t).valid = 1) :
+    ∃ u, u < t ∧ s.placed u (s.i t).deq ∧ (pick (s.pins u)).1 = s.result t := by
+  obtain ⟨live,h,d⟩ := pop (s.run t) (s.i t) (candidate (s.i t) (s.pins t)) v
+  obtain ⟨u,lt,put,a,b⟩ := s.previous t _ live
+  refine ⟨u,lt,put,?_⟩
+  have ext (x y : Reply) (e : x.valid = y.valid) (f : x.ldq = y.ldq) (g : x.data = y.data) : x = y := by
+    cases x; cases y; simp_all only [Reply.mk.injEq,and_self]
+  exact ext _ _ (put.2.1.trans v.symm) (a.symm.trans h) (b.symm.trans d)
+
+end Stream
+
+def lane (p : Ports) (j : K) :=
+  if j = 0 then p.m0 else if j = 1 then p.m1 else if j = 2 then p.m2 else p.m3
+
+def selected (p : Ports) (j : K) :=
+  let r := (pick p).2
+  if j = 0 then r.1 else if j = 1 then r.2.1 else if j = 2 then r.2.2.1 else r.2.2.2.1
+
+-- Every valid long-latency LSU output originates at an accepted MMIO
+-- response or one of four accepted MSHR responses. LDQ index and payload
+-- are traced together across branch kills and arbitrary queue stalls.
+theorem origin (s : Stream) (t : Nat) (valid : (s.result t).valid = 1) :
+    ∃ u, u < t ∧ s.placed u (s.i t).deq ∧
+    let p := s.pins u
+    fromPort (s.result t) p.mmio (pick p).2.2.2.2.2 ∨
+      ∃ j, fromPort (s.result t) (drain (lane p j)) (selected p j) := by
+  obtain ⟨u,lt,put,eq⟩ := s.earlier t valid
+  refine ⟨u,lt,put,?_⟩
+  rw [← eq]
+  let p := s.pins u
+  rcases winner (drain p.m0) (drain p.m1) (drain p.m2) (drain p.m3) p.mmio put.2.1 with
+    h|h|h|h|h
+  · exact .inr ⟨0,h⟩
+  · exact .inr ⟨1,h⟩
+  · exact .inr ⟨2,h⟩
+  · exact .inr ⟨3,h⟩
+  · exact .inl h
+
+theorem cacheable (s : Stream) (t : Nat) (valid : (s.result t).valid = 1) :
+    ∃ u, u < t ∧ s.placed u (s.i t).deq ∧
+    let p := s.pins u
+    fromPort (s.result t) p.mmio (pick p).2.2.2.2.2 ∨
+      ∃ j, selected p j = 1 ∧
+        let m := lane p j
+        m.state = 3 ∧ m.valid = 1 ∧ (m.req.cmd = 0 ∨ m.req.cmd = 16) ∧
+        (s.result t).ldq = m.req.ldq ∧
+        (aligned m.req → ∀ data, Refill.Burst data 4 m.line →
+           (s.result t).data = decode m.req (word m.req (data (m.req.addr.extractLsb' 4 2)))) := by
+  obtain ⟨u,lt,put,mmio|⟨j,win,v,e⟩⟩ := origin s t valid
+  · exact ⟨u,lt,put,.inl mmio⟩
+  let m := lane (s.pins u) j
+  obtain ⟨a,b,c,d,_⟩ := drained m v
+  rw [e]
+  exact ⟨u,lt,put,.inr ⟨j,win,a,b,c,d,fun ok _ hb => grant_data m v ok hb⟩⟩
+
+-- Source 5 is the non-cacheable slot. It is permitted to backpressure
+-- independently of all four cacheable slots.
+structure Dev where
+  phase : K
+  q : Request
+  saved : BitVec 64
+
+structure Pins where
+  request : Bit
+  q : Request
+  responseReady : Bit
+  aReady : Bit
+  dValid : Bit
+  source : BitVec 3
+  data : Beat
+  r0 : Bit
+  r1 : Bit
+  r2 : Bit
+  r3 : Bit
+
+structure Out where
+  next : Dev
+  accept : Bit
+  aValid : Bit
+  opcode : BitVec 3
+  size : BitVec 4
+  source : BitVec 3
+  address : BitVec 32
+  reply : Reply
+  dReady : Bit
+
+def device (x : Dev) (i : Pins) (rst : Bit) :=
+  let (a,r) := ackHW i.dValid i.source i.r0 i.r1 i.r2 i.r3
+  let (s,addr,z,sig,cmd,q,w,en,v,op,sz,src,target,f,h,d) :=
+    deviceHW x.phase x.q.addr x.q.size x.q.sign x.q.cmd x.q.ldq x.saved rst i.request
+      i.q.addr i.q.size i.q.sign i.q.cmd i.q.ldq i.responseReady i.aReady a i.data
+  Out.mk ⟨s,⟨addr,z,sig,cmd,q⟩,w⟩ en v op sz src target ⟨f,h,d⟩ r
+
+def getPins (y : Out) (q : Request) :=
+  y.opcode = 4 ∧ y.size = 0#2 ++ q.size ∧ y.source = 5 ∧ y.address = q.addr.extractLsb' 0 32
+
+theorem device_step (x : Dev) (i : Pins) (rst : Bit) :
+    let y := device x i rst
+    (rst = 1 → y.next.phase = 0) ∧
+    (y.next.phase = 1 → (x.phase = 1 ∧ y.next.q = x.q) ∨
+       (x.phase = 0 ∧ i.request = 1 ∧ y.accept = 1 ∧ y.next.q = i.q)) ∧
+    (y.next.phase = 2 → y.next.q = x.q ∧ (x.phase = 2 ∨
+       (x.phase = 1 ∧ y.aValid = 1 ∧ i.aReady = 1 ∧ (read x.q → getPins y x.q)))) ∧
+    (y.next.phase = 3 → y.next.q = x.q ∧ ((x.phase = 3 ∧ y.next.saved = x.saved) ∨
+       (x.phase = 2 ∧ i.dValid = 1 ∧ y.dReady = 1 ∧ i.source = 5 ∧
+          (read x.q → y.next.saved = word x.q i.data)))) ∧
+    (y.reply.valid = 1 → x.phase = 3 ∧ y.reply.ldq = x.q.ldq ∧
+       (aligned x.q → y.reply.data = decode x.q x.saved)) := by
+  dsimp only [getPins,device,deviceHW,ackHW,word,decode,Load.read,aligned]
+  bv_decide
+
+structure DeviceTrace where
+  seed : Dev
+  init : Pins
+  input : Nat → Pins
+
+namespace DeviceTrace
+
+variable (z : DeviceTrace)
+
+def run : Nat → Dev
+  | 0 => (device z.seed z.init 1).next
+  | t+1 => (device (run t) (z.input t) 0).next
+
+def out (t : Nat) := device (z.run t) (z.input t) 0
+
+def accepted (q : Request) (t : Nat) :=
+  (z.input t).request = 1 ∧ (z.out t).accept = 1 ∧ (z.input t).q = q
+
+def issued (q : Request) (t : Nat) :=
+  (z.out t).aValid = 1 ∧ (z.input t).aReady = 1 ∧ getPins (z.out t) q
+
+def received (t : Nat) :=
+  (z.input t).dValid = 1 ∧ (z.out t).dReady = 1 ∧ (z.input t).source = 5
+
+private theorem initial : (z.run 0).phase = 0 := (device_step _ _ _).1 rfl
+
+theorem request (t : Nat) (p : (z.run t).phase = 1) :
+    ∃ a, a < t ∧ z.accepted (z.run t).q a := by
+  induction t with
+  | zero => exact absurd (z.initial.symm.trans p) (by decide)
+  | succ t ih =>
+    rcases (device_step (z.run t) (z.input t) 0).2.1 p with ⟨prev,e⟩|⟨_,v,r,e⟩
+    · obtain ⟨a,lt,h⟩ := ih prev
+      rw [run,e]
+      exact ⟨a,Nat.lt_succ_of_lt lt,h⟩
+    · exact ⟨t,Nat.lt_succ_self t,v,r,e.symm⟩
+
+theorem sent (t : Nat) (p : (z.run t).phase = 2) (load : read (z.run t).q) :
+    ∃ a b, a < b ∧ b < t ∧ z.accepted (z.run t).q a ∧ z.issued (z.run t).q b := by
+  induction t with
+  | zero => exact absurd (z.initial.symm.trans p) (by decide)
+  | succ t ih =>
+    obtain ⟨e,h⟩ := (device_step (z.run t) (z.input t) 0).2.2.1 p
+    rw [run,e] at load ⊢
+    rcases h with old|⟨old,v,r,pins⟩
+    · obtain ⟨a,b,lt,hi,req,out⟩ := ih old load
+      exact ⟨a,b,lt,Nat.lt_succ_of_lt hi,req,out⟩
+    · obtain ⟨a,lt,req⟩ := z.request t old
+      exact ⟨a,t,lt,Nat.lt_succ_self t,req,v,r,pins load⟩
+
+theorem capture (t : Nat) (p : (z.run t).phase = 3) (load : read (z.run t).q) :
+    ∃ a b d, a < b ∧ b < d ∧ d < t ∧ z.accepted (z.run t).q a ∧ z.issued (z.run t).q b ∧
+      z.received d ∧ (z.run t).saved = word (z.run t).q (z.input d).data := by
+  induction t with
+  | zero => exact absurd (z.initial.symm.trans p) (by decide)
+  | succ t ih =>
+    obtain ⟨e,h⟩ := (device_step (z.run t) (z.input t) 0).2.2.2.1 p
+    rw [run,e] at load ⊢
+    rcases h with ⟨old,held⟩|⟨old,v,r,f,value⟩
+    · obtain ⟨a,b,d,lt,mid,hi,req,out,rx,data⟩ := ih old load
+      exact ⟨a,b,d,lt,mid,Nat.lt_succ_of_lt hi,req,out,rx,held.trans data⟩
+    · obtain ⟨a,b,lt,hi,req,out⟩ := z.sent t old load
+      exact ⟨a,b,t,lt,hi,Nat.lt_succ_self t,req,out,⟨v,r,f⟩,value load⟩
+
+def connect (s : Stream) : Stream :=
+  { s with pins := fun t => { s.pins t with mmio := (z.out t).reply } }
+
+-- End at the DCache's long-latency output, including the branch-killable
+-- response queue. A device's returned value is defined by the D pins.
+theorem uncached (s : Stream) (t : Nat) (valid : ((z.connect s).result t).valid = 1) :
+    ∃ u, u < t ∧ (z.connect s).placed u (s.i t).deq ∧
+      ((∃ j, fromPort ((z.connect s).result t) (drain (lane ((z.connect s).pins u) j))
+          (selected ((z.connect s).pins u) j)) ∨
+       ((z.out u).reply = (z.connect s).result t ∧
+        (z.out u).reply.ldq = (z.run u).q.ldq ∧
+        (read (z.run u).q → aligned (z.run u).q →
+          ∃ a b d, a < b ∧ b < d ∧ d < u ∧ z.accepted (z.run u).q a ∧ z.issued (z.run u).q b ∧
+          z.received d ∧ ((z.connect s).result t).data =
+            decode (z.run u).q (word (z.run u).q (z.input d).data)))) := by
+  obtain ⟨u,lt,p,⟨_,v,e⟩|ms⟩ := origin (z.connect s) t valid
+  · obtain ⟨st,id,data⟩ := (device_step (z.run u) (z.input u) 0).2.2.2.2 v
+    refine ⟨u,lt,p,.inr ⟨e.symm,id,fun load ok => ?_⟩⟩
+    obtain ⟨a,b,d,lo,mid,hi,req,out,rx,word⟩ := z.capture u st load
+    exact ⟨a,b,d,lo,mid,hi,req,out,rx,by rw [e]; exact (data ok).trans (by rw [word])⟩
+  · exact ⟨u,lt,p,.inl ms⟩
+
+end DeviceTrace
+end NativeSystem.LoadMiss

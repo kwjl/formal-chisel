@@ -1,0 +1,385 @@
+import HazardBits
+import Permission
+import ProbeUnit
+
+namespace NativeSystem.Tag
+open Permission Probe Hazard
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2000000
+
+@logic@
+
+-- Free requests to the other arbiter ports, speculation signals and
+-- uninterpreted RAM responses when the watched row was not read.
+structure Inputs where
+  replay : BitVec 1
+  repAddr : BitVec 40
+  wb : BitVec 1
+  wbIdx : BitVec 6
+  wbTag : BitVec 20
+  wbData : BitVec 1
+  wbAddr : BitVec 12
+  miss : BitVec 1
+  missIdx : BitVec 6
+  missTag : BitVec 20
+  lsu : BitVec 1
+  addr : BitVec 40
+  resp : BitVec 1
+  data1 : BitVec 1
+  data2 : BitVec 1
+  kill0 : BitVec 1
+  comparisons : BitVec @width@
+  wbFire : BitVec 1
+  replayFire : BitVec 1
+  missFire : BitVec 1
+  lsuLane : BitVec 1
+  mispredict : BitVec 16
+  lsuMask : BitVec 16
+  replayMask : BitVec 16
+  resolve : BitVec 16
+  lsuLD : BitVec 1
+  replayLD : BitVec 1
+  lsuST : BitVec 1
+  replayST : BitVec 1
+  exception : BitVec 1
+  failed : BitVec 1
+  mispredict1 : BitVec 16
+  exception1 : BitVec 1
+  failed1 : BitVec 1
+  prev : BitVec 1
+  repWays : BitVec 8
+  wbWays : BitVec 8
+  missWays : BitVec 8
+  other : BitVec 176
+
+structure Request where
+  probeReady : BitVec 1
+  lsuReady : BitVec 1
+  rd : BitVec 1
+  idx : BitVec 6
+  kind : BitVec 3
+  addr : BitVec 40
+
+def read (i : Inputs) (p : POutputs) (ready : BitVec 1) : Request :=
+  let v := readHW ready i.replay i.repAddr p.io_meta_read_valid p.io_meta_read_bits_idx
+    p.io_meta_read_bits_tag i.wb i.wbIdx i.wbTag i.wbData i.wbAddr i.miss i.missIdx i.missTag
+    i.lsu i.addr i.resp i.data1 i.data2
+  ⟨v.1,v.2.1,v.2.2.1,v.2.2.2.1,v.2.2.2.2.1,v.2.2.2.2.2⟩
+
+noncomputable def valid (i : Inputs) (p : POutputs) (r : Request) :=
+  validHW r.lsuReady i.lsu r.probeReady p.io_meta_read_valid
+    (killHW r.lsuReady i.lsu i.kill0 i.comparisons)
+    i.wbFire i.replayFire i.missFire i.lsuLane i.mispredict i.lsuMask i.replayMask i.resolve
+    i.lsuLD i.replayLD i.lsuST i.replayST i.exception i.failed i.mispredict1
+    i.exception1 i.failed1 r.kind i.prev 0
+
+theorem kill_free (ready req kill : BitVec 1) (comparisons : BitVec @width@) (idle : ready = 0) :
+    killHW ready req kill comparisons = 0 := by
+  unfold killHW
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem probe_valid (i : Inputs) (p : POutputs) (r : Request)
+    (active : p.io_meta_read_valid = 1) (accepted : r.probeReady = 1)
+    (stall : r.lsuReady = 0) (probe : r.kind = 1) :
+    valid i p r = 1 := by
+  unfold valid
+  rw [kill_free _ _ _ _ stall,stall,probe,active,accepted]
+  dsimp only [validHW]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem request (i : Inputs) (p : POutputs) (ready : BitVec 1) :
+    let r := read i p ready
+    r.kind ≠ 5 ∧
+    (r.kind = 4 → ready = 1 ∧ r.rd = 1 ∧ r.idx = r.addr.extractLsb' 6 6 ∧
+      r.lsuReady = 1 ∧ i.lsu = 1 ∧ r.addr = i.addr) ∧
+    (r.probeReady = 1 → p.io_meta_read_valid = 1 →
+      ready = 1 ∧ r.rd = 1 ∧ r.idx = p.io_meta_read_bits_idx ∧ r.kind = 1 ∧
+      r.addr = 0#8 ++ p.io_meta_read_bits_tag ++ p.io_meta_read_bits_idx ++ 0#6 ∧
+      r.lsuReady = 0) := by
+  dsimp only [read, readHW]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem prior (s : PState) (i : PInputs) (run : i.reset = 0) :
+    let n := pStep s i
+    (n.state = 3 → s.state = 2 ∧ n.req_address = s.req_address ∧ (pOut s i).io_meta_write_valid = 0) ∧
+    (n.state = 2 → i.io_meta_read_ready = 1 ∧ (pOut s i).io_meta_read_valid = 1 ∧
+      n.req_address = s.req_address) := by
+  dsimp only [pStep,pOut]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem normal (d : Stage) (idx : SetId) (ready : BitVec 1)
+    (fire : (launch d idx ready).2.2 = 1) :
+    d.valid = 1 ∧ (d.kind = 4 ∨ d.kind = 5) := by
+  dsimp only [launch,requestHW] at fire
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem tag (row : BitVec 176) (addr : BitVec 40) (a : BitVec 32) (r w m : BitVec 8)
+    (hit : matchHW (lookupHW row addr 4 r w m).1 = 1)
+    (same : addr.extractLsb' 12 20 = a.extractLsb' 12 20) :
+    (lookupHW row (0#8 ++ a) 4 r w m).1 ≠ 0 := by
+  dsimp only [matchHW,lookupHW] at hit ⊢
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+-- Offset bits play no part in the hardware comparison.
+theorem bits (row : BitVec 176) (a : BitVec 32) (r w m : BitVec 8) :
+    lookupHW row (0#8 ++ a.extractLsb' 12 20 ++ a.extractLsb' 6 6 ++ 0#6) 1 r w m =
+    lookupHW row (0#8 ++ a) 1 r w m := by
+  have high : (0#8 ++ a.extractLsb' 12 20 ++ a.extractLsb' 6 6 ++ 0#6).extractLsb' 12 28 =
+      (0#8 ++ a).extractLsb' 12 28 := by bv_decide
+  simp only [lookupHW,high]
+
+theorem stable (m p : Write) (row : BitVec 176) (idx ridx : BitVec 6)
+    (rst rd : BitVec 1) (cnt : BitVec 7)
+    (init : cnt.getLsbD 6 = true) (clear : p.valid = 0)
+    (safe : m.valid = 1 → m.idx ≠ idx) :
+    (Permission.step m p row idx rst rd ridx cnt).2.2.2.2.2.2 = row := by
+  dsimp only [Permission.step,metadataHW]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem write_equiv (s : HState) (i : HInputs) (coh : BitVec 2) (way : BitVec 8) :
+    (installHW s.state coh s.req_addr way).1 = (hOut s i).write ∧
+    (installHW s.state coh s.req_addr way).2.1 = s.req_addr.extractLsb' 6 6 := by
+  dsimp only [installHW,hOut]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+end NativeSystem.Tag
+-- module Tag
+import TagBits
+import ProbeClock
+
+noncomputable section
+namespace NativeSystem.Tag
+open Global Flights Permission Probe
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2000000
+variable {a : Address}
+
+-- S0 arbitration, S1 synchronous read and S2 registered comparison.
+-- Non-watched rows and Xs on disabled reads remain nondeterministic.
+def output (c : Cache a) (t : Nat) := pOut (c.p t) (c.pi t)
+def ram (c : Cache a) (t : Nat) := Private.port (c.event t) a (c.row t)
+def arb (c : Cache a) (i : Inputs) (t : Nat) :=
+  read i (output c t) (ram c t).2.2.2.1
+
+def resp (c : Cache a) (i : Inputs) (t : Nat) :=
+  if (ram c t).2.2.2.2.1 = 1 ∧ (ram c t).2.2.2.2.2.1 = Private.index a
+  then c.row (t+1) else i.other
+
+def s2 (c : Cache a) (i : Inputs) (t : Nat) :=
+  lookupHW (resp c i t) (arb c i t).addr (arb c i t).kind i.repWays i.wbWays i.missWays
+
+-- The observed state of the prober alone, without a premise that its
+-- received tags describe the current row, or even that S2 was valid.
+structure Lookup (c : Cache a) (t : Nat) : Prop where
+  addr : (c.p t).req_address = a
+  capN : Probe.cap (c.p t)
+  ok : Probe.looked (c.p t) (c.pi t)
+
+-- Tie the projected RAM, prober, request and MSHR pins to one pipeline.
+-- Cycle 0 is after the sweep and before the first enabled S0 request.
+structure Clock (c : Cache a) where
+  input : Nat → Inputs
+  init : (c.event 0).cnt = 64
+  count : ∀ t, (c.event (t+1)).cnt = (ram c t).1
+  idle : (c.p 0).state = 0
+  flush : ∀ t, t < 2 → (c.frame t).stage.valid = 0
+  request : ∀ t, (c.event t).rd = (arb c (input t) t).rd
+  index : ∀ t, (c.event t).ridx = (arb c (input t) t).idx
+  ready : ∀ t, (c.pi t).io_meta_read_ready = (arb c (input t) t).probeReady
+  stage : ∀ t, (c.frame (t+2)).stage.kind = (s2 c (input t) t).2.1
+  addr : ∀ t, (c.frame (t+2)).stage.addr = (arb c (input t) t).addr
+  val : ∀ t, (c.frame (t+2)).stage.valid = valid (input t) (output c t) (arb c (input t) t)
+  mask : ∀ t, (c.pi (t+2)).io_way_en = (s2 c (input t) t).1
+  coh : ∀ t, (c.pi (t+2)).io_block_state_state = (s2 c (input t) t).2.2
+  lane : ∀ t j, ((c.unit j).i (t+2)).io_req_tag_match = matchHW (s2 c (input t) t).1
+
+namespace Clock
+
+variable {c : Cache a} (x : Clock c)
+
+include x in
+theorem row {t : Nat} (ready : (ram c t).2.2.2.1 = 1)
+    (rd : (arb c (x.input t) t).rd = 1) (idx : (arb c (x.input t) t).idx = Private.index a) :
+    resp c (x.input t) t = c.row (t+1) := by
+  have hw := metadata_step (c.event t).m (c.event t).p (c.row t) (Private.index a)
+    (c.event t).ridx (c.event t).reset (c.event t).rd (c.event t).cnt 0
+  obtain ⟨_,_,_,en,fire,selected,_⟩ := hw
+  have live := en.symm.trans ready
+  have one (b : Bool) (h : BitVec.ofBool b = 1) : b = true := by cases b <;> first | rfl | contradiction
+  have act := one _ live
+  unfold resp
+  rw [if_pos]
+  refine ⟨fire.trans ?_,(selected act).trans ((x.index _).trans idx)⟩
+  rw [act,x.request t,rd]
+  rfl
+
+-- A valid cacheable primary allocation comes from an actual LSU request
+-- two edges earlier. The S0→S1 port never returns arbitrary fallback data.
+theorem primary_read {n} (fire : (c.frame n).req.2.2 = 1) :
+    ∃ t, n = t+2 ∧ (arb c (x.input t) t).kind = 4 ∧
+      (arb c (x.input t) t).lsuReady = 1 ∧ (x.input t).lsu = 1 ∧
+      (arb c (x.input t) t).addr = (x.input t).addr ∧
+      (ram c t).2.2.2.1 = 1 ∧ (arb c (x.input t) t).rd = 1 ∧
+      (arb c (x.input t) t).idx = (arb c (x.input t) t).addr.extractLsb' 6 6 := by
+  obtain ⟨v,k⟩ := normal _ _ _ fire
+  have : 2 ≤ n := Nat.le_of_not_lt (fun lt => absurd (v.symm.trans (x.flush _ lt)) (by decide))
+  obtain ⟨t,rfl⟩ : ∃ t, n = t+2 := ⟨n-2,by omega⟩
+  rw [x.stage] at k
+  change (arb c (x.input t) t).kind = 4 ∨ (arb c (x.input t) t).kind = 5 at k
+  have h := Tag.request (x.input t) (output c t) (ram c t).2.2.2.1
+  have kind := k.resolve_right h.1
+  obtain ⟨ready,rd,idx,lsu,v,addr⟩ := h.2.1 kind
+  exact ⟨t,rfl,kind,lsu,v,addr,ready,rd,idx⟩
+
+include x in
+theorem hit (m : Lane) (k : Nat) (promote : (c.unit m).promote a k) :
+    ∃ u, k = u+1 ∧ Nonempty (Primary c u) := by
+  let f := c.frame k
+  have valid : Hazard.pri f.bids m = 1 := ((c.wires _).allocate m).symm.trans
+    ((c.req _ _).1.trans promote.1.2.1)
+  have fire := ((Hazard.interlock f.req.2.2 f.req.2.1 f.req.1 f.stage.alloc f.stage.sdq
+    (fun j => Hazard.hOut (f.x j) (f.d j)) m).2 valid).1
+  obtain ⟨t,rfl,kind,_,_,_,ready,rd,idx⟩ := x.primary_read fire
+  have pin := ((c.wires (t+2)).addr m).symm.trans (c.req _ _).2
+  have addr : (arb c (x.input t) t).addr = ((c.unit m).i (t+2)).io_req_addr :=
+    (x.addr t).symm.trans ((Hazard.suppress _ _ _).1.symm.trans pin)
+  have active := (x.lane t m).symm.trans promote.1.2.2.1
+  unfold s2 at active
+  rw [kind,x.row ready rd (by rw [idx,addr]; exact promote.2.1),addr] at active
+  exact ⟨t+1,rfl,⟨⟨_,_,_,tag _ _ _ _ _ _ active promote.2.2⟩⟩⟩
+
+private theorem owner (f : Hazard.Frame) (on : f.cnt.getLsbD 6 = true) :
+    ∃ j, f.win = f.writer j ∧ f.writeReady j = 1 := by
+  let a := f.writer 0
+  let b := f.writer 1
+  let c := f.writer 2
+  let d := f.writer 3
+  have bit : ∀ v : BitVec 1, v ≠ 1 → v = 0 := by decide
+  unfold Hazard.Frame.win Hazard.Frame.writeReady Hazard.Frame.bus Hazard.select
+  rw [Permission.priority,on]
+  by_cases va : a.valid = 1
+  · rw [if_pos va]
+    exact ⟨0,rfl,rfl⟩
+  rw [if_neg va,bit _ va]
+  by_cases vb : b.valid = 1
+  · rw [if_pos vb]
+    exact ⟨1,rfl,rfl⟩
+  rw [if_neg vb,bit _ vb]
+  by_cases vc : c.valid = 1
+  · rw [if_pos vc]
+    exact ⟨2,rfl,rfl⟩
+  rw [if_neg vc,bit _ vc]
+  exact ⟨3,rfl,rfl⟩
+
+include x in
+private theorem swept (t : Nat) : (c.frame t).cnt.getLsbD 6 = true := by
+  have value : (c.event t).cnt = 64 := by
+    induction t with
+    | zero => exact x.init
+    | succ t ih =>
+      rw [x.count]
+      have step := (metadata_step (c.event t).m (c.event t).p (c.row t) (Private.index a)
+        (c.event t).ridx (c.event t).reset (c.event t).rd (c.event t).cnt 0).1
+      apply step.trans
+      have rst : (c.event t).reset = 0 := by rw [c.pins]; exact c.run _
+      rw [ih,rst]
+      rfl
+  rw [c.pins] at value
+  change (c.frame t).cnt = 64 at value
+  rw [value]
+  rfl
+
+-- Reject a speculative tag observation if any same-set metadata write
+-- intervened. The successful probe's own MSHR-ready gate enforces this.
+include x in
+theorem quiet (shapes : ∀ t m, Hazard.Grant ((c.frame t).x m) ((c.frame t).d m))
+    (t : Nat) (lookup : Lookup c (t+2))
+    (stage : (c.frame (t+2)).stage.kind = 1 ∧ (c.frame (t+2)).stage.valid = 1 ∧
+      (c.frame (t+2)).stage.addr.extractLsb' 6 6 = Private.index a) :
+    c.row (t+2) = c.row (t+1) := by
+  have back := (prior (c.p (t+1)) _ (c.run (t+1))).1
+  rw [← c.probe] at back
+  have off := (back lookup.ok.1).2.2
+  have init := x.swept (t+1)
+  rw [c.clock (t+1),c.pins]
+  refine stable _ _ _ _ _ _ _ _ init off ?_
+  change (c.frame (t+1)).win.valid = 1 → (c.frame (t+1)).win.idx ≠ Private.index a
+  obtain ⟨j,picked,go⟩ := owner _ init
+  rw [picked]
+  intro v same
+  have valid := write_equiv ((c.frame (t+1)).x j) ((c.frame (t+1)).d j)
+    ((c.frame (t+1)).coh j) ((c.frame (t+1)).way j)
+  have fire : Hazard.fired ((c.frame (t+1)).x j) ((c.frame (t+1)).d j) :=
+    ⟨valid.1.symm.trans v,((c.wires _).write j).trans go⟩
+  have set : Hazard.sameSet (Private.index a) ((c.frame (t+1)).x j) := valid.2.symm.trans same
+  let f := c.frame (t+2)
+  have q := Hazard.suppress f.stage f.prevIdx f.prevReady
+  have idx : f.req.2.1.extractLsb' 6 6 = Private.index a :=
+    (congrArg (fun v : BitVec 40 => v.extractLsb' 6 6) q.1).trans stage.2.2
+  have ready : f.bids.1 = 1 := (c.wires _).ready.symm.trans lookup.ok.2.1
+  have g := Hazard.interlock f.req.2.2 f.req.2.1 f.req.1 f.stage.alloc f.stage.sdq
+    (fun m => Hazard.hOut (f.x m) (f.d m)) j
+  have enabled : Hazard.enabled ((c.frame (t+2)).x j) ((c.frame (t+2)).d j) (Private.index a) :=
+    fun live equal => g.1 ready (q.2.1 stage.1 stage.2.1).1 live (equal.trans idx.symm)
+  have b := Hazard.before_read ((c.frame t).x j) ((c.frame t).d j) ((c.frame (t+1)).d j)
+    ((c.frame (t+2)).d j) (Private.index a) (reachable shapes t j).valid
+    (((c.wires _).reset _).trans (c.run _)) (((c.wires _).reset _).trans (c.run _)) (shapes _ _)
+  rw [← c.step t j] at b
+  have b := b (shapes _ _)
+  rw [← c.step (t+1) j] at b
+  exact (b enabled).2 ⟨fire,set⟩
+
+include x in
+theorem sample (shapes : ∀ t m, Hazard.Grant ((c.frame t).x m) ((c.frame t).d m))
+    {l : Nat} (lookup : Lookup c l) : Nonempty (Sampling c l) := by
+  have order : 2 ≤ l := by
+    cases l with
+    | zero => exact absurd (lookup.ok.1.symm.trans x.idle) (by decide)
+    | succ l =>
+      have back := (prior (c.p l) _ (c.run l)).1
+      rw [← c.probe] at back
+      have state := (back lookup.ok.1).1
+      cases l with
+      | zero => exact absurd (state.symm.trans x.idle) (by decide)
+      | succ l => omega
+  obtain ⟨t,rfl⟩ : ∃ t, l = t+2 := ⟨l-2,by omega⟩
+  have s1 := (prior (c.p (t+1)) _ (c.run (t+1))).1
+  rw [← c.probe] at s1
+  obtain ⟨wait,next,_⟩ := s1 lookup.ok.1
+  have s0 := (prior (c.p t) _ (c.run t)).2
+  rw [← c.probe] at s0
+  obtain ⟨ready,active,prev⟩ := s0 wait
+  have origin : (c.p t).req_address = a := prev.symm.trans (next.symm.trans lookup.addr)
+  have rdy := (x.ready t).symm.trans ready
+  have ar := (Tag.request (x.input t) (output c t) (ram c t).2.2.2.1).2.2 rdy active
+  obtain ⟨free,read,idx,kind,addr,idle⟩ := ar
+  have en : valid (x.input t) (output c t) (arb c (x.input t) t) = 1 :=
+    probe_valid _ _ _ active rdy idle kind
+  have pp := (p_step (c.p t) (c.pi t)).2.2.2
+  have set : (arb c (x.input t) t).idx = Private.index a :=
+    idx.trans (pp.1.trans (congrArg Private.index origin))
+  have block : (arb c (x.input t) t).addr =
+      0#8 ++ a.extractLsb' 12 20 ++ a.extractLsb' 6 6 ++ 0#6 := by
+    apply addr.trans
+    unfold output
+    rw [pp.1,pp.2.1,origin]
+  have indexEq : (arb c (x.input t) t).addr.extractLsb' 6 6 = Private.index a := by
+    rw [block]
+    unfold Private.index
+    bv_decide
+  have stage := And.intro ((x.stage t).trans kind) (And.intro ((x.val t).trans en)
+    ((congrArg (fun b : BitVec 40 => b.extractLsb' 6 6) (x.addr t)).trans indexEq))
+  have rowEq := x.quiet shapes t lookup stage
+  have v : s2 c (x.input t) t =
+      lookupHW (c.row (t+2)) (0#8 ++ (c.p (t+2)).req_address) 1
+        (x.input t).repWays (x.input t).wbWays (x.input t).missWays := by
+    unfold s2
+    change (arb c (x.input t) t).kind = 1 at kind
+    rw [x.row free read set,block,kind,lookup.addr,rowEq,bits]
+  refine ⟨⟨lookup.addr,lookup.capN,lookup.ok,stage,(x.input t).repWays,
+    (x.input t).wbWays,(x.input t).missWays,?_⟩⟩
+  unfold Private.sample
+  simp only [← v,← x.mask,← x.coh]
+
+end Clock
+end NativeSystem.Tag

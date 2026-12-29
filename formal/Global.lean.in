@@ -1,6 +1,6 @@
-import ProbeClock
-import GrantOrder
-import Transit
+import Tag
+import Reply
+import Match
 
 noncomputable section
 namespace NativeSystem.Global
@@ -8,76 +8,18 @@ open FabricRTL FabricRTL.GrantOrder Flights
 set_option maxRecDepth 4096
 set_option maxHeartbeats 1500000
 
--- Identify a grant by admission cycle and slot. The cycle is a proof
--- label to distinguish reuse, not an extra wire.
-abbrev Label := Nat × Id
-abbrev Reply := Nat × Id × Lane
 variable {z : Network} {h g : Client} {a : Address}
 
-private theorem shape_step (x : Slot) (p : Pins) (ok : Legal x p) (rst : p.reset = 0) :
-    let n := tick x p
-    (Fresh p → p.is_c = 0 → p.op = 6 → p.sz = 6 → n.response_q = 5 ∧ n.size_q = 6) ∧
-    (x.state_q ≠ 0 → x.response_q = 5 → x.size_q = 6 → n.response_q = 5 ∧ n.size_q = 6) := by
-  unfold Legal at ok
-  unfold Fresh tick slotHW
-  slot_decide
-
-theorem grant_shape {j : Id} {t d : Nat} (sent : Delivered z h j t d a)
-    (block : (z.u h t j).op = 6) : (z.x h d j).response_q = 5 ∧ (z.x h d j).size_q = 6 := by
-  have tr := scheduled z h j
-  have step (n : Nat) := shape_step _ _ (tr.legal n) (tr.run n)
-  have data := fields _ _ sent.issued.install
-  suffices ∀ n, t < n → n ≤ d → (z.x h n j).response_q = 5 ∧ (z.x h n j).size_q = 6 from
-    this d sent.active.1 (Nat.le_refl _)
-  intro n
-  induction n with
-  | zero => omega
-  | succ n ih =>
-    intro l r
-    rw [tr.clock]
-    by_cases start : n = t
-    · subst n
-      exact (step _).1 sent.issued.fresh data.2.2.2.1.1 block data.2.2.2.2.2.2
-    obtain ⟨op,sz⟩ := ih (by omega) (by omega)
-    exact (step n).2 (sent.active.2 n (by omega) (by omega)) op sz
-
-variable (c : Cache a)
--- Per-line projection of each TLBuffer pair. None is unrelated traffic.
--- Links preserves transaction identities at the cuts between the FIFO,
--- manager, LSU and MSHR projections. It puts no restriction on how many
--- requests conflict, the arbitration order, or the length of a stall.
+-- Watch a physical cache-line base. The controller projections agree
+-- at the RAM and ready/valid pins. No per-transaction labels on B/C,
+-- matching E answer, or successful tag sample is supplied by the caller.
 structure Links (z : Network) (h : Client) (c : Cache a) where
-  b : Transit.Route (Option Label)
-  cport : Transit.Route (Option Label)
-  d : Transit.Route (Option Reply)
-  e : Transit.Route (Option Label)
-  -- Projection for every valid D grant on these cacheable MSHRs, even
-  -- those for lines other than the one watched by this proof.
-  beat : ∀ k m, ((c.frame k).x m).state = 2 → ((c.frame k).d m).io_mem_grant_valid = 1 →
-    ∃ a' j s n, n ≤ k ∧ Delivered z h j s n a' ∧ (z.u h s j).op = 6 ∧
-      ((c.frame k).d m).io_mem_grant_bits_opcode = (z.x h n j).response_q ∧
-      ((c.frame k).d m).io_mem_grant_bits_size = (z.x h n j).size_q
-  hit : ∀ m k, (c.unit m).promote a k → ∃ u, k = u+1 ∧ Nonempty (Primary c u)
-  grant : ∀ m k, (c.unit m).received a k →
-    ∃ t j, d.downstream.pop k (some (t,j,m))
-  source : ∀ t j m n, d.upstream.push n (some (t,j,m)) →
-    Delivered z h j t n a ∧ (z.u h t j).op = 6
-  response : ∀ t j m k n, d.downstream.pop k (some (t,j,m)) →
-    d.upstream.push n (some (t,j,m)) →
-    ((c.unit m).i k).io_mem_grant_bits_opcode = (z.x h n j).response_q ∧
-    ((c.unit m).i k).io_mem_grant_bits_size = (z.x h n j).size_q
-  -- An E for this slot incarnation answers its matching D.
-  sink : ∀ t j r n, Retired z h j t r a → t < n → n < r →
-    (z.u h n j).ack = 1 → e.downstream.pop n (some (t,j))
-  reply : ∀ t j m k n, d.downstream.pop k (some (t,j,m)) →
-    e.upstream.push n (some (t,j)) → k ≤ n ∧ (c.unit m).finish n
-  ack : ∀ t j f n, Issued z f j t a → InFlight z f j t n → Recalled z h j n a →
-    cport.downstream.pop n (some (t,j))
-  probe : ∀ t j n, cport.upstream.push n (some (t,j)) →
-    ∃ u l, u ≤ l ∧ l ≤ n ∧ b.downstream.pop u (some (t,j)) ∧ Nonempty (Sampling c l)
-  recall : ∀ t j n, b.upstream.push n (some (t,j)) → t < n ∧ BFire z h j n a
+  base : a = line a ++ 0#6
+  tags : Tag.Clock c
+  de : ReplyPath.Path z h c
+  bc : ProbeMatch.Path z h c.p c.pi
 
-variable {c}
+variable {c : Cache a}
 namespace Links
 variable (x : Links z h c)
 include x
@@ -85,19 +27,14 @@ include x
 theorem shape (t : Nat) (m : Lane) :
     Hazard.Grant ((c.frame t).x m) ((c.frame t).d m) := by
   intro st v
-  obtain ⟨a',j,s,d,_,sent,block,op,sz⟩ := x.beat t m st v
-  have good := grant_shape sent block
+  obtain ⟨a',j,s,d,_,sent,block,op,sz⟩ := x.de.beat t m st v
+  have good := ReplyPath.grant_shape sent block
   exact ⟨op.trans good.1,sz.trans good.2⟩
 
 theorem received {m k} (got : (c.unit m).received a k) :
     ((c.unit m).i k).io_mem_grant_bits_opcode = 5 ∧
     ((c.unit m).i k).io_mem_grant_bits_size = 6 := by
-  obtain ⟨t,j,pop⟩ := x.grant m k got
-  obtain ⟨n,_,push⟩ := x.d.origin pop
-  obtain ⟨sent,block⟩ := x.source _ _ _ _ push
-  obtain ⟨op,sz⟩ := x.response _ _ _ _ _ pop push
-  obtain ⟨code,size⟩ := grant_shape sent block
-  exact ⟨op.trans code,sz.trans size⟩
+  exact x.de.received got
 
 -- A later admission forces the previous transaction to have returned
 -- E through both FIFOs. In particular it cannot bypass an active refill.
@@ -105,27 +42,17 @@ theorem outstanding {m k n} (got : (c.unit m).received a k)
     (no : ∀ v, k ≤ v → v ≤ n → ¬(c.unit m).finish v) :
     ∃ t j d, Delivered z h j t d a ∧ d < k ∧
       ∀ f i r, d < r → Issued z f i r a → n < r := by
-  obtain ⟨t,j,pop⟩ := x.grant m k got
-  obtain ⟨d,lt,push⟩ := x.d.origin pop
-  have old := (x.source _ _ _ _ push).1
-  refine ⟨t,j,d,old,by omega,?_⟩
+  obtain ⟨t,j,d,old,lt,finish⟩ := x.de.matching got
+  refine ⟨t,j,d,old,lt,?_⟩
   intro f i r later issued
   obtain ⟨u,_,before,ret⟩ := serial old.issued issued (Nat.lt_trans old.active.1 later)
-  obtain ⟨e,lo,hi,ack,_⟩ := ret.ack
-  obtain ⟨v,delay,send⟩ := x.e.origin (x.sink _ _ _ _ ret lo hi ack)
-  obtain ⟨arrived,finish⟩ := x.reply _ _ _ _ _ pop send
-  have := no v arrived
-  by_cases p : v ≤ n
-  · exact (this p finish).elim
-  omega
+  obtain ⟨v,lo,hi,endMSHR⟩ := finish u ret
+  exact Nat.lt_of_not_le fun le => no v lo (by omega) endMSHR
 
 theorem sampled {r j f b} (req : Issued z f j r a) (lt : InFlight z f j r b) (ack : Recalled z h j b a) :
     ∃ l, r < l ∧ l < b ∧ Nonempty (Sampling c l) := by
-  obtain ⟨n,delay,send⟩ := x.cport.origin (x.ack _ _ _ _ req lt ack)
-  obtain ⟨u,l,lo,hi,pop,cut⟩ := x.probe _ _ _ send
-  obtain ⟨t,early,push⟩ := x.b.origin pop
-  obtain ⟨beg,_⟩ := x.recall _ _ _ push
-  exact ⟨l,by omega,by omega,cut⟩
+  obtain ⟨l,lo,hi,addr,cap,ok⟩ := x.bc.sampled x.base req lt.1 ack
+  exact ⟨l,lo,hi,x.tags.sample x.shape ⟨addr,cap,ok⟩⟩
 end Links
 
 -- Strengthen the invariant with the next probe's sample time. This
@@ -145,7 +72,7 @@ private theorem busy {t : Nat}
   · obtain ⟨s,j,d,delivery,early,before⟩ := x.outstanding got held
     exact ⟨s,j,d,delivery,by omega, fun f i r _ after next comp _ =>
       Nat.lt_trans (before f i r after next) comp⟩
-  · obtain ⟨u,eq,⟨p⟩⟩ := x.hit _ _ hit
+  · obtain ⟨u,eq,⟨p⟩⟩ := x.tags.hit _ _ hit
     obtain ⟨s,j,d,delivery,early,before⟩ := past u (by omega) (primary c p (eq ▸ hit : (c.unit m).promote a (u+1)))
     refine ⟨s,j,d,delivery,by omega,?_⟩
     intro f i r l after next comp q

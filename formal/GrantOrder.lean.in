@@ -143,7 +143,7 @@ private theorem first (P : Nat → Prop) (lt : t < u) (last : P u) :
   omega
 
 open Classical in
-private theorem update (z : Network) (h : Client) (n : Nat) (j : Id) :
+theorem update (z : Network) (h : Client) (n : Nat) (j : Id) :
     z.trace.hart (n+1) j = if Fresh (z.u h n j) then z.trace.src n else z.trace.hart n j := by
   have link := z.routing h n
   obtain ⟨same,_,eq,_⟩ := link.decoder j
@@ -193,15 +193,9 @@ structure Retired (z : Network) (h : Client) (j : Id) (t r : Nat) (a : BitVec 32
   ack : ∃ e, t < e ∧ e < r ∧ (z.u h e j).ack = 1 ∧ (z.trace.e h e).fire = 1 ∧
     (z.trace.e h e).bad = 0 ∧ (z.trace.e h e).sink = j.setWidth 4
 
--- A second winning request for this line forces retirement. In particular
--- no assumption that a stalled previous owner eventually retires is needed.
-theorem serial (old : Issued z h j t a) (new : Issued z g k u a) (lt : t < u) :
+theorem retired_before {u : Nat} (old : Issued z h j t a)
+    (idle : ∃ r, t < r ∧ r ≤ u ∧ (z.x h r j).state_q = 0) :
     ∃ r, t < r ∧ r ≤ u ∧ Retired z h j t r a := by
-  have idle : ∃ r, t < r ∧ r ≤ u ∧ (z.x h r j).state_q = 0 := by
-    apply Classical.byContradiction
-    intro none
-    exact no_admission old ⟨lt,fun m l r zero => none ⟨m,l,r,zero⟩⟩
-      new.fresh (installed _ _ new.install).2 new.addr
   obtain ⟨x,l,le,idle⟩ := idle
   obtain ⟨r,gt,upto,free,active⟩ := first (fun m => (z.x h m j).state_q = 0) l idle
   have tr := scheduled z h j
@@ -229,6 +223,17 @@ theorem serial (old : Issued z h j t a) (new : Issued z g k u a) (lt : t < u) :
     rw [owner old ⟨lo,fun m l r => active m l (by omega)⟩] at pin
     refine ⟨e,lo,hi,ack,?_⟩
     exact ((Ports.gates _ _ _ _ _ _ _ _ _ _ _ _).2.2.2.2.2.2.2.2.mp pin).2
+
+-- A second winning request for this line forces retirement. In particular
+-- no assumption that a stalled previous owner eventually retires is needed.
+theorem serial (old : Issued z h j t a) (new : Issued z g k u a) (lt : t < u) :
+    ∃ r, t < r ∧ r ≤ u ∧ Retired z h j t r a := by
+  have idle : ∃ r, t < r ∧ r ≤ u ∧ (z.x h r j).state_q = 0 := by
+    apply Classical.byContradiction
+    intro none
+    exact no_admission old ⟨lt,fun m l r zero => none ⟨m,l,r,zero⟩⟩
+      new.fresh (installed _ _ new.install).2 new.addr
+  exact retired_before old idle
 
 theorem Delivered.before (beat : Delivered z h j t d a) (new : Issued z g k u a)
     (lt : t < u) : d < u := by

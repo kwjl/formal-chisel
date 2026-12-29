@@ -1,0 +1,142 @@
+import GrantOrder
+import ReplyRoute
+noncomputable section
+namespace NativeSystem.ReplyPath
+open FabricRTL FabricRTL.GrantOrder
+set_option maxRecDepth 4096
+set_option maxHeartbeats 3000000
+namespace ManagerRTL
+set_option linter.unusedVariables false in
+@logic@
+
+private def silent (s : Slot) :=
+  s.eviction_q = 1 ∧ s.voluntary_q = 0 ∧ s.state_q ≠ 2 ∧ s.state_q ≠ 5 ∧ s.state_q ≠ 6
+
+private theorem held (s : Slot) (p : Pins) (ok : Legal s p) (run : p.reset = 0) :
+    (Fresh p → p.is_c = 1 → p.op = 5 → silent (tick s p)) ∧
+    (s.state_q ≠ 0 → ¬Fresh p ∧ (tick s p).acquire_q = s.acquire_q ∧
+      (silent s → silent (tick s p))) := by
+  unfold Legal at ok
+  unfold Fresh silent tick slotHW
+  slot_decide
+
+private theorem installs (r : Router) (p : Pins) (fresh : Fresh p) (a : p.is_c = 0)
+    (op : p.op = 6) (sz : p.sz = 6) (addr : p.addr.getLsbD 31 = true)
+    (atomic : p.atomic = 0) (corrupt : p.corrupt = 0) : Directory.installs (allocation r p) := by
+  unfold Fresh at fresh
+  dsimp only [Directory.installs, allocation, Ports.installHW]
+  slot_decide
+
+def sendD (v : BitVec 4) (j : Id) (s : Slot) :=
+  selectedDHW v (j.setWidth 4) s.response_q s.size_q s.acquire_q
+
+private theorem sample (old a c : BitVec 4) (s : Slot) (p : Pins) (run : p.reset = 0) :
+    (Fresh p → (p.is_c = 0 ∧ saveSource old a c s p = a) ∨ (p.is_c = 1 ∧ saveSource old a c s p = c)) ∧
+    (¬Fresh p → saveSource old a c s p = old) := by
+  unfold Fresh saveSource managerHW
+  slot_decide
+
+private theorem emitted (v : BitVec 4) (j : Id) (s : Slot) (acq : s.acquire_q = 1) :
+    sendD v j s = (v,j.setWidth 4,s.response_q,s.size_q) := by
+  unfold sendD selectedDHW
+  simp only [Prod.mk.injEq]
+  slot_decide
+end ManagerRTL
+
+open ManagerRTL
+
+abbrev APort := Pipe (BitVec 3 × BitVec 32 × BitVec 3)
+structure Manager (z : Network) (h : Client) (ap : APort) (d : Pipe Packet) where
+  reg : Nat → Id → BitVec 4
+  a : Nat → BitVec 4
+  c : Nat → BitVec 4
+  clock : ∀ n j, reg (n+1) j = saveSource (reg n j) (a n) (c n) (z.x h n j) (z.u h n j)
+  req : ∀ n j, let p := z.u h n j
+    Fresh p → z.trace.src n = h → p.is_c = 0 → a n < 4 →
+    p.op = 6 ∧ p.sz = 6 ∧ p.addr.getLsbD 31 = true ∧ p.atomic = 0 ∧ p.corrupt = 0 ∧
+    ∃ q, ap.p.downstream.pop n (q,(a n).setWidth 3,p.addr,p.op)
+  probe : ∀ n j, let p := z.u h n j
+    Fresh p → z.trace.src n = h → p.is_c = 1 → c n < 4 → p.op = 5
+  port : ∀ n p, d.p.upstream.push n (n,p) →
+    let j := (z.q h n).d_slot_q
+    let s := z.x h n j
+    (z.q h n).d_active_q = 1 ∧ (z.io h n).d_ready = 1 ∧
+    (p.src,p.sink,p.op,p.sz) = sendD (reg n j) j s ∧ p.base = s.base_q ∧
+    (p.endBeat = true ↔ s.beat_q = s.last_q)
+
+namespace Manager
+variable {z : Network} {h : Client} {ap : APort} {d : Pipe Packet} (x : Manager z h ap d)
+include x
+
+-- Follow the selected slot backwards to its most recent free clock,
+-- preserving the sampled master, transaction ID and line across stalls.
+private theorem history (j : Id) (n : Nat) (busy : (z.x h n j).state_q ≠ 0)
+    (owner : z.trace.hart n j = h) (low : x.reg n j < 4) :
+    silent (z.x h n j) ∨
+    ((z.x h n j).acquire_q = 1 ∧ ∃ t, Issued z h j t (z.x h n j).base_q ∧
+      InFlight z h j t n ∧ (z.u h t j).op = 6 ∧
+      ∃ q, ap.p.downstream.pop t (q,(x.reg n j).setWidth 3,(z.x h n j).base_q,6)) := by
+  classical
+  have tr := scheduled z h j
+  induction n with
+  | zero => exact absurd (z.trace.start j) busy
+  | succ n ih =>
+    have step := held _ _ (tr.legal n) (tr.run n)
+    have frameEq := frame _ _ (tr.legal n)
+    have saved := sample (x.reg n j) (x.a n) (x.c n) (z.x h n j) _ (tr.run n)
+    rw [←tr.clock] at step frameEq
+    rw [update z h] at owner
+    rw [x.clock] at low ⊢
+    by_cases free : (z.x h n j).state_q = 0
+    · obtain ⟨fresh,base,_⟩ := frameEq.2.1 free busy
+      rw [if_pos fresh] at owner
+      rcases saved.1 fresh with ⟨a,eq⟩ | ⟨c,eq⟩
+      · rw [eq] at low ⊢
+        obtain ⟨op,sz,addr,at0,clean,q,pop⟩ := x.req n j fresh owner a low
+        have inst := installs (z.route n) _ fresh a op sz addr at0 clean
+        have grant := (((rules _ _).2 (tr.legal n)).2 (tr.run n)).2.1 fresh
+          ⟨a,Or.inl op,at0⟩ ⟨clean,addr,sz⟩
+        rw [←tr.clock] at grant
+        rw [base]
+        rw [op] at pop
+        exact .inr ⟨grant.2.1, n, ⟨owner,rfl,fresh,inst⟩,
+          ⟨by omega, fun i l r => by rw [show i = n+1 by omega]; exact busy⟩, op, q,pop⟩
+      · rw [eq] at low
+        exact .inl (step.1 fresh c (x.probe n j fresh owner c low))
+    · obtain ⟨no,acq,quiet⟩ := step.2 free
+      rw [if_neg no] at owner
+      rw [saved.2 no] at low ⊢
+      rcases ih free owner low with silent | ⟨grant,t,sent,active,op,q,pop⟩
+      · exact .inl (quiet silent)
+      rw [(frameEq.1 free).1]
+      refine .inr ⟨acq.trans grant,t,sent,⟨Nat.lt_succ_of_lt active.1,?_⟩,op,q,pop⟩
+      intro i l r
+      by_cases eq : i = n+1
+      · exact eq.symm ▸ busy
+      exact active.2 i l (by omega)
+
+theorem source (n : Nat) (p : Packet) (push : d.p.upstream.push n (n,p)) (small : p.src < 4) :
+    ∃ j t, Delivered z h j t n p.base ∧ (z.u h t j).op = 6 ∧
+      p.sink = j.setWidth 4 ∧ p.op = (z.x h n j).response_q ∧
+      p.sz = (z.x h n j).size_q ∧
+      (p.endBeat = true ↔ (z.x h n j).beat_q = (z.x h n j).last_q) ∧
+      ∃ q, ap.p.downstream.pop t (q,p.src.setWidth 3,p.base,6) := by
+  let j := (z.q h n).d_slot_q
+  obtain ⟨act,rdy,out,base,last⟩ := x.port n p push
+  have sel : Ports.selected .d (z.q h n) (z.io h n) j := ⟨act,rfl⟩
+  have w := wired z h
+  obtain ⟨owner,del⟩ := Ports.d_phase w n j sel
+  have fire : DFire (z.u h n j) :=
+    ⟨(w.d_sel n j owner del).mpr sel,(w.d_ack n j owner sel).trans rdy⟩
+  have src : p.src = x.reg n j := congrArg Prod.fst out
+  rw [src] at small
+  have busy : (z.x h n j).state_q ≠ 0 := by rcases del with eq|eq <;> simp [eq]
+  rcases x.history j n busy owner small with quiet | ⟨acq,t,sent,active,op,pop⟩
+  · exact absurd del (not_or.mpr quiet.2.2.2)
+  rw [emitted _ _ _ acq] at out
+  simp only [Prod.mk.injEq] at out
+  rw [base,src]
+  exact ⟨j,t,⟨sent,active,fire⟩,op,out.2.1,out.2.2.1,out.2.2.2,last,pop⟩
+
+end Manager
+end NativeSystem.ReplyPath

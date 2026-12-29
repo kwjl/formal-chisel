@@ -731,7 +731,10 @@ BOOM_PROOFS = {"Permission.lean", "Probe.lean", "ProbeBase.lean", "ProbeUnit.lea
                "Grants.lean", "Replay.lean", "Data.lean", "Eviction.lean",
                "Writeback.lean", "Private.lean", "Buffers.lean", "Xbar.lean",
                "HazardBits.lean", "Hazard.lean", "Flights.lean", "Transit.lean", "ProbeClock.lean", "Global.lean",
-               "Refill.lean", "Visibility.lean"}
+               "Refill.lean", "Visibility.lean", "TagBits.lean", "Tag.lean", "TagLoad.lean",
+               "Snoop.lean", "Collector.lean", "Match.lean", "Load.lean", "LoadMiss.lean", "Reply.lean",
+               "LoadLSU.lean", "Latest.lean", "CoreLoad.lean", "LoadGrant.lean", "ReplyA.lean", "ReplyManager.lean",
+               "ReplyBits.lean", "ReplyOrder.lean", "ReplyRoute.lean"}
 
 
 def cache_proofs(tiles):
@@ -779,7 +782,8 @@ def _prove_fabric(inputs, lean, platform=None):
 
     # All roots start immediately. Each imported module is checked exactly
     # once in this empty directory. A late platform joins the same graph.
-    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=10) as pool:
+    workers = 10
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=workers) as pool:
         folder = Path(tmp)
         for name, data in inputs.items():
             (folder / name).write_bytes(data)
@@ -793,7 +797,9 @@ def _prove_fabric(inputs, lean, platform=None):
         # Start long roots and the heads of dependent chains first, including
         # the private-cache work that arrives after tile lowering.
         first = {"Replay.lean", "Permission.lean", "ProbeBase.lean", "Cache.lean",
-                 "Memory.lean", "Slot.lean", "Network.lean", "HazardBits.lean"}
+                 "Memory.lean", "Slot.lean", "Network.lean", "HazardBits.lean",
+                 "Data.lean", "Buffers.lean", "GrantOrder.lean", "Snoop.lean", "Refill.lean",
+                 "Collector.lean", "Match.lean", "Load.lean", "LoadMiss.lean"}
 
         def ready(code):
             return all(dep == "Std" or dep + ".lean" in done for dep in re.findall(r"^import (\w+)", code, re.M))
@@ -809,6 +815,10 @@ def _prove_fabric(inputs, lean, platform=None):
 
         while todo or jobs:
             for name in sorted(todo, key=lambda k: (k not in first, k)):
+                # Do not enqueue a backlog of leaves ahead of a newly
+                # unblocked import chain. The platform uses its own thread.
+                if len(jobs) - int(platform in jobs) >= workers:
+                    break
                 if ready(proofs[name]):
                     jobs[pool.submit(lean, folder, name, proofs[name], module=True)] = name
                     todo.remove(name)

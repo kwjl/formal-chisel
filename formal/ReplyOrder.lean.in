@@ -1,0 +1,66 @@
+import GrantOrder
+
+noncomputable section
+namespace NativeSystem.ReplyPath
+open FabricRTL FabricRTL.GrantOrder
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2300000
+
+variable {z : Network} {h : Client} {a : BitVec 32}
+private theorem last_step (x : Slot) (p : Pins) (ok : Legal x p) (rst : p.reset = 0) :
+    LastD x p ∨ x.state_q = 7 → (tick x p).state_q = 0 ∨ (tick x p).state_q = 7 := by
+  unfold Legal at ok
+  unfold LastD DFire tick slotHW
+  slot_decide
+
+theorem terminal {s d e : Nat} {b : BitVec 32} {j : Id}
+    (x : Delivered z h j s d a) (y : Delivered z h j s e b)
+    (done : LastD (z.x h d j) (z.u h d j)) : e ≤ d := by
+  have tr := scheduled z h j
+  apply Classical.byContradiction
+  intro bad
+  have wait : ∀ n, d < n → n ≤ e → (z.x h n j).state_q = 7 := by
+    intro n
+    induction n with
+    | zero => omega
+    | succ n ih =>
+      intro lo hi
+      have step := last_step _ _ (tr.legal n) (tr.run n)
+      rw [←tr.clock] at step
+      have on := y.active.2 (n+1) (Nat.lt_trans x.active.1 lo) hi
+      apply Or.resolve_left _ on
+      apply step
+      by_cases eq : n = d
+      · exact .inl (eq.symm ▸ done)
+      exact .inr (ih (by omega) (by omega))
+  have no := (tr.legal e).2.2.1 y.fire.1
+  rw [wait e (by omega) (by omega)] at no
+  rcases no with p | p <;> contradiction
+private theorem shape_step (x : Slot) (p : Pins) (ok : Legal x p) (rst : p.reset = 0) :
+    let n := tick x p
+    (Fresh p → p.is_c = 0 → p.op = 6 → p.sz = 6 → n.response_q = 5 ∧ n.size_q = 6) ∧
+    (x.state_q ≠ 0 → x.response_q = 5 → x.size_q = 6 → n.response_q = 5 ∧ n.size_q = 6) := by
+  unfold Legal at ok
+  unfold Fresh tick slotHW
+  slot_decide
+
+theorem grant_shape {j : Id} {t d : Nat} (sent : Delivered z h j t d a)
+    (block : (z.u h t j).op = 6) : (z.x h d j).response_q = 5 ∧ (z.x h d j).size_q = 6 := by
+  have tr := scheduled z h j
+  have step (n : Nat) := shape_step _ _ (tr.legal n) (tr.run n)
+  have data := fields _ _ sent.issued.install
+  suffices ∀ n, t < n → n ≤ d → (z.x h n j).response_q = 5 ∧ (z.x h n j).size_q = 6 from
+    this d sent.active.1 (Nat.le_refl _)
+  intro n
+  induction n with
+  | zero => omega
+  | succ n ih =>
+    intro l r
+    rw [tr.clock]
+    by_cases start : n = t
+    · subst n
+      exact (step _).1 sent.issued.fresh data.2.2.2.1.1 block data.2.2.2.2.2.2
+    obtain ⟨op,sz⟩ := ih (by omega) (by omega)
+    exact (step n).2 (sent.active.2 n (by omega) (by omega)) op sz
+
+end NativeSystem.ReplyPath

@@ -1,0 +1,61 @@
+import HazardBits
+import Slot
+
+namespace NativeSystem.ReplyPath
+open FabricRTL
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2000000
+
+@logic@
+
+-- MMIO requests use sub-beat sizes, so they cannot reserve later
+-- arbitration cycles. Winner, readiness and validity may be arbitrary.
+theorem unlocked (rst : BitVec 1) (beats : BitVec 8) (win r v : BitVec 1)
+    (cmd : BitVec 5) (size : BitVec 2) :
+    let y := holdHW rst beats win r v cmd size
+    (rst = 1 ∨ beats = 0 → y.1 = 0) ∧ y.2 ≠ 6 := by
+  unfold holdHW
+  slot_decide
+
+structure MMIO where
+  valid : BitVec 1
+  source : BitVec 3
+  addr : BitVec 32
+  op : BitVec 3
+
+def selectA (p : BitVec 2 → Hazard.HState) (r : BitVec 1) (b : BitVec 8) (sel : BitVec 5)
+    (u : MMIO) :=
+  let f := fun j => issueHW j (p j).req_addr (p j).state
+  muxHW r b (sel.extractLsb' 0 1) (sel.extractLsb' 1 1) (sel.extractLsb' 2 1)
+    (sel.extractLsb' 3 1) (sel.extractLsb' 4 1) u.valid u.source u.addr u.op
+    (f 0).1 (f 0).2.1 (f 0).2.2 (f 1).1 (f 1).2.1 (f 1).2.2
+    (f 2).1 (f 2).2.1 (f 2).2.2 (f 3).1 (f 3).2.1 (f 3).2.2
+
+def yA (p : BitVec 2 → Hazard.HState) (r : BitVec 1) (b : BitVec 8) (sel : BitVec 5) (u : MMIO) :=
+  let (v,s,a,op,r0,r1,r2,r3) := selectA p r b sel u
+  ((v,s,a,op),fun m : BitVec 2 => if m = 0 then r0 else if m = 1 then r1 else if m = 2 then r2 else r3)
+
+theorem issuedA (p : BitVec 2 → Hazard.HState) (r : BitVec 1) (b : BitVec 8)
+    (sel : BitVec 5) (u : MMIO) (m : BitVec 2) (ready : r = 1)
+    (one : b = 0 ∨ sel = 16) (uncached : u.op ≠ 6) :
+    let w := yA p r b sel u
+    w.1.1 = 1 → w.1.2.1 = m.setWidth 3 → w.1.2.2.2 = 6 →
+      (p m).state = 1 ∧ w.2 m = 1 ∧
+      (p m).req_addr.extractLsb' 6 26 = w.1.2.2.1.extractLsb' 6 26 := by
+  have eq : p m = if m = 0 then p 0 else if m = 1 then p 1 else if m = 2 then p 2 else p 3 := by
+    rcases show m = 0 ∨ m = 1 ∨ m = 2 ∨ m = 3 by bv_decide with q|q|q|q <;> rw [q] <;> rfl
+  dsimp only [yA,selectA,issueHW,muxHW]
+  rw [eq]
+  simp only [apply_ite Hazard.HState.req_addr, apply_ite Hazard.HState.state]
+  slot_decide
+
+theorem waiting (p : Hazard.HState) (u : Hazard.HInputs) (rst : u.reset = 0) :
+    let q := Hazard.hStep p u
+    (p.state = 1 → u.io_mem_acquire_ready = 1 → q.state = 2 ∧ q.req_addr = p.req_addr) ∧
+    (p.state = 2 → q.req_addr = p.req_addr ∧
+      (q.state = 2 ∨ (u.io_mem_grant_valid = 1 ∧
+        (u.io_mem_grant_bits_opcode = 5 → u.io_mem_grant_bits_size = 6 → p.r_counter = 1)))) := by
+  dsimp only [Hazard.hStep]
+  slot_decide
+
+end NativeSystem.ReplyPath

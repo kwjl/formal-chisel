@@ -1,0 +1,168 @@
+import TagBits
+import Load
+import Private
+
+namespace NativeSystem.TagLoad
+open Load Data
+
+set_option maxHeartbeats 1800000
+set_option maxRecDepth 4096
+
+-- The metadata read port provides ready to the input arbiters. Its ready
+-- wire does not depend on the address or read request fed back by them.
+def control (e : Private.Event) (old : Private.Row) (i : Control) : Control :=
+  {i with ready := (Private.port e 0 old).2.2.2.1}
+
+def readPort (e : Private.Event) (old : Private.Row) (r : Start) :=
+  Private.port {e with rd := r.meta, ridx := r.idx} (r.q.addr.setWidth 32) old
+
+def sample (e : Private.Event) (old : Private.Row) (s : Sample) (r : Start) : Sample :=
+  let v := readPort e old r
+  {s with tag := if v.2.2.2.2.1 = 1 ∧ v.2.2.2.2.2.1 = r.q.addr.extractLsb' 6 6
+    then v.2.2.2.2.2.2 else s.tag}
+
+def gate (g : Gate) (s : Sample) (blocked : BitVec 1) (r : Start) : Gate :=
+  let v := Permission.lookupHW s.tag r.q.addr r.kind s.replay s.wb s.miss
+  {g with hit := (Permission.gatesHW v.1 r.kind v.2.2 r.q.cmd blocked g.valid 0 0
+    r.send g.nack g.victim).1}
+
+-- The fallback tag, caller's ready and caller's hit have no authority.
+def response (e : Private.Event) (old : Private.Row) (i : Control) (g : Gate)
+    (s : Sample) (blocked : BitVec 1) (m : Memory) (w0 w1 w2 : Writes) :=
+  let r := launch (control e old i)
+  let z := sample e old s r
+  Load.response (control e old i) (gate g z blocked r) z m w0 w1 w2
+
+theorem eligible (i : Control) (send : (launch i).send = 1) : i.ready = 1 := by
+  dsimp only [launch,launchHW] at send
+  bv_decide -structures -fixedInt -enums
+
+theorem feedback (e : Private.Event) (old : Private.Row) (r : Start) :
+    (readPort e old r).2.2.2.1 = (Private.port e 0 old).2.2.2.1 := by
+  have hw := Permission.metadata_step e.m e.p old
+    (Private.index (r.q.addr.setWidth 32)) r.idx e.reset r.meta e.cnt 0
+  exact hw.2.2.2.1.trans
+    (Permission.metadata_step e.m e.p old (Private.index 0) e.ridx e.reset e.rd e.cnt 0).2.2.2.1.symm
+
+theorem synchronous (e : Private.Event) (old : Private.Row) (i : Control) (s : Sample)
+    (send : (launch (control e old i)).send = 1) :
+    sample e old s (launch (control e old i)) = {s with tag := old} := by
+  let r := launch (control e old i)
+  have ready : (readPort e old r).2.2.2.1 = 1 :=
+    (feedback _ _ _).trans (eligible _ send)
+  obtain ⟨_,_,_,en,idx⟩ := arbitration _ send
+  have hw := Permission.metadata_step e.m e.p old
+    (Private.index (r.q.addr.setWidth 32)) r.idx e.reset r.meta e.cnt 0
+  have b := hw.2.2.2.1.symm.trans ready
+  have one (v : Bool) (h : BitVec.ofBool v = 1) : v = true := by
+    cases v <;> first | contradiction | rfl
+  have act := one _ b
+  have read : (readPort e old r).2.2.2.2.1 = 1 := by
+    refine hw.2.2.2.2.1.trans ?_
+    rw [act, show r.meta = 1 from en]
+    rfl
+  have row : (readPort e old r).2.2.2.2.2.1 = r.q.addr.extractLsb' 6 6 :=
+    (hw.2.2.2.2.2.1 act).trans idx
+  have eq : (readPort e old r).2.2.2.2.2.2 = old := by
+    simp only [Bool.and_eq_true,beq_iff_eq] at act
+    apply Tag.stable _ _ _ _ _ _ _ _ act.1.1 act.2
+    exact fun bad => absurd (act.1.2.symm.trans bad) (by decide)
+  change sample e old s r = _
+  simp only [sample,read,row,eq,and_self,if_true]
+
+variable {e : Private.Event} {old : Private.Row} {i : Control} {g : Gate} {s : Sample}
+  {blocked : BitVec 1} {m : Memory} {w0 w1 w2 : Writes}
+
+private theorem active (valid : (response e old i g s blocked m w0 w1 w2).1 = 1) :
+    let r := launch (control e old i)
+    r.send = 1 ∧ (gate g {s with tag := old} blocked r).hit = 1 ∧
+      sample e old s r = {s with tag := old} := by
+  let r := launch (control e old i)
+  let z := sample e old s r
+  obtain ⟨send,_,hit,_⟩ := format r (gate g z blocked r)
+    (forwarded r.q w0 w1 w2 (ram r z m w0)) valid
+  have hw : z = {s with tag := old} := synchronous e old i s send
+  rw [hw] at hit
+  exact ⟨send,hit,hw⟩
+
+-- The response's matched ways come from the actual SRAM comparison of
+-- the line issued at S0. Replays use the bypassed MSHR way.
+theorem selected (valid : (response e old i g s blocked m w0 w1 w2).1 = 1) :
+    let r := launch (control e old i)
+    let mask := ways r {s with tag := old}
+    (r.kind = 4 ∧ blocked = 0 ∧ mask ≠ 0 ∧ ∀ k : Way,
+      Permission.selected mask k = ((Permission.cell old k).extractLsb' 20 2 != 0 &&
+        (0#8 ++ (Permission.cell old k).extractLsb' 0 20) == r.q.addr.extractLsb' 12 28)) ∨
+    (r.kind = 0 ∧ mask = s.replay) := by
+  let r := launch (control e old i)
+  obtain ⟨send,hit,_⟩ := active valid
+  rcases (arbitration _ send).1 with ordinary|retry
+  · left
+    dsimp only [gate] at hit
+    rw [ordinary.1, (Permission.normal_gates _ _ _ _ _ _ _ _ _ _).1] at hit
+    have one (v : Bool) (h : BitVec.ofBool v = 1) : v = true := by
+      cases v <;> first | contradiction | rfl
+    have hw := one _ hit
+    simp only [Bool.and_eq_true,beq_iff_eq,bne_iff_ne] at hw
+    refine ⟨ordinary.1,hw.2,?_,?_⟩
+    · unfold ways
+      rw [ordinary.1]
+      exact hw.1.1
+    · exact fun k => (Permission.lookup _ _ _ k _ _ _ (.inr ordinary.1)).2.1
+  · right
+    refine ⟨retry.1,?_⟩
+    unfold ways
+    rw [retry.1]
+    rfl
+
+theorem respond (valid : (response e old i g s blocked m w0 w1 w2).1 = 1)
+    (load : Load.read (launch (control e old i)).q)
+    (align : aligned (launch (control e old i)).q) :
+    let r := launch (control e old i)
+    let y := (response e old i g s blocked m w0 w1 w2).2
+    accepted (control e old i) r ∧ y.1 = r.q.ldq ∧
+      (∀ k, ways r {s with tag := old} = 1#8 <<< k →
+        y.2 = decode r.q (latest r.q w0 w1 w2 (word r.q (tick m w0 k (r.q.addr.extractLsb' 4 8))))) := by
+  have eq := (active valid).2.2
+  have hw := Load.respond valid load align
+  rw [eq] at hw
+  dsimp only [response]
+  rw [eq]
+  exact hw
+
+-- The feedback to the arbiter is independent of the watched row. This
+-- lets us select that row by the S0 winner, before folding the history.
+theorem independent (e : Private.Event) (old initial : Private.Row) (i : Control) :
+    control e old i = control e initial i := by
+  have hw (row : Private.Row) := (Permission.metadata_step e.m e.p row
+    (Private.index 0) e.ridx e.reset e.rd e.cnt 0).2.2.2.1
+  have eq : (Private.port e 0 old).2.2.2.1 =
+      (Private.port e 0 initial).2.2.2.1 := (hw old).trans (hw initial).symm
+  unfold control
+  rw [eq]
+
+-- Cycle-aligned tag and data RAM writes. The metadata changes are allowed
+-- to affect other sets, evict a line, or reinstall it in another way.
+theorem history (e : Private.Event) (initial : Private.Row) (events : List (Private.Event × Writes))
+    (i : Control) (g : Gate) (s : Sample) (blocked : BitVec 1)
+    (m : Memory) (w0 w1 w2 : Writes) :
+    let a := (launch (control e initial i)).q.addr.setWidth 32
+    let old := events.foldl (fun row evt => Private.update evt.1 a row) initial
+    let ws := events.map Prod.snd
+    let r := launch (control e old i)
+    let y := response e old i g s blocked (ws.foldl tick m) w0 w1 w2
+    y.1 = 1 → Load.read r.q → aligned r.q →
+    r.q.addr.setWidth 32 = a ∧
+    y.2.2 = decode r.q (latest r.q w0 w1 w2
+      (word r.q (mux (ways r {s with tag := old}) (image m (ws ++ [w0]) r.q)))) := by
+  intro a old ws r y valid load align
+  constructor
+  · unfold r
+    rw [independent e old initial i]
+  have eq := (active valid).2.2
+  have hw := Load.all_masks _ _ _ m ws w0 w1 w2 valid load align
+  change (Load.response (control e old i) _ _ _ w0 w1 w2).2.2 = _
+  rw [← eq]
+  exact hw
+
+end NativeSystem.TagLoad

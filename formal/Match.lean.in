@@ -1,0 +1,362 @@
+import Probe
+import Collector
+import Grants
+
+noncomputable section
+namespace NativeSystem.ProbeMatch
+open Probe Snoop FabricRTL
+set_option maxHeartbeats 2500000
+set_option maxRecDepth 4096
+
+section
+open Buffers
+-- The lists below are observations of the actual two two-entry FIFOs.
+-- Each payload projection omits only bits not used by this argument.
+structure Wire (α : Type) where
+  s : Nat → Pipe α α
+  v : Nat → Bool
+  r : Nat → Bool
+  d : Nat → α
+  init : queued id (s 0) = []
+  clock : ∀ n, s (n+1) = (tick id (s n) (v n) (r n) (d n)).2.2
+
+namespace Wire
+variable {α : Type} (w : Wire α)
+def held (n : Nat) := queued id (w.s n)
+def put (n : Nat) := (tick id (w.s n) (w.v n) (w.r n) (w.d n)).1
+def get (n : Nat) := (tick id (w.s n) (w.v n) (w.r n) (w.d n)).2.1
+theorem move (n : Nat) : w.get n ++ w.held (n+1) = w.held n ++ w.put n := by
+  unfold held
+  rw [w.clock]
+  exact two_buffers _ _ _ _ _
+
+theorem old (n : Nat) (x : α) (p : w.get n = [x]) : ∃ xs, w.held n = x :: xs := by
+  let f := edge (w.s n).first false (w.v n) (decide ((items (w.s n).last).length < 2)) (w.d n)
+  let o := edge (w.s n).last false f.valid (w.r n) f.data
+  have head := (fifo (w.s n).last f.valid (w.r n) f.data).2.1
+  change send o.valid (w.r n) o.data = [x] at p
+  unfold send at p
+  split at p
+  next h =>
+    have ok := (Bool.and_eq_true _ _ |>.mp h).1
+    change (if o.valid then some o.data else none) = _ at head
+    rw [if_pos ok,List.singleton_inj.mp p] at head
+    unfold held queued
+    cases e : items (w.s n).last with
+    | nil => simp [e] at head
+    | cons y ys =>
+      simp [e] at head
+      subst y
+      exact ⟨_,rfl⟩
+  next => contradiction
+end Wire
+end
+
+def due (p : PState) (w : WState) := (bit (Snoop.pending p)).toNat + (bit (owed w)).toNat
+def port (q : Ports.State) := (bit (q.b_active_q = 1 ∧ q.b_sent_q = 1)).toNat
+def fire (q : Ports.State) (i : Ports.Pins) :=
+  (Ports.ports q i).2.2.2.2.2.2.2.1 = 1 ∧ i.b_ready = 1
+
+instance (q : Ports.State) (i : Ports.Pins) : Decidable (fire q i) := by
+  unfold fire; infer_instance
+
+def header (z : Network) (h : Client) (n : Nat) : Header :=
+  let base := (z.x h n (z.q h n).b_slot_q).base_q
+  (line base ++ 0#6,Grants.capHW.2)
+def send (z : Network) (h : Client) (n : Nat) :=
+  pulse (fire (z.q h n) (z.io h n)) (header z h n)
+
+def outC (c : CState) (ci : CInputs) : List Beat :=
+  let o := cOut c ci
+  pulse (transfer c ci) (o.auto_out_c_bits_opcode,o.auto_out_c_bits_size)
+
+def enqB (c : CState) (ci : CInputs) :=
+  pulse ((cOut c ci).auto_out_b_ready = 1 ∧ ci.auto_out_b_valid = 1)
+    (ci.auto_out_b_bits_address, ci.auto_out_b_bits_param, ci.auto_out_b_bits_size)
+
+private theorem exchange (p : PState) (pi : PInputs) (w : WState) (wi : WInputs)
+    (c : CState) (ci : CInputs)
+    (pins : connected (pOut p pi) pi (wOut w wi) wi ci (cOut c ci)) :
+    enqB c ci = input p pi := by
+  have rule :
+      ((cOut c ci).auto_out_b_ready = 1 ∧ ci.auto_out_b_valid = 1 ↔ b p pi) ∧
+      pi.io_req_bits_address = ci.auto_out_b_bits_address ∧
+      pi.io_req_bits_param = ci.auto_out_b_bits_param ∧ pi.io_req_bits_size = ci.auto_out_b_bits_size := by
+    dsimp only [connected,pOut,wOut,cOut] at pins
+    dsimp only [b,pOut,cOut]
+    bv_decide -structures -fixedInt -enums
+  unfold enqB input pulse
+  simp only [rule.1,rule.2.1,rule.2.2.1,rule.2.2.2]
+
+-- Pin equalities at each ready/valid cut. There are no transaction labels
+-- in this path. Slots can be reused and one probe may stall indefinitely.
+structure Path (z : Network) (h : Client) (p : Nat → PState) (pi : Nat → PInputs) where
+  w : Nat → WState
+  wi : Nat → WInputs
+  c : Nat → CState
+  ci : Nat → CInputs
+  bs : Wire Header
+  cs : Wire Beat
+  run : ∀ n, (ci n).reset = 0
+  init : ∃ (a : Block) (d : Drives), d.ci.reset = 1 ∧ d.wi.reset = 1 ∧ d.pi.reset = 1 ∧
+    p 0 = pStep a.p d.pi ∧ w 0 = wStep a.w d.wi ∧ c 0 = cStep a.c d.ci
+  clock : ∀ n, w (n+1) = wStep (w n) (wi n) ∧ c (n+1) = cStep (c n) (ci n)
+  probe : ∀ n, p (n+1) = pStep (p n) (pi n)
+  pins : ∀ n, connected (pOut (p n) (pi n)) (pi n) (wOut (w n) (wi n)) (wi n)
+    (ci n) (cOut (c n) (ci n))
+  manager : Collector.Nets z h
+  bOut : ∀ n, bs.put n = send z h n
+  bIn : ∀ n, bs.get n = enqB (c n) (ci n)
+  cOutPins : ∀ n, cs.put n = outC (c n) (ci n)
+  cIn : ∀ n, cs.get n = Collector.arrives z h n
+
+variable {z : Network} {h : Client} {p : Nat → PState} {pi : Nat → PInputs}
+variable (x : Path z h p pi)
+
+private theorem reset (s : Block) (d : Drives) (a : d.ci.reset = 1)
+    (b : d.wi.reset = 1) (c : d.pi.reset = 1) :
+    let w := wStep s.w d.wi
+    let bus := cStep s.c d.ci
+    valid w bus ∧ bus.beatsLeft = 0 ∧ ¬owed w ∧ ¬Snoop.pending (pStep s.p d.pi) := by
+  dsimp only [valid,well,locked,Probe.pending,received,owed,Snoop.pending,wStep,cStep,pStep]
+  bv_decide -structures -fixedInt -enums
+
+private theorem small {a b c d e f : Prop} [Decidable a] [Decidable b] [Decidable c]
+    [Decidable d] [Decidable e] [Decidable f]
+    (ok : bit a + bit b + bit c = bit d + bit e + bit f) :
+    (bit a).toNat + (bit b).toNat + (bit c).toNat =
+    (bit d).toNat + (bit e).toNat + (bit f).toNat := by
+  have size (x : Prop) [Decidable x] : (bit x).toNat ≤ 1 := by unfold bit; split <;> decide
+  have := size a
+  have := size b
+  have := size c
+  have := size d
+  have := size e
+  have := size f
+  have h := congrArg BitVec.toNat ok
+  simp only [BitVec.toNat_add] at h
+  omega
+
+theorem Path.local_step (n : Nat) (inv : valid (x.w n) (x.c n)) :
+    valid (x.w (n+1)) (x.c (n+1)) ∧
+    (∀ op sz, (op,sz) ∈ x.cs.put n → sz = 6 ∨ op = 4) ∧
+    (x.c (n+1)).beatsLeft = Snoop.next (x.c n).beatsLeft (x.cs.put n) ∧
+    due (p (n+1)) (x.w (n+1)) + heads (x.c n).beatsLeft (x.cs.put n) =
+      due (p n) (x.w n) + (x.bs.get n).length := by
+  obtain ⟨ok,sz,beats,count⟩ := Snoop.step _ _ _ _ _ _ inv (x.run n) (x.pins n)
+  rw [x.probe,(x.clock n).1,(x.clock n).2,x.cOutPins,x.bIn,exchange _ _ _ _ _ _ (x.pins n)]
+  refine ⟨ok,?_,?_,?_⟩
+  · intro op size
+    dsimp only [outC,pulse]
+    split
+    next fire =>
+      intro m
+      rw [List.mem_singleton, Prod.mk.injEq] at m
+      rw [m.1,m.2]
+      exact sz fire
+    next => simp
+  · rw [beats]; unfold outC pulse; dsimp only; split <;> rfl
+  · have h := small count
+    unfold due
+    refine Eq.trans ?_ (Eq.trans h ?_)
+    · congr 1
+      dsimp only [bit,outC,pulse]
+      split <;> simp_all only [heads, Nat.add_zero, and_true, true_and, false_and, ↓reduceIte] <;>
+        first | rfl | split <;> rfl
+    · congr 1
+      unfold input pulse bit; split <;> rfl
+def paid (q : Ports.State) (i : Ports.Pins) := Ports.served .b q i q.b_slot_q
+
+instance (q : Ports.State) (i : Ports.Pins) : Decidable (paid q i) := by
+  unfold paid Ports.served Ports.selected Ports.done Ports.reply
+  infer_instance
+
+private theorem ledger (q : Ports.State) (i : Ports.Pins) (rst : i.reset = 0) :
+    bit ((Ports.step q i).b_active_q = 1 ∧ (Ports.step q i).b_sent_q = 1) + bit (paid q i) =
+    bit (q.b_active_q = 1 ∧ q.b_sent_q = 1) + bit (fire q i) := by
+  dsimp only [paid,Ports.served, Ports.selected, Ports.done, Ports.reply, bit,fire, Ports.step,Ports.ports, Ports.portHW]
+  slot_decide
+
+private theorem account (z : Network) (h : Client) (n : Nat) :
+    port (z.q h (n+1)) + (bit (paid (z.q h n) (z.io h n))).toNat =
+    port (z.q h n) + (send z h n).length := by
+  obtain ⟨rst,clk⟩ := z.trace.run h n
+  have ok := ledger (z.q h n) (z.io h n) rst
+  have v := small (a := False) (d := False) (by
+    simp only [show bit False = (0#3) from rfl,BitVec.zero_add]
+    exact ok : bit False + bit ((Ports.step (z.q h n) (z.io h n)).b_active_q = 1 ∧
+        (Ports.step (z.q h n) (z.io h n)).b_sent_q = 1) + bit (paid (z.q h n) (z.io h n)) =
+      bit False + bit ((z.q h n).b_active_q = 1 ∧ (z.q h n).b_sent_q = 1) +
+        bit (fire (z.q h n) (z.io h n)))
+  change z.q h (n+1) = Ports.step (z.q h n) (z.io h n) at clk
+  rw [clk]
+  simp only [show (bit False).toNat = 0 from rfl,Nat.zero_add] at v
+  refine v.trans ?_
+  congr 1
+  unfold send pulse bit
+  split <;> rfl
+
+namespace Path
+def debt (n : Nat) := (x.bs.held n).length + due (p n) (x.w n) +
+  heads (Collector.left z h n) (x.cs.held n)
+def front (n : Nat) := pre (p n) ++ x.bs.held n
+
+structure Inv (n : Nat) : Prop where
+  ok : valid (x.w n) (x.c n)
+  count : Collector.Count z h n
+  form : ∀ op sz, (op,sz) ∈ x.cs.held n → sz = 6 ∨ op = 4
+  align : (x.c n).beatsLeft = Snoop.next (Collector.left z h n) (x.cs.held n)
+  bound : x.debt n ≤ port (z.q h n)
+
+theorem start : x.Inv 0 := by
+  obtain ⟨a,d,r,u,v,p0,w0,c0⟩ := x.init
+  obtain ⟨ok,empty,free,off⟩ := reset a d r u v
+  rw [←p0,←w0,←c0] at *
+  have hs : x.cs.held 0 = [] := x.cs.init
+  have bs : x.bs.held 0 = [] := x.bs.init
+  refine ⟨ok,Collector.initial _ _,by simp [hs],?_,?_⟩
+  · rw [hs,Snoop.next,Collector.left,empty]
+  · simp [debt,due,bit,hs,bs,free,off,heads]
+
+theorem consume {n} (inv : x.Inv n) (ack : paid (z.q h n) (z.io h n)) :
+    0 < heads (Collector.left z h n) (x.cs.get n) ∧
+    0 < heads (Collector.left z h n) (x.cs.held n) := by
+  obtain ⟨recv,yes⟩ := Collector.first x.manager inv.count ack
+  have get : x.cs.get n = [Collector.payload z h n] := by
+    rw [x.cIn,Collector.arrives,pulse,if_pos recv]
+  obtain ⟨xs,mem⟩ := x.cs.old _ _ get
+  simp [get,mem,heads,yes]; omega
+
+theorem advance {n} (inv : x.Inv n) : x.Inv (n+1) := by
+  obtain ⟨ok,form,nextC,total⟩ := x.local_step n inv.ok
+  have forward (op sz) (mem : (op,sz) ∈ x.cs.get n ++ x.cs.held (n+1)) : sz = 6 ∨ op = 4 := by
+    rw [x.cs.move] at mem
+    exact (List.mem_append.mp mem).elim (inv.form _ _) (form _ _)
+  have counted := Collector.advance x.manager inv.count (by
+    intro op sz got
+    apply forward
+    rw [x.cIn,got]
+    exact List.mem_cons_self)
+  have a := Snoop.split (Collector.left z h n) (x.cs.get n) (x.cs.held (n+1))
+  rw [x.cs.move,(Snoop.split _ _ _).1, (Snoop.split _ _ _).2,←inv.align,x.cIn,← Collector.left] at a
+  refine ⟨ok,counted,fun op sz mem => forward op sz (List.mem_append_right _ mem),
+    nextC.trans a.1,?_⟩
+  have inc := account z h n
+  have b := congrArg List.length (x.bs.move n)
+  rw [List.length_append,List.length_append,x.bOut] at b
+  have cost : (bit (paid (z.q h n) (z.io h n))).toNat ≤
+      heads (Collector.left z h n) (x.cs.get n) := by
+    unfold bit
+    split
+    next yes => exact (x.consume inv yes).1
+    next => exact Nat.zero_le _
+  rw [← x.cIn] at a
+  have credit := inv.bound
+  have eq := a.2
+  rw [Nat.succ_eq_add_one] at eq
+  unfold debt at *
+  omega
+
+theorem invariant (n : Nat) : x.Inv n := by
+  induction n with
+  | zero => exact x.start
+  | succ n ih => exact x.advance ih
+
+private theorem capacity (n : Nat) :
+    (x.front n).length + heads (Collector.left z h n) (x.cs.held n) ≤ port (z.q h n) := by
+  apply Nat.le_trans _ (x.invariant n).bound
+  have sub : (pre (p n)).length ≤ (bit (Snoop.pending (p n))).toNat := by
+    unfold pre bit
+    split
+    next ready =>
+      have ok : Snoop.pending (p n) := by unfold waiting at ready; unfold Snoop.pending; bv_decide -structures
+      rw [if_pos ok]; exact Nat.le_refl _
+    next => exact Nat.zero_le _
+  rw [front,List.length_append,debt,due]
+  omega
+
+private theorem quiet {n} (fireB : fire (z.q h n) (z.io h n)) : x.front n = [] := by
+  have off := (((Ports.rules _ _ 0).2 (z.trace.run h n).1).1.mp fireB.1).2
+  have zero : port (z.q h n) = 0 := by
+    unfold port bit
+    rw [if_neg (fun yes => absurd (off.symm.trans yes.2) (by decide))]
+    rfl
+  have cap := x.capacity n
+  rw [zero] at cap
+  exact List.length_eq_zero_iff.mp (by omega)
+
+private theorem paid_out {n} (ack : paid (z.q h n) (z.io h n)) : x.front n = [] := by
+  have cap := x.capacity n
+  have lim : port (z.q h n) ≤ 1 := by unfold port bit; split <;> decide
+  have consume := (x.consume (x.invariant n) ack).2
+  exact List.length_eq_zero_iff.mp (by omega)
+
+private theorem open_step {n} (hold : ¬looked (p n) (pi n)) :
+    x.front (n+1) = x.front n ++ send z h n := by
+  have pins := x.pins n
+  have carried := x.bs.move n
+  rw [x.bIn,exchange _ _ _ _ _ _ pins,x.bOut] at carried
+  unfold front
+  rw [x.probe,pushed _ _ (pins.1.trans (x.run n)) hold,
+    List.append_assoc,carried,List.append_assoc]
+
+private theorem observed {n} (look : looked (p n) (pi n)) :
+    x.front n = ((p n).req_address,(p n).req_param,(p n).req_size) :: x.bs.held n := by
+  have waiting' : waiting (p n) := by unfold waiting; rw [look.1]; decide
+  rw [front,pre,if_pos waiting']; rfl
+
+-- The first accepted response must come strictly after sampling this
+-- acquisition, including across retries, arbitrary stalls, identical
+-- addresses and repeated reuse of the same slot and probe source.
+include x in
+theorem sampled {a : BitVec 32} (base : a = line a ++ 0#6)
+    {r j f n} (req : GrantOrder.Issued z f j r a) (lt : r < n)
+    (ack : GrantOrder.Recalled z h j n a) :
+    ∃ l, r < l ∧ l < n ∧ (p l).req_address = a ∧ cap (p l) ∧ looked (p l) (pi l) := by
+  obtain ⟨t,lo,hi,bid⟩ := ack.probed req lt
+  have fireB : fire (z.q h t) (z.io h t) := ⟨bid.valid,bid.ready⟩
+  have old := x.quiet fireB
+  have paid' : paid (z.q h n) (z.io h n) := by
+    unfold paid
+    rw [ack.served.1.2]
+    exact ack.served
+  have empty := x.paid_out paid'
+  have before : t < n := by
+    by_cases eq : n = t
+    · subst n
+      have cap := x.capacity t
+      have use := (x.consume (x.invariant t) paid').2
+      have off := (((Ports.rules _ _ 0).2 (z.trace.run h t).1).1.mp bid.valid).2
+      have zero : port (z.q h t) = 0 := by
+        unfold port bit
+        rw [if_neg (fun yes => absurd (off.symm.trans yes.2) (by decide))]
+        rfl
+      omega
+    omega
+  have no : ¬looked (p t) (pi t) := fun seen => by rw [x.observed seen] at old; contradiction
+  have fresh := x.open_step no
+  have sent : send z h t = [(a,2,6)] := by
+    unfold send pulse header
+    rw [if_pos fireB,bid.selected.2]
+    dsimp only; rw [bid.addr,Grants.caps,← base]; rfl
+  rw [old,sent,List.nil_append] at fresh
+  apply Classical.byContradiction
+  intro bad
+  have keep (k : Nat) (start : t < k) (stop : k ≤ n) : ∃ ys, x.front k = (a,2,6) :: ys := by
+    induction k with
+    | zero => omega
+    | succ k ih =>
+      by_cases initial : t = k
+      · subst k; exact ⟨[],fresh⟩
+      obtain ⟨ys,eq⟩ := ih (by omega) (by omega)
+      by_cases cut : looked (p k) (pi k)
+      · rw [x.observed cut,List.cons.injEq,Prod.mk.injEq,Prod.mk.injEq] at eq
+        exact False.elim (bad ⟨k,by omega,by omega,eq.1.1,eq.1.2,cut⟩)
+      · rw [x.open_step cut,eq,List.cons_append]
+        exact ⟨_,rfl⟩
+  obtain ⟨_,yes⟩ := keep n before (Nat.le_refl n)
+  rw [empty] at yes
+  contradiction
+
+end Path
+end NativeSystem.ProbeMatch

@@ -611,6 +611,12 @@ public:
   Body(StringRef body, FModuleOp mod, const Symbols &syms)
       : Reader{body}, b(mod.getLoc(), mod.getContext()), symbols(syms),
         entry(mod.getBodyBlock()), empty(b.getArrayAttr({})) {
+    // Size these transient lookup tables by the encoded module size to avoid
+    // repeated rehashing in the largest workers. One entry per 128 bytes is
+    // a capacity hint only. DenseMap still grows for denser encodings.
+    const auto estimate = body.size() / 128;
+    values.reserve(entry->getNumArguments() + estimate);
+    fields.reserve(estimate);
     b.setInsertionPointToEnd(entry);
     for (auto [i, arg] : llvm::enumerate(entry->getArguments()))
       values[mod.getPortName(i)] = arg;

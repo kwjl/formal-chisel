@@ -1,0 +1,113 @@
+import ProbeBase
+
+namespace NativeSystem.Snoop
+open Probe
+set_option maxHeartbeats 3500000
+set_option maxRecDepth 4096
+
+-- A single reply is due while the prober owns B or a non-voluntary
+-- writeback is preparing its first beat. Subsequent beats do not pay
+-- another debt, even if the manager has already issued a new B.
+def waiting (p : PState) := 1#4 ≤ p.state ∧ p.state ≤ 3
+def pending (p : PState) := 1#4 ≤ p.state ∧ p.state ≤ 7
+def owed (w : WState) := w.req_voluntary = 0 ∧
+  (w.state = 1 ∨ w.state = 2 ∨ (w.state = 3 ∧ w.data_req_cnt = 0))
+def valid (w : WState) (c : CState) :=
+  well w ∧ locked c ∧ c.beatsLeft =
+    if w.state = 3 ∧ w.data_req_cnt ≠ 0 then 4 - w.data_req_cnt.setWidth 8 else 0
+
+def b (p : PState) (i : PInputs) :=
+  (pOut p i).io_req_ready = 1 ∧ i.io_req_valid = 1
+
+def transfer (s : CState) (i : CInputs) :=
+  (cOut s i).auto_out_c_valid = 1 ∧ i.auto_out_c_ready = 1
+
+def charge (left : BitVec 8) (op : BitVec 3) :=
+  left = 0 ∧ op.getLsbD 1 = false
+
+def dec (left : BitVec 8) (op : BitVec 3) : BitVec 8 :=
+  if left = 0 then (if op.getLsbD 0 then 3 else 0) else left-1
+
+def bit (x : Prop) [Decidable x] : BitVec 3 := if x then 1 else 0
+
+instance (p : PState) : Decidable (pending p) := by unfold pending; infer_instance
+instance (w : WState) : Decidable (owed w) := by unfold owed; infer_instance
+instance (p : PState) (i : PInputs) : Decidable (b p i) := by unfold b; infer_instance
+instance (s : CState) (i : CInputs) : Decidable (transfer s i) := by unfold transfer; infer_instance
+instance (l : BitVec 8) (op : BitVec 3) : Decidable (charge l op) := by unfold charge; infer_instance
+
+theorem step (p : PState) (pi : PInputs) (w : WState) (wi : WInputs)
+    (c : CState) (ci : CInputs)
+    (ok : valid w c) (rst : ci.reset = 0)
+    (pins : connected (pOut p pi) pi (wOut w wi) wi ci (cOut c ci)) :
+    let np := pStep p pi
+    let nw := wStep w wi
+    let nc := cStep c ci
+    let o := cOut c ci
+    valid nw nc ∧
+    (transfer c ci → o.auto_out_c_bits_size = 6 ∨ o.auto_out_c_bits_opcode = 4) ∧
+    nc.beatsLeft = (if transfer c ci then dec c.beatsLeft o.auto_out_c_bits_opcode else c.beatsLeft) ∧
+    bit (pending np) + bit (owed nw) +
+      bit (transfer c ci ∧ charge c.beatsLeft o.auto_out_c_bits_opcode) =
+    bit (pending p) + bit (owed w) + bit (b p pi) := by
+  dsimp only [valid, well, locked, received, Probe.pending] at ok
+  dsimp only [connected, cOut, pOut, wOut] at pins
+  dsimp only [valid, well, locked, received, Probe.pending, transfer, dec, bit, charge,
+    pending, owed, b, cOut, pOut, wOut, pStep, wStep, cStep]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem track (p : PState) (pi : PInputs) (rst : pi.reset = 0) :
+    let n := pStep p pi
+    (b p pi → waiting n ∧ n.req_address = pi.io_req_bits_address ∧
+      n.req_param = pi.io_req_bits_param ∧ n.req_size = pi.io_req_bits_size) ∧
+    (waiting p → ¬looked p pi → waiting n ∧ same n p) ∧
+    (waiting p → ¬b p pi) := by
+  dsimp only [b, waiting, same, looked, pStep, pOut]
+  bv_decide -structures -fixedInt -enums
+
+abbrev Beat := BitVec 3 × BitVec 4
+abbrev Header := BitVec 32 × BitVec 2 × BitVec 4
+
+def next (l : BitVec 8) : List Beat → BitVec 8
+  | [] => l
+  | x::xs => next (dec l x.1) xs
+def heads (l : BitVec 8) : List Beat → Nat
+  | [] => 0
+  | x::xs => (if charge l x.1 then 1 else 0) + heads (dec l x.1) xs
+
+theorem split (l : BitVec 8) (xs ys : List Beat) :
+    next l (xs ++ ys) = next (next l xs) ys ∧
+    heads l (xs ++ ys) = heads l xs + heads (next l xs) ys := by
+  induction xs generalizing l with
+  | nil => simp [next,heads]
+  | cons x xs ih =>
+    obtain ⟨v,n⟩ := ih (dec l x.1)
+    simp only [List.cons_append, next, heads, v, n, Nat.add_assoc, and_self]
+
+def pulse (p : Prop) [Decidable p] {α : Type} (x : α) : List α := if p then [x] else []
+instance (s : PState) : Decidable (waiting s) := by unfold waiting; infer_instance
+def pre (p : PState) : List Header :=
+  if waiting p then [(p.req_address,p.req_param,p.req_size)] else []
+
+def input (s : PState) (i : PInputs) :=
+  pulse (b s i) (i.io_req_bits_address,i.io_req_bits_param,i.io_req_bits_size)
+
+theorem pushed (s : PState) (i : PInputs) (rst : i.reset = 0)
+    (stop : ¬looked s i) :
+    pre (pStep s i) = pre s ++ input s i := by
+  have rule := track s i rst
+  have idle : ¬waiting s → ¬b s i → ¬waiting (pStep s i) := by
+    dsimp only [waiting,b,pOut,pStep]
+    bv_decide -structures -fixedInt -enums
+  unfold pre input pulse
+  by_cases wait : waiting s
+  · obtain ⟨hn,addr,_,param,size⟩ := rule.2.1 wait stop
+    rw [if_pos wait, if_pos hn, if_neg (rule.2.2 wait),addr,param,size,List.append_nil]
+  rw [if_neg wait]
+  by_cases launch : b s i
+  ·
+    obtain ⟨ok,addr,param,size⟩ := rule.1 launch
+    rw [if_pos ok,if_pos launch,addr,param,size]; rfl
+  · rw [if_neg (idle wait launch),if_neg launch]; rfl
+
+end NativeSystem.Snoop

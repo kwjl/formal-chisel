@@ -106,6 +106,10 @@ verify-private-cache: hybrid-tools
 	python3 tests/data_proof.py
 	python3 tests/permission_proof.py
 	python3 tests/probe_proof.py
+	python3 tests/tag_proof.py
+	python3 tests/reply_proof.py
+	python3 tests/reply_manager_proof.py
+	python3 tests/load_proof.py
 
 .PHONY: verify-fabric-proofs
 verify-fabric-proofs: direct-tools native-tools

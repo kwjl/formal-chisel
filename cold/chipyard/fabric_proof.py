@@ -7,6 +7,7 @@ for bitwise assignments only. CIRCT resolves the SV sizing and priority of
 the resulting combinational cones before comb_proof translates them to Lean.
 """
 
+import concurrent.futures
 import hashlib
 import json
 import re
@@ -550,28 +551,44 @@ def cache_certificates(out, *, extracted=None):
         import buffers_proof
         import data_proof
         import hazard_proof
+        import load_proof
         import permission_proof
         import probe_proof
         import refill_proof
         import replay_proof
+        import reply_manager_proof
+        import reply_proof
+        import tag_proof
         jobs.update({
+            "ReplyManager.lean": reply_manager_proof.certificate,
             "Permission.lean": permission_proof.certificate,
             "Data.lean": data_proof.certificate,
             "Replay.lean": replay_proof.certificate,
             "Refill.lean": refill_proof.certificate,
-            "Eviction.lean": lambda _: (FORMAL / "Eviction.lean.in").read_text(),
+            "Load.lean": load_proof.certificate,
+            "LoadMiss.lean": load_proof.miss,
+            "LoadLSU.lean": load_proof.lsu,
             "Buffers.lean": buffers_proof.certificate,
             "Xbar.lean": buffers_proof.crossbar,
             "Grants.lean": buffers_proof.grants,
-            "Private.lean": lambda _: (FORMAL / "Private.lean.in").read_text(),
         })
-    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+    # Parsing the shared BOOM tile is CPU-bound. Independent interpreters
+    # let the large regex projections run concurrently. Both executors
+    # work from the same fresh, immutable RTL snapshot.
+    executor = ThreadPoolExecutor
+    if "boom" in bus["tiles"]:
+        executor = getattr(concurrent.futures, "InterpreterPoolExecutor", executor)
+    with executor(max_workers=min(6, len(jobs))) as pool:
         results = {pool.submit(f, out): name for name, f in jobs.items()}
         proofs = {}
         if "boom" in bus["tiles"]:
             results[pool.submit(hazard_proof.modules, out)] = None
             results[pool.submit(probe_proof.modules, out)] = None
-            for name in ("Flights.lean", "Transit.lean", "ProbeClock.lean", "Global.lean", "Visibility.lean"):
+            results[pool.submit(tag_proof.modules, out)] = None
+            results[pool.submit(reply_proof.modules, out)] = None
+            for name in ("Flights.lean", "Transit.lean", "ProbeClock.lean", "Global.lean", "Visibility.lean",
+                         "Snoop.lean", "Collector.lean", "Match.lean", "Latest.lean", "CoreLoad.lean", "LoadGrant.lean",
+                         "Private.lean", "Eviction.lean"):
                 proofs[name] = (FORMAL / (name + ".in")).read_text()
         for job in as_completed(results):
             name = results[job]

@@ -1,0 +1,189 @@
+import CoreLoad
+import Global
+
+noncomputable section
+namespace NativeSystem.LoadGrant
+open Global FabricRTL FabricRTL.GrantOrder Flights
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2000000
+
+-- A full line in drain state, or a prefix of a line while receiving D.
+-- This predicate is false on allocation, even when a source is reused.
+def covered (s : Hazard.HState) (k : BitVec 2) :=
+  s.state = 3 ∨ (s.state = 2 ∧ k < -s.r_counter.extractLsb' 0 2)
+
+def write (s : Hazard.HState) (i : Hazard.HInputs) (k : BitVec 2) :=
+  s.state = 2 ∧ i.io_mem_grant_valid = 1 ∧ k = -s.r_counter.extractLsb' 0 2
+
+theorem earlier (s : Hazard.HState) (i : Hazard.HInputs) (k : BitVec 2)
+    (rst : i.reset = 0) (ok : Hazard.legal s) (op : Hazard.Grant s i)
+    (new : covered (Hazard.hStep s i) k) :
+    write s i k ∨ covered s k := by
+  dsimp only [Hazard.legal,Hazard.Grant,covered,write,Hazard.hStep] at *
+  slot_decide
+
+variable {a : Address} {z : Network} {h : Client} {c : Cache a}
+variable (x : Links z h c) (s : LoadMiss.Stream)
+
+-- The most recent transition into drain state must complete an A/D
+-- transaction. Even a drain stalled for many cycles retains its line.
+private theorem entered (s : Hazard.HState) (i : Hazard.HInputs) (v p : BitVec 4)
+    (rst : i.reset = 0) (ok : Hazard.legal s) (op : Hazard.Grant s i)
+    (full : (Hazard.hStep s i).state = 3) :
+    (Hazard.hStep s i).req_addr = s.req_addr ∧
+      (s.state = 3 ∨ (s.state = 2 ∧ i.io_mem_grant_valid = 1 ∧
+        (ReplyPath.ack s i v p).2.2.2.2 = 1)) := by
+  dsimp only [Hazard.legal,Hazard.Grant,Hazard.hStep,ReplyPath.ack,ReplyPath.ackHW] at *
+  slot_decide
+
+def acquired (t : Nat) (m : Lane) :=
+  ∃ k d j b addr, k < t ∧ x.de.Completion m j b d k addr ∧
+    line (((c.frame t).x m).req_addr.setWidth 32) = line addr ∧
+    ∃ q, x.de.ap.p.downstream.pop b (q,m.setWidth 3,addr,6) ∧ q < k ∧
+      ((c.frame q).x m).state = 1 ∧
+      ∀ i, q < i → i ≤ k → ((c.frame i).x m).state = 2 ∧
+        line (((c.frame i).x m).req_addr.setWidth 32) = line addr
+
+theorem drain (t : Nat) (m : Lane) (st : ((c.frame t).x m).state = 3) : acquired x t m := by
+  induction t with
+  | zero => exact absurd ((x.de.reset m).symm.trans st) (by decide)
+  | succ t ih =>
+    rw [c.step] at st
+    obtain ⟨same,prev⟩ := entered _ _ (x.de.sinks t m) (x.de.d.p.downstream.out t).data.2.sink
+      (((c.wires t).reset m).trans (c.run t)) (reachable x.shape t m).valid (x.shape t m) st
+    rcases prev with was|⟨state,valid,done⟩
+    · obtain ⟨k,d,j,b,addr,lt,cp,eq,held⟩ := ih was
+      refine ⟨k,d,j,b,addr,by omega,cp,?_,held⟩
+      rw [c.step,same,eq]
+    obtain ⟨j,b,cp,_⟩ := x.de.complete state valid done
+    have a := x.de.request cp
+    obtain ⟨q,_,lo,_,hold⟩ := x.de.request cp
+    refine ⟨t,_,j,b,_,by omega,cp,?_,a⟩
+    rw [c.step,same]; exact (hold t lo (by omega)).2
+
+def dataPin (z : Network) (h : Client) (d : Nat) :=
+  let j := (z.q h d).d_slot_q
+  let slot := z.x h d j
+  delivered slot (z.result d j slot.beat_q)
+
+def lineAt (t : Nat) (m : Lane) :=
+  { (LoadMiss.lane (s.pins t) m).line with count := ((c.frame t).x m).r_counter }
+
+def input (t : Nat) (m : Lane) : Refill.Input :=
+  let f := c.frame t
+  let i := f.d m
+  let b := LoadMiss.lane (s.pins t) m
+  ⟨(f.x m).state,i.io_mem_grant_valid,i.io_mem_grant_bits_opcode,i.io_mem_grant_bits_size,
+   (x.de.d.p.downstream.out t).data.2.data,(f.x m).req_addr,0,b.sector,b.req.addr⟩
+
+-- Both projections share the same state, receiver counter and D pins.
+-- The four RAM words may have arbitrary initial values.
+structure Pins (x : Links z h c) (s : LoadMiss.Stream) : Prop where
+  payload : ∀ t, (x.de.d.p.upstream.input t).data.2.data = dataPin z h t
+  phase : ∀ t m, (LoadMiss.lane (s.pins t) m).state = ((c.frame t).x m).state
+  bank : ∀ t m k, (LoadMiss.lane (s.pins (t+1)) m).line.get k =
+    (Refill.apply (lineAt (c := c) s t m) (input x s t m) 0).1.get k
+
+def takes (t : Nat) (m : Lane) (k : BitVec 2) :=
+  write ((c.frame t).x m) ((c.frame t).d m) k
+
+variable {x s} (w : Pins x s)
+include w
+
+theorem clock (t : Nat) (m : Lane) (k : BitVec 2) :
+    let v := (LoadMiss.lane (s.pins (t+1)) m).line.get k
+    (takes (c := c) t m k → v = (x.de.d.p.downstream.out t).data.2.data) ∧
+    (¬takes (c := c) t m k → v = (LoadMiss.lane (s.pins t) m).line.get k) := by
+  let i := input x s t m
+  have b := Refill.bank (lineAt (c := c) s t m) i k
+  dsimp only
+  rw [w.bank]
+  by_cases f : Refill.fire i
+  · obtain ⟨op,sz⟩ := x.shape t m f.1 f.2
+    rw [(b.2.2.1 f op sz).2]
+    constructor
+    · intro got
+      exact if_pos got.2.2
+    · intro miss
+      exact if_neg (fun eq => miss ⟨f.1,f.2,eq⟩)
+  exact ⟨fun got => absurd ⟨got.1,got.2.1⟩ f,(fun _ => (b.2.1 f).2)⟩
+
+theorem last (t : Nat) (m : Lane) (k : BitVec 2) (full : covered ((c.frame t).x m) k) :
+    ∃ u, u < t ∧ takes (c := c) u m k ∧
+      (∀ r, u < r → r < t → ¬takes (c := c) r m k) ∧
+      (LoadMiss.lane (s.pins t) m).line.get k = (x.de.d.p.downstream.out u).data.2.data := by
+  induction t with
+  | zero =>
+    unfold covered at full
+    simp [x.de.reset m] at full
+  | succ t ih =>
+    by_cases yes : takes (c := c) t m k
+    · exact ⟨t,Nat.lt_succ_self t,yes,fun r a b => by omega,(clock w t m k).1 yes⟩
+    rw [c.step] at full
+    have rst := ((c.wires t).reset m).trans (c.run t)
+    have prev := (earlier _ _ k rst (reachable x.shape t m).valid (x.shape t m) full).resolve_left yes
+    obtain ⟨u,lt,got,none,data⟩ := ih prev
+    refine ⟨u,by omega,got,?_,((clock w t m k).2 yes).trans data⟩
+    intro r a b
+    by_cases eq : r = t
+    · exact eq.symm ▸ yes
+    exact none r a (by omega)
+
+omit w in
+theorem connected (y : LoadMiss.DeviceTrace) (t : Nat) (m : Lane) :
+    LoadMiss.lane ((y.connect s).pins t) m = LoadMiss.lane (s.pins t) m := by
+  unfold LoadMiss.lane; rfl
+
+-- The most recent physical sector write really crossed the manager's
+-- D port and the MSHR receiver. No prescribed burst or fill value.
+def returned (x : Links z h c) (t : Nat) (m : Lane) (q : Load.Request) (v : BitVec 64) :=
+  let k := q.addr.extractLsb' 4 2
+  acquired x t m ∧
+  ∃ u d j b p, u < t ∧ takes (c := c) u m k ∧
+    (∀ r, u < r → r < t → ¬takes (c := c) r m k) ∧
+    d < u ∧ x.de.d.p.upstream.push d (d,p) ∧ x.de.d.p.downstream.pop u (d,p) ∧
+    Delivered z h j b d p.base ∧ p.src = m.setWidth 4 ∧ p.sink = j.setWidth 4 ∧
+    p.data = dataPin z h d ∧ p.op = 5 ∧ p.sz = 6 ∧ (Load.aligned q → v = Load.decode q (Load.word q p.data))
+
+theorem origin (t : Nat) (m : Lane) (q : Load.Request) (v : BitVec 64)
+    (drain : (LoadMiss.lane (s.pins t) m).state = 3)
+    (val : Load.aligned q → v = Load.decode q (Load.word q
+      ((LoadMiss.lane (s.pins t) m).line.get (q.addr.extractLsb' 4 2)))) :
+    returned x t m q v := by
+  obtain ⟨u,lt,took,no,data⟩ := last w t m (q.addr.extractLsb' 4 2) (.inl ((w.phase t m).symm.trans drain))
+  obtain ⟨pop,src,before,j,b,sent,acq,sink,op,sz,_⟩ := x.de.pop took.1 took.2.1
+  obtain ⟨d,_,push⟩ := x.de.d.p.origin pop
+  have eq := x.de.d.stamp _ _ _ push
+  subst d
+  obtain ⟨code,size⟩ := ReplyPath.grant_shape sent acq
+  refine ⟨LoadGrant.drain x t m ((w.phase t m).symm.trans drain),u,_,j,b,_,lt,took,no,before,push,pop,sent,src,sink,
+    ?_,op.trans code,sz.trans size,fun ok => ?_⟩
+  · exact (congrArg (fun r : ReplyPath.Word => r.2.data) push.2.2.symm).trans (w.payload _)
+  rw [val ok,data]
+
+-- Augment the integer/FP writeback result with a D-channel witness
+-- for every MSHR branch of the response queue's origin theorem.
+theorem every (i : LoadLSU.Inputs) (f : CoreLoad.Fast) (y : LoadMiss.DeviceTrace)
+    (t : Nat) (search : LoadLSU.Search) (v : BitVec 64)
+    (fires : let a := LoadLSU.result (CoreLoad.pins i f y s t) search
+             (a.2.1 = 1 ∧ v = a.2.2.1) ∨ (a.2.2.2.1 = 1 ∧ v = a.2.2.2.2)) :
+    f.hit v ∨
+    (CoreLoad.slow y s t v ∧
+      ∃ r, r < t ∧ (y.connect s).placed r (s.i t).deq ∧
+        ((y.out r).reply = ((y.connect s).result t) ∨
+          ∃ m, let l := LoadMiss.lane (s.pins r) m
+               ((y.connect s).result t).ldq = l.req.ldq ∧ returned x r m l.req v)) ∨
+    (LoadLSU.youngest search ∧ (Load.aligned i.q →
+      v = Load.decode i.q (LoadLSU.expand (search.stores (LoadLSU.slot search))))) := by
+  rcases CoreLoad.every i f y s t search v fires with hit|⟨_,_,slow⟩|fw
+  · exact .inl hit
+  · have evidence := slow
+    obtain ⟨_,_,r,lt,place,which⟩ := evidence
+    refine .inr (.inl ⟨slow,r,lt,place,?_⟩)
+    rcases which with ⟨m,_,st,_,_,id,word⟩|mmio
+    · rw [connected] at st id word
+      exact .inr ⟨m,id,origin w r m _ v st (fun ok => (word ok).1)⟩
+    exact .inl mmio.1
+  exact .inr (.inr fw)
+
+end NativeSystem.LoadGrant

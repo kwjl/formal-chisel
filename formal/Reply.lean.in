@@ -1,0 +1,481 @@
+import ReplyA
+import ProbeClock
+import ReplyOrder
+import ReplyManager
+import ReplyRoute
+import ReplyBits
+
+noncomputable section
+namespace NativeSystem.ReplyPath
+open Global FabricRTL FabricRTL.GrantOrder Flights Buffers
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2300000
+
+private theorem pins (i : Replay.MInputs) (s : Replay.MState) (p : Hazard.HState) (u : Hazard.HInputs)
+    (old wire : Sink) (st : p.state = s.state) (v : i.io_mem_grant_valid = u.io_mem_grant_valid)
+    (op : i.io_mem_grant_bits_opcode = u.io_mem_grant_bits_opcode)
+    (sz : i.io_mem_grant_bits_size = u.io_mem_grant_bits_size)
+    (ok : i.grantack_valid = p.grantack_valid) (ctr : i.r_counter = p.r_counter) :
+    (Replay.mOut s i).done = (ack p u old wire).2.2.2.2 ∧
+    (Replay.mOut s i).finish = (ack p u old wire).2.2.1 := by
+  dsimp only [Replay.mOut,ack,ackHW]
+  slot_decide
+
+private theorem downLast (p : Hazard.HState) (u : Hazard.HInputs) (old wire : Sink)
+    (op : u.io_mem_grant_bits_opcode = 5) (sz : u.io_mem_grant_bits_size = 6)
+    (last : (ack p u old wire).2.2.2.2 = 1) : p.r_counter = 1 := by
+  unfold ack ackHW at last
+  slot_decide
+
+private theorem src (s : BitVec 4) (j : Lane) (low : s.setWidth 3 = j.setWidth 3) (top : s.getLsbD 3 = false) :
+    s = j.setWidth 4 ∧ s < 4 := by bv_decide
+
+private theorem low (p : BitVec 4) (i : Lane) (ok : p = i.setWidth 4) :
+    p.setWidth 3 = i.setWidth 3 := by bv_decide
+
+private theorem lineEq (b : BitVec 40) (p : Address) (idx : b.extractLsb' 6 6 = Private.index p)
+    (tag : b.extractLsb' 12 20 = Private.tag p) : line (b.setWidth 32) = line p := by
+  unfold Private.index at idx
+  unfold Private.tag at tag
+  unfold line
+  bv_decide
+
+private theorem sinkInj (i j : Id) (eq : i.setWidth 4 = j.setWidth 4) : i = j := by
+  unfold FabricRTL.Id Ports.Index at *
+  bv_decide
+
+private theorem laneInj (m l : Lane) (eq : m.setWidth 4 = l.setWidth 4) : m = l := by
+  unfold Lane at *
+  bv_decide
+
+private theorem lastFrom (p : Hazard.HState) (u : Hazard.HInputs) (old wire : Sink)
+    (st : p.state = 2) (v : u.io_mem_grant_valid = 1)
+    (op : u.io_mem_grant_bits_opcode = 5) (sz : u.io_mem_grant_bits_size = 6)
+    (ctr : p.r_counter = 1) : (ack p u old wire).2.2.2.2 = 1 := by
+  unfold ack ackHW
+  slot_decide
+
+private theorem width (r : BitVec 40) (b : Address) (eq : r.extractLsb' 6 26 = b.extractLsb' 6 26) :
+    line (r.setWidth 32) = line b := by unfold line; bv_decide
+
+variable {z : Network} {h : Client} {a : Address}
+def tx (c : Cache a) (d : Pipe Packet) (k : Nat) (m : Lane) (old : Sink) :=
+  ack ((c.frame k).x m) ((c.frame k).d m) old (d.p.downstream.out k).data.2.sink
+
+structure Wires (c : Cache a) where
+  ap : Pipe (BitVec 3 × Address × BitVec 3)
+  beats : Nat → BitVec 8
+  hold : Nat → BitVec 5
+  mmio : Nat → MMIO
+  d : Pipe Packet
+  e : Pipe Sink
+  held : Nat → BitVec 4
+  left : Nat → B
+  sinks : Nat → Lane → Sink
+
+namespace Wires
+variable {c : Cache a} (w : Wires c)
+def p (k : Nat) (m : Lane) : Port :=
+  let f := tx c w.d k m (w.sinks k m)
+  ⟨f.2.1,f.2.2.1,f.2.2.2.1⟩
+
+def y (k : Nat) :=
+  let word := w.d.p.downstream.out k
+  route 0 (word.data.2.src.setWidth 3) (BitVec.ofBool word.valid)
+    (BitVec.ofBool (w.e.p.upstream.out k).accept) (w.left k) (w.held k) (w.p k)
+def aPins (k : Nat) := yA (c.frame k).x (BitVec.ofBool (w.ap.p.upstream.out k).accept)
+    (w.beats k) (w.hold k) (w.mmio k)
+end Wires
+
+-- Cut equations for the two views of the same MSHR and the flattened
+-- manager ports. Manager.source derives the D-side source and
+-- admission from the A input, context register and D selection.
+structure Path (z : Network) (h : Client) (c : Cache a) extends Wires c where
+  outgoing : ∀ k, (toWires.aPins k).1 = (BitVec.ofBool (ap.p.upstream.input k).valid,
+    (ap.p.upstream.input k).data.2)
+  acceptA : ∀ k m, ((c.frame k).d m).io_mem_acquire_ready = (toWires.aPins k).2 m
+  areset : ∃ b w r v cmd sz, beats 0 = (holdHW 1 b w r v cmd sz).1
+  aclock : ∀ k, ∃ w r v cmd sz,
+    (beats (k+1), (mmio k).op) = holdHW 0 (beats k) w r v cmd sz
+  reset : ∀ m, ((c.frame 0).x m).state = 0
+  sink_clock : ∀ k m, sinks (k+1) m = (tx c d k m (sinks k m)).1
+  left_init : ∃ src v r hold b p, left 0 = (route 1 src v r hold b p).next
+  left_clock : ∀ k, left (k+1) = (toWires.y k).next
+  ready : ∀ k, BitVec.ofBool (d.p.downstream.input k).ready = (toWires.y k).ready
+  valid : ∀ k m, ((c.frame k).d m).io_mem_grant_valid = (toWires.y k).grant m
+  opcode : ∀ k m, ((c.frame k).d m).io_mem_grant_bits_opcode = (d.p.downstream.out k).data.2.op
+  size : ∀ k m, ((c.frame k).d m).io_mem_grant_bits_size = (d.p.downstream.out k).data.2.sz
+  finish : ∀ k m, ((c.frame k).d m).io_mem_finish_ready = (toWires.y k).finish m
+  evalid : ∀ k, BitVec.ofBool (e.p.upstream.input k).valid = (toWires.y k).valid
+  esink : ∀ k, (e.p.upstream.input k).data.2 = (toWires.y k).sink
+  eport : ∀ k, (z.trace.e h k).fire = BitVec.ofBool (e.p.downstream.out k).valid ∧
+    (z.trace.e h k).sink = (e.p.downstream.out k).data.2 ∧ (e.p.downstream.input k).ready
+  shared : ∀ k m, let i := (c.unit m).i k; let b := (c.frame k).d m
+    i.io_mem_grant_valid = b.io_mem_grant_valid ∧
+    i.io_mem_grant_bits_opcode = b.io_mem_grant_bits_opcode ∧
+    i.io_mem_grant_bits_size = b.io_mem_grant_bits_size ∧
+    i.io_mem_finish_ready = b.io_mem_finish_ready ∧
+    i.grantack_valid = ((c.frame k).x m).grantack_valid ∧ i.r_counter = ((c.frame k).x m).r_counter
+  -- Only DCache traffic enters the second D buffer.
+  xbar : ∀ k v, d.p.downstream.push k v → v.2.src.getLsbD 3 = false
+  manager : Manager z h ap d
+  forward : ∀ m : Lane, ∀ n p, d.p.upstream.pop n p → p.2.src = m.setWidth 4 → d.p.downstream.push n p
+  burst : ∀ m : Lane, ∀ n p, d.p.upstream.push n p → p.2.src = m.setWidth 4 →
+    progress m (accepted d.p.upstream) n = 1 → p.2.endBeat
+
+namespace Path
+variable {c : Cache a} (x : Path z h c)
+include x
+
+private theorem unlockedA (k : Nat) : x.beats k = 0 ∧ (x.mmio k).op ≠ 6 := by
+  have idle : ∀ n, x.beats n = 0 := by
+    intro n
+    induction n with
+    | zero =>
+      obtain ⟨b,w,r,v,cmd,sz,init⟩ := x.areset
+      exact init.trans ((unlocked 1 b w r v cmd sz).1 (.inl rfl))
+    | succ n ih =>
+      obtain ⟨w,r,v,cmd,sz,next⟩ := x.aclock n
+      exact (congrArg Prod.fst next).trans ((unlocked 0 _ w r v cmd sz).1 (.inr ih))
+  obtain ⟨w,r,v,cmd,sz,next⟩ := x.aclock k
+  exact ⟨idle k,fun eq => (unlocked 0 _ w r v cmd sz).2 ((congrArg Prod.snd next).symm.trans eq)⟩
+
+private theorem token (k : Nat) (m : Lane) :
+    let word := x.d.p.downstream.out k
+    let v := x.e.p.upstream.out k
+    let y := x.toWires.y k
+    (y.grant m = 1 → (x.toWires.p k m).ready = 1 →
+        word.valid ∧ y.ready = 1 ∧ word.data.2.src.setWidth 3 = m.setWidth 3) ∧
+    (y.valid = 1 → v.accept → let l := choose (x.toWires.p k)
+      (x.toWires.p k l).valid = 1 ∧ y.finish l = 1 ∧ (x.toWires.p k l).sink = y.sink) := by
+  have free : ∀ n, x.left n = 0 := by
+    intro n
+    induction n with
+    | zero =>
+      obtain ⟨src,v,r,h,b,p,eq⟩ := x.left_init
+      exact eq.trans ((routing _ _ _ _ _ _ _ m).1 (.inl rfl))
+    | succ n ih => exact (x.left_clock _).trans ((routing _ _ _ _ _ _ _ m).1 (.inr ih))
+  have gate := (routing 0 ((x.d.p.downstream.out k).data.2.src.setWidth 3)
+    (BitVec.ofBool (x.d.p.downstream.out k).valid)
+    (BitVec.ofBool (x.e.p.upstream.out k).accept) (x.left k) (x.held k) (x.toWires.p k) m).2
+  have bit (b : Bool) (yes : BitVec.ofBool b = 1) : b := by cases b <;> trivial
+  exact ⟨fun a b => ⟨bit _ (gate.1 a b).1,(gate.1 a b).2⟩,
+    fun v r => gate.2.2 (free k) v (by rw [r]; rfl)⟩
+
+theorem pop {k m} (state : ((c.frame k).x m).state = 2)
+    (valid : ((c.frame k).d m).io_mem_grant_valid = 1) :
+    let n := (x.d.p.downstream.out k).data.1
+    let p := (x.d.p.downstream.out k).data.2
+    x.d.p.downstream.pop k (n,p) ∧ p.src = m.setWidth 4 ∧ n < k ∧
+    ∃ j t, Delivered z h j t n p.base ∧ (z.u h t j).op = 6 ∧
+      p.sink = j.setWidth 4 ∧ p.op = (z.x h n j).response_q ∧
+      p.sz = (z.x h n j).size_q ∧
+      (p.endBeat = true ↔ (z.x h n j).beat_q = (z.x h n j).last_q) ∧
+      ∃ q, x.ap.p.downstream.pop t (q,p.src.setWidth 3,p.base,6) := by
+  let w := x.d.p.downstream.out k
+  have rst := ((c.wires k).reset m).trans (c.run k)
+  have rdy := (capture _ _ (x.sinks k m) w.data.2.sink rst).1.mp state
+  obtain ⟨v,ready,sel⟩ := (x.token k m).1 ((x.valid k m).symm.trans valid) rdy
+  have bit (b : Bool) (yes : BitVec.ofBool b = 1) : b := by cases b <;> trivial
+  have recvd : x.d.p.downstream.pop k w.data := ⟨v,bit _ ((x.ready k).trans ready),rfl⟩
+  obtain ⟨n,lo,push⟩ := x.d.p.downstream.earlier k w.data recvd
+  obtain ⟨i,hi,up⟩ := x.d.p.origin recvd
+  have stamp := x.d.stamp _ _ _ up
+  have pair := src _ m sel (x.xbar _ _ push)
+  subst i
+  exact ⟨recvd,pair.1,Nat.lt_of_succ_lt (Nat.lt_of_succ_le hi),x.manager.source _ _ up pair.2⟩
+
+theorem beat (k : Nat) (m : Lane) (st : ((c.frame k).x m).state = 2)
+    (v : ((c.frame k).d m).io_mem_grant_valid = 1) :
+    ∃ a' j s n, n ≤ k ∧ Delivered z h j s n a' ∧ (z.u h s j).op = 6 ∧
+      ((c.frame k).d m).io_mem_grant_bits_opcode = (z.x h n j).response_q ∧
+      ((c.frame k).d m).io_mem_grant_bits_size = (z.x h n j).size_q := by
+  obtain ⟨_,_,lt,j,t,sent,op,_,code,size,_⟩ := x.pop st v
+  exact ⟨_,j,t,_,Nat.le_of_lt lt,sent,op,(x.opcode _ _).trans code,(x.size _ _).trans size⟩
+
+-- Reconcile the downstream D stream with the actual receiver flop.
+-- Each of the four counters is updated exactly when its own transfer
+-- fires. MMIO, writeback and unrelated lanes do not count.
+private theorem counter (k : Nat) (m : Lane) :
+    progress m (taken x.d.p.downstream) k = ((c.frame k).x m).r_counter.setWidth 2 := by
+  induction k with
+  | zero =>
+    have valid := (c.initial m).valid.2.2.1
+    have zero : ((c.frame 0).x m).r_counter = 0 :=
+      Classical.byContradiction (fun q => absurd ((x.reset m).symm.trans (valid q).1) (by decide))
+    rw [zero]; rfl
+  | succ k ih =>
+    have shape : Hazard.Grant ((c.frame k).x m) ((c.frame k).d m) := by
+      intro st v
+      obtain ⟨_,_,_,_,_,send,block,op,sz⟩ := x.beat k m st v
+      have pair := grant_shape send block
+      exact ⟨op.trans pair.1,sz.trans pair.2⟩
+    have rst := ((c.wires k).reset m).trans (c.run k)
+    rw [progress,ih,c.step,counter_step _ _ rst shape]
+    let w := x.d.p.downstream.out k
+    by_cases grant : ((c.frame k).x m).state = 2 ∧ ((c.frame k).d m).io_mem_grant_valid = 1
+    · obtain ⟨⟨v,r,_⟩,src,_⟩ := x.pop grant.1 grant.2
+      change (x.d.p.downstream.out k).data.2.src = m.setWidth 4 at src
+      simp [taken,send,v,r,advance,lower,src,grant.1,grant.2]
+    rw [if_neg grant]
+    unfold taken send
+    split
+    next fire =>
+      obtain ⟨v,r⟩ := Bool.and_eq_true _ _ |>.mp fire
+      have miss : w.data.2.src ≠ m.setWidth 4 := by
+        intro eq
+        have on := (routing 0 (w.data.2.src.setWidth 3) (BitVec.ofBool w.valid)
+          (BitVec.ofBool (x.e.p.upstream.out k).accept) (x.left k) (x.held k)
+          (x.toWires.p k) m).2.2.1 (by rw [show w.valid = true from v];rfl)
+          ((x.ready k).symm.trans (by rw [r]; rfl)) (low _ _ eq)
+        have sel := (capture ((c.frame k).x m) _ (x.sinks k m) w.data.2.sink rst).1.mpr on.2
+        exact grant ⟨sel,(x.valid _ _).trans on.1⟩
+      unfold w at miss
+      simp [advance,lower,miss]
+    rfl
+
+private theorem finalBeat {k m n p} (pkt : x.d.p.downstream.pop k (n,p))
+    (src : p.src = m.setWidth 4) (ctr : ((c.frame k).x m).r_counter = 1) : p.endBeat := by
+  have upstream := transfer x.d.p.upstream m (x.burst m)
+  have inOrder (i : Nat) (w : Word) (hit : x.d.p.downstream.push i w)
+      (lane : w.2.src = m.setWidth 4) (one : progress m (accepted x.d.p.downstream) i = 1) :
+      w.2.endBeat := by
+    rw [forward_count m x.d.p (x.forward m)] at one
+    exact (upstream i).2 _ (x.d.p.link i _ hit) lane one
+  apply (transfer x.d.p.downstream m inOrder k).2 _ pkt src
+  rw [x.counter,ctr]
+  rfl
+
+theorem received {m k} (got : (c.unit m).received a k) :
+    ((c.unit m).i k).io_mem_grant_bits_opcode = 5 ∧
+    ((c.unit m).i k).io_mem_grant_bits_size = 6 := by
+  obtain ⟨val,op,sz,_⟩ := x.shared k m
+  obtain ⟨_,_,_,_,_,sent,block,p,q⟩ := x.beat k m ((c.state _ _).trans got.2.1) (val.symm.trans got.2.2.2)
+  obtain ⟨code,size⟩ := grant_shape sent block
+  exact ⟨op.trans (p.trans code),sz.trans (q.trans size)⟩
+
+private theorem samePins (k : Nat) (m : Lane) :
+    let y := tx c x.d k m (x.sinks k m)
+    ((c.unit m).o k).done = y.2.2.2.2 ∧ ((c.unit m).o k).finish = y.2.2.1 := by
+  obtain ⟨v,op,sz,_,ok,ctr⟩ := x.shared k m
+  exact pins _ _ _ _ _ _ (c.state _ _) v op sz ok ctr
+
+structure Completion (m : Lane) (j : Id) (s d k : Nat) (b : Address) : Prop where
+  allocate : ∃ q, x.ap.p.downstream.pop s (q,m.setWidth 3,b,6)
+  send : Delivered z h j s d b
+  last : LastD (z.x h d j) (z.u h d j)
+  time : d < k
+  pop : ∃ p, x.d.p.downstream.pop k (d,p) ∧ p.src = m.setWidth 4 ∧ p.sink = j.setWidth 4
+
+theorem complete {k m}
+    (st : ((c.frame k).x m).state = 2)
+    (v : ((c.frame k).d m).io_mem_grant_valid = 1)
+    (done : (tx c x.d k m (x.sinks k m)).2.2.2.2 = 1) :
+    let w := (x.d.p.downstream.out k).data
+    ∃ j s, Completion x m j s w.1 k w.2.base ∧
+      w.2.sink = j.setWidth 4 := by
+  obtain ⟨pop,src,lt,j,s,sent,block,sink,op,sz,tail,allocate⟩ := x.pop st v
+  obtain ⟨code,size⟩ := grant_shape sent block
+  have ctr := downLast _ _ _ _ ((x.opcode _ _).trans (op.trans code)) ((x.size _ _).trans (sz.trans size)) done
+  rw [low _ _ src] at allocate
+  exact ⟨j,s,⟨allocate,sent,⟨sent.fire,tail.mp (x.finalBeat pop src ctr)⟩,lt,_,pop,src,sink⟩,sink⟩
+
+private theorem stored {v m} (live : pending ((c.frame v).x m)) :
+    ∃ b j s d k, Completion x m j s d k b ∧ k < v ∧ x.sinks v m = j.setWidth 4 ∧
+      ∀ n, k < n → n < v → ¬(c.unit m).finish n := by
+  induction v with
+  | zero => exact False.elim (live.1 (x.reset m))
+  | succ v ih =>
+    rw [c.step] at live
+    have step := capture ((c.frame v).x m) ((c.frame v).d m) (x.sinks v m) (x.d.p.downstream.out v).data.2.sink
+      (((c.wires v).reset m).trans (c.run v))
+    rw [x.sink_clock]
+    rcases step.2.2 live with ⟨st,val,done,new⟩|⟨was,kept,no⟩
+    · obtain ⟨j,t,cp,sink⟩ := x.complete st val done
+      exact ⟨_,j,t,_,v,cp,Nat.lt_succ_self _,new.trans sink,fun n l r => False.elim (by omega)⟩
+    obtain ⟨b,j,t,d,k,cp,lt,sink,prev⟩ := ih was
+    refine ⟨b,j,t,d,k,cp,by omega,kept.trans sink,?_⟩
+    intro n lo hi
+    by_cases now : n = v
+    · subst n
+      intro fire
+      exact no ⟨(x.samePins v m).2.symm.trans fire.1, (x.shared v m).2.2.2.1.symm.trans fire.2⟩
+    exact prev n lo (by omega)
+
+-- A physical E transfer at the manager must be preceded by a lane's
+-- finish, with a captured sink from a completed D on that lane.
+structure Echo (j : Id) (e v k : Nat) (m : Lane) : Prop where
+  pop : x.e.p.downstream.pop e (v,j.setWidth 4)
+  finish : (c.unit m).finish v
+  lo : k < v
+  hi : v < e
+  one : ∀ n, k < n → n < v → ¬(c.unit m).finish n
+
+private theorem origin {j : Id} {n : Nat} (fire : (z.trace.e h n).fire = 1)
+    (sink : (z.trace.e h n).sink = j.setWidth 4) :
+    ∃ b m s d k v, Completion x m j s d k b ∧ Echo x j n v k m := by
+  obtain ⟨f,r,a⟩ := x.eport n
+  have bit (b : Bool) (yes : BitVec.ofBool b = 1) : b := by cases b <;> trivial
+  have pop : x.e.p.downstream.pop n ((x.e.p.downstream.out n).data.1, j.setWidth 4) :=
+    ⟨bit _ (f.symm.trans fire),a,Prod.ext rfl (r.symm.trans sink)⟩
+  obtain ⟨v,delay,push⟩ := x.e.p.origin pop
+  have stamp := x.e.stamp _ _ _ push
+  rw [stamp] at pop
+  let m := choose (x.toWires.p v)
+  have val : (x.toWires.y v).valid = 1 := (x.evalid v).symm.trans (by rw [push.1]; rfl)
+  obtain ⟨yes,won,id⟩ := (x.token v m).2 val push.2.1
+  have step := capture ((c.frame v).x m) ((c.frame v).d m) (x.sinks v m) (x.d.p.downstream.out v).data.2.sink
+    (((c.wires v).reset m).trans (c.run v))
+  obtain ⟨on,q⟩ := step.2.1 yes
+  obtain ⟨b,i,s,d,k,cp,lo,stored,no⟩ := x.stored on
+  have ij : i.setWidth 4 = j.setWidth 4 :=
+    stored.symm.trans (q.symm.trans (id.trans ((x.esink v).symm.trans (Prod.mk.inj
+      (show (_,_) = _ from push.2.2)).2)))
+  have eq : i = j := sinkInj i j ij
+  subst i
+  have reply : (c.unit m).finish v := ⟨(x.samePins v m).2.trans yes,
+    (x.shared v m).2.2.2.1.trans ((x.finish _ _).trans won)⟩
+  exact ⟨b,m,s,d,k,v,cp,pop,reply,lo,by omega,no⟩
+
+-- A final beat can occur only once per occupied slot, the FIFOs cannot
+-- duplicate it, and exactly one MSHR can decode its source.
+private theorem unique {m l : Lane} {j : Id} {b f s d i k g}
+    (p : x.Completion m j s d k b) (q : x.Completion l j s i g f) : k = g ∧ m = l := by
+  have same := Nat.le_antisymm (terminal q.send p.send q.last) (terminal p.send q.send p.last)
+  subst i
+  obtain ⟨w,left,one,_⟩ := p.pop
+  obtain ⟨u,right,two,_⟩ := q.pop
+  obtain ⟨time,eq⟩ := x.d.unique left right
+  subst u
+  have src := one.symm.trans two
+  refine ⟨time,?_⟩
+  exact laneInj m l src
+
+private theorem single {j : Id} {e v n u k m}
+    (p : x.Echo j e v k m) (q : x.Echo j n u k m) : e = n := by
+  rcases Nat.lt_trichotomy v u with lt|eq|gt
+  · exact False.elim (q.one v p.lo lt p.finish)
+  · subst u
+    exact (x.e.unique p.pop q.pop).1
+  exact False.elim (p.one u q.lo gt q.finish)
+
+omit x in
+private theorem free {j t b} (p : Issued z h j t b) : (z.x h t j).state_q = 0 := by
+  rcases ((scheduled z h j).legal t).1 p.fresh.1 p.fresh.2.2.2 p.fresh.2.1 with good|bad
+  · exact good.2
+  simp [p.fresh.2.2.1] at bad
+
+-- Eliminate ABA: a reused numeric sink cannot consume an earlier grant's
+-- E. The earlier grant must already have retired, so its unique echo was
+-- consumed before the later admission. No grant epoch is carried on E.
+private theorem matched {t j r b} (issued : Issued z h j t b) (ret : Retired z h j t r b) :
+    ∃ m f d k e v, x.Completion m j t d k f ∧ x.Echo j e v k m ∧ e < r := by
+  induction t using Nat.strongRecOn generalizing b r with
+  | ind t ih =>
+    obtain ⟨e,lo,hi,_,fire,_,sink⟩ := ret.ack
+    obtain ⟨f,m,s,d,k,v,p,q⟩ := x.origin fire sink
+    have lt := p.send.active.1
+    have lim := p.time
+    have time := q.lo
+    have done := q.hi
+    rcases Nat.lt_trichotomy s t with before|same|after
+    · obtain ⟨u,_,bound,prior⟩ := retired_before (u:=t) p.send.issued
+        ⟨t,before,Nat.le_refl _,free issued⟩
+      obtain ⟨l,b',i,g,n,w,old,resp,le⟩ := ih s before p.send.issued prior
+      obtain ⟨rfl,rfl⟩ := x.unique p old
+      have eq := x.single q resp
+      omega
+    · subst s
+      exact ⟨m,f,d,k,e,v,p,q,hi⟩
+    exact False.elim (ret.active s after (by omega) (free p.send.issued))
+
+-- A source in an acknowledged D burst must still refer to the matching
+-- request. A putative earlier completion would itself need a preceding
+-- allocation. Overlap is impossible while in phase 2, and a reused A
+-- send would duplicate that transaction's unique final D.
+theorem request {k m j t d b} (cp : x.Completion m j t d k b) :
+    ∃ q, x.ap.p.downstream.pop t (q,m.setWidth 3,b,6) ∧ q < k ∧
+      ((c.frame q).x m).state = 1 ∧
+      ∀ i, q < i → i ≤ k → ((c.frame i).x m).state = 2 ∧
+        line (((c.frame i).x m).req_addr.setWidth 32) = line b := by
+  induction k using Nat.strongRecOn generalizing t d b j with
+  | ind k ih =>
+    obtain ⟨q,pop⟩ := cp.allocate
+    obtain ⟨n,delay,push⟩ := x.ap.p.origin pop
+    have stamp := x.ap.stamp _ _ _ push
+    subst n
+    have qk : q < k := Nat.lt_trans (Nat.lt_trans (by omega) cp.send.active.1) cp.time
+    have req := x.outgoing q
+    have go : BitVec.ofBool (x.ap.p.upstream.out q).accept = 1 := by rw [push.2.1];rfl
+    have observed : (x.toWires.aPins q).1 = (1,m.setWidth 3,b,6) := by
+      rw [req, push.2.2, push.1]; rfl
+    have fired := issuedA (c.frame q).x _ (x.beats q) (x.hold q) (x.mmio q) m go (.inl (x.unlockedA q).1) (x.unlockedA q).2
+    have launch : ((c.frame q).x m).state = 1 ∧ ((c.frame q).d m).io_mem_acquire_ready = 1 ∧
+        ((c.frame q).x m).req_addr.extractLsb' 6 26 = b.extractLsb' 6 26 := by
+      rw [x.acceptA]
+      change (x.toWires.aPins q).1 = _ at observed
+      exact fired (congrArg Prod.fst observed) (congrArg (fun x => x.2.1) observed)
+        (congrArg (fun x => x.2.2.2) observed) |>.imp_right fun p =>
+          ⟨p.1,p.2.trans (congrArg (fun x => x.2.2.1.extractLsb' 6 26) observed)⟩
+    refine ⟨q,pop,qk,launch.1,?_⟩
+    intro i
+    induction i using Nat.strongRecOn with
+    | ind i prev =>
+      intro lo hi
+      cases i with
+      | zero => omega
+      | succ i =>
+        have w := waiting ((c.frame i).x m) ((c.frame i).d m)
+          (((c.wires i).reset m).trans (c.run i))
+        rw [c.step]
+        by_cases eq : q = i
+        · subst i
+          obtain ⟨st,addr⟩ := w.1 launch.1 launch.2.1
+          rw [addr]
+          exact ⟨st,width _ _ launch.2.2⟩
+        have qi : q < i := by omega
+        obtain ⟨state,base⟩ := prev i (by omega) qi (by omega)
+        obtain ⟨keep,run⟩ := w.2 state
+        rw [keep]
+        refine ⟨?_,base⟩
+        rcases run with stay|⟨val,ctr⟩
+        · exact stay
+        obtain ⟨_,_,_,_,_,send,block,op,sz⟩ := x.beat i m state val
+        obtain ⟨five,six⟩ := grant_shape send block
+        have done := lastFrom _ _ (x.sinks i m) (x.d.p.downstream.out i).data.2.sink
+          state val (op.trans five) (sz.trans six) (ctr (op.trans five) (sz.trans six))
+        obtain ⟨j',t',old,_⟩ := x.complete state val done
+        obtain ⟨r,prior,ri,beginning,held⟩ := ih i (by omega) old
+        exfalso
+        rcases Nat.lt_trichotomy r q with early|same|late
+        · exact absurd ((held q early (by omega)).1.symm.trans launch.1) (by decide)
+        · subst r
+          have same := (x.ap.unique prior pop).1
+          subst t'
+          have js := old.send.issued.entry.symm.trans cp.send.issued.entry
+          subst j'
+          have := (x.unique old cp).1
+          omega
+        exact absurd ((prev r (by omega) late (by omega)).1.symm.trans beginning) (by decide)
+
+theorem matching {k m} (got : (c.unit m).received a k) :
+    ∃ t j d, Delivered z h j t d a ∧ d < k ∧
+      ∀ r, Retired z h j t r a → ∃ n, k ≤ n ∧ n < r ∧ (c.unit m).finish n := by
+  have st := (c.state k m).trans got.2.1
+  have val := (x.shared k m).1.symm.trans got.2.2.2
+  obtain ⟨j,t,cp,_⟩ := x.complete st val ((x.samePins k m).1.symm.trans got.2.2.1)
+  obtain ⟨q,_,lt,_,held⟩ := x.request cp
+  have addr := (held k lt (Nat.le_refl _)).2
+  rw [c.address] at addr
+  have eq := addr.symm.trans (lineEq _ _ got.1.1 got.1.2)
+  have p := cp.send.issued
+  have issued : Issued z h j t a := ⟨p.src,p.addr.trans eq,p.fresh,p.install⟩
+  refine ⟨t,j,_,⟨issued,cp.send.active,cp.send.fire⟩,cp.time,?_⟩
+  intro r retired
+  obtain ⟨l,b,i,n,e,v,other,y,lt⟩ := x.matched issued retired
+  obtain ⟨rfl,rfl⟩ := x.unique cp other
+  exact ⟨v,Nat.le_of_lt y.lo,Nat.lt_trans y.hi lt,y.finish⟩
+
+end Path
+
+end NativeSystem.ReplyPath

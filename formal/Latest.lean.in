@@ -1,0 +1,196 @@
+import TagLoad
+import Visibility
+
+namespace NativeSystem.Latest
+open Data Load
+set_option maxHeartbeats 1800000
+set_option maxRecDepth 4096
+
+-- Independently identify the last writer of the selected 64-bit cell.
+-- The two halves of a row have distinct histories. An S3 write to any
+-- bank wins the SRAM port over a simultaneous refill.
+def deposit (q : Request) (k : Way) (w : Writes) : Option (BitVec 64) :=
+  if w.store = 1 then
+    if selected w.ways k ∧ w.addr.extractLsb' 3 9 = q.addr.extractLsb' 3 9 then
+      some w.word else none
+  else if w.refill = 1 ∧ selected w.fillWays k ∧
+      w.fillAddr.extractLsb' 4 8 = q.addr.extractLsb' 4 8 then some (word q w.fillData)
+  else none
+
+def bypass (q : Request) (w : Writes) : Option (BitVec 64) :=
+  if matchesWord q w then some w.word else none
+
+-- Characterize the newest event by a chronological split, not a replay
+-- of tick. A stale word is forbidden even if another write has equal data.
+def Newest (events : List (Option (BitVec 64))) (initial value : BitVec 64) :=
+  ((∀ e ∈ events, e = none) ∧ value = initial) ∨
+  ∃ before after, events = before ++ some value :: after ∧ ∀ e ∈ after, e = none
+
+def last (events : List (Option (BitVec 64))) (initial : BitVec 64) :=
+  events.foldl (fun old e => e.getD old) initial
+
+theorem newest (events : List (Option (BitVec 64))) (v : BitVec 64) :
+    Newest events v (last events v) := by
+  induction events generalizing v with
+  | nil => exact .inl ⟨by simp,rfl⟩
+  | cons e events ih =>
+    change Newest _ _ (last events (e.getD v))
+    rcases ih (e.getD v) with ⟨empty,eq⟩|⟨pre,post,cut,clear⟩
+    · rw [eq]
+      cases e with
+      | none => exact .inl ⟨by simpa using empty,rfl⟩
+      | some w => exact .inr ⟨[],events,rfl,empty⟩
+    · exact .inr ⟨e::pre,post,congrArg (e :: ·) cut,clear⟩
+
+private theorem write (q : Request) (k : Way) (w : Writes) (m : Memory) :
+    let r := q.addr.extractLsb' 4 8
+    word q (tick m w k r) = (deposit q k w).getD (word q (m k r)) := by
+  dsimp only [tick]
+  rw [(write_step _ _ _ _).2]
+  have route (q : Request) (k : Way) (w : Writes) (v : Beat) :
+      word q (applyWrite k (q.addr.extractLsb' 4 8) v w) =
+      (deposit q k w).getD (word q v) := by
+    have get (a : Prop) [Decidable a] (yes no : Option (BitVec 64)) (d : BitVec 64) :
+        (if a then yes else no).getD d = if a then yes.getD d else no.getD d := by split <;> rfl
+    simp only [applyWrite,deposit,word,merged,get,Option.getD_some,Option.getD_none]
+    bv_decide -structures -enums -fixedInt
+  exact route _ _ _ _
+
+theorem memory (q : Request) (k : Way) (ws : List Writes) (m : Memory) :
+    let r := q.addr.extractLsb' 4 8
+    word q (ws.foldl tick m k r) =
+      last (ws.map (deposit q k)) (word q (m k r)) := by
+  induction ws generalizing m with
+  | nil => rfl
+  | cons w ws ih =>
+    simp only [List.foldl_cons,List.map_cons,ih,write,last]
+
+def timeline (q : Request) (k : Way) (ws : List Writes) (w0 w1 w2 : Writes) :=
+  (ws ++ [w0]).map (deposit q k) ++ [w0,w1,w2].map (bypass q)
+
+theorem forwarded (q : Request) (k : Way) (m : Memory) (ws : List Writes) (w0 w1 w2 : Writes) :
+    let r := q.addr.extractLsb' 4 8
+    latest q w0 w1 w2 (word q (tick (ws.foldl tick m) w0 k r)) =
+      last (timeline q k ws w0 w1 w2) (word q (m k r)) := by
+  have seq := memory q k (ws ++ [w0]) m
+  rw [List.foldl_append,List.foldl_cons,List.foldl_nil] at seq
+  dsimp only
+  rw [seq]
+  simp only [timeline,last,List.foldl_append,List.map_cons,List.map_nil,List.foldl_cons,List.foldl_nil,
+    latest,bypass]
+  split <;> split <;> split <;> simp_all
+
+-- Only launches that actually produced a response are observed. Tag RAM
+-- selection, old read data, three store ages and the LDQ id all come
+-- from the same DCache evaluation. No bound on writes or replacements.
+theorem load (e : Private.Event) (old : Private.Row) (i : Control) (g : Gate) (s : Sample)
+    (blocked : BitVec 1) (m : Memory) (ws : List Writes) (w0 w1 w2 : Writes)
+    (ok : (TagLoad.response e old i g s blocked (ws.foldl tick m) w0 w1 w2).1 = 1)
+    (readable : Load.read (launch (TagLoad.control e old i)).q)
+    (aligned : Load.aligned (launch (TagLoad.control e old i)).q) :
+    let r := launch (TagLoad.control e old i)
+    let out := (TagLoad.response e old i g s blocked (ws.foldl tick m) w0 w1 w2).2
+    accepted (TagLoad.control e old i) r ∧ out.1 = r.q.ldq ∧
+    ∀ k : Way, ways r {s with tag := old} = 1#8 <<< k →
+      ∃ v, Newest (timeline r.q k ws w0 w1 w2)
+        (word r.q (m k (r.q.addr.extractLsb' 4 8))) v ∧ out.2 = decode r.q v := by
+  obtain ⟨accepted,id,read⟩ := TagLoad.respond ok readable aligned
+  refine ⟨accepted,id,fun k selected => ⟨_,newest _ _,?_⟩⟩
+  rw [read k selected,forwarded]
+
+-- During a residency interval every write to the matching physical
+-- word belongs to this address and vice versa. Other sets, ways and
+-- the other half of this sector are unconstrained.
+def resident (q : Request) (k : Way) (w : Writes) :=
+  (w.store = 1 →
+    (selected w.ways k ∧ w.addr.extractLsb' 3 9 = q.addr.extractLsb' 3 9 ↔
+      w.addr.extractLsb' 3 37 = q.addr.extractLsb' 3 37)) ∧
+  (w.store ≠ 1 → w.refill = 1 → selected w.fillWays k →
+      w.fillAddr.extractLsb' 4 8 ≠ q.addr.extractLsb' 4 8)
+
+private theorem address (q : Request) (k : Way) (w : Writes) (stable : resident q k w) :
+    deposit q k w = bypass q w := by
+  unfold deposit bypass matchesWord
+  by_cases st : w.store = 1
+  · simp only [st,if_true,true_and,stable.1 st]
+  rw [if_neg st,if_neg (fun v => stable.2 st v.1 v.2.1 v.2.2),if_neg (fun v => st v.1)]
+
+-- A load after a refill may have any number of intervening processor
+-- stores. Name the last same-address store, or recover the supplied
+-- sector if no store to the word occurred. S3 in the read cycle appears
+-- exactly once, even though it reaches both RAM and the bypass network.
+theorem after_fill (e : Private.Event) (old : Private.Row) (i : Control) (g : Gate) (s : Sample)
+    (blocked : BitVec 1) (m : Memory) (ws : List Writes) (w0 w1 w2 : Writes)
+    (ok : (TagLoad.response e old i g s blocked (ws.foldl tick m) w0 w1 w2).1 = 1)
+    (readable : read (launch (TagLoad.control e old i)).q)
+    (aligned : Load.aligned (launch (TagLoad.control e old i)).q) :
+    let r := launch (TagLoad.control e old i)
+    let out := (TagLoad.response e old i g s blocked (ws.foldl tick m) w0 w1 w2).2
+    ∀ k : Way, ways r {s with tag := old} = 1#8 <<< k →
+      (∀ w ∈ ws ++ [w0], resident r.q k w) →
+      ∃ v, Newest ((ws ++ [w0,w1,w2]).map (bypass r.q))
+        (word r.q (m k (r.q.addr.extractLsb' 4 8))) v ∧ out.2 = decode r.q v := by
+  intro r out k sel stable
+  have eq := (TagLoad.respond ok readable aligned).2.2 k sel
+  let q := r.q
+  let row := q.addr.extractLsb' 4 8
+  let events := (ws ++ [w0,w1,w2]).map (bypass q)
+  refine ⟨_,newest events (word q (m k row)),eq.trans ?_⟩
+  change decode q (latest q w0 w1 w2 (word q (tick (ws.foldl tick m) w0 k row))) = _
+  have replace : ws.map (deposit q k) = ws.map (bypass q) :=
+    List.map_congr_left (fun w mem => address q k w (stable w (List.mem_append_left _ mem)))
+  rw [show row = q.addr.extractLsb' 4 8 from rfl,forwarded]
+  have w := address q k w0 (stable w0 (by simp))
+  unfold timeline events last
+  rw [List.map_append,replace,List.map_singleton,w,List.map_append]
+  simp only [List.foldl_append,List.map_cons,List.map_nil,List.foldl_cons,List.foldl_nil]
+  cases bypass q w0 <;> rfl
+
+open FabricRTL Visibility in
+theorem remote_load (sys : System) (wire : Coupled sys.net) (slave : Slave sys.l2)
+    (fair : Fair sys.net) (h : Client) (i j : Id) (different : i ≠ j)
+    (a c : Nat) (k : Refill.K)
+    (req : ReadRequest (sys.net.u h a j) k)
+    (dirty : Dirty (sys.net.x h c i) (sys.net.u h c i) (sys.net.u h a j).addr k)
+    (waiting : ∀ n, a < n → n ≤ c → (sys.net.x h n j).state_q = 2)
+    (ram : Cache.InRAM ((sys.net.u h a j).addr + (k.setWidth 32 <<< 4)))
+    (s : Eviction.State) (inputs : Nat → Eviction.Inputs)
+    (base : s.p.req_address = (sys.net.u h a j).addr)
+    (old : Way) (send : Nat) (sent : Eviction.Sent s inputs old k.toNat send)
+    (link : Wire (fun n => (Eviction.output s inputs n).auto_out_c_bits_data))
+    (recv : link.path.downstream.pop c (send,(sys.net.u h c i).data)) :
+    ∃ t w r d, t+2 < send ∧ send+2 ≤ c ∧ c < w ∧ w < r ∧ r < d ∧
+      Cache.Store (sys.l2.c w) ∧ Sent (sys.net.x h d j) (sys.net.u h d j) k ∧
+      (Eviction.run s inputs (t+1)).ram old (Refill.row s.p.req_address k) =
+        (sys.net.u h c i).data ∧
+      ((∀ n, w < n → n < r → Cache.Store (sys.l2.c n) →
+        Cache.sector (sys.l2.c n).addr ≠ Cache.sector (sys.l2.c w).addr) →
+        (sys.net.x h d j).denied_q = 0 →
+        ∀ (bus : Wire (output sys h j k)) u (data : Refill.K → Beat), bus.path.downstream.pop u (d,data k) →
+        ∀ way (install : Refill.Commit data s.p.req_address k way) (mem : Memory),
+          ∀ (e : Private.Event) (tags : Private.Row) (ctl : Control) (gate : Gate) (sample : Sample)
+            (blocked : BitVec 1) (ws : List Writes) (w0 w1 w2 : Writes),
+          let m := Data.tick mem (Refill.bus install.requests install.s3)
+          let q0 := launch (TagLoad.control e tags ctl)
+          let y := TagLoad.response e tags ctl gate sample blocked (ws.foldl Data.tick m) w0 w1 w2
+          y.1 = 1 → read q0.q → aligned q0.q →
+          ways q0 {sample with tag := tags} = 1#8 <<< way →
+          q0.q.addr.extractLsb' 4 8 = Refill.row (sys.net.u h a j).addr k →
+          line (q0.q.addr.setWidth 32) = line (sys.net.u h a j).addr →
+          (∀ w ∈ ws ++ [w0], resident q0.q way w) →
+          ∃ v, Newest ((ws ++ [w0,w1,w2]).map (bypass q0.q))
+            (word q0.q ((Eviction.run s inputs (t+1)).ram old (Refill.row s.p.req_address k))) v ∧
+            y.2.2 = decode q0.q v) := by
+  obtain ⟨t,w,r,d,x,y,z,m,l,store,delivered,value,transfer⟩ :=
+    Visibility.handoff sys wire slave fair h i j different a c k req dirty waiting ram
+      s inputs base old send sent link recv
+  refine ⟨t,w,r,d,x,y,z,m,l,store,delivered,value,?_⟩
+  intro clear ok bus u data got way install mem e tags ctl gate samp blocked ws w0 w1 w2
+    mem' q0 result valid cmd align sel row _ stable
+  have start := transfer clear ok bus u data got way install mem
+  obtain ⟨v,hv,load⟩ := after_fill e tags ctl gate samp blocked mem' ws w0 w1 w2 valid cmd align way sel stable
+  refine ⟨v,?_,load⟩
+  rw [← start,← row]
+  exact hv
+
+end NativeSystem.Latest

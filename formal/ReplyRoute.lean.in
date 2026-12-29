@@ -1,0 +1,210 @@
+import Transit
+
+noncomputable section
+namespace NativeSystem.ReplyPath
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2300000
+
+-- Conservation from reset rules out duplication as well as fabrication.
+-- The time stamp distinguishes repeated physical payloads in a FIFO.
+open Buffers in
+private theorem once {α : Type} (s : Transit.Stage α) (v : α)
+    (one : ∀ i j, s.push i v → s.push j v → i = j) (i j : Nat)
+    (a : s.pop i v) (b : s.pop j v) : i = j := by
+  classical
+  obtain ⟨k,early,sent⟩ := s.earlier i v a
+  let count (n : Nat) := (items (s.q n)).count v
+  have update (n : Nat) :
+      (if s.pop n v then 1 else 0) + count (n+1) =
+        count n + (if s.push n v then 1 else 0) := by
+    have bal := balance (s.q n) (s.input n).valid (s.input n).ready (s.input n).data
+    change send (s.out n).valid (s.input n).ready (s.out n).data ++ items (s.q (n+1)) =
+      items (s.q n) ++ send (s.out n).accept (s.input n).valid (s.input n).data at bal
+    have h := congrArg (List.count v) bal
+    rw [List.count_append, List.count_append] at h
+    have val (x y : Bool) (d : α) :
+        (send x y d).count v = if x = true ∧ y = true ∧ d = v then 1 else 0 := by
+      cases x <;> cases y <;> by_cases eq : d = v <;> simp [send,eq]
+    rw [val,val] at h
+    unfold Transit.Stage.pop Transit.Stage.push
+    simp only [and_left_comm]
+    unfold count
+    split <;> rename_i hp <;> split <;> rename_i hq <;> simpa only [hp,hq, if_true,if_false] using h
+  have before : ∀ n, count n ≤ if k < n then 1 else 0 := by
+    intro n
+    induction n with
+    | zero => simp [count,Transit.Stage.q,flush]
+    | succ n ih =>
+      have h := update n
+      by_cases p : s.push n v
+      · rw [if_pos p] at h
+        have := one _ _ p sent
+        split at ih <;> split <;> omega
+      rw [if_neg p] at h
+      split at ih <;> split <;> omega
+  have mono : ∀ n, k < n → count (n+1) + (if s.pop n v then 1 else 0) = count n := by
+    intro n hi
+    have h := update n
+    rw [if_neg (fun e => Nat.ne_of_gt hi (one _ _ e sent)), Nat.add_zero, Nat.add_comm] at h
+    exact h
+  obtain ⟨l,lt,p⟩ := s.earlier j v b
+  have h := one _ _ sent p
+  have only (f g : Nat) (lt : k < f) (pop : s.pop f v) (more : s.pop g v) : g ≤ f := by
+    have base := mono f lt
+    rw [if_pos pop] at base
+    have bound := before f
+    rw [if_pos lt] at bound
+    apply Classical.byContradiction
+    intro bad
+    have zero : ∀ n, f < n → count n = 0 := by
+      intro n
+      induction n with
+      | zero => omega
+      | succ n ih =>
+        intro x
+        by_cases eq : n = f
+        · subst n; omega
+        have := mono n (by omega)
+        have := ih (by omega)
+        omega
+    have y := mono g (by omega)
+    rw [if_pos more,zero g (by omega)] at y
+    omega
+  exact Nat.le_antisymm (only j i (by omega) b a) (only i j early a b)
+
+structure Pipe (α : Type) where
+  p : Transit.Route (Nat × α)
+  stamp : ∀ n t d, p.upstream.push n (t,d) → t = n
+
+theorem Pipe.unique {α : Type} (s : Pipe α) {n k l : Nat} {d e : α}
+    (x : s.p.downstream.pop k (n,d)) (y : s.p.downstream.pop l (n,e)) :
+    k = l ∧ d = e := by
+  obtain ⟨f,_,a⟩ := s.p.origin x
+  obtain ⟨g,_,b⟩ := s.p.origin y
+  have left := s.stamp _ _ _ a
+  have right := s.stamp _ _ _ b
+  subst f g
+  have eq := (Prod.mk.inj (a.2.2.symm.trans b.2.2)).2
+  subst e
+  have sing : ∀ i j, s.p.upstream.push i (n,d) → s.p.upstream.push j (n,d) → i = j :=
+    fun i j u v => (s.stamp i _ _ u).symm.trans (s.stamp j _ _ v)
+  exact ⟨once _ _ (fun i j u v =>
+    once _ _ sing i j (s.p.link i _ u) (s.p.link j _ v)) k l x y,rfl⟩
+
+-- D and E carry physical sink IDs. A stamp denotes the first FIFO write
+-- edge, never a guessed transaction number. The fabric mirror records
+-- the admitted line beside D for connecting A-side request tracking.
+structure Packet where
+  data : BitVec 128
+  src : BitVec 4
+  sink : BitVec 4
+  op : BitVec 3
+  sz : BitVec 4
+  base : BitVec 32
+  endBeat : Bool
+
+-- Per-source beat conservation is independent of the other three
+-- MSHRs, writeback, MMIO and instruction fetch traffic.
+abbrev Word := Nat × Packet
+abbrev Bus := Transit.Stage Word
+abbrev Count := BitVec 2
+open Buffers
+
+def accepted (q : Bus) (n : Nat) := send (q.out n).accept (q.input n).valid (q.input n).data
+def taken (q : Bus) (n : Nat) := send (q.out n).valid (q.input n).ready (q.out n).data
+
+def lower (m : BitVec 2) (p : Word) (x : Count) : Count := if p.2.src = m.setWidth 4 then x - 1 else x
+
+def Order (m : BitVec 2) (x : Count) : List Word → Count → Prop
+  | [], y => x = y
+  | p::ps, y => (p.2.src = m.setWidth 4 → x = 1 → p.2.endBeat) ∧ Order m (lower m p x) ps y
+
+def advance (m : BitVec 2) (x : Count) (l : List Word) := l.foldl (fun i d => lower m d i) x
+
+def progress (m : BitVec 2) (wire : Nat → List Word) : Nat → Count
+  | 0 => 0
+  | n+1 => advance m (progress m wire n) (wire n)
+
+private theorem append {m : BitVec 2} {x y z : Count} {l r : List Word}
+    (left : Order m x l y) (right : Order m y r z) : Order m x (l ++ r) z := by
+  induction l generalizing x with
+  | nil => exact (show x = y from left).symm ▸ right
+  | cons p ps ih => exact ⟨left.1,ih left.2⟩
+
+theorem transfer (q : Bus) (m : BitVec 2)
+    (src : ∀ n p, q.push n p → p.2.src = m.setWidth 4 → progress m (accepted q) n = 1 → p.2.endBeat)
+    (k : Nat) : Order m (progress m (taken q) k) (items (q.q k)) (progress m (accepted q) k) ∧
+    (∀ p, q.pop k p → p.2.src = m.setWidth 4 → progress m (taken q) k = 1 → p.2.endBeat) := by
+  have step (n : Nat)
+      (ord : Order m (progress m (taken q) n) (items (q.q n)) (progress m (accepted q) n)) :
+      Order m (progress m (taken q) n) (taken q n ++ items (q.q (n+1))) (progress m (accepted q) (n+1)) := by
+    have bal : taken q n ++ items (q.q (n+1)) = items (q.q n) ++ accepted q n :=
+      balance (q.q n) (q.input n).valid (q.input n).ready (q.input n).data
+    rw [bal]
+    apply append ord
+    rw [progress]
+    unfold accepted
+    unfold send
+    split
+    next fire =>
+      obtain ⟨a,b⟩ := Bool.and_eq_true _ _ |>.mp fire
+      exact ⟨src n _ ⟨b,a,rfl⟩,rfl⟩
+    exact rfl
+  have trace : ∀ n, Order m (progress m (taken q) n) (items (q.q n)) (progress m (accepted q) n) := by
+    intro n
+    induction n with
+    | zero => simp [Transit.Stage.q,flush,progress,Order]
+    | succ n ih =>
+      have gate := step n ih
+      rw [progress]
+      cases eq : taken q n with
+      | nil => rw [eq] at gate; exact gate
+      | cons p ps =>
+        have empty : ps = [] := by
+          unfold taken send at eq
+          split at eq <;> simp_all only [List.cons.injEq,reduceCtorEq,and_self]
+        subst ps
+        rw [eq] at gate
+        exact gate.2
+  refine ⟨trace k,?_⟩
+  rintro p ⟨valid,ready,data⟩
+  have gate := step k (trace k)
+  have seen : taken q k = [p] := by simp [taken,send,valid,ready,data]
+  rw [seen] at gate
+  exact gate.1
+
+private theorem progress_eq {m : BitVec 2} {f g : Nat → List Word}
+    (eq : ∀ i x, advance m x (f i) = advance m x (g i)) (k : Nat) :
+    progress m f k = progress m g k := by
+  induction k with
+  | zero => rfl
+  | succ k ih => rw [progress,progress,ih,eq]
+
+theorem forward_count (m : BitVec 2) (p : Transit.Route Word)
+    (forward : ∀ n v, p.upstream.pop n v → v.2.src = m.setWidth 4 → p.downstream.push n v)
+    (k : Nat) : progress m (accepted p.downstream) k = progress m (taken p.upstream) k := by
+  apply progress_eq
+  intro i x
+  by_cases moved : ∃ v, p.downstream.push i v
+  · obtain ⟨v,hit⟩ := moved
+    obtain ⟨a,b,c⟩ := p.link i v hit
+    obtain ⟨f,g,h⟩ := hit
+    simp [accepted,taken,send,a,b,c,f,g,h]
+  have none : accepted p.downstream i = [] := by
+    unfold accepted send
+    split
+    next h =>
+      obtain ⟨a,b⟩ := Bool.and_eq_true _ _ |>.mp h
+      exact (moved ⟨_,b,a,rfl⟩).elim
+    rfl
+  rw [none]
+  unfold taken send
+  split
+  next h =>
+    obtain ⟨a,b⟩ := Bool.and_eq_true _ _ |>.mp h
+    have miss : (p.upstream.out i).data.2.src ≠ m.setWidth 4 :=
+      fun eq => moved ⟨_,forward i _ ⟨a,b,rfl⟩ eq⟩
+    simp [advance,lower,miss]
+  rfl
+
+end NativeSystem.ReplyPath

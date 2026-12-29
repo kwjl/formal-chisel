@@ -1,0 +1,236 @@
+import Snoop
+import GrantOrder
+
+namespace NativeSystem.Collector
+open FabricRTL Snoop
+set_option maxHeartbeats 2400000
+set_option maxRecDepth 4096
+
+variable {z : Network} {h : Client}
+def active (s : Slot) := s.state_q = 1 ∧ s.eviction_q = 1
+
+def collecting (z : Network) (h : Client) (t : Nat) (j : Id) :=
+  active (z.x h t j) ∧ z.trace.hart t j = h
+def receive (z : Network) (h : Client) (t : Nat) :=
+  (z.route t).valid = 1 ∧ (z.route t).release = 1 ∧ z.trace.src t = h
+instance (z : Network) (h : Client) (t : Nat) : Decidable (receive z h t) := by
+  unfold receive; infer_instance
+
+-- Project the actual owner comparator onto the watching client. The
+-- collection bit and every slot update below use the generated decoder.
+structure Nets (z : Network) (h : Client) : Prop where
+  same : ∀ t j, Ports.pressed (z.route t).collecting j ↔
+    ((z.route t).decode (z.x h t j) j
+      (BitVec.ofBool (z.trace.hart t j == z.trace.src t))).1 = 1
+  size : ∀ t j, (z.u h t j).sz = (z.u h t 0).sz
+
+def payload (z : Network) (h : Client) (t : Nat) : Beat :=
+  ((z.route t).op, (z.u h t 0).sz)
+def arrives (z : Network) (h : Client) (t : Nat) :=
+  pulse (receive z h t) (payload z h t)
+
+def left (z : Network) (h : Client) : Nat → BitVec 8
+  | 0 => 0
+  | n+1 => Snoop.next (left z h n) (arrives z h n)
+
+def remaining (s : Slot) (l : BitVec 8) :=
+  s.last_q = 3 ∧ s.beat_q ≠ 0 ∧ l = 4 - s.beat_q.setWidth 8
+
+structure Count (z : Network) (h : Client) (t : Nat) : Prop where
+  one : ∀ i j, collecting z h t i → collecting z h t j → i = j
+  nonzero : left z h t ≠ 0 ↔ ∃ i, collecting z h t i
+  beats : ∀ i, collecting z h t i → remaining (z.x h t i) (left z h t)
+
+private theorem slot (s : Slot) (p : Pins) (ok : Legal s p) (rst : p.reset = 0) (l : BitVec 8) :
+    let n := tick s p
+    ((¬(p.take = 1 ∧ p.is_c = 1 ∧ p.chosen_entry = 1 ∧ p.clean_reply = 0)) →
+      (active n ↔ active s) ∧ (active n → ¬Fresh p ∧ n.last_q = s.last_q ∧ n.beat_q = s.beat_q)) ∧
+    (active n → Fresh p ∨ active s) ∧
+    (p.take = 1 → p.is_c = 1 → p.chosen_entry = 1 →
+      (p.op.getLsbD 0 = true → p.clean_reply = 0 ∧ p.sz = 6) →
+      (p.continuation = 0 → ¬active s → l = 0 →
+        (active n ↔ dec l p.op ≠ 0) ∧ (active n → Fresh p ∧ remaining n (dec l p.op))) ∧
+      (p.continuation = 1 → p.clean_reply = 0 → active s → remaining s l →
+        (active n ↔ dec l p.op ≠ 0) ∧ (active n → remaining n (dec l p.op)))) := by
+  unfold Legal at ok
+  dsimp only [Fresh,active,remaining,dec,tick,slotHW]
+  slot_decide
+
+private theorem skip (w : Nets z h) (n : Nat) (j : Id)
+    (off : (¬receive z h n ∨ (z.route n).entry.1 ≠ j) ∨ (z.u h n j).clean_reply ≠ 0) :
+    (collecting z h (n+1) j ↔ collecting z h n j) ∧
+    (collecting z h n j → ∀ l, remaining (z.x h n j) l → remaining (z.x h (n+1) j) l) := by
+  have tr := scheduled z h j
+  have rule := slot _ _ (tr.legal n) (tr.run n) 0
+  have eq := GrantOrder.update z h n j
+  have clk : z.x h (n+1) j = _ := tr.clock n
+  obtain ⟨take,c,_⟩ := (z.routing h n).signals j
+  by_cases on : (z.u h n j).take = 1 ∧ (z.u h n j).is_c = 1 ∧ (z.u h n j).chosen_entry = 1 ∧ (z.u h n j).clean_reply = 0
+  · have ne : z.trace.src n ≠ h := fun e => (off.resolve_right (fun ne => ne on.2.2.2)).elim
+      (fun bad => bad ⟨take.symm.trans on.1,c.symm.trans on.2.1,e⟩)
+      (fun bad => bad (((z.routing h n).selected j).mp on.2.2.1))
+    have same : (z.u h n j).continuation = 1 → z.trace.hart n j = z.trace.src n := by
+      intro cont
+      have sel := ((z.routing h n).selected j).mp on.2.2.1
+      have ix := ((z.routing h n).signals j).2.2.2.2.symm.trans cont
+      have hit := (Ports.entry_ok _ (z.route n).free).2.1 ix
+      change Ports.pressed _ (z.route n).entry.1 at hit
+      rw [sel] at hit
+      have bit := (((z.route n).facts _ _ _).1.mp ((w.same n j).mp hit)).2.2
+      have one (x : Bool) (ok : BitVec.ofBool x = 1) : x := by cases x <;> simp at ok ⊢
+      exact beq_iff_eq.mp (one _ bit)
+    have absent : ¬collecting z h n j := by
+      rintro ⟨busy,own⟩
+      rcases (tr.legal n).1 on.1 on.2.2.2 on.2.2.1 with ⟨_,no⟩|⟨cont,_⟩
+      · exact absurd (busy.1.symm.trans no) (by decide)
+      exact ne ((same cont).symm.trans own)
+    have absent' : ¬collecting z h (n+1) j := by
+      rintro ⟨busy,own⟩
+      rw [clk] at busy
+      rw [eq] at own
+      split at own
+      · exact ne own
+      next nf => exact absent ⟨(rule.2.1 busy).resolve_left nf,own⟩
+    exact ⟨iff_of_false absent' absent,fun v => (absent v).elim⟩
+  have same := rule.1 on
+  unfold collecting
+  rw [eq,clk]
+  constructor
+  · rw [same.1]
+    exact and_congr_right fun prev => by rw [if_neg (same.2 (same.1.mpr prev)).1]
+  · intro prev l was
+    obtain ⟨_,a,b⟩ := same.2 (same.1.mpr prev.1)
+    unfold remaining; rw [a,b]; exact was
+
+private theorem clean (r : Router) (s : Slot) (j : Id) (bit : BitVec 1) :
+    (r.entry.2 = 1 ∨ r.op.getLsbD 0 = true) → (r.decode s j bit).2.1 = 0 := by
+  generalize hi : r.entry = i
+  unfold Router.decode
+  rw [hi]
+  unfold Ports.decodeHW
+  slot_decide
+
+theorem advance (w : Nets z h) {n} (ok : Count z h n)
+    (shape : ∀ op sz, arrives z h n = [(op,sz)] → sz = 6 ∨ op = 4) :
+    Count z h (n+1) := by
+  by_cases take : receive z h n
+  case neg =>
+    have keep j := skip w n j (.inl (.inl take))
+    refine ⟨fun i j p q => ok.one i j ((keep _).1.mp p) ((keep _).1.mp q),?_,?_⟩
+    · rw [left,arrives,pulse,if_neg take,Snoop.next,ok.nonzero]
+      exact exists_congr fun i => (keep i).1.symm
+    · intro i live
+      have old := (keep i).1.mp live
+      rw [left,arrives,pulse,if_neg take,Snoop.next]
+      exact (keep i).2 old _ (ok.beats _ old)
+  let r := z.route n
+  let j := r.entry.1
+  have enq : arrives z h n = [(r.op,(z.u h n 0).sz)] := by rw [arrives,pulse,if_pos take]; rfl
+  have link := z.routing h n
+  have eq (i : Id) : Ports.pressed r.collecting i ↔ collecting z h n i := by
+    have x := (w.same n i).trans (r.facts _ _ _).1
+    have one (b : Bool) : BitVec.ofBool b = 1 ↔ b := by cases b <;> decide
+    rw [one,beq_iff_eq,take.2.2,take.2.1] at x
+    exact x.trans and_assoc.symm
+  obtain ⟨nz,press,_⟩ := Ports.entry_ok r.collecting r.free
+  have busy : r.entry.2 = 1 ↔ left z h n ≠ 0 := by
+    rw [ok.nonzero]
+    refine ⟨fun x => ⟨j,(eq j).mp (press x)⟩,?_⟩
+    rintro ⟨k,p⟩
+    apply nz.mpr
+    intro zero
+    have bit := (eq k).mpr p
+    unfold Ports.pressed at bit
+    simp [zero] at bit
+  have here : r.entry.2 = 1 → collecting z h n j := fun x => (eq _).mp (press x)
+  have apart (i) (q : collecting z h (n+1) i) : i = j := by
+    by_cases hit : j = i
+    · exact hit.symm
+    have live := (skip w n i (.inl (.inr hit))).1.mp q
+    exact ok.one _ _ live (here (busy.mpr (ok.nonzero.mpr ⟨i,live⟩)))
+  have tr := scheduled z h j
+  obtain ⟨t,c,_,op,cont⟩ := link.signals j
+  have win := (link.selected j).mpr rfl
+  have chosen := (slot _ _ (tr.legal n) (tr.run n) (left z h n)).2.2
+    (t.trans take.1) (c.trans take.2.1) win
+  obtain ⟨bit,_,cl,_⟩ := link.decoder j
+  have no (x : r.entry.2 = 1 ∨ r.op.getLsbD 0 = true) : (z.u h n j).clean_reply = 0 :=
+    cl.trans (clean _ _ _ _ x)
+  by_cases cleanZero : (z.u h n j).clean_reply = 0
+  case neg =>
+    have off : ¬left z h n ≠ 0 := fun p => cleanZero (no (.inl (busy.mpr p)))
+    have even : r.op.getLsbD 0 = false :=
+      Bool.eq_false_iff.mpr (fun x => cleanZero (no (.inr x)))
+    have zero := Classical.byContradiction off
+    have same : left z h (n+1) = left z h n := by
+      rw [left,enq,Snoop.next,Snoop.next,dec,zero,if_pos rfl,if_neg (Bool.eq_false_iff.mp even)]
+    have none (i) (p : collecting z h (n+1) i) : False := by
+      rw [apart i p] at p
+      exact off (ok.nonzero.mpr ⟨j,(skip w n j (.inr cleanZero)).1.mp p⟩)
+    refine ⟨fun i _ p => (none i p).elim,?_,fun i p => (none i p).elim⟩
+    rw [same]
+    exact iff_of_false off (fun ⟨i,p⟩ => none i p)
+  have rule := chosen (by
+    intro odd
+    rw [op] at odd
+    refine ⟨no (.inr odd),(w.size n j).trans ?_⟩
+    exact (shape _ _ enq).resolve_right (fun even => by rw [even] at odd; contradiction))
+  rw [← tr.clock n,op,cont] at rule
+  have owned (live : active (z.x h (n+1) j)) : z.trace.hart (n+1) j = h := by
+    rw [GrantOrder.update z h]
+    split
+    · exact take.2.2
+    next nf =>
+      have y := (slot _ _ (tr.legal n) (tr.run n) 0).2.1
+      rw [← tr.clock n] at y
+      have prev := (y live).resolve_left nf
+      rcases (tr.legal n).1 (t.trans take.1)
+          cleanZero win with ⟨_,idle⟩|⟨on,_⟩
+      · exact absurd (prev.1.symm.trans idle) (by decide)
+      exact (here (cont.symm.trans on)).2
+  have result : (active (z.x h (n+1) j) ↔ left z h (n+1) ≠ 0) ∧
+      (active (z.x h (n+1) j) → remaining (z.x h (n+1) j) (left z h (n+1))) := by
+    rw [left,enq,Snoop.next,Snoop.next]
+    by_cases on : r.entry.2 = 1
+    · exact rule.2 on (no (.inl on)) (here on).1 (ok.beats j (here on))
+    have off : r.entry.2 = 0 := by revert on; generalize r.entry.2 = v; decide +revert
+    have free := ((tr.legal n).1 (t.trans take.1) cleanZero win).resolve_right
+      (fun y => on (cont.symm.trans y.1))
+    have diff : ¬active (z.x h n j) := fun live => absurd (live.1.symm.trans free.2) (by decide)
+    have z0 := Classical.byContradiction (fun ne => on (busy.mpr ne))
+    exact ⟨(rule.1 off diff z0).1,fun live => ((rule.1 off diff z0).2 live).2⟩
+  refine ⟨fun i k p q => (apart i p).trans (apart k q).symm,?_,?_⟩
+  · refine ⟨fun ne => ⟨j,result.1.mpr ne,owned (result.1.mpr ne)⟩,?_⟩
+    rintro ⟨i,q⟩
+    rw [apart i q] at q
+    exact result.1.mp q.1
+  · intro i q
+    have eq := apart i q
+    rw [eq] at q ⊢
+    exact result.2 q.1
+
+theorem initial (z : Network) (h : Client) : Count z h 0 := by
+  have none (i) (p : collecting z h 0 i) : False :=
+    absurd ((z.trace.start i).symm.trans p.1.1) (by decide)
+  exact ⟨fun i _ p => (none i p).elim,
+    iff_of_false (fun a => a rfl) (fun ⟨i,p⟩ => none i p),fun i p => (none i p).elim⟩
+
+theorem first (w : Nets z h) {n j} (ok : Count z h n)
+    (done : Ports.served .b (z.q h n) (z.io h n) j) :
+    receive z h n ∧ charge (left z h n) (payload z h n).1 := by
+  obtain ⟨take,ack,cw,_⟩ := done.2.1
+  have win := z.trace.nets h n 0
+  have src := z.cSource _ _ _ (win.winner.trans cw)
+  obtain ⟨c,odd,off⟩ := ((z.route n).facts _ _ _).2.2.1.mp ((z.trace.cAck h n).symm.trans ack)
+  refine ⟨⟨((z.routing h n).signals 0).1.symm.trans (win.take.trans take),c,src⟩,?_,odd⟩
+  apply Classical.byContradiction
+  intro contrary
+  obtain ⟨i,⟨live,ev⟩,owner⟩ := ok.nonzero.mp contrary
+  have own : BitVec.ofBool (z.trace.hart n i == z.trace.src n) = 1 := by rw [owner,src]; simp
+  have bit := (w.same n i).mpr (((z.route n).facts _ _ _).1.mpr ⟨live,ev.trans c.symm,own⟩)
+  have bad : ¬(z.route n).collecting ≠ 0 := fun nz =>
+    absurd (off.symm.trans ((Ports.entry_ok _ _).1.mpr nz)) (by decide)
+  rw [Classical.byContradiction bad] at bit
+  simp [Ports.pressed] at bit
+
+end NativeSystem.Collector
