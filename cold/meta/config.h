@@ -26,6 +26,7 @@ struct Value {
   static Value string(std::string);
 
 private:
+  void appendJson(std::string &out) const;
   int number = 0;
   std::string text;
 };

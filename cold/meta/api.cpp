@@ -222,8 +222,8 @@ struct Design {
             "blocks and no TL monitors");
     boundary.requireLargeBoom(!boomV3);
     const auto expected = program_detail::compact(readSource(spec));
-    const auto &predictor =
-        cfg.tiles.front().at("tileParams").at("core").at("branchPredictor");
+    const auto predictor =
+        cfg.tiles.front().at("tileParams").at("core").at("branchPredictor").json();
     for (int i = 0; i < cfg.numTiles; ++i) {
       auto attachment = cfg.tiles.at(i);
       auto &params = attachment.fields.at("tileParams");
@@ -231,7 +231,7 @@ struct Design {
               "tile IDs must be contiguous in the linked cluster");
       params.fields.erase("tileId");
       auto &core = params.fields.at("core");
-      require(core.at("branchPredictor").json() == predictor.json(),
+      require(core.at("branchPredictor").json() == predictor,
               "heterogeneous predictor graph");
       core.fields.erase("branchPredictor");
       require("[" + attachment.json() + "]" == expected,
@@ -323,12 +323,13 @@ Program hybrid(const fs::path &sources, const fs::path &design,
             "unsupported Rocket cluster parameters");
     auto normalized = tile;
     normalized.fields.erase("tileId");
+    const auto expected = normalized.json();
     for (int i = 0; i < d.cfg.numTiles; ++i) {
       auto current = d.cfg.tiles.at(i).at("tileParams");
       require(current.at("tileId").asInt() == i,
               "non-contiguous Rocket tile IDs");
       current.fields.erase("tileId");
-      require(current.json() == normalized.json(),
+      require(current.json() == expected,
               "heterogeneous Rocket cluster");
     }
     b.requireManagers();

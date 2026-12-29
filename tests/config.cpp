@@ -19,6 +19,24 @@ void check(bool condition, const string &why) {
     throw std::runtime_error(why);
 }
 
+void serialization() {
+  Value nested("Seq");
+  nested.items = {Value("Seq"), Value::integer(-7), Value::boolean(true),
+                  Value::string("x\"\\y")};
+  Value product("Tile");
+  product.fields["z"] = Value::boolean(false);
+  product.fields["a"] = nested;
+  check(product.json() ==
+            R"({"type":"Tile","a":[[],-7,true,"x\"\\y"],"z":false})",
+        "ordered CDE products, nested sequences and escaped strings");
+  try {
+    Value::string("invalid\nname").json();
+  } catch (const std::runtime_error &) {
+    return;
+  }
+  throw std::runtime_error("control character accepted in CDE JSON");
+}
+
 const Value &tile(const Config &cfg, size_t i = 0) {
   return cfg.tiles.at(i).at("tileParams");
 }
@@ -261,6 +279,7 @@ int main(int argc, char **argv) {
     if (argc != 2)
       throw std::runtime_error("usage: test-config SOURCE_ROOT");
     auto sources = fs::canonical(argv[1]);
+    serialization();
     benchmark(sources);
     compose(sources);
     adapters(sources);

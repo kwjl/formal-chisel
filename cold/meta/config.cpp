@@ -26,8 +26,8 @@ namespace {
   throw std::runtime_error("native Config: " + s);
 }
 
-string quote(string_view s) {
-  string out = "\"";
+void appendQuoted(string &out, string_view s) {
+  out += '"';
   for (unsigned char c : s) {
     if (c == '\\' || c == '"')
       out += '\\';
@@ -35,7 +35,7 @@ string quote(string_view s) {
       fail("control character in string");
     out += char(c);
   }
-  return out + '"';
+  out += '"';
 }
 } // namespace
 
@@ -77,25 +77,41 @@ const Value &Value::at(const std::string &key) const {
   return it->second;
 }
 std::string Value::json() const {
+  std::string out;
+  appendJson(out);
+  return out;
+}
+
+// Each hart's complete CDE tree is serialized for configuration checks and
+// reporting. Write nested products directly to the same buffer, avoiding an
+// allocation and copy per subtree at every level of the hierarchy.
+void Value::appendJson(std::string &out) const {
   if (type == "Int")
-    return std::to_string(number);
-  if (type == "Boolean")
-    return number ? "true" : "false";
-  if (type == "String")
-    return quote(text);
-  if (type == "Seq") {
-    std::string out = "[";
+    out += std::to_string(number);
+  else if (type == "Boolean")
+    out += number ? "true" : "false";
+  else if (type == "String")
+    appendQuoted(out, text);
+  else if (type == "Seq") {
+    out += '[';
+    const auto begin = out.size();
     for (auto &v : items) {
-      if (out.size() > 1)
+      if (out.size() != begin)
         out += ',';
-      out += v.json();
+      v.appendJson(out);
     }
-    return out + ']';
+    out += ']';
+  } else {
+    out += "{\"type\":";
+    appendQuoted(out, type);
+    for (auto &[key, v] : fields) {
+      out += ',';
+      appendQuoted(out, key);
+      out += ':';
+      v.appendJson(out);
+    }
+    out += '}';
   }
-  std::string out = "{\"type\":" + quote(type);
-  for (auto &[key, v] : fields)
-    out += ',' + quote(key) + ':' + v.json();
-  return out + '}';
 }
 
 namespace {

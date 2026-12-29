@@ -13,5 +13,14 @@ if [[ -z ${FC_NATIVE_JOBS:-} && "$jobs" -gt 12 ]]; then jobs=12; fi
 printf '%s\0' cold/native/*.cpp cold/meta/*.cpp | xargs -0 -P "$jobs" -n 1 \
   sh -c '"$1" -std=c++20 -O3 -DNDEBUG -Wall -Wextra -Werror -pthread -c "$3" -o "$2/${3##*/}.o"' \
     compile "${CXX:-c++}" "$work"
-"${CXX:-c++}" -std=c++20 -pthread "$work"/*.o -o "$work/chisel"
+link=(-std=c++20 -pthread)
+# Parallel CDE and Scala elaboration creates many short-lived syntax trees.
+# Use the same optional Darwin allocator and opt-out as the CIRCT tools.
+if [[ $(uname -s) == Darwin && ${FC_JEMALLOC:-auto} != 0 ]]; then
+    libdir=$(pkg-config --variable=libdir jemalloc 2>/dev/null || true)
+    if [[ -n $libdir && -f $libdir/libjemalloc.dylib ]]; then
+        link+=("-Wl,-needed_library,$libdir/libjemalloc.dylib")
+    fi
+fi
+"${CXX:-c++}" "${link[@]}" "$work"/*.o -o "$work/chisel"
 mv "$work/chisel" "$out/chisel"
