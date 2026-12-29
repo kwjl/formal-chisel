@@ -78,18 +78,22 @@ They follow Get and AcquireBlock beats from A through the generated shared
 cache to D. They check owner handoff, same-line exclusion, AMO sequencing,
 LR/SC history and progress through the TileLink-C and AXI4 schedulers.
 Lean now derives the shared cache and AXI connections from the generated
-wrapper. For Large BOOM v4, [the private DCache proof](formal/Eviction.lean.in)
-traces a completed dirty probe through four SRAM-backed C transfers and
-invalidation, given a one-hot hit and no competing installation of the same
-tag. [Grants](formal/Grants.lean.in) checks replay permission. Global private-cache
-coherence remains open. Liveness requires fair clients and RAM, and the
-RTL extractors remain trusted. Run `make verify-private-cache` and
-`make verify-fabric-proofs` for the proofs and mutation tests.
+wrapper. For Large BOOM v4, [Global.coherence](formal/Global.lean.in)
+proves at most one effective owner of a line across concurrent caches,
+including competing metadata writes and in-flight grants. This requires
+matching transaction identities and tag samples across the projected
+controllers. [Visibility](formal/Visibility.lean.in) follows a successful
+dirty sector handoff between private SRAMs. A complete netlist proof
+and latest data for every CPU load remain open. Liveness requires fair
+clients and RAM, and the RTL extractors remain trusted.
+Run `make verify-private-cache` and `make verify-fabric-proofs` for the
+proofs and mutation tests, or `python3 tests/chipyard_coherence.py --boom`
+for two-hart RTL handoffs.
 
-On 64 Large BOOM v4 harts, [three matched cold pairs](benchmarks/generators-private.json)
-with all 36 Lean sources measured **10.671 s native and 40.588 s Scala
-Chisel (3.80×)**. Reusing the first compiled generator took **10.664 s**
-median. The 100× target would require 0.406 s.
+On 64 Large BOOM v4 harts, [three matched cold pairs](benchmarks/generators-global.json)
+with all 45 Lean sources measured **12.113 s native and 40.197 s Scala
+Chisel (3.32×)**. Reusing the first compiled generator took **12.081 s**
+median. The 100× target would require 0.402 s.
 Run `make bench-generators` to reproduce. The two frontends use the same
 native fabric, direct CIRCT backend and Lean checks.
 

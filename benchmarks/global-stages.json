@@ -1,0 +1,130 @@
+{
+  "platform": "Apple M4 Pro",
+  "units": "seconds",
+  "scope": "Isolated development measurements. Independent of the nine timed builds in generators-global.json. These timings overlap in a full build and cannot be added to estimate wall time.",
+  "lean": {
+    "scope": "Large BOOM v4. Same 35 module names and theorem names in both development snapshots, including the new Replay.movement obligation. Excludes Platform and the nine new modules. All sources ready before each run. Fresh .olean directory, maximum ten concurrent Lean 4.19 workers, warningAsError. Module times are concurrent wall durations. Graph includes scheduling and imports. No RTL generation or extraction in these timers.",
+    "changes": "Bool control expressions, proof-only MSHR definitions and bit-vector proof tactic tuning.",
+    "pre": {
+      "Permission": [
+        6.02,
+        5.7,
+        6.1
+      ],
+      "Replay": [
+        7.09,
+        7.12,
+        7.01
+      ],
+      "graph": [
+        9.506,
+        9.213,
+        9.434
+      ],
+      "median": {
+        "Permission": 6.02,
+        "Replay": 7.09,
+        "graph": 9.434
+      }
+    },
+    "post": {
+      "Permission": [
+        4.79,
+        5.34,
+        4.52
+      ],
+      "Replay": [
+        5.5,
+        5.83,
+        4.76
+      ],
+      "graph": [
+        9.38,
+        9.348,
+        7.926
+      ],
+      "median": {
+        "Permission": 4.79,
+        "Replay": 5.5,
+        "graph": 9.348
+      }
+    }
+  },
+  "circt": {
+    "scope": "Import of the same 64-hart linked NativeSystem file list in a separate process per run with full Moore checking. Single compilation unit, eight alternating pairs, starting with default threading. CPU user and system time from child resource usage. No generator or Lean work in these timers.",
+    "threading_enabled": {
+      "wall": [
+        1.272028,
+        1.262159,
+        1.277271,
+        1.176393,
+        1.284551,
+        1.280589,
+        1.283329,
+        1.283696
+      ],
+      "cpu_user": [
+        1.223281,
+        1.211098,
+        1.213292,
+        1.143181,
+        1.229214,
+        1.229749,
+        1.227913,
+        1.233507
+      ],
+      "cpu_system": [
+        0.129506,
+        0.121261,
+        0.136158,
+        0.10135,
+        0.138453,
+        0.129307,
+        0.134063,
+        0.138498
+      ],
+      "median": {
+        "wall": 1.27893,
+        "cpu_user": 1.225597,
+        "cpu_system": 0.1317845
+      }
+    },
+    "threading_disabled": {
+      "wall": [
+        1.220465,
+        1.213521,
+        1.253059,
+        1.219832,
+        1.315349,
+        1.279232,
+        1.259543,
+        1.296282
+      ],
+      "cpu_user": [
+        1.100338,
+        1.100775,
+        1.128057,
+        1.09873,
+        1.167055,
+        1.152583,
+        1.135643,
+        1.165748
+      ],
+      "cpu_system": [
+        0.117168,
+        0.107981,
+        0.119128,
+        0.116101,
+        0.138445,
+        0.120299,
+        0.113717,
+        0.119191
+      ],
+      "median": {
+        "wall": 1.256301,
+        "cpu_user": 1.13185,
+        "cpu_system": 0.118148
+      }
+    }
+  }
+}
