@@ -41,7 +41,7 @@ check-boom: boom
 .PHONY: direct-tools native-tools cold-tools scala-tools cold check-cold verify-direct boot-cold bench-cold bench-cold-source verify-native verify-scala check-jvm-free
 direct-tools: .tools/cold/direct
 
-.tools/cold/direct: cold/direct/main.cpp cold/direct/check-sv.cpp $(wildcard cold/direct/*.h) cold/direct/build.sh cold/sdk.sh
+.tools/cold/direct: cold/direct/main.cpp cold/direct/check-sv.cpp cold/direct/circt-lean.cpp $(wildcard cold/direct/*.h) cold/direct/build.sh cold/sdk.sh
 	cold/sdk.sh
 	cold/direct/build.sh
 
@@ -95,6 +95,19 @@ protocol-products: hybrid-tools
 	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/tlc-axi.yaml
 	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/protocols64.yaml
 
+.PHONY: sail-tools verify-rvfi verify-sail
+sail-tools:
+	cold/sail/setup.sh
+
+verify-rvfi: hybrid-tools sail-tools
+	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --output build/generators/rvfi.fcgen
+	python3 tests/rvfi_regression.py --generator build/generators/rvfi.fcgen
+	python3 tests/rvfi_contract.py
+
+verify-sail: verify-rvfi
+	$(FC) elaborate build/generators/rvfi.fcgen --spec examples/products/mixed.yaml
+	python3 tests/sail_refinement.py
+
 .PHONY: verify-private-cache
 verify-private-cache: hybrid-tools
 	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --output build/generators/chipyard.fcgen
@@ -113,6 +126,7 @@ verify-private-cache: hybrid-tools
 
 .PHONY: verify-fabric-proofs
 verify-fabric-proofs: direct-tools native-tools
+	python3 tests/comb_lean.py
 	python3 tests/test_fabric_verification.py
 	python3 tests/test_bench_system.py
 	python3 tests/atomic_proof.py

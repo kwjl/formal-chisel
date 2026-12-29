@@ -94,12 +94,22 @@ Run `make verify-private-cache` and `make verify-fabric-proofs` for the
 proofs and mutation tests, or `python3 tests/chipyard_coherence.py --boom`
 for two-hart RTL handoffs.
 
-On 64 Large BOOM v4 harts, [three matched cold pairs](benchmarks/generators-loads.json)
-with all 63 Lean sources measured **16.846 s native and 44.833 s Scala
-Chisel (2.66×)**. Reusing the first compiled generator took **16.340 s**
-median. The 100× target would require 0.448 s.
-Run `make bench-generators` to reproduce. The two frontends use the same
-native fabric, direct CIRCT backend and Lean checks.
+Run `make verify-sail` for the [BOOM and Rocket ISA checks](formal/Sail.md).
+One compiled generator produces the two simulation tiles and a mixed SoC.
+The test compares single-hart retirement events against RISC-V Sail and
+checks integer ALU and memory lemmas against the generated Lean model.
+`make verify-rvfi` runs the bounded comparison with the native simulator
+and project Lean alone. [CIRCT-to-Lean](cold/direct/README.md) translates
+the ALUs, retirement counter and BOOM forwarding selector directly.
+Several cache and interconnect proofs still use Python to select RTL logic.
+
+On 64 Large BOOM v4 harts, [three matched cold pairs](benchmarks/generators-sail.json)
+with 65 Lean sources measured **16.074 s native and 44.675 s Scala
+Chisel (2.78×)**. The median with an existing generator was **15.673 s**.
+The 100× target would require 0.447 s.
+Run `make bench-generators` to reproduce. Both frontends use the same
+native fabric, direct CIRCT backend and fresh product proofs. The separate
+Sail simulations and model checks are outside these timers.
 
 ## Chipyard CPUs and integrated systems
 

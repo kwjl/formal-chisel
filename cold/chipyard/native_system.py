@@ -727,7 +727,7 @@ FABRIC_PROOFS = {"Atomic.lean", "Directory.lean", "Fabric.lean", "Memory.lean",
                  "AXILive.lean", "Network.lean", "Live.lean", "GrantOrder.lean"}
 CACHE_PROOFS = {"Cache.lean", "CacheLink.lean", "CacheLive.lean", "Wiring.lean", "Isolation.lean", "Coherence.lean"}
 
-BOOM_PROOFS = {"Permission.lean", "Probe.lean", "ProbeBase.lean", "ProbeUnit.lean",
+BOOM_PROOFS = {"RVFI.lean", "BoomALU.lean", "Permission.lean", "Probe.lean", "ProbeBase.lean", "ProbeUnit.lean",
                "Grants.lean", "Replay.lean", "Data.lean", "Eviction.lean",
                "Writeback.lean", "Private.lean", "Buffers.lean", "Xbar.lean",
                "HazardBits.lean", "Hazard.lean", "Flights.lean", "Transit.lean", "ProbeClock.lean", "Global.lean",
@@ -738,7 +738,8 @@ BOOM_PROOFS = {"Permission.lean", "Probe.lean", "ProbeBase.lean", "ProbeUnit.lea
 
 
 def cache_proofs(tiles):
-    return CACHE_PROOFS | (BOOM_PROOFS if "boom" in tiles else set())
+    return (CACHE_PROOFS | (BOOM_PROOFS if "boom" in tiles else set()) |
+            ({"RocketALU.lean"} if "rocket" in tiles else set()))
 
 
 def _fabric_inputs(folder, tiles, depth, adapters):
@@ -769,8 +770,10 @@ def _linked_fabric(out):
 def _cache_inputs(out):
     fabric = (out / "fabric.json").read_bytes()
     names = ["NativePlatform.sv", "NativeSystem.sv"]
-    if "boom" in json.loads(fabric)["tiles"]:
-        names.append("BoomTile.sv")
+    tiles = json.loads(fabric)["tiles"]
+    for core in ("boom", "rocket"):
+        if core in tiles:
+            names.append(TILE_NAMES[core] + ".sv")
     linked = (out / "filelist.f").read_text().splitlines()
     if any(linked.count(name) != 1 for name in names):
         raise ValueError("Cache proof inputs must be linked exactly once")
@@ -796,10 +799,11 @@ def _prove_fabric(inputs, lean, platform=None):
             jobs[platform] = None
         # Start long roots and the heads of dependent chains first, including
         # the private-cache work that arrives after tile lowering.
-        first = {"Replay.lean", "Permission.lean", "ProbeBase.lean", "Cache.lean",
+        first = {"RVFI.lean", "Replay.lean", "Permission.lean", "ProbeBase.lean", "Cache.lean",
                  "Memory.lean", "Slot.lean", "Network.lean", "HazardBits.lean",
                  "Data.lean", "Buffers.lean", "GrantOrder.lean", "Snoop.lean", "Refill.lean",
-                 "Collector.lean", "Match.lean", "Load.lean", "LoadMiss.lean"}
+                 "Collector.lean", "Match.lean", "Load.lean", "LoadMiss.lean",
+                 "Selection.lean", "AXILive.lean", "Routing.lean"}
 
         def ready(code):
             return all(dep == "Std" or dep + ".lean" in done for dep in re.findall(r"^import (\w+)", code, re.M))

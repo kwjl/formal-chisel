@@ -358,9 +358,10 @@ Lean runs with warnings treated as errors. Both checks must succeed.
 | Import, simulation and differential tests | Link and type consistency, behavior exercised by the tests, and exact output agreement at the selected reference boundary |
 
 A shared nonblocking product contains 25 Lean sources. Instantiating Large
-BOOM v4 adds 38 private-cache sources once per design. A linked CPU AXI
-bridge adds `Bridge.lean`. BOOM-64 therefore checks 63 modules and
-`protocols64` checks 64. Independent checks begin during tile elaboration.
+BOOM v4 adds 38 private-cache sources, `RVFI.lean` and `BoomALU.lean`
+once per design. Big Rocket adds `RocketALU.lean`. A linked CPU AXI
+bridge adds `Bridge.lean`. BOOM-64 therefore checks 65 modules and
+`protocols64` checks 67. Independent checks begin during tile elaboration.
 Once CIRCT emits the configured platform, wrapper and tile, the driver
 extracts the wiring and cache logic in parallel. It runs the proof graph
 in an empty module directory on every build, including generator reuse.
@@ -425,6 +426,8 @@ memory remain separate tasks.
 | `make verify-meta` | Chisel, CDE and Diplomacy evaluator tests and scoped Lean proofs. |
 | `make verify-direct` | Optimized versus release lowering, invalid inputs and the Scala reference. Requires Scala tools. |
 | `make check-chipyard-native-systems` | All 16 existing native systems through HW import plus coherence and boot regressions. |
+| `make verify-rvfi` | Build one archive, simulate single-hart BOOM and Rocket products, compare actual retirements with Sail and replay each trace in Lean. |
+| `make verify-sail` | Also build a mixed system, prove the simulation and product ALUs agree, and compose with [generated Sail semantics](../../formal/Sail.md). |
 | `make bench-generators` | Matched cold and reuse measurements. The Scala comparison needs the reference JDK and dependencies. |
 
 The offline test assumes the Rust crates, SDKs and pinned source archives
@@ -436,22 +439,22 @@ their own JVM. Run `make scala-tools` to provision the reference.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The
-[load verification benchmark](../../benchmarks/generators-loads.json)
-on an Apple M4 Pro measured **2.66× cold**. All nine outputs agreed on
+[65-module benchmark](../../benchmarks/generators-sail.json)
+on an Apple M4 Pro measured **2.78× cold**. All nine outputs agreed on
 the complete comparison digest. Times are wall seconds.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 17.323 | 44.833 | 16.340 |
-| 2 | 16.074 | 43.784 | 16.909 |
-| 3 | 16.846 | 47.050 | 15.607 |
-| Median | **16.846** | **44.833** | **16.340** |
+| 1 | 16.102 | 44.675 | 15.401 |
+| 2 | 16.074 | 45.261 | 16.009 |
+| 3 | 15.990 | 44.097 | 15.673 |
+| Median | **16.074** | **44.675** | **15.673** |
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.194 s. Extraction took 0.060 s. The median product step took
-  16.535 s. These medians are independent and exclude worker startup.
+  step took 0.184 s. Extraction took 0.072 s. The median product step took
+  15.739 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -469,11 +472,21 @@ simulation and synthesis are outside the timers. Fresh processes and
 generated outputs define cold here. The operating system's file cache
 is left intact. The results live in `build/chipyard/bench-generators.json`.
 
-The [prior ownership run](../../benchmarks/generators-global.json) took
-12.113 s native and 40.197 s Scala with 45 Lean sources. This comparison
-adds 18 modules. Both flows check the same 63 sources and the same RTL
-in the new comparison. The expanded native build takes longer than the
-prior one. Differences between runs cannot isolate a compiler speedup.
+The [previous load verification run](../../benchmarks/generators-loads.json)
+took 16.846 s native and 44.833 s Scala with 63 Lean sources. This run
+adds the BOOM integer ALU and RVFI contract, checks a complete registered
+priority selector and moves tag-dependent response lemmas into `TagLoad`.
+The MSHR and forwarding proofs can now start independently of permission
+checking. AXI liveness, selection and routing receive priority so that
+grant ordering can run earlier. The two runs cover different obligations.
+
+[Four isolated translator comparisons](../../benchmarks/sail-translation.json)
+held the earlier set of 62 non-platform sources fixed. Median time for
+extraction fell from 1.363 s with the Python importer to 1.183 s with
+the native library. The command-line translator took 2.455 s when
+started separately for each call. All proof sources matched byte for byte.
+The `make verify-sail` simulations, external ISA model build and separate
+Lean 4.29 checks are outside the cold timers on both sides.
 
 The driver starts long proofs as their RTL projections arrive and limits
 queued work so newly available dependencies can run ahead of unrelated
@@ -496,7 +509,7 @@ timing ranges overlap. This experiment replays the same tile events
 to isolate the backend. The cold measurements above always regenerate
 the events and include the linked Moore import alongside Lean.
 
-At this Scala median a 100× build would need **0.448 s**.
+At this Scala median a 100× build would need **0.447 s**.
 The native product phase alone exceeds that budget. Even after excluding
 source extraction and generator compilation, elaboration, CIRCT, linked
 import, Lean and publication would have to fit in that time. The

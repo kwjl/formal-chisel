@@ -1,0 +1,29 @@
+{
+  "BoomALU": {
+    "tile": "boom",
+    "file": "BoomTile.sv",
+    "top": "RocketALU",
+    "inputs": {"io_dw": 1, "io_fn": 5, "io_in2": 64, "io_in1": 64},
+    "outputs": {"io_out": 64},
+    "template": "IntegerALU.lean.in",
+    "result": ""
+  },
+  "RocketALU": {
+    "tile": "rocket",
+    "file": "RocketTile.sv",
+    "top": "RocketALU",
+    "mixed_top": "Rocket_RocketALU",
+    "inputs": {"io_dw": 1, "io_fn": 5, "io_in2": 64, "io_in1": 64},
+    "outputs": {"io_out": 64, "io_adder_out": 64, "io_cmp_out": 1},
+    "template": "IntegerALU.lean.in",
+    "result": ".1"
+  },
+  "RVFIOrder": {
+    "file": "RVFIOrder.sv",
+    "top": "RVFIOrder",
+    "inputs": {"reset": 1, "retire": 3},
+    "outputs": {"order0": 64, "order1": 64, "order2": 64},
+    "state": {"count": 64},
+    "template": "RVFIOrder.lean.in"
+  }
+}

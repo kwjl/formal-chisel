@@ -152,8 +152,11 @@ including slot exclusion, reservations, AMOs, owner handoff, the generated
 shared cache and the AXI4 scheduler. The proofs establish progress under
 explicit client and RAM fairness conditions. Fixed Ibex, CVA6 and Sodor
 systems retain their scoped CPU proofs. The source extraction, hardware
-linker and RTL matching remain trusted. Private caches, ISA execution
-and complete protocol compliance remain outside these proofs.
+linker and RTL matching remain trusted. Large BOOM v4 also has
+[private cache proofs](../../formal/Fabric.md) with explicit interface
+hypotheses. See [Sail and RVFI](../../formal/Sail.md) for BOOM and Rocket
+integer checks. Whole-processor ISA refinement and complete protocol
+compliance remain open.
 
 The native system regression blocks Java launch and lowers all 16 systems
 through CIRCT HW. It checks all six Sodor programs and the CVA6 bridge,

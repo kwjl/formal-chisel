@@ -35,7 +35,7 @@ private theorem from_line (q : Request) (s : BitVec 5) (v : Bit) (old : BitVec 6
     x.1 = 1 → s = 3 ∧ v = 1 ∧ (q.cmd = 0 ∨ q.cmd = 16) ∧
       x.2.1 = q.ldq ∧ offsetHW s j q.addr = q.addr.extractLsb' 4 2 ∧
       (aligned q → x.2.2 = decode q (word q b)) := by
-  dsimp only [drainHW,offsetHW,aligned,decode,word]
+  dsimp only [drainHW,offsetHW,aligned,decode,RVFI.extend,word]
   bv_decide -structures -fixedInt -enums
 
 -- A dequeued MSHR load sees exactly the corresponding GrantData beat.
@@ -311,7 +311,7 @@ theorem device_step (x : Dev) (i : Pins) (rst : Bit) :
           (read x.q → y.next.saved = word x.q i.data)))) ∧
     (y.reply.valid = 1 → x.phase = 3 ∧ y.reply.ldq = x.q.ldq ∧
        (aligned x.q → y.reply.data = decode x.q x.saved)) := by
-  dsimp only [getPins,device,deviceHW,ackHW,word,decode,Load.read,aligned]
+  dsimp only [getPins,device,deviceHW,ackHW,word,decode,RVFI.extend,Load.read,aligned]
   bv_decide
 
 structure DeviceTrace where

@@ -1,0 +1,25 @@
+import Std
+
+namespace @namespace@
+set_option maxRecDepth 8192
+set_option maxHeartbeats 3000000
+
+@logic@
+def alu (dw : BitVec 1) (fn : BitVec 5) (rhs lhs : BitVec 64) : BitVec 64 :=
+  (dut dw fn rhs lhs)@result@
+
+-- Full-width integer operations of RocketALU. The consumer of these
+-- lemmas uses Sail's own operand reads and architectural destination.
+theorem scalar (x y : BitVec 64) :
+    alu 1 0 y x = x + y ∧ alu 1 10 y x = x - y ∧
+    alu 1 4 y x = x ^^^ y ∧ alu 1 6 y x = x ||| y ∧ alu 1 7 y x = x &&& y := by
+  simp [alu,dut]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem add_ok (x y) : alu 1 0 y x = x + y := (scalar x y).1
+theorem sub_ok (x y) : alu 1 10 y x = x - y := (scalar x y).2.1
+theorem xor_ok (x y) : alu 1 4 y x = x ^^^ y := (scalar x y).2.2.1
+theorem or_ok (x y) : alu 1 6 y x = x ||| y := (scalar x y).2.2.2.1
+theorem and_ok (x y) : alu 1 7 y x = x &&& y := (scalar x y).2.2.2.2
+
+end @namespace@

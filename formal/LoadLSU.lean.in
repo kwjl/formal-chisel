@@ -11,6 +11,13 @@ abbrev Bit := BitVec 1
 abbrev Index := BitVec 5
 abbrev Mask := BitVec 24
 
+def priorityHW (m : Mask) (tail : Index) := (priorityStep m tail 0 0).2.2
+
+-- Both current outputs are the registered values. Neither old value
+-- influences the next priority result, including the no-match case.
+theorem clocked (m : Mask) (tail : Index) (found : Bit) (idx : Index) :
+    priorityStep m tail found idx = (found, idx, priorityHW m tail) := by rfl
+
 def member (m : Mask) (j : Index) := (m >>> (0#19 ++ j)).getLsbD 0 = true
 
 -- The queue is circular with 24 entries. Between equal wrap flags
@@ -21,7 +28,7 @@ def rank (tail j : Index) : BitVec 6 :=
 theorem priority (m : Mask) (tail j : Index) :
     let x := priorityHW m tail
     x.1 = 1 → x.2 < 24 ∧ member m x.2 ∧ (member m j → rank tail j ≤ rank tail x.2) := by
-  dsimp only [priorityHW,member,rank]
+  dsimp only [priorityHW,priorityStep,member,rank]
   bv_decide -structures -fixedInt -enums
 
 theorem enabled (a b u v : Bit) (x y : Index) :
@@ -111,7 +118,7 @@ theorem writeback (i : Inputs) (f : Bit) (s : Store) :
     y.1 = (~~~i.fast.valid &&& ~~~i.w1) ∧
     (y.2.1 = 1 → selected i f s y.1 y.2.2.1) ∧
     (y.2.2.2.1 = 1 → selected i f s y.1 y.2.2.2.2) := by
-  dsimp only [execute,executeHW,selected,cache,aligned,decode,expand]
+  dsimp only [execute,executeHW,selected,cache,aligned,decode,RVFI.extend,expand]
   bv_decide -structures -fixedInt -enums
 
 def result (i : Inputs) (x : Search) :=

@@ -101,6 +101,8 @@ def system_digest(result):
     required = FABRIC_PROOFS | CACHE_PROOFS | {"Platform.lean"}
     if "BoomTile.sv" in info["rtl"]:
         required |= BOOM_PROOFS
+    if "RocketTile.sv" in info["rtl"]:
+        required.add("RocketALU.lean")
     if "NativeAXI4TL.sv" in info["rtl"]:
         required.add("Bridge.lean")
     if proofs != sorted(info["lean"]) or not required <= set(proofs):

@@ -85,3 +85,58 @@ every pair, with median time falling from 97.25 to 41.60 ms. The direct
 process median moved from 1,874.24 to 1,855.67 ms. Only eight pairs showed
 a wall-time reduction, so the measured phase gain is more consistent than
 the small change in total process time.
+
+## Translating CIRCT modules to Lean
+
+[`circt-lean`](circt-lean.cpp) accepts a closed hardware module with flat
+integer ports. For SystemVerilog it invokes Slang with `SYNTHESIS` defined,
+selects the requested top, then runs the Moore and LLHD conversion pipelines.
+For verified hardware MLIR it can start directly at the HW graph. Both paths
+traverse typed SSA values in memory and produce a Lean 4 definition. The
+emitted definition is the circuit semantics. A separate theorem states the
+property to verify.
+
+```sh
+make direct-tools
+.tools/cold/circt-lean --transition --inputs reset:1,retire:3 \
+  --outputs order0:64,order1:64,order2:64 --state count:64 \
+  RVFIOrder retireStep formal/RVFIOrder.sv
+.tools/cold/circt-lean --inputs io_dw:1,io_fn:5,io_in2:64,io_in1:64 \
+  --outputs io_out:64 RocketALU alu build/products/boom64/BoomTile.sv
+python3 tests/comb_lean.py
+```
+
+Use `--mlir` for a single `hw.module` in an MLIR module. Omitting the
+filename reads standard input. Each optional interface list fixes both
+the complete name/width contract and the order of the corresponding
+arguments or results. Without those lists the order comes from the
+CIRCT module and its register operations. Use explicit interfaces in
+proofs so an RTL port change cannot silently reorder the function.
+
+* Arguments are the non-clock inputs followed by the current register
+  values. Results are current outputs followed by next register values.
+  Every port is a `BitVec`. Internal one-bit logic may use `Bool`.
+* `--transition` models one active edge on a single direct clock.
+  The translator handles `seq.firreg`, `seq.compreg` and `seq.compreg.ce`
+  with synchronous reset. All right-hand sides read the same old state.
+  A proof supplies the reset history or quantifies over initial state.
+* The combinational subset includes constants, extracts, concatenation,
+  replication, comparisons, bitwise operations, muxes, addition, subtraction,
+  multiplication and shifts. Packed lookup handles a bitcast to an array
+  with a power-of-two length up to 64 and a full-width index. The element
+  at index zero occupies the least significant bits.
+* The translation rejects unhandled operations, residual hierarchy,
+  memories, asynchronous resets, presets, multiple clocks and uncut
+  combinational cycles. It assumes two-state behavior. It does not check
+  four-state simulation semantics or establish equivalence of the trusted
+  Slang/CIRCT import itself.
+
+The [Python wrapper](../chipyard/comb_proof.py) loads the same native code
+through `circt-lean.so` and falls back to the command when only the executable
+is installed. Every call builds a fresh context and graph. The worker never
+reuses a previous translation. The shared library avoids loading the SDK
+afresh for each cone. [Isolated measurements](../../benchmarks/sail-translation.json)
+compare both paths with the earlier printed-MLIR importer. The older
+core-specific projections still select signals and construct individual
+proof obligations. Closed modules such as the ALU and retirement counter
+can go directly through this translator without a projection.

@@ -29,7 +29,7 @@ class VerificationTest(unittest.TestCase):
         def cache_certificates(src, *, extracted):
             self.caches.append((src / "NativePlatform.sv").read_bytes())
             extracted("Permission.lean", "Permission.lean")
-            return {name: name for name in system.cache_proofs(["boom"])}
+            return {name: name for name in system.cache_proofs(["rocket", "boom"])}
 
         def build(out, *args, **kwargs):
             self.assertTrue(
@@ -39,6 +39,7 @@ class VerificationTest(unittest.TestCase):
             inputs["NativePlatform.sv"] = b"shared cache"
             inputs["NativeSystem.sv"] = b"system"
             inputs["BoomTile.sv"] = b"tile"
+            inputs["RocketTile.sv"] = b"rocket"
             for name, data in inputs.items():
                 (out / name).write_bytes(data)
             files = [name for name in inputs if name.endswith(".sv")]
@@ -63,7 +64,7 @@ class VerificationTest(unittest.TestCase):
         system.verified_build(self.out, "mixed", 2, {}, self.lean)
         self.assertEqual(
             {p.name for p in self.out.glob("*.lean")},
-            system.FABRIC_PROOFS | system.cache_proofs(["boom"]) | {"Platform.lean"},
+            system.FABRIC_PROOFS | system.cache_proofs(["rocket", "boom"]) | {"Platform.lean"},
         )
         self.assertEqual(len(self.checked), 1)
         self.assertEqual(self.caches, [b"shared cache"])
@@ -79,6 +80,7 @@ class VerificationTest(unittest.TestCase):
             ("NativePlatform.sv", "modified"),
             ("NativeSystem.sv", "modified"),
             ("BoomTile.sv", "modified"),
+            ("RocketTile.sv", "modified"),
             (
                 "fabric.json",
                 json.dumps({"tiles": ["boom", "rocket"], "transactions": 8}),
@@ -128,6 +130,7 @@ class VerificationTest(unittest.TestCase):
 
     def test_boom_load_graph_required(self):
         required = {
+            "RVFI.lean",
             "ReplyManager.lean",
             "Match.lean",
             "TagLoad.lean",
@@ -136,6 +139,7 @@ class VerificationTest(unittest.TestCase):
             "LoadGrant.lean",
         }
         self.assertTrue(required.isdisjoint(system.cache_proofs(["rocket"])))
+        required |= {"RocketALU.lean", "BoomALU.lean"}
         proofs = {name: name for name in system.cache_proofs(["rocket", "boom"])}
         for missing in sorted(required):
             with self.subTest(missing=missing):
@@ -161,7 +165,7 @@ class VerificationTest(unittest.TestCase):
         def cache(src, *, extracted):
             extracted("Permission.lean", "Permission.lean")
             self.assertTrue(started.wait(5), "Lean waited for unrelated extractors")
-            return {k: k for k in system.cache_proofs(["boom"])}
+            return {k: k for k in system.cache_proofs(["rocket", "boom"])}
 
         with patch("fabric_proof.cache_certificates", cache):
             system.verified_build(self.out, "mixed", 2, {}, check)

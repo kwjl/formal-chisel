@@ -2,6 +2,7 @@
 
 import re
 
+from comb_proof import extract
 from fabric_proof import FORMAL, cone, equation
 from permission_proof import check, logic, module, pins, reg
 
@@ -526,17 +527,10 @@ def age(sv, unit):
         or re.sub(r"\s+", "", second["io_matches"]) != covered + suffix
     ):
         raise ValueError("unexpected store forwarding match ordering")
-    age = module(sv, "ForwardingAgeLogic")
-    if (
-        equation(age, "io_found") != "found_match"
-        or equation(age, "io_found_idx") != "found_idx"
-    ):
-        raise ValueError("unexpected forwarding priority output")
-    fields = {"io_matches": 24, "io_youngest": 5}
-    body = f"""assign win = {reg(age, "found_match")};
-assign idx = {reg(age, "found_idx")};"""
-    selector = cone(
-        "priorityHW", fields, {"win": 1, "idx": 5}, logic(age, fields, body)
+    selector = extract(
+        sv, "ForwardingAgeLogic", {"io_matches": 24, "io_youngest": 5},
+        {"io_found": 1, "io_found_idx": 5}, "priorityStep",
+        state={"found_match": 1, "found_idx": 5},
     )
     fields = {
         "_logic_io_found": 1,

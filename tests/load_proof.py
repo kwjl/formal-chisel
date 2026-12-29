@@ -146,9 +146,8 @@ def check(product, out):
         def original(name):
             lean(out, name, (product / name).read_text(), module=True)
 
-        data, permission = (
-            pool.submit(original, k + ".lean") for k in ("Data", "Permission")
-        )
+        data = pool.submit(original, "Data.lean")
+        contract = pool.submit(original, "RVFI.lean")
 
         def refill():
             data.result()
@@ -157,7 +156,7 @@ def check(product, out):
         ref = pool.submit(refill)
         changed = {name: gen(out) for name, gen in generators.items()}
         data.result()
-        permission.result()
+        contract.result()
         # The mutation of Load.lean must not invalidate dependent modules'
         # input certificates. All imports use the original .olean files.
         original("Load.lean")

@@ -2,6 +2,81 @@ import TagBits
 import Load
 import Private
 
+-- Only the composition of the load datapath with tag lookup depends on
+-- Permission. Keep the MSHR and forwarding proofs independent of it.
+namespace NativeSystem.Load
+open Data
+
+structure Sample where
+  tag : BitVec 176
+  replay : BitVec 8
+  wb : BitVec 8
+  miss : BitVec 8
+  disabled : Way → Beat
+
+def ways (r : Start) (s : Sample) :=
+  (Permission.lookupHW s.tag r.q.addr r.kind s.replay s.wb s.miss).1
+
+def ram (r : Start) (s : Sample) (m : Memory) (w0 : Writes) :=
+  mux (ways r s) (fun k => if r.enable = 1 then tick m w0 k r.row else s.disabled k)
+
+def response (i : Control) (g : Gate) (s : Sample) (m : Memory) (w0 w1 w2 : Writes) :=
+  let r := launch i
+  port r g (forwarded r.q w0 w1 w2 (ram r s m w0))
+
+theorem respond {i : Control} {g : Gate} {s : Sample} {m : Memory} {w0 w1 w2 : Writes}
+    (valid : (response i g s m w0 w1 w2).1 = 1)
+    (load : read (launch i).q) (align : aligned (launch i).q) :
+    let r := launch i
+    let y := (response i g s m w0 w1 w2).2
+    accepted i r ∧ y.1 = r.q.ldq ∧
+    (∀ k, ways r s = 1#8 <<< k →
+      y.2 = decode r.q (latest r.q w0 w1 w2 (word r.q (tick m w0 k (r.q.addr.extractLsb' 4 8))))) := by
+  let r := launch i
+  obtain ⟨send,_,_,id,data⟩ := format r g (forwarded r.q w0 w1 w2 (ram r s m w0)) valid
+  obtain ⟨source,en,row,_⟩ := arbitration i send
+  refine ⟨source,id,fun k one => (data load align).trans ?_⟩
+  dsimp only [r,ram]
+  rw [one,one_hot_data,en,if_pos rfl,row,youngest]
+
+-- The one-hot condition used by respond can be factored out. This version
+-- quantifies over all masks (even duplicate tags) and arbitrary histories
+-- of S3 stores, refills and concurrent writes on the SRAM read edge.
+def image (m : Memory) (ws : List Writes) (q : Request) (k : Way) :=
+  let row := q.addr.extractLsb' 4 8
+  ws.foldl (applyWrite k row) (m k row)
+
+theorem history (m : Memory) (ws : List Writes) (q : Request) (k : Way) :
+    ws.foldl tick m k (q.addr.extractLsb' 4 8) = image m ws q k := by
+  induction ws generalizing m with
+  | nil => rfl
+  | cons w ws ih =>
+    rw [List.foldl_cons, ih]
+    dsimp only [image,tick,List.foldl_cons]
+    rw [(write_step _ _ _ _).2]
+
+theorem all_masks (i : Control) (g : Gate) (s : Sample) (m : Memory) (ws : List Writes)
+    (w0 w1 w2 : Writes) (valid : (response i g s (ws.foldl tick m) w0 w1 w2).1 = 1)
+    (load : read (launch i).q) (align : aligned (launch i).q) :
+    let r := launch i
+    let y := (response i g s (ws.foldl tick m) w0 w1 w2).2
+    y.2 = decode r.q (latest r.q w0 w1 w2 (word r.q (mux (ways r s) (image m (ws ++ [w0]) r.q)))) := by
+  let r := launch i
+  let mem := ws.foldl tick m
+  obtain ⟨send,_,_,_,data⟩ := format r g (forwarded r.q w0 w1 w2 (ram r s mem w0)) valid
+  obtain ⟨_,en,row,_⟩ := arbitration i send
+  refine (data load align).trans ?_
+  have eq : (fun k => tick mem w0 k (r.q.addr.extractLsb' 4 8)) =
+      image m (ws ++ [w0]) r.q := by
+    funext k
+    rw [← history, List.foldl_append]
+    rfl
+  dsimp only [r] at *
+  unfold ram
+  simp only [en,row,if_true,eq,youngest]
+
+end NativeSystem.Load
+
 namespace NativeSystem.TagLoad
 open Load Data
 
@@ -14,7 +89,7 @@ def control (e : Private.Event) (old : Private.Row) (i : Control) : Control :=
   {i with ready := (Private.port e 0 old).2.2.2.1}
 
 def readPort (e : Private.Event) (old : Private.Row) (r : Start) :=
-  Private.port {e with rd := r.meta, ridx := r.idx} (r.q.addr.setWidth 32) old
+  Private.port {e with rd := r.metaRead, ridx := r.idx} (r.q.addr.setWidth 32) old
 
 def sample (e : Private.Event) (old : Private.Row) (s : Sample) (r : Start) : Sample :=
   let v := readPort e old r
@@ -40,7 +115,7 @@ theorem eligible (i : Control) (send : (launch i).send = 1) : i.ready = 1 := by
 theorem feedback (e : Private.Event) (old : Private.Row) (r : Start) :
     (readPort e old r).2.2.2.1 = (Private.port e 0 old).2.2.2.1 := by
   have hw := Permission.metadata_step e.m e.p old
-    (Private.index (r.q.addr.setWidth 32)) r.idx e.reset r.meta e.cnt 0
+    (Private.index (r.q.addr.setWidth 32)) r.idx e.reset r.metaRead e.cnt 0
   exact hw.2.2.2.1.trans
     (Permission.metadata_step e.m e.p old (Private.index 0) e.ridx e.reset e.rd e.cnt 0).2.2.2.1.symm
 
@@ -52,14 +127,14 @@ theorem synchronous (e : Private.Event) (old : Private.Row) (i : Control) (s : S
     (feedback _ _ _).trans (eligible _ send)
   obtain ⟨_,_,_,en,idx⟩ := arbitration _ send
   have hw := Permission.metadata_step e.m e.p old
-    (Private.index (r.q.addr.setWidth 32)) r.idx e.reset r.meta e.cnt 0
+    (Private.index (r.q.addr.setWidth 32)) r.idx e.reset r.metaRead e.cnt 0
   have b := hw.2.2.2.1.symm.trans ready
   have one (v : Bool) (h : BitVec.ofBool v = 1) : v = true := by
     cases v <;> first | contradiction | rfl
   have act := one _ b
   have read : (readPort e old r).2.2.2.2.1 = 1 := by
     refine hw.2.2.2.2.1.trans ?_
-    rw [act, show r.meta = 1 from en]
+    rw [act, show r.metaRead = 1 from en]
     rfl
   have row : (readPort e old r).2.2.2.2.2.1 = r.q.addr.extractLsb' 6 6 :=
     (hw.2.2.2.2.2.1 act).trans idx

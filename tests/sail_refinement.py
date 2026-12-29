@@ -1,0 +1,134 @@
+"""Compose the emitted CPU datapaths and bounded RVFI witnesses with LeanRV64D."""
+
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+from rvfi_regression import ROOT, workloads
+
+OUT = ROOT / "build/rvfi"
+PRODUCT = ROOT / "build/products/mixed"
+SAIL = ROOT / "cold/sail"
+
+
+LOCAL_LEAN = ROOT / ".tools/lean/bin/lean"
+LEAN = os.getenv("LEAN") or (str(LOCAL_LEAN) if LOCAL_LEAN.is_file() else "lean")
+
+
+def check_counterexample(root, name, binding, before, after):
+    """Change the hardware only. Lean must give a semantic counterexample."""
+    from fabric_proof import module_proof
+
+    rtl = (root / binding["file"]).read_text()
+    top = binding.get("mixed_top", binding["top"])
+    start = rtl.index("module " + top + "(")
+    end = rtl.index("endmodule", start)
+    if rtl.count(before, start, end) != 1:
+        raise AssertionError(f"unexpected {top} mutation site")
+    with tempfile.TemporaryDirectory() as work:
+        folder = Path(work)
+        (folder / binding["file"]).write_text(
+            rtl[:start] + rtl[start:end].replace(before, after) + rtl[end:]
+        )
+        source = folder / f"{name}.lean"
+        source.write_text(module_proof(folder, name, binding, mixed=True))
+        result = subprocess.run(
+            [LEAN, "-DwarningAsError=true", source],
+            text=True,
+            capture_output=True,
+            timeout=90,
+            check=False,
+        )
+        log = result.stdout + result.stderr
+        if result.returncode != 1 or "counterexample" not in log:
+            raise AssertionError(f"expected {name} counterexample, got {log[:450]}")
+        print(f"PASS Lean counterexample for corrupted {name}")
+
+
+def main():
+    from fabric_proof import FORMAL, module_proof
+
+    bindings = json.loads((FORMAL / "modules.json").read_text())
+    manifest = json.loads((PRODUCT / "manifest.json").read_text())
+    contract = (FORMAL / "RVFI.lean").read_text()
+    order = OUT / "RVFIOrder.lean"
+    order.write_text(module_proof(FORMAL, "RVFIOrder", bindings["RVFIOrder"]))
+    subprocess.run([LEAN, "-DwarningAsError=true", order], check=True)
+    check_counterexample(
+        FORMAL, "RVFIOrder", bindings["RVFIOrder"], "retire[0]", "retire[2]"
+    )
+    modules = [order, PRODUCT / "Data.lean", PRODUCT / "Load.lean"]
+    product_sources = modules[1:] + [PRODUCT / "RVFI.lean"]
+    # Each standalone certificate scopes its own options. The additional
+    # address folds also need enough depth outside those namespaces.
+    lines = [
+        "import Refinement",
+        "import LoadPort",
+        "import Addresses",
+        "set_option maxRecDepth 8192",
+        "set_option maxHeartbeats 4000000",
+    ]
+    for core in ("boom", "rocket"):
+        observations = OUT / "regression" / core
+        alu = core.title() + "ALU"
+        binding = bindings[alu]
+        path = PRODUCT / f"{alu}.lean"
+        product_sources.extend([path, PRODUCT / binding["file"]])
+        # The Icarus profile changes lowering. Compare functions in Lean.
+        if (
+            module_proof(PRODUCT, alu, binding, mixed=True) != path.read_text()
+            or (PRODUCT / "RVFI.lean").read_text() != contract
+        ):
+            raise ValueError(f"product and simulation contracts differ for {core}")
+        check_counterexample(
+            PRODUCT, alu, binding, "io_dw ? out :", "io_dw ? (out ^ 64'h1) :"
+        )
+        modules.extend([path, observations / f"Sim{alu}.lean"])
+        for name, _, count in workloads():
+            source = (observations / f"{name}.lean").read_text()
+            if not source.startswith(contract + "\nnamespace RVFI.Certificate\n"):
+                raise ValueError(f"unexpected {core} {name} contract")
+            label = core.title() + name
+            ns = "RVFI." + label
+            lines.append(source[len(contract) :].replace("RVFI.Certificate", ns))
+            lines.append(f"example : {ns}.rtl.length = {count + 3} := by rfl")
+            lines.append(
+                f"theorem {label}_addresses : SailBridge.addresses SailBridge.initial {ns}.rtl = true := by decide"
+            )
+            lines.append(
+                f"def {label}_address := SailBridge.address_at _ _ {label}_addresses"
+            )
+            for lemma in ("load_value", "load_step", "store_step"):
+                lines.append(
+                    f"def {label}_{lemma} := @SailBridge.{lemma} _ _ {ns}.checked"
+                )
+    for source in product_sources:
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        if digest != manifest["sha256"][source.name]:
+            raise ValueError(f"stale product input {source}")
+    lines += [
+        "#print axioms BoomLoads_load_value",
+        "#print axioms BoomLoads_load_step",
+        "#print axioms RocketLoads_store_step",
+    ]
+    check = OUT / "GeneratedCheck.lean"
+    check.write_text("\n".join(lines) + "\n")
+    modules.extend(
+        [
+            SAIL / "Exports.lean",
+            SAIL / "Refinement.lean",
+            SAIL / "LoadPort.lean",
+            SAIL / "Addresses.lean",
+        ]
+    )
+    subprocess.run([SAIL / "setup.sh", "--lean", check, *modules], check=True)
+    print(
+        "PASS emitted ALUs, BOOM load port, retirement ranks and trace witnesses against LeanRV64D"
+    )
+
+
+if __name__ == "__main__":
+    main()

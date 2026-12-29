@@ -1,0 +1,118 @@
+{
+  "host": "Apple M4 Pro",
+  "python": "3.15.2",
+  "circt": "1.166.1",
+  "design": "64 Large BOOM v4 tiles on the native platform",
+  "scope": "Isolated extraction of 18 manager and 44 cache proof modules using already-emitted RTL. Excludes Lean compilation, elaboration and process startup. OS caches retained. Each measurement is a fresh Python process issuing both calls, sequentially, with unchanged internal worker pools.",
+  "method": "Use fabric_proof.py at revision 2030c80 for every run to hold coverage constant. For python use comb_proof.py at that revision. For cli use current comb_proof.py with _translate() forced to return None. For library load the in-process native library. Run the Python code below in each respective PYTHONPATH with product pointing to the boom64 directory emitted by 2030c80. Check each generated source byte-for-byte and hash sorted filename and byte pairs.",
+  "command": [
+    "python3",
+    "-c",
+    "import fabric_proof as f,time,json,hashlib\nfrom pathlib import Path\nproduct=Path('product')\nstart=time.perf_counter()\nmanager=f.certificates(product)\nmid=time.perf_counter()\ncache=f.cache_certificates(product)\nend=time.perf_counter()\nsources=manager|cache\nassert len(sources)==62,len(sources)\ndigest=hashlib.sha256()\nfor key in sorted(sources):\n    data=sources[key].encode()\n    assert data==(product/key).read_bytes(),key\n    digest.update(key.encode())\n    digest.update(data)\nprint(json.dumps(dict(manager=mid-start,cache=end-mid,total=end-start,sha256=digest.hexdigest())))\n"
+  ],
+  "proof_sources": 62,
+  "sha256_sorted_names_and_contents": "10db1d94ba50afdf80b74b19a630027faf64e70e80e2ba53062f6cd29eea3c4e",
+  "median_seconds": {
+    "python": {
+      "manager": 0.12485064599604812,
+      "cache": 1.2223609584980295,
+      "total": 1.3625734794986784
+    },
+    "cli": {
+      "manager": 0.6365799794948543,
+      "cache": 1.818255312005931,
+      "total": 2.4548352915007854
+    },
+    "library": {
+      "manager": 0.11222135449497728,
+      "cache": 1.070037792000221,
+      "total": 1.1831543749940465
+    }
+  },
+  "seconds": [
+    {
+      "trial": 1,
+      "translator": "python",
+      "manager": 0.15300950000528246,
+      "cache": 1.181009499996435,
+      "total": 1.3340190000017174
+    },
+    {
+      "trial": 1,
+      "translator": "cli",
+      "manager": 0.6406956669961801,
+      "cache": 1.8457092910102801,
+      "total": 2.48640495800646
+    },
+    {
+      "trial": 1,
+      "translator": "library",
+      "manager": 0.11757958299131133,
+      "cache": 1.07712845900096,
+      "total": 1.1947080419922713
+    },
+    {
+      "trial": 2,
+      "translator": "library",
+      "manager": 0.11024379199079704,
+      "cache": 1.0574437909963308,
+      "total": 1.1676875829871278
+    },
+    {
+      "trial": 2,
+      "translator": "cli",
+      "manager": 0.6324642919935286,
+      "cache": 1.790801333001582,
+      "total": 2.4232656249951106
+    },
+    {
+      "trial": 2,
+      "translator": "python",
+      "manager": 0.11805479199392721,
+      "cache": 1.3018928750097984,
+      "total": 1.4199476670037257
+    },
+    {
+      "trial": 3,
+      "translator": "python",
+      "manager": 0.13164649999816902,
+      "cache": 1.2594814589974703,
+      "total": 1.3911279589956393
+    },
+    {
+      "trial": 3,
+      "translator": "cli",
+      "manager": 0.6463956669904292,
+      "cache": 1.860676833006437,
+      "total": 2.507072499996866
+    },
+    {
+      "trial": 3,
+      "translator": "library",
+      "manager": 0.11419891699915752,
+      "cache": 1.130804333006381,
+      "total": 1.2450032500055386
+    },
+    {
+      "trial": 4,
+      "translator": "library",
+      "manager": 0.10865358299633954,
+      "cache": 1.0629471249994822,
+      "total": 1.1716007079958217
+    },
+    {
+      "trial": 4,
+      "translator": "cli",
+      "manager": 0.6277821249968838,
+      "cache": 1.7619686249963706,
+      "total": 2.3897507499932544
+    },
+    {
+      "trial": 4,
+      "translator": "python",
+      "manager": 0.11096004200226162,
+      "cache": 1.1852404579985887,
+      "total": 1.2962005000008503
+    }
+  ]
+}

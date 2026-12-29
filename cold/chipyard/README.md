@@ -124,7 +124,10 @@ errors. The system verifier traces hart IDs from emitted constants through
 the nexus to each tile domain. It compares CDE IDs with the DTS and checks
 the compiled DTB against the actual ROM. Lean proves that the extracted
 sequence is the requested range and the fixed-width IDs are distinct.
-The extraction and structural checks are trusted Python code. For standalone
+The platform ID extraction and structural checks use trusted Python code.
+For native BOOM and Rocket, see the [CIRCT hardware translator](../direct/README.md),
+[proof graph](../../formal/Fabric.md) and [Sail and RVFI workflow](../../formal/Sail.md).
+For standalone
 CPUs the proofs cover Rocket/BOOM ID and Diplomacy properties, Ibex reset
 and interrupt-vector separation, CVA6 execute/cache ranges, or Sodor
 trap/return address alignment. These are scoped invariants. They do not

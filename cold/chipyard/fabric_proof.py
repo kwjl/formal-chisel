@@ -538,6 +538,16 @@ def certificates(out):
     return proofs
 
 
+def module_proof(out, name, binding, mixed=False):
+    """Translate the *entire* named hardware module. Never edit its RTL."""
+    top = binding.get("mixed_top", binding["top"]) if mixed else binding["top"]
+    logic = extract((out / binding["file"]).read_text(), top, binding["inputs"],
+                    binding["outputs"], "dut", state=binding.get("state"))
+    return ((FORMAL / binding["template"]).read_text()
+            .replace("@namespace@", name).replace("@result@", binding.get("result", ""))
+            .replace("@logic@", logic))
+
+
 def cache_certificates(out, *, extracted=None):
     """Report independent cones as they finish, from one snapshot of the linked RTL."""
     import cache_proof
@@ -581,7 +591,15 @@ def cache_certificates(out, *, extracted=None):
     with executor(max_workers=min(6, len(jobs))) as pool:
         results = {pool.submit(f, out): name for name, f in jobs.items()}
         proofs = {}
+        bindings = json.loads((FORMAL / "modules.json").read_text())
+        mixed = {"boom", "rocket"}.issubset(bus["tiles"])
+        for name, binding in bindings.items():
+            if binding.get("tile") in bus["tiles"]:
+                results[pool.submit(module_proof, out, name, binding, mixed)] = name + ".lean"
         if "boom" in bus["tiles"]:
+            proofs["RVFI.lean"] = (FORMAL / "RVFI.lean").read_text()
+            if extracted:
+                extracted("RVFI.lean", proofs["RVFI.lean"])
             results[pool.submit(hazard_proof.modules, out)] = None
             results[pool.submit(probe_proof.modules, out)] = None
             results[pool.submit(tag_proof.modules, out)] = None

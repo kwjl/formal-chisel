@@ -1,0 +1,34 @@
+import Std
+
+namespace RVFIOrder
+
+@logic@
+
+def inc (r : BitVec 3) (j : Nat) : BitVec 64 := if r.getLsbD j then 1 else 0
+def advance (q : BitVec 64) (r : BitVec 3) := q + inc r 0 + inc r 1 + inc r 2
+
+-- All eight retirement patterns, including holes, wraparound and reset.
+theorem ranks (reset : BitVec 1) (r : BitVec 3) (q : BitVec 64) :
+    let (a,b,c,d) := dut reset r q
+    a = q ∧ b = q + inc r 0 ∧ c = q + inc r 0 + inc r 1 ∧
+    d = (if reset = 1 then 0 else advance q r) := by
+  dsimp only [dut,advance,inc]
+  bv_decide
+
+def run (q : BitVec 64) (r : Nat → BitVec 3) : Nat → BitVec 64
+  | 0 => (dut 1 0 q).2.2.2
+  | n+1 => (dut 0 (r n) (run q r n)).2.2.2
+
+def total (r : Nat → BitVec 3) : Nat → BitVec 64
+  | 0 => 0
+  | n+1 => advance (total r n) (r n)
+
+theorem ordered (q : BitVec 64) (r : Nat → BitVec 3) (n : Nat) :
+    run q r n = total r n := by
+  induction n with
+  | zero => exact (ranks 1 0 q).2.2.2
+  | succ n ih =>
+    rw [run, ih, total]
+    exact (ranks 0 (r n) (total r n)).2.2.2
+
+end RVFIOrder

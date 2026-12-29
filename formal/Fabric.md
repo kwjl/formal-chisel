@@ -1,9 +1,11 @@
 # Lean 4 checks for the nonblocking Chipyard fabric
 
-A system using `NativeFabric` publishes **25 checked Lean sources**.
+A system using `NativeFabric` starts with **25 checked Lean sources**.
 One covers the platform, 18 cover the manager and memory path, and six
 cover the shared cache and its connections. Large BOOM v4 adds 38 for
-the private DCache and TileLink path, giving **63 for BOOM-64**. Linking
+the private DCache and TileLink path, plus the shared retirement contract
+and a [whole-module ALU proof](Sail.md), giving **65 for BOOM-64**.
+Big Rocket adds its own ALU proof. Each family contributes once. Linking
 `NativeAXI4TL.sv` adds `Bridge.lean` independently. Lean checks two-state
 projections of the configured RTL. These include safety through stalls
 and conditional progress under the client and memory contracts below.
@@ -257,8 +259,11 @@ manifest = json.loads(Path("manifest.json").read_text())
 modules = """Platform Slot Directory Monitor Atomic Memory Fabric Transaction
              Composition Transfer Ingress Ports Selection Routing Progress AXILive
              Network GrantOrder Live Cache CacheLink Wiring CacheLive Isolation Coherence""".split()
-if "boom" in json.loads(Path("fabric.json").read_text())["tiles"]:
-    modules.extend("""Buffers Xbar Permission Data Replay ProbeBase ProbeUnit
+tiles = json.loads(Path("fabric.json").read_text())["tiles"]
+if "rocket" in tiles:
+    modules.append("RocketALU")
+if "boom" in tiles:
+    modules.extend("""RVFI BoomALU Buffers Xbar Permission Data Replay ProbeBase ProbeUnit
                       Probe Writeback Private Eviction Grants HazardBits Hazard
                       Flights Transit Refill ProbeClock Visibility TagBits Tag Load
                       TagLoad LoadMiss LoadLSU Snoop Collector Match ReplyBits
@@ -287,15 +292,16 @@ with tempfile.TemporaryDirectory() as work:
                  "ProbeMatch.Path.sampled", "ReplyPath.Manager.source",
                  "ReplyPath.Path.request", "ReplyPath.Path.matching", "Tag.Clock.sample",
                  "Tag.Clock.hit", "TagLoad.history", "LoadMiss.DeviceTrace.uncached",
-                 "LoadLSU.to_core", "Latest.load", "Latest.remote_load",
+                 "LoadLSU.clocked", "LoadLSU.to_core", "Latest.load", "Latest.remote_load",
                  "CoreLoad.every", "LoadGrant.drain", "LoadGrant.every"]
-        audit.write_text("import LoadGrant\n" +
+        audit.write_text("import LoadGrant\nimport BoomALU\n"
+                         "#print axioms BoomALU.scalar\n#print axioms RVFI.load_result\n" +
                          "".join(f"#print axioms NativeSystem.{n}\n" for n in names))
         subprocess.run(["lean", audit], env=dict(os.environ, LEAN_PATH=work), check=True)
 PYTHON
 ```
 
-On BOOM-64 these 23 declarations report only `propext`,
+On BOOM-64 these 26 declarations report only `propext`,
 `Classical.choice`, `Quot.sound` and `Lean.ofReduceBool`. The last one
 reflects the native certificate checks used by `bv_decide`. The audit
 reports axioms. The theorem parameters, including the explicit `Links`
@@ -308,6 +314,7 @@ See [generator usage](../cold/chipyard/GENERATORS.md) and the
 
 | Modules | Checked behavior |
 | --- | --- |
+| [BoomALU and RocketALU](IntegerALU.lean.in), [RVFI](RVFI.lean) | Scalar integer ALU functions, retirement order and load extension. The [Sail regression](Sail.md) supplies concrete retirement observations. |
 | [Platform](../cold/chipyard/native_system.py) | Checks negotiated hart IDs, address and source ranges, cache geometry, transaction capacity, tag widths and snoop routes against the linked system. |
 | [Wiring](Wiring.lean.in) | Constructs the reset and subsequent cache, response and AXI transitions from the named connections. `connected` proves `Cache.Link` by reduction. `tile_routes` checks the BOOM instances against their negotiated slots. |
 | [Buffers](Buffers.lean.in), [Xbar](../cold/chipyard/buffers_proof.py) | Payload packing and FIFO conservation for the emitted TLBuffers, order across two buffers with a transparent intermediate map, source selection, A arbitration and burst lock, B/C/D/E routing. |
@@ -348,7 +355,7 @@ failed writes or faulty devices.
 1. [The driver](../cold/chipyard/native_system.py) starts fabric proofs
    alongside tile elaboration using the ordered clients, selected RTL
    primitives and negotiated depth. The emitted `NativePlatform.sv`,
-   `NativeSystem.sv`, `fabric.json` and any Large BOOM v4 `BoomTile.sv`
+   `NativeSystem.sv`, `fabric.json` and the linked `BoomTile.sv` or `RocketTile.sv` files
    join the proof graph after lowering. Before publication
    the driver checks the linked inputs against the snapshots and requires
    each relevant RTL file exactly once. Lean uses a fresh module directory
@@ -359,10 +366,12 @@ failed writes or faulty devices.
    [port](../cold/chipyard/port_proof.py), [directory](../cold/chipyard/directory_proof.py),
    [atomic](../cold/chipyard/atomic_proof.py) and optional
    [bridge](../cold/chipyard/bridge_proof.py) extractors use the actual
-   winner logic and register updates. `circt-verilog --ir-hw` lowers
-   the combinational projections. The [importer](../cold/chipyard/comb_proof.py)
-   translates supported HW/comb operations to Lean bit vectors, using
-   Bool internally for one-bit control logic.
+   winner logic and register updates. The [native translator](../cold/direct/circt-lean.cpp)
+   imports these projections through CIRCT in memory. It maps supported
+   HW, Comb and Seq operations to Lean bit vectors and Boolean controls.
+   It accepts complete modules for both ALUs and the clocked BOOM
+   `ForwardingAgeLogic`. The `LoadLSU.clocked` theorem relates both
+   current outputs and the next result to arbitrary previous registers.
 3. [Cache extraction](../cold/chipyard/cache_proof.py) checks the emitted
    SRAM wrapper, asynchronous lookup and clocked writers. It projects one
    arbitrary column of the packed valid bits, retains the write index and

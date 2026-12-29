@@ -2,6 +2,7 @@ mod boom;
 mod cache;
 mod cold;
 mod diplomacy;
+mod rvfi;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use formal_chisel::{cluster, core, dsl::Port};
@@ -24,6 +25,21 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Run the native RISC-V Sail oracle and check an ordered RVFI retirement trace in Lean.
+    VerifyRvfi {
+        /// 32-bit hexadecimal words at 0x80000000, one per line.
+        #[arg(long)]
+        program: PathBuf,
+        /// Single-hart RVFI observations including three reset trampoline events.
+        #[arg(long)]
+        trace: PathBuf,
+        /// Dynamic instructions after reset (defaults to the number of program words).
+        #[arg(long)]
+        count: Option<usize>,
+        /// Destination of the independently replayable Lean certificate.
+        #[arg(long)]
+        out: PathBuf,
+    },
     /// Compile a reusable Chisel module or ChipyardSystem generator without elaborating RTL.
     CompileGenerator {
         /// Chisel class name, or ChipyardSystem for the native Rocket/BOOM platform.
@@ -347,6 +363,14 @@ fn generator_driver() -> Command {
 fn main() -> Result<()> {
     let start = Instant::now();
     let (entry, output) = match Cli::parse().action {
+        Action::VerifyRvfi {
+            program,
+            trace,
+            count,
+            out,
+        } => {
+            return rvfi::verify(&program, &trace, count, &out);
+        }
         Action::CompileGenerator {
             top,
             sources,
