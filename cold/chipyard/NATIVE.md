@@ -18,8 +18,9 @@ make chipyard-native-systems CY_CORES="boom3 shuttle shuttle3 vexii"
 make chipyard-native-systems CY_CORES=mixed CY_HARTS=2
 ```
 
-The first command builds 16 configurations into
+The first command builds 13 public configurations into
 `build/chipyard/native-systems/<name>-<count>/`. The top is `NativeSystem`.
+The Shuttle command requires the [external ports and private compiler](../../LICENSING.md#optional-external-cores). CVA6 also requires an external wrapper.
 Use `filelist.f` relative to its directory. Each system is a separate design.
 Use `-DSYNTHESIS` for the synthesizable Rocket plusarg reader.
 
@@ -158,11 +159,11 @@ hypotheses. See [Sail and RVFI](../../formal/Sail.md) for BOOM and Rocket
 integer checks. Whole-processor ISA refinement and complete protocol
 compliance remain open.
 
-The native system regression blocks Java launch and lowers all 16 systems
+The native system regression blocks Java launch and lowers the 13 public systems
 through CIRCT HW. It checks all six Sodor programs and the CVA6 bridge,
 exercises the manager at 1, 2, 3 and 64 ports, and runs dirty-line handoff
-programs on Rocket, BOOM v3 and v4, both Shuttle variants, Vexii and a
-mixed pair. The optional
+programs on Rocket, BOOM v3 and v4, Vexii and a
+mixed pair. Both Shuttle variants can be tested with the external inputs. The optional
 Verilator target checks AXI stalls, cache hits, writes and error responses.
 It boots the eight one-hart AXI systems and the two-hart mixed system,
 reads the DTB magic through the reset argument and sets each hart's software

@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 import licensing
-from sources import ROOT, circt_verilog
+from sources import EXTERNAL, ROOT, circt_verilog, external_root
 
 SODOR = {"sodor1": (1, 2), "sodor2": (2, 2), "sodor3": (3, 2),
          "sodor3-single": (3, 1), "sodor5": (5, 2), "sodor-ucode": (0, 1)}
@@ -20,12 +20,18 @@ NATIVE = ("rocket", "boom", "ibex", "cva6", *SODOR, *COHERENT_TILES)
 NATIVE_SYSTEM = SYSTEM = (*NATIVE, "mixed")
 
 
+def public(names):
+    return tuple(core for core in names if core not in EXTERNAL)
+
+
 def configurations(args):
     allowed = SYSTEM if args.system_reference else NATIVE_SYSTEM if args.native_system else NATIVE
     if not (args.system_reference or args.native_system) and (args.harts is not None or args.include_boom64):
         raise ValueError("--harts and --include-boom64 require --native-system or --system-reference")
     jobs = []
-    for core in args.cores or allowed:
+    for core in args.cores or public(allowed):
+        if core in EXTERNAL:
+            external_root()
         if core not in allowed:
             option = "--native-system" if core in NATIVE_SYSTEM else "--system-reference"
             raise ValueError(f"{core} requires {option}. Available choices here are {', '.join(allowed)}")
@@ -120,7 +126,7 @@ def publish(out, dest, core, n, top, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cores", nargs="+", choices=SYSTEM, help="default: all CPUs for the selected mode")
+    parser.add_argument("--cores", nargs="+", choices=SYSTEM, help="default: public CPUs only. External cores require FC_EXTERNAL_CORES")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--native-system", action="store_true", help="JVM-free systems with the native fabric")
     modes.add_argument("--system-reference", action="store_true", help="explicitly enable Scala, JDK and SoC fabric")
@@ -138,7 +144,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=base, prefix=".tools-") as tmp:
         if args.system_reference:
             from reference import SystemBuilder
-            builder = SystemBuilder(Path(tmp))
+            builder = SystemBuilder(Path(tmp), {core for core, _ in jobs})
         for core, n in jobs:
             dest = base / (f"{core}-{n}" if mode != "native" else core)
             print(f"Building {mode} {core} (harts={n})", flush=True)

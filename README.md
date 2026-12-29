@@ -113,20 +113,24 @@ Sail simulations and model checks are outside these timers.
 
 ## Chipyard CPUs and integrated systems
 
+Shuttle and the Chipyard CVA6 wrapper require [authorized external inputs](LICENSING.md#optional-external-cores).
+This also applies to CVA6 presets and protocol examples. Use `make release-source`
+to produce a checked, history-free source archive. Keep the original Git history private.
+
 | Command | What it builds | JVM |
 | --- | --- | --- |
-| `make chipyard-cores` | 64-hart Big Rocket and Large BOOM v4 clusters, Large BOOM v3, both Shuttle widths, VexiiRiscv, Ibex, CVA6 and six Sodor variants | No |
-| `make chipyard-native-systems` | 16 native systems with boot ROM, CLINT and PLIC, including mixed Rocket and BOOM | No |
+| `make chipyard-cores` | 64-hart Big Rocket and Large BOOM v4 clusters, Large BOOM v3, VexiiRiscv, Ibex and six Sodor variants | No |
+| `make chipyard-native-systems` | 13 native systems with boot ROM, CLINT and PLIC, including mixed Rocket and BOOM | No |
 | `make chipyard-native-boom64` | 64 Large BOOM v4 harts on the native coherent fabric with AXI4 memory | No |
-| `make chipyard-soc-reference` | 15 integrated ChipyardSystem configurations, including BOOM v3, mixed Rocket and BOOM, two Shuttle widths and VexiiRiscv | Yes |
+| `make chipyard-soc-reference` | 12 integrated ChipyardSystem configurations, including BOOM v3, mixed Rocket and BOOM and VexiiRiscv | Yes |
 | `make chipyard-boom64` | 64 Large BOOM v4 harts sharing a coherent memory system, with boot ROM and devices | Yes |
-| `make chipyard-all` | All standalone, native system and Scala reference targets | Yes |
+| `make chipyard-all` | All public standalone, native system and Scala reference targets | Yes |
 
 The native integrations compile the pinned CPU configurations on a separate platform with no JVM. BOOM v3 uses 168 Scala-derived or shared generator classes and five specialized constructors. Each Shuttle width uses 129 such classes and two specialized constructors. Vexii evaluates the upstream SpinalHDL pipelines, integer execution plugins, cache arbiters, GShare and TileLink logic. One large CPU component still uses specialized native source. These paths include generator-specific C++ helpers and fixed bundle interfaces. See the [native system guide](cold/chipyard/NATIVE.md) for the remaining ports and verification scope.
 
 For the earlier 64-hart build without a reusable archive, [three paired cold runs](benchmarks/native-system.json) measured **3.103 s native and 32.496 s Scala Chisel** (10.47×). The 100× target requires 0.325 s at this Scala median. Both paths produced identical RTL, platform configuration, boot images and Lean proofs. Run `make bench-chipyard-native` to repeat the comparison.
 
-Run `make bootstrap` first. Select cores with `CY_CORES="ibex cva6 sodor5"` on either of the first two targets. Each output in `build/chipyard/` includes RTL, a relocatable file list, a checked Lean 4 proof and a manifest. Integrated systems also include the device tree. The [Chipyard build guide](cold/chipyard/README.md) lists dependencies, supported boundaries, the standalone Sodor adaptations and verification scope.
+Run `make bootstrap` first. Select cores with `CY_CORES="ibex sodor5"` on either of the first two targets. Each output in `build/chipyard/` includes RTL, a relocatable file list, a checked Lean 4 proof and a manifest. Integrated systems also include the device tree. The [Chipyard build guide](cold/chipyard/README.md) lists dependencies, supported boundaries, the standalone Sodor adaptations and verification scope.
 
 ## Cold builds of 64 Large BOOM or Rocket tiles
 

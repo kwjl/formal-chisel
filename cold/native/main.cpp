@@ -3,7 +3,9 @@
 #include "../meta/api.h"
 #include "../meta/diplomacy.h"
 #include "../meta/interpreter.h"
-#include "../meta/shuttle.h"
+#ifdef FC_PRIVATE_SHUTTLE
+#include "shuttle.h"
+#endif
 #include "library_ir.h"
 #include "program.h"
 #include "scala.h"
@@ -659,6 +661,7 @@ int main(int argc, char **argv) {
         error("usage: chisel --inspect-module artifact");
       cout << native::upstream::moduleGeneratorSignature(argv[2]) << "\n";
       return 0;
+#ifdef FC_PRIVATE_SHUTTLE
     } else if (mode == "--shuttle") {
       if (argc != 7)
         error("usage: chisel --shuttle sources nch-directory retireWidth "
@@ -666,6 +669,7 @@ int main(int argc, char **argv) {
       program = native::shuttle::build(
           argv[2], argv[3], native::program_detail::integer(argv[4]), argv[5]);
       output = argv[6];
+#endif
     } else if (mode == "--config" || mode == "--inspect") {
       if (argc != 4)
         error("usage: chisel --config sources expression | --inspect sources "

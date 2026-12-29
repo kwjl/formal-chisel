@@ -70,7 +70,13 @@ def main():
             shutil.copytree(ROOT / src, work / src, ignore=shutil.ignore_patterns("__pycache__"))
         archives = work / ".tools/chipyard/archives"
         archives.mkdir(parents=True)
-        for pin in (PIN, WRAPPER, VEXII, SPINAL, IBEX, IBEX_WRAPPER, CVA6, CVA6_WRAPPER, *DEPS.values()):
+        external = bool(os.environ.get("FC_EXTERNAL_CORES"))
+        if external:
+            from sources import external_root
+            os.environ["FC_EXTERNAL_CORES"] = str(external_root())
+            source(*PIN)
+            source(*CVA6_WRAPPER)
+        for pin in (WRAPPER, VEXII, SPINAL, IBEX, IBEX_WRAPPER, *((CVA6, *DEPS.values()) if external else ())):
             source(*pin)
             archive = f"{pin[0]}-{pin[2]}.tgz"
             shutil.copyfile(CACHE / "archives" / archive, archives / archive)
@@ -93,6 +99,8 @@ def main():
             CARGO_NET_OFFLINE="true",
         )
         subprocess.run(["make", "-j3", "cold"], cwd=work, env=env, check=True)
+        if external:
+            subprocess.run(["cold/native/build.sh", "--with-shuttle"], cwd=work, env=env, check=True)
         # Remove the entire legacy port. Neither schema nor annotations
         # nor any previously specialized class can be opened by the compiler.
         shutil.rmtree(work / "cold/boom")
@@ -129,13 +137,13 @@ def main():
             if not (system / proof).is_file():
                 raise SystemExit(f"Missing {proof} for BOOM-64")
         subprocess.run(["python3", "cold/chipyard/build.py", "--native-system",
-                        "--cores", "boom3", "shuttle", "shuttle3", "vexii"],
+                        "--cores", "boom3", "vexii", *(["shuttle", "shuttle3"] if external else [])],
                        cwd=work, env=env, check=True)
         driver = work / "target/release/fc"
         package = work / "chipyard.fcgen"
         subprocess.run([driver, "compile-generator", "--top", "ChipyardSystem",
                         "--sources", ".tools/upstream", "--cpu-adapter", "ibex",
-                        "--cpu-adapter", "ibex-tlc", "--cpu-adapter", "cva6", "--output", package],
+                        "--cpu-adapter", "ibex-tlc", *(["--cpu-adapter", "cva6"] if external else []), "--output", package],
                        cwd=work, env=env, check=True)
         # Check that Rocket can stand alone without even BOOM source files
         shutil.rmtree(work / ".tools/upstream/boom")
@@ -184,7 +192,7 @@ def main():
             for asset in (work / "cold/chipyard").glob(ext):
                 asset.unlink()
         for name in ("mixed.yaml", "boom64.yaml", "ibex-rocket.yaml", "ibex-pair.yaml",
-                     "ibex-tlc.yaml", "cva6-axi.yaml", "cva6-smp.yaml", "tlc-axi.yaml"):
+                     "ibex-tlc.yaml", *(["cva6-axi.yaml", "cva6-smp.yaml", "tlc-axi.yaml"] if external else [])):
             out_dir = work / "detached" / Path(name).stem
             subprocess.run([driver, "elaborate", package, "--spec", ROOT / "examples/products" / name,
                             "--out", out_dir], cwd=work, env=env, check=True)
@@ -198,11 +206,12 @@ def main():
         for item in json.loads((system / "manifest.json").read_text())["sha256"]:
             if (system / item).read_bytes() != (detached / item).read_bytes():
                 raise SystemExit(f"Detached generator changed BOOM-64 {item}")
-        smp = work / "detached/cva6-smp"
-        if ("theorem snoop_mask" not in (smp / "Platform.lean").read_text() or
-                "NativeFabric #(.N(2), .DEPTH(8), .WT(2'h3))" not in (smp / "NativeSystem.sv").read_text()):
-            raise SystemExit("Missing coherent CVA6 pair or proof")
-        print("PASS: detached generator produced word, TL-C, AXI4, CVA6 SMP, mixed and matched 64-hart products")
+        if external:
+            smp = work / "detached/cva6-smp"
+            if ("theorem snoop_mask" not in (smp / "Platform.lean").read_text() or
+                    "NativeFabric #(.N(2), .DEPTH(8), .WT(2'h3))" not in (smp / "NativeSystem.sv").read_text()):
+                raise SystemExit("Missing coherent CVA6 pair or proof")
+        print("PASS: detached generator produced word, TL-C, mixed and matched 64-hart products")
         if log.exists():
             raise SystemExit("Unexpected tool invocation " + log.read_text())
         out = work / "build/cold64"

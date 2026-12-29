@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
-from build import SYSTEM
+from build import public, SYSTEM
 from sources import circt_verilog
 from verify_system import certificate, check_rom
 
@@ -46,5 +46,5 @@ def check(directory: Path, core: str, n: int):
 if __name__ == "__main__":
     base = ROOT / "build/chipyard/systems"
     check(base, "boom", 64)
-    for name in SYSTEM:
+    for name in public(SYSTEM):
         check(base, name, 2 if name == "mixed" else 1)

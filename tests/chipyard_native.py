@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
-from build import NATIVE_SYSTEM, SYSTEM
+from build import public, NATIVE_SYSTEM, SYSTEM
 from native_system import BOOM_PROOFS, FABRIC_PROOFS, cache_proofs, certificate
 from sources import circt_verilog
 
@@ -69,7 +69,7 @@ def test(tmp, simulate):
     cmd = [sys.executable, ROOT / "cold/chipyard/build.py", "--out", tmp, "--native-system"]
     if set(SYSTEM) != set(NATIVE_SYSTEM) or len(NATIVE_SYSTEM) != 15:
         raise AssertionError("Expected every Chipyard selection plus the 64-hart build")
-    names = [k for k in NATIVE_SYSTEM if not simulate or not k.startswith("sodor")]
+    names = [k for k in public(NATIVE_SYSTEM) if not simulate or not k.startswith("sodor")]
     subprocess.run([*cmd, "--cores", *names, *([] if simulate else ["--include-boom64"])],
                    env=env, check=True)
     if log.exists() or (tmp / "systems").exists():

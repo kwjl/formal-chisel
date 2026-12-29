@@ -8,15 +8,17 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from sources import ROOT, source
+from sources import EXTERNAL, ROOT, source
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import prepare
 
 
-def system_sources():
+def system_sources(cores=()):
     pins = [line.split() for line in (HERE / "system.lock").read_text().splitlines()]
+    wanted = {EXTERNAL[c] for c in cores if c in EXTERNAL}
+    pins = [row for row in pins if row[0] not in EXTERNAL.values() or row[0] in wanted]
     with ThreadPoolExecutor(max_workers=5) as pool:
         return {row[0]: directory for row, directory in zip(pins, pool.map(lambda row: source(*row), pins))}
 
@@ -32,11 +34,18 @@ def compile_reference(work: Path, trees: dict[str, Path]):
     plugin = next(p for p in jars if p.name.startswith("chisel-plugin_"))
     projects = ("testchipip", "rocket-chip-blocks", "shuttle", "riscv-sodor",
                 "ibex-wrapper", "cva6-wrapper", "vexiiriscv")
+    projects = tuple(key for key in projects if key in trees)
     dirs = [trees[key] / "src/main/scala" for key in projects]
     dirs.extend([trees["boom"] / "src/main/scala/v3",
                  trees["rocket-chip-inclusive-cache"] / "design/craft/inclusivecache/src"])
     chip = trees["chipyard"] / "generators/chipyard/src/main/scala"
-    files = [chip / "System.scala", chip / "Subsystem.scala", HERE / "SystemBuild.scala"]
+    # Compile only the optional mixins selected for this invocation.
+    driver = work / "SystemBuild.scala"
+    lines = (HERE / driver.name).read_text().splitlines(keepends=True)
+    driver.write_text("".join(line for line in lines if not any(
+        dep not in trees and line.strip().startswith(f'case "{core}" =>')
+        for core, dep in EXTERNAL.items())))
+    files = [chip / "System.scala", chip / "Subsystem.scala", driver]
     for directory in dirs:
         if not directory.is_dir():
             raise ValueError(f"Missing generator sources in {directory}")
@@ -85,8 +94,8 @@ def prepare_external(core: str, work: Path, bin_dir: Path):
 
 
 class SystemBuilder:
-    def __init__(self, scratch: Path):
-        trees = system_sources()
+    def __init__(self, scratch: Path, cores=()):
+        trees = system_sources(cores)
         self.scratch = scratch
         self.dtc = device_tree_compiler(scratch, trees["dtc"])
         self.command = compile_reference(scratch, trees)

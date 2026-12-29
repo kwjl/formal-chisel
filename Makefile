@@ -357,7 +357,6 @@ chipyard-cores: hybrid-tools
 check-chipyard: hybrid-tools
 	python3 tests/chipyard.py
 	python3 tests/chipyard_ibex.py
-	python3 tests/chipyard_cva6.py
 	python3 tests/chipyard_sodor.py
 
 chipyard-soc-reference: scala-tools
@@ -386,7 +385,6 @@ chipyard-native-boom64: hybrid-tools
 
 check-chipyard-native-systems: hybrid-tools
 	python3 tests/chipyard_boom3.py
-	python3 tests/chipyard_shuttle.py
 	python3 tests/chipyard_vexii_native.py
 	python3 tests/chipyard_native.py
 	python3 tests/chipyard_sodor_system.py
@@ -399,3 +397,19 @@ boot-chipyard-native: hybrid-tools
 # This explicitly enables the JVM for the Scala half of the comparison.
 bench-chipyard-native: hybrid-tools
 	python3 cold/chipyard/bench_system.py --runs 3
+
+.PHONY: check-release release-source check-external-shuttle check-external-cva6
+check-release:
+	python3 tests/license_bundles.py
+	python3 tests/release_licenses.py
+	python3 scripts/release_licenses.py
+
+release-source: check-release
+	python3 scripts/release_licenses.py --output build/formal-chisel-public.tar.gz
+
+check-external-shuttle: hybrid-tools
+	cold/native/build.sh --with-shuttle
+	python3 tests/chipyard_shuttle.py
+
+check-external-cva6: hybrid-tools
+	python3 tests/chipyard_cva6.py

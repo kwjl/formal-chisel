@@ -1,5 +1,8 @@
 # Chipyard CPU and system builds
 
+Shuttle, Shuttle3 and CVA6 are [optional external integrations](../../LICENSING.md#optional-external-cores).
+Default builds skip them, including Scala reference compilation.
+
 Use the commands below at the repository root. Run `make bootstrap` for the
 pinned CIRCT and Lean 4 tools. The native build also needs the usual Rust,
 C++ and Make toolchain, curl and Python 3.12 or newer. The first build
@@ -8,7 +11,7 @@ a RISC-V cross compiler or pre-elaborated FIRRTL.
 
 ```sh
 make chipyard-cores
-make chipyard-cores CY_CORES="sodor3-single ibex cva6"
+make chipyard-cores CY_CORES="sodor3-single ibex"
 make check-chipyard                   # requires Icarus Verilog and vvp
 ```
 
@@ -25,10 +28,10 @@ There is no global sbt installation or change to the system PATH.
 
 ```sh
 make chipyard-soc-reference
-make chipyard-soc-reference CY_CORES="shuttle3 vexii"
+make chipyard-soc-reference CY_CORES="boom3 vexii"
 make chipyard-soc-reference CY_CORES=mixed CY_HARTS=4
 make chipyard-boom64
-make chipyard-all                      # 14 standalone, 16 native systems, 16 reference systems
+make chipyard-all                      # 11 standalone, 13 native systems, 13 reference systems
 make check-chipyard-systems            # also lower every system to CIRCT HW
 ```
 

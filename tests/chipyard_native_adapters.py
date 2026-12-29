@@ -25,6 +25,8 @@ def adapters(tmp: Path, simulate: bool):
     subprocess.run(["vvp", "sim"], cwd=tmp, check=True, timeout=10)
     for name, top, builder, address in (("ibex", "NativeIbex", ibex, 0x10100),
                                          ("cva6", "NativeCVA6", cva6, 0x10080)):
+        if name == "cva6" and not os.getenv("FC_EXTERNAL_CORES"):
+            continue
         out = tmp / name
         out.mkdir()
         builder.build(out)

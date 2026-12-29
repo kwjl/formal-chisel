@@ -1,15 +1,33 @@
 """Native elaboration for the two scalar WithNShuttleCores configurations."""
 
+import hashlib
 import json
 import subprocess
 from pathlib import Path
 
-from sources import ROOT, source
+from sources import ROOT, external_root, source
 
 HERE = Path(__file__).resolve().parent
 TOOLS = ROOT / ".tools/cold"
 PIN = next(line.split() for line in (HERE.parent / "system.lock").read_text().splitlines()
            if line.startswith("shuttle "))
+
+
+def ports():
+    base = external_root()
+    for line in (HERE / "ports.lock").read_text().splitlines():
+        digest, relative = line.split()
+        path = base / relative
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise ValueError(f"Missing or modified external Shuttle port: {path}")
+    return base / "shuttle"
+
+
+def compiler():
+    path = ROOT / ".tools/private/shuttle/chisel"
+    if not path.is_file():
+        raise ValueError("Run cold/native/build.sh --with-shuttle first")
+    return path
 
 
 def _annotations(width):
@@ -40,10 +58,8 @@ def _prepare(work, width):
         (work / name).symlink_to(ROOT / ".tools/upstream" / name, target_is_directory=True)
     tree = source(*PIN)
     (work / "shuttle").symlink_to(tree, target_is_directory=True)
-    src = HERE / "src"
-    for path in src.glob("*.nch"):
-        if path.stem in ("ShuttleCore2", "ShuttleCore3"):
-            continue
+    src = ports() / "src"
+    for path in (src / name for name in ("Bundles.nch", "Main.nch", "ShuttleDCache.nch")):
         dst = design / path.name
         if path.stem == "Bundles":
             dst.write_text(path.read_text().replace("@retireWidth@", str(width)))
@@ -61,7 +77,7 @@ def build(kind: str, work: Path, out: Path, profile="fast") -> dict:
     out.mkdir(parents=True, exist_ok=True)
     design = _prepare(work, width)
     events, report = work / "events.fcb", out / (kind + ".json")
-    subprocess.run([TOOLS / "chisel", "--shuttle", work, design, str(width), report, events], check=True)
+    subprocess.run([compiler(), "--shuttle", work, design, str(width), report, events], check=True)
     subprocess.run([TOOLS / "direct", events, profile], cwd=work, check=True)
     files = (work / "filelist.f").read_text().splitlines()
     (out / "ShuttleTile.sv").write_text("\n".join((work / name).read_text() for name in files))

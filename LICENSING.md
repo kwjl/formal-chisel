@@ -67,25 +67,75 @@ are not inferred. Review black boxes, private adapters and custom source trees
 separately. Checksums detect corruption but do not authenticate a publisher.
 Run `python3 tests/license_bundles.py` for offline checks.
 
-### Unresolved permissions
+## Public source release
 
-See the [upstream investigation and preserved headers](third_party/licenses/UNRESOLVED.md).
-Shuttle and CVA6 selections carry a review warning. This conservative warning
-also covers configurations that may omit the Scala wrapper. It does not block
-local builds or establish permission to release them.
+Run `make release-source` to check **committed HEAD** and produce
+`build/formal-chisel-public.tar.gz`. The target builds a temporary Git archive,
+checks its contents and replaces the output only on success. Uncommitted
+changes are excluded. Use `make check-release` to run the checks without
+writing a release. Use Python 3.12 or later.
 
-* Shuttle cb9313d has no standalone license in the pinned archive. DCache.scala,
-  Bundles.scala and TLB.scala reference a missing LICENSE.Berkeley. This affects
-  review of both Shuttle variants, including cold/chipyard/shuttle and
-  cold/meta/shuttle.*.
-* CVA6 wrapper 187ed3c references LICENSE and LICENSE.SiFive in Scala headers
-  but neither file is in that archive. The CVA6 CPU license alone does not
-  resolve the wrapper's terms.
+**Keep the existing Git history private.** Earlier commits contain the
+removed Shuttle ports. Publish the checked archive or initialize a fresh
+repository from its extracted contents. Do not publish this checkout, its
+ancestors, tags, forks, tool caches or a previously built compiler. Rebuild
+tools from the public snapshot. This process does not rewrite history or
+retract previously distributed copies.
 
-Obtain confirmation of the applicable grants and notices before redistributing
-these portions, including embedded or translated copies. Exclude unresolved
-material from public releases until cleared. A build selecting another core
-can still embed these templates in its generator binary.
+The source checks verify indexed license hashes, lock coverage and required
+notices. They reject known external input hashes, excluded paths, binary and
+archive files and recognizable Shuttle or CVA6 wrapper definitions. The
+[external fingerprints](third_party/licenses/external.sha256) cover files
+over 64 bytes in the two pinned source archives. Update these and the
+[port hashes](cold/chipyard/shuttle/ports.lock) after any approved pin change.
+The public tree retains original integration code, tests and configuration
+examples. The CVA6 CPU and its separately licensed dependencies are distinct
+from the excluded Chipyard wrapper.
+
+Check generator and Chipyard RTL packages individually before release.
+
+```sh
+python3 scripts/release_licenses.py --product build/generators/chipyard.fcgen
+python3 scripts/release_licenses.py --product build/products/boom64
+```
+
+These checks reject review warnings, stale or missing inventories, checksum
+failures and known restricted hardware. They cannot identify all modified or
+renamed derivatives or establish rights to arbitrary input files. Review
+unrecognized and proprietary components separately. Do not ship a directory
+of mixed public and private products.
+
+## Optional external cores
+
+The default public matrix includes 11 standalone CPUs and 13 configurations
+per system mode with BOOM-64. Shuttle, Shuttle3 and CVA6 require explicit
+selection. No automatic download or ordinary cache fallback is allowed for
+the two unresolved archives. See the [upstream investigation](third_party/licenses/UNRESOLVED.md).
+
+Set `FC_EXTERNAL_CORES` to an absolute private directory containing only the
+authorized inputs you need. Use the exact archive hashes in
+[cold/chipyard/system.lock](cold/chipyard/system.lock).
+
+* `cva6-wrapper-187ed3cd126c68659f446c963599525c2bf58420.tgz` enables CVA6,
+  including the CVA6 generator preset and protocol-product examples.
+* `shuttle-cb9313d03637ca52d0ccf27ac8e986a0d454befb.tgz` enables the Scala
+  Shuttle reference. Native Shuttle also requires the separately authorized
+  C++ integration and Chisel ports at the relative paths in
+  [ports.lock](cold/chipyard/shuttle/ports.lock). The upstream tarball alone
+  does not provide these ports.
+
+```sh
+export FC_EXTERNAL_CORES=/absolute/private/core-inputs
+make hybrid-tools
+cold/native/build.sh --with-shuttle
+python3 cold/chipyard/build.py --cores shuttle shuttle3
+python3 cold/chipyard/build.py --cores cva6
+```
+
+The optional compiler lives under `.tools/private/shuttle`. The public
+compiler excludes that entry point. Keep optional products private, including
+archives containing an unused CVA6 preset. The checksums protect integrity
+and do not confer distribution rights.
 
 ## Releasing a generator or hardware product
 

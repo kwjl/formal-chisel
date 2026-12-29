@@ -112,7 +112,7 @@ def check(root, kind, width, java):
                                              "io.resp(i).miss := !do_refill ||"))
     changed = work / "changed"
     changed.mkdir()
-    cmd = [shuttle.TOOLS / "chisel", "--shuttle", work, work / "design", str(width),
+    cmd = [shuttle.compiler(), "--shuttle", work, work / "design", str(width),
            changed / "report.json", changed / "events.fcb"]
     subprocess.run(cmd, check=True)
     subprocess.run([shuttle.TOOLS / "direct", changed / "events.fcb", "fast"], cwd=changed, check=True)

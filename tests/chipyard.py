@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
 import ibex
 import sodor
-from build import NATIVE
+from build import public, NATIVE
 from verify_system import routed_ids
 
 
@@ -82,9 +82,9 @@ def check_native(tmp):
             raise AssertionError(f"Did not reject invalid selection {args}")
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)
     base = tmp / "native"
-    if {p.name for p in base.iterdir()} != set(NATIVE) or (tmp / "systems").exists():
+    if {p.name for p in base.iterdir()} != set(public(NATIVE)) or (tmp / "systems").exists():
         raise AssertionError("Unexpected output matrix")
-    for core in NATIVE:
+    for core in public(NATIVE):
         out = base / core
         info = json.loads((out / "manifest.json").read_text())
         files = (out / "filelist.f").read_text().splitlines()
@@ -104,7 +104,7 @@ def check_native(tmp):
         raise AssertionError("Published results from a failed proof")
     if log.exists():
         raise AssertionError(log.read_text())
-    print(f"PASS {len(NATIVE)} standalone builds with JVM launch blocked, ID routing and proof failure checks")
+    print(f"PASS {len(public(NATIVE))} standalone builds with JVM launch blocked, ID routing and proof failure checks")
 
 
 if __name__ == "__main__":

@@ -1,11 +1,14 @@
 # Shuttle tiles
 
+This optional integration needs [external inputs](../../../LICENSING.md#optional-external-cores).
 The native system builder accepts `shuttle` and `shuttle3`. Both generate a
 `ShuttleTile` with RV64, four 16-bit fetch slots, and respectively two or
 three retirement lanes. Build or test from the repository root.
 
 ```sh
+export FC_EXTERNAL_CORES=/absolute/private/core-inputs
 make hybrid-tools
+cold/native/build.sh --with-shuttle
 python3 cold/chipyard/build.py --native-system --cores shuttle shuttle3
 python3 tests/chipyard_shuttle.py
 ```
@@ -16,7 +19,7 @@ python3 tests/chipyard_shuttle.py
   `WithNShuttleCores` mixin, its auxiliary constructor, the tile and core
   parameters, and Rocket Chip's cache and branch predictor parameters.
   The outer native system replicates the resulting tile and supplies each hart's identity.
-* [Native Diplomacy](../../meta/shuttle.cpp) evaluates the cache client
+* The external native Diplomacy adapter evaluates the cache client
   declarations, connects the width widgets, buffers and crossbar from
   `common/Tile.scala`, and checks the resulting graph against the supported
   hardware. The RAM manager supports 64-byte coherent blocks. The two
@@ -42,7 +45,7 @@ python3 tests/chipyard_shuttle.py
   Some use generator-specific evaluators with restrictions on source
   structure and supported configurations. For instance, the Rocket Chip
   CSR evaluator reads Shuttle's custom `marchid` from `exu/Core.scala`.
-* [Main.nch](src/Main.nch) links two remaining native source ports to
+* External `Main.nch` links two remaining native source ports to
   129 Scala-derived classes and specializations per width. The compiler
   builds a fresh hierarchy of 193 or 196 instances. It sends the resulting
   commands to direct MLIR construction and CIRCT and writes the complete
@@ -52,7 +55,7 @@ python3 tests/chipyard_shuttle.py
 
 Support covers two pinned scalar configurations. The remaining source ports
 are `ShuttleCore` (one body per width) and `ShuttleDCache`.
-They use 174 shared [bundle schemas](src/Bundles.nch). These files originated
+They use 174 shared external bundle schemas in `Bundles.nch`. These files originated
 in a one-time migration using the Chisel command adapter in
 [Extract.scala](../../port/Extract.scala) and the constructor, connection
 and loop recovery in [lift.py](../../port/lift.py). Source locations appear

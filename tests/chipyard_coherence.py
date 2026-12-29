@@ -77,7 +77,7 @@ def boot(tmp: Path):
     system.namespace_rocket(mixed)
     bus = system.negotiate(mixed, pair, [bounds[k]["endSourceId"] for k in pair])
     handoff(mixed, bus, bounds)
-    for kind in ("boom3", "shuttle", "shuttle3", "vexii"):
+    for kind in ("boom3", "vexii", *(("shuttle", "shuttle3") if os.getenv("FC_EXTERNAL_CORES") else ())):
         homogeneous(tmp, kind)
 
 
