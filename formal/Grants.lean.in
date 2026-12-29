@@ -1,0 +1,150 @@
+import Buffers
+import Replay
+
+namespace NativeSystem.Grants
+open Buffers Replay
+set_option maxRecDepth 4096
+set_option maxHeartbeats 1000000
+
+@logic@
+
+theorem caps : capHW = (0#2,2#2,6#4) := by decide
+
+-- The param column of each queue is independent of all other fields
+-- (queue4D_roundtrip, queue3D_roundtrip). Arbitration and D source
+-- selection may withhold any beat. They cannot change its param.
+abbrev Lane := Queue (BitVec 2)
+def Zeroes (q : Lane) := ∀ v ∈ items q, v = 0
+
+private theorem preserves (q : Lane) (zero : Zeroes q) (v r : Bool) (value : BitVec 2)
+    (input : v → value = 0) :
+    let y := edge q false v r value
+    Zeroes y.next ∧ (y.valid → y.data = 0) := by
+  obtain ⟨_,head,next⟩ := fifo q v r value
+  constructor
+  · intro x hx
+    rw [next] at hx
+    rcases List.mem_append.mp hx with src | new
+    · split at src
+      · exact zero _ (List.mem_of_mem_tail src)
+      · exact zero _ src
+    · split at new
+      · rename_i fire
+        exact (List.mem_singleton.mp new).trans (input (Bool.and_eq_true _ _ |>.mp fire).2)
+      · contradiction
+  · intro valid
+    rw [if_pos valid] at head
+    exact zero _ (List.mem_of_mem_head? head.symm)
+
+structure State where
+  outer : Lane
+  inner : Lane
+  m : MState
+  s : SState
+  reg : QState
+  cmds : BitVec 4 → BitVec 5
+
+structure Signals where
+  valid : Bool
+  selected : Bool
+  outerReady : Bool
+  innerReady : Bool
+  grantGate : BitVec 1
+  i : MInputs
+  a : SInputs
+  b : QInputs
+
+def outD (s : State) (d : Signals) (rst : Bool) :=
+  edge s.outer rst d.valid d.outerReady capHW.1
+
+def inD (s : State) (d : Signals) (rst : Bool) :=
+  let p := outD s d rst
+  edge s.inner rst (d.selected && p.valid) d.innerReady p.data
+
+-- Evaluate queue, skid register and MSHR outputs in dependency order.
+-- Each watched queue entry sees the same pointers and control inputs.
+def drive (s : State) (d : Signals) (rst : Bool) : Cycle :=
+  let rsp := inD s d rst
+  let q := qOut s.reg d.b
+  let a := { d.a with
+    reset := BitVec.ofBool rst, _main_io_deq_valid := q.valid, _main_io_empty := q.empty,
+    _main_io_deq_bits_uop_mem_cmd := s.cmds s.reg.deq_ptr_value }
+  let front := sOut s.s a
+  let i := { d.i with
+    reset := BitVec.ofBool rst, io_mem_grant_bits_param := rsp.data,
+    io_mem_grant_valid := d.grantGate &&& BitVec.ofBool rsp.valid,
+    _rpq_io_enq_ready := q.ready, _rpq_io_deq_valid := front.valid,
+    _rpq_io_deq_bits_uop_mem_cmd := front.cmd, _rpq_io_empty := front.empty }
+  let o := mOut s.m i
+  let a := { a with io_deq_ready := o.deq }
+  let b := { d.b with
+    reset := BitVec.ofBool rst, io_enq_valid := o.enq,
+    io_enq_bits_uop_mem_cmd := i.io_req_uop_mem_cmd, io_deq_ready := (sOut s.s a).pull }
+  ⟨s.m,i,s.s,a,fun k => {s.reg with watched := s.cmds k},b⟩
+
+theorem connections (s : State) (d : Signals) (rst : Bool) : wired (drive s d rst) := by
+  exact ⟨fun _ => ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩,
+    s.reg.deq_ptr_value,rfl,rfl⟩
+
+def after (s : State) (d : Signals) (rst : Bool) : State :=
+  let x := drive s d rst
+  let q := fun k => qStep (x.q k) (atSlot x k)
+  ⟨(outD s d rst).next,(inD s d rst).next,mStep x.m x.i,sStep x.s x.a,
+    q 0,fun k => (q k).watched⟩
+
+def state (start : State) (stream : Nat → Signals) : Nat → State
+  | 0 => start
+  | n+1 => after (state start stream n) (stream n) (decide (n = 0))
+
+def cycle (start : State) (stream : Nat → Signals) (t : Nat) :=
+  drive (state start stream t) (stream t) (decide (t = 0))
+
+theorem clocks (s : State) (d : Nat → Signals) (n : Nat) :
+    advance (cycle s d n) (cycle s d (n+1)) := by
+  exact ⟨rfl,rfl,fun _ => rfl⟩
+
+theorem caps_reached (s : State) (d : Nat → Signals) (t : Nat) :
+    let y := cycle s d (t+1)
+    y.i.io_mem_grant_valid = 1 → y.i.io_mem_grant_bits_param = 0 := by
+  have good : ∀ n, Zeroes (state s d (n+1)).outer ∧ Zeroes (state s d (n+1)).inner := by
+    intro n
+    induction n with
+    | zero =>
+      constructor <;> intro v hv
+      · change v ∈ items (edge _ true _ _ _).next at hv
+        rw [flush] at hv
+        contradiction
+      · change v ∈ items (edge _ true _ _ _).next at hv
+        rw [flush] at hv
+        contradiction
+    | succ n ih =>
+      have first := preserves _ ih.1 (d (n+1)).valid (d (n+1)).outerReady capHW.1
+        (fun _ => by simp [caps])
+      exact ⟨first.1,(preserves _ ih.2 ((d (n+1)).selected && (outD (state s d (n+1)) (d (n+1)) false).valid)
+        (d (n+1)).innerReady _ (fun h => first.2 (Bool.and_eq_true _ _ |>.mp h).2)).1⟩
+  dsimp only
+  intro valid
+  let x := state s d (t+1)
+  let i := d (t+1)
+  have first := preserves _ (good t).1 i.valid i.outerReady capHW.1 (fun _ => by simp [caps])
+  have ok : (inD x i false).valid = true := by
+    have gate (g : BitVec 1) (v : Bool) (h : g &&& BitVec.ofBool v = 1) : v = true := by bv_decide
+    exact gate i.grantGate _ valid
+  exact (preserves _ (good t).2 (i.selected && (outD x i false).valid) i.innerReady
+    (outD x i false).data (fun h => first.2 (Bool.and_eq_true _ _ |>.mp h).2)).2 ok
+
+-- Neither grant authority nor replay queue connectivity is a premise.
+-- The source match and kill masks may suppress any number of beats.
+theorem replay_safe (s : State) (d : Nat → Signals) (t : Nat) :
+    let a := cycle s d (t+1)
+    let o := mOut a.m a.i
+    (a.m.state = 12 → a.i.io_replay_ready = 1 → a.i._rpq_io_deq_valid = 1 →
+      writes a.i._rpq_io_deq_bits_uop_mem_cmd → o.hit = 1 ∧ 2 ≤ a.m.new_coh_state) ∧
+    (2 ≤ (cycle s d (t+2)).m.new_coh_state → 2 ≤ a.m.new_coh_state ∨ o.done = 1 ∨
+      (a.m.state = 0 ∧ a.i.io_req_pri_val = 1 ∧ a.i.io_req_tag_match = 1 ∧
+       2 ≤ a.i.io_req_old_meta_coh_state)) := by
+  obtain ⟨event,allowed,permission⟩ := authority (cycle s d)
+    (fun n => connections (state s d n) (d n) _) (clocks s d) rfl (fun _ => rfl) (caps_reached s d) t
+  exact ⟨fun phase r v w => allowed (event.mpr ⟨phase,r,v,w⟩), permission⟩
+
+end NativeSystem.Grants

@@ -1,0 +1,100 @@
+import Std
+
+namespace NativeSystem.Buffers
+set_option maxRecDepth 4096
+@logic@
+
+structure Queue (α : Type) where
+  enq : Bool
+  deq : Bool
+  full : Bool
+  ram : Bool → α
+
+variable {α : Type}
+
+def items (q : Queue α) : List α :=
+  if q.enq != q.deq then [q.ram q.deq]
+  else if q.full then [q.ram q.deq, q.ram (!q.deq)] else []
+
+structure Port (α : Type) where
+  accept : Bool
+  valid : Bool
+  data : α
+  next : Queue α
+
+def bit (x : BitVec 1) := x.getLsbD 0
+
+def edge (q : Queue α) (rst v r : Bool) (data : α) : Port α :=
+  let (e,d,f,a,b,ra,wa,we) := fifoHW (BitVec.ofBool q.enq) (BitVec.ofBool q.deq)
+    (BitVec.ofBool q.full) (BitVec.ofBool rst) (BitVec.ofBool v) (BitVec.ofBool r)
+  ⟨bit a, bit b, q.ram (bit ra),
+    ⟨bit e, bit d, bit f, fun i => if bit we && bit wa == i then data else q.ram i⟩⟩
+
+theorem fifo (q : Queue α) (v r : Bool) (data : α) :
+    let y := edge q false v r data
+    let xs := items q
+    y.accept = decide (xs.length < 2) ∧
+    (if y.valid then some y.data else none) = xs.head? ∧
+    items y.next = (if r then xs.tail else xs) ++ (if y.accept && v then [data] else []) := by
+  obtain ⟨e,d,f,m⟩ := q
+  cases e <;> cases d <;> cases f <;> cases v <;> cases r <;> simp [edge,items,fifoHW,bit,BitVec.ofBool]
+
+theorem flush (q : Queue α) (v r : Bool) (data : α) :
+    items (edge q true v r data).next = [] := by
+  obtain ⟨e,d,f,m⟩ := q
+  cases e <;> cases d <;> cases f <;> cases v <;> cases r <;> simp [edge,items,fifoHW,bit,BitVec.ofBool]
+
+
+def send (v r : Bool) (data : α) : List α := if v && r then [data] else []
+
+theorem balance (q : Queue α) (v r : Bool) (data : α) :
+    let y := edge q false v r data
+    send y.valid r y.data ++ items y.next = items q ++ send y.accept v data := by
+  let y := edge q false v r data
+  obtain ⟨_,head,next⟩ := fifo q v r data
+  dsimp only
+  rw [next,← List.append_assoc]
+  congr 1
+  cases r
+  · simp [send]
+  · cases h : items q with
+    | nil => rw [h] at head; split at head <;> simp_all [send]
+    | cons x xs => rw [h] at head; split at head <;> simp_all [send]
+
+variable {β : Type}
+
+structure Pipe (α β : Type) where
+  first : Queue α
+  last : Queue β
+
+def queued (f : α → β) (q : Pipe α β) := items q.last ++ (items q.first).map f
+
+def tick (f : α → β) (q : Pipe α β) (v r : Bool) (d : α) :=
+  let a := edge q.first false v (decide ((items q.last).length < 2)) d
+  let b := edge q.last false a.valid r (f a.data)
+  (send a.accept v (f d),send b.valid r b.data,Pipe.mk a.next b.next)
+
+-- The transparent B/C/E middle link may resize a source identifier or
+-- discard unused fields. A delayed beat stays in order across *both*
+-- RAMs, even with simultaneous backpressure at either end.
+theorem two_buffers (f : α → β) (q : Pipe α β) (v r : Bool) (d : α) :
+    let y := tick f q v r d
+    y.2.1 ++ queued f y.2.2 = queued f q ++ y.1 := by
+  let ready := decide ((items q.last).length < 2)
+  let a := edge q.first false v ready d
+  let b := edge q.last false a.valid r (f a.data)
+  have forward := balance q.last a.valid r (f a.data)
+  have can : b.accept = ready := (fifo q.last a.valid r (f a.data)).1
+  change send b.valid r b.data ++ items b.next = items q.last ++ send b.accept a.valid (f a.data) at forward
+  have through := congrArg (List.map f) (balance q.first v ready d)
+  have map (v r : Bool) (x : α) : (send v r x).map f = send v r (f x) := by
+    unfold send; split <;> rfl
+  rw [List.map_append,List.map_append,map,map] at through
+  change send b.valid r b.data ++ (items b.next ++ (items a.next).map f) =
+    (items q.last ++ (items q.first).map f) ++ send a.accept v (f d)
+  have swap : send ready a.valid (f a.data) = send a.valid ready (f a.data) := by
+    unfold send; rw [Bool.and_comm]
+  rw [← List.append_assoc,forward,can,swap,List.append_assoc,List.append_assoc]
+  exact congrArg (items q.last ++ ·) through
+
+end NativeSystem.Buffers

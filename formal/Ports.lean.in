@@ -27,6 +27,32 @@ theorem gates (phase : BitVec 4) (probe inv own iFire active eFire bad : BitVec 
   unfold gatesHW Index at *
   bv_decide
 
+-- Prove all index comparisons at the actual transaction width. Checking
+-- the complete response tag is necessary when DEPTH is less than 16.
+theorem decode (phase : BitVec 4) (evict hart take isC cont : BitVec 1)
+    (op : BitVec 3) (entry m t : Index) (tag : BitVec 4) :
+    let d := decodeHW phase evict hart take isC cont op entry m t tag
+    (d.1 = 1 ↔ phase = 1 ∧ evict = isC ∧ hart = 1) ∧
+    (isC = 1 → cont = 0 → op = 4 → d.2.1 = 1) ∧
+    (d.2.2.1 = 1 ↔ isC = 1 ∧ op.getLsbD 1 = false ∧ cont = 0) ∧
+    (d.2.2.2.1 = 1 ↔ phase = 0) ∧
+    (d.2.2.2.2.1 = 1 ↔ entry = t) ∧
+    (d.2.2.2.2.2.1 = 1 ↔ take = 1 ∧ d.2.1 = 0 ∧ d.2.2.2.2.1 = 1 ∧ cont = 0) ∧
+    (d.2.2.2.2.2.2.1 = 1 ↔ m = t) ∧
+    d.2.2.2.2.2.2.2.1 = m.setWidth 4 ∧
+    (d.2.2.2.2.2.2.2.2 = 1 ↔ phase = 4 ∧ tag = t.setWidth 4) := by
+  unfold decodeHW Index at *
+  bv_decide
+
+theorem handshake (ba sent ia da reset br ir dr ack same : BitVec 1) (b j : Index) :
+    let c := crossHW ba sent ia da reset br ir dr ack same b j
+    reset = 0 →
+    (c.1 = 1 ↔ ack = 1 ∧ same = 1 ∧ ba = 1 ∧ b = j ∧ (sent = 1 ∨ br = 1)) ∧
+    (c.2.1 = 1 ↔ ia = 1 ∧ ir = 1) ∧
+    (da = 1 → c.2.2 = dr) := by
+  unfold crossHW Index at *
+  bv_decide
+
 theorem entry_ok (collecting free : Mask) :
     let e := entryHW collecting free
     (e.2 = 1 ↔ collecting ≠ 0) ∧ (e.2 = 1 → pressed collecting e.1) ∧

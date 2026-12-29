@@ -1,0 +1,153 @@
+import Std
+
+namespace NativeSystem.Data
+set_option maxHeartbeats 2500000
+set_option maxRecDepth 4096
+
+-- CONES
+
+abbrev Way := BitVec 3
+abbrev Row := BitVec 8
+abbrev Beat := BitVec 128
+abbrev Memory := Way → Row → Beat
+
+structure Writes where
+  store : BitVec 1
+  ways : BitVec 8
+  addr : BitVec 40
+  word : BitVec 64
+  refill : BitVec 1
+  fillWays : BitVec 8
+  fillAddr : BitVec 12
+  fillData : Beat
+
+def update (w : Writes) (k : Way) (row : Row) (old : Beat) :=
+  writeHW w.store w.ways w.addr w.word w.refill w.fillWays w.fillAddr w.fillData k row old
+
+def tick (m : Memory) (w : Writes) : Memory := fun k r => (update w k r (m k r)).2
+
+def merged (addr : BitVec 40) (word : BitVec 64) (old : Beat) : Beat :=
+  if addr.getLsbD 3 then word ++ old.extractLsb' 0 64 else old.extractLsb' 64 64 ++ word
+
+def selected (ways : BitVec 8) (k : Way) : Bool := (ways >>> (0#5 ++ k)).getLsbD 0
+
+def applyWrite (k : Way) (row : Row) (old : Beat) (w : Writes) :=
+  if w.store = 1 then
+    if selected w.ways k ∧ row = w.addr.extractLsb' 4 8 then merged w.addr w.word old else old
+  else if w.refill = 1 ∧ selected w.fillWays k ∧ row = w.fillAddr.extractLsb' 4 8
+    then w.fillData else old
+
+-- Each of eight physical ways and 256 rows. A concurrent S3 write
+-- backpressures the MSHR refill even if the two addresses differ.
+theorem write_step (w : Writes) (k : Way) (row : Row) (old : Beat) :
+    let v := update w k row old
+    v.1 = ~~~w.store ∧
+    v.2 = applyWrite k row old w := by
+  unfold update writeHW applyWrite selected merged
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+
+def byteMask (addr : BitVec 40) (size : BitVec 2) : BitVec 64 :=
+  let mask : BitVec 64 := if size = 0 then 0xff else if size = 1 then 0xffff
+                          else if size = 2 then 0xffffffff else 0xffffffffffffffff
+  mask <<< (addr.extractLsb' 0 3 ++ 0#3)
+
+-- The supplied store operand is in its S2 byte positions. The old word
+-- includes the BOOM bypass path. No identity with raw RAM is presumed.
+theorem aligned_store (addr : BitVec 40) (size : BitVec 2) (cmd : BitVec 5)
+    (old data : BitVec 64) (store : cmd = 1 ∨ cmd = 7 ∨ cmd = 4)
+    (aligned : (addr.extractLsb' 0 3 &&& ((1#3 <<< size) - 1)) = 0) :
+    storeHW addr size cmd old data =
+      (old &&& ~~~byteMask addr size) ||| (data &&& byteMask addr size) := by
+  unfold storeHW byteMask
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+
+-- Select the youngest matching store to the same 64-bit word. This is
+-- the old operand registered for the next S3 write, including an AMO.
+theorem bypass (addr a b c : BitVec 40) (d : Beat) (u v w : BitVec 1)
+    (x y z : BitVec 64) :
+    forwardHW addr d u a x v b y w c z =
+      (if u = 1 ∧ a.extractLsb' 3 37 = addr.extractLsb' 3 37 then x
+       else if v = 1 ∧ b.extractLsb' 3 37 = addr.extractLsb' 3 37 then y
+       else if w = 1 ∧ c.extractLsb' 3 37 = addr.extractLsb' 3 37 then z
+       else if addr.getLsbD 3 then d.extractLsb' 64 64 else d.extractLsb' 0 64) := by
+  unfold forwardHW
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+
+structure Requests where
+  idx : BitVec 6
+  count : BitVec 3
+  ways : BitVec 8
+  valid : BitVec 1
+  metaReady : BitVec 1
+  replay : BitVec 1
+  replayAddr : BitVec 40
+  lsu : BitVec 1
+  lane : BitVec 1
+  lsuAddr : BitVec 40
+  responding : BitVec 1
+  lsuReady : BitVec 1
+  probe : BitVec 1
+  miss : BitVec 1
+  replayWays : BitVec 8
+  missWays : BitVec 8
+  hits : BitVec 8
+
+def read (q : Requests) :=
+  readHW q.idx q.count q.ways q.valid q.metaReady q.replay q.replayAddr
+    q.lsu q.lane q.lsuAddr q.responding q.lsuReady q.probe q.miss q.replayWays q.missWays q.hits
+
+theorem read_step (q : Requests) :
+    let v := read q
+    v.1 = (q.metaReady &&& ~~~q.replay) ∧
+    (q.valid = 1 → v.1 = 1 → v.2.1 = 1 ∧
+     v.2.2.1 = q.idx ++ q.count.extractLsb' 0 2 ∧ v.2.2.2 = q.ways) := by
+  unfold read readHW
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+
+def mux (mask : BitVec 8) (d : Way → Beat) :=
+  muxHW mask (d 0) (d 1) (d 2) (d 3) (d 4) (d 5) (d 6) (d 7)
+
+theorem one_hot_data (k : Way) (d : Way → Beat) :
+    mux (1#8 <<< k) d = d k := by
+  have cases : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by
+    bv_decide
+  rcases cases with h|h|h|h|h|h|h|h <;> subst k <;> simp [mux, muxHW]
+
+-- Edge t+1 registers the SRAM address and enable while writing the
+-- memory. Edge t+2 registers the corresponding data and S2 way mask.
+-- A write on t+2 is too late to affect this sample.
+def response (m : Memory) (w : Writes) (q : Requests) (disabled : Way → Beat) :=
+  let r := read q
+  mux r.2.2.2 (fun k => if r.2.1 = 1 then tick m w k r.2.2.1 else disabled k)
+
+theorem writeback (m : Memory) (w : Writes) (q : Requests) (disabled : Way → Beat)
+    (k : Way) (valid : q.valid = 1) (ready : (read q).1 = 1)
+    (one : q.ways = 1#8 <<< k) :
+    response m w q disabled = tick m w k (q.idx ++ q.count.extractLsb' 0 2) := by
+  obtain ⟨en, addr, ways⟩ := (read_step q).2 valid ready
+  unfold response
+  dsimp only
+  rw [ways, one, one_hot_data, en, addr, if_pos rfl]
+
+-- Arbitrarily long histories, including writes to other addresses,
+-- competing refill requests, and the simultaneous write on the read edge.
+private theorem history (m : Memory) (ws : List Writes) (k : Way) (r : Row) :
+    ws.foldl tick m k r = ws.foldl (applyWrite k r) (m k r) := by
+  induction ws generalizing m with
+  | nil => rfl
+  | cons w ws ih =>
+    rw [List.foldl_cons, List.foldl_cons, ih]
+    unfold tick
+    rw [(write_step w k r (m k r)).2]
+
+theorem provenance (m : Memory) (ws : List Writes) (w : Writes)
+    (q : Requests) (disabled : Way → Beat) (k : Way)
+    (valid : q.valid = 1) (ready : (read q).1 = 1) (one : q.ways = 1#8 <<< k) :
+    let r := q.idx ++ q.count.extractLsb' 0 2
+    response (ws.foldl tick m) w q disabled =
+      (ws ++ [w]).foldl (applyWrite k r) (m k r) := by
+  dsimp only
+  rw [writeback _ _ _ _ k valid ready one, ← history, List.foldl_append]
+  rfl
+
+end NativeSystem.Data

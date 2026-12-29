@@ -33,7 +33,8 @@ def write(path, obj):
 def check_fabric_proofs(product):
     manifest = data(product / "manifest.json")
     assert manifest["top"] == "NativeSystem"
-    expected = native_system.FABRIC_PROOFS | native_system.CACHE_PROOFS | {"Platform.lean"}
+    tiles = data(product / "fabric.json")["tiles"]
+    expected = native_system.FABRIC_PROOFS | native_system.cache_proofs(tiles) | {"Platform.lean"}
     if "NativeAXI4TL.sv" in manifest["rtl"]:
         expected.add("Bridge.lean")
     assert sorted(expected) == sorted(manifest["lean"])
@@ -43,7 +44,14 @@ def check_fabric_proofs(product):
                           ("CacheLive", "read_returns"), ("Bridge", "burst_service"),
                           ("Isolation", "isolated"), ("Isolation", "no_early_response"),
                           ("Coherence", "handoff"), ("Coherence", "read_from_A"),
-                          ("Coherence", "write_from_C")):
+                          ("Coherence", "write_from_C"), ("Wiring", "connected"),
+                          ("Permission", "metadata_step"), ("Probe", "dirty_barrier"),
+                          ("Buffers", "fifo"), ("Xbar", "route"), ("Private", "invalidate"),
+                          ("Data", "writeback"), ("Eviction", "release_data"),
+                          ("Eviction", "dirty_response"), ("Eviction", "dirty_revoke"),
+                          ("Grants", "replay_safe"), ("Replay", "authority"),
+                          ("Probe", "wired_dirty"), ("Private", "revoke_history"),
+                          ("Private", "miss_until_install"), ("Buffers", "two_buffers")):
         if name + ".lean" in expected:
             assert f"theorem {theorem} " in (product / (name + ".lean")).read_text()
     for name in manifest["lean"]:

@@ -9,6 +9,7 @@ def certificate(out):
         FORMAL,
         bits,
         cone,
+        declarations,
         equation,
         next_state,
         one,
@@ -174,6 +175,129 @@ def certificate(out):
         body,
     )
 
+    # The winner side of the C response and the real I/D handshake
+    # signals must be the same ones used by the port state machine.
+    hit = one(r"^            if \(take && (c_ack && [^;\n]+)\)$", sv)
+    cross = constants
+    for code, stem in (
+        ("b", "auto_buffer_out_b"),
+        ("i", "inv"),
+        ("d", "auto_buffer_out_d"),
+    ):
+        cross += f"wire {stem}_valid = " + equation(sv, f"{stem}_valid[h]") + ";\n"
+        cross += wire(sv, code + "_fire").replace("[N-1:0] ", "") + "\n"
+        cross = replace(cross, [(stem + "_ready", code + "_ready")])
+    cross += match + "\nassign hit = " + hit + ";\n"
+    cross += "assign snoop = i_fire; assign accept_d = d_fire;\n"
+    cross = replace(
+        cross,
+        [(k, v) for k, v in links if k in cross]
+        + [
+            ("b_active[src]", "b_active_q"),
+            ("b_sent[src]", "b_sent_q"),
+            ("b_fire[src]", "b_fire"),
+            ("b_slot[src]", "b_slot_q"),
+            ("addr[31:6] == line[b_slot_q]", "line_match"),
+        ],
+    )
+    handshakes = cone(
+        "crossHW",
+        {
+            **bits(
+                "b_active_q b_sent_q i_active_q d_active_q reset b_ready i_ready d_ready c_ack line_match"
+            ),
+            "b_slot_q": w,
+            "t": w,
+        },
+        bits("hit snoop accept_d"),
+        cross,
+    )
+
+    # Scalarize both lookups *after* the full tag equality. A response
+    # evaluated at r=t reads this slot's state. The assignment to hart_q
+    # is a single write under the fresh-accept path of the same process.
+    context = process(sv, "contexts")
+    allocate = one(
+        r"^          if \((take && !clean_reply && [^\n]+)\) begin\n"
+        r"            if \(continuation\) begin\n.*?"
+        r"^            end else begin\n              hart_q <= src;",
+        context,
+    )
+    if len(re.findall(r"\bhart_q\s*<=", context)) != 1:
+        raise ValueError("unexpected hart_q writer")
+    issue_sel = one(
+        r"^          if \(valid && ready && ([^\n]+)\) state_q <= WAIT_MEM;", context
+    )
+    resp_sel = one(r"^          if \(resp_valid && ([^\n]+)\) begin$", context)
+    collection = replace(
+        wire(sv, "collecting"),
+        [("[DEPTH-1:0] ", ""), ("c_collect[src]", "cc"), ("a_collect[src]", "ac")],
+    )
+    control = constants + one(r"^  (localparam \[3:0\] FREE=[^;]+;)", sv) + "\n"
+    control += "\n".join(
+        wire(sv, k) for k in ("r", "matching_response", "c_ack", "clean_reply")
+    )
+    control += f"""
+wire ac = {equation(sv, "a_collect[h][t]")};
+wire cc = {equation(sv, "c_collect[h][t]")};
+{collection}
+assign continued = collecting;
+assign clean = clean_reply;
+assign reply = c_ack;
+assign free_bit = {equation(sv, "free_slots[t]")};
+assign choose = {allocate.split("&& ")[-1]};
+assign capture = ({allocate}) && !continuation;
+assign mem_sel = {issue_sel};
+assign tag = {equation(sv, "tag")};
+assign matched = {resp_sel};
+"""
+    control = replace(
+        control,
+        [
+            ("state[r]", "phase"),
+            ("state[t]", "phase"),
+            ("eviction[t]", "evict"),
+            ("hart[t] == H'(h)", "same_hart"),
+        ],
+    )
+    decode = cone(
+        "decodeHW",
+        {
+            "phase": 4,
+            **bits("evict same_hart take is_c continuation"),
+            "op": 3,
+            "entry": w,
+            "m": w,
+            "t": w,
+            "resp_tag": 4,
+        },
+        {
+            **bits("continued clean reply free_bit choose capture mem_sel"),
+            "tag": 4,
+            "matched": 1,
+        },
+        control,
+    )
+
+    # The register enables for the directory are derived from the
+    # selected input transaction, including invalid atomic detection.
+    request = declarations(sv) + "\n".join(
+        wire(sv, k) for k in ("new_request", "grant", "invalid_atomic", "invalid")
+    )
+    install = cone(
+        "installHW",
+        {
+            **bits("take continuation clean_reply is_c corrupt"),
+            "op": 3,
+            "at": 6,
+            "sz": 4,
+            "addr": 32,
+        },
+        bits("fresh acquire bad_request"),
+        request
+        + "\nassign fresh = new_request; assign acquire = grant; assign bad_request = invalid;",
+    )
+
     # The memory interlock shares a process with unrelated directory writes.
     # Only the selected cursor, held slot and busy bit are state for this cone.
     busy_reset = one(r"^      (mem_busy <= [^;]+;\n      cursor <= [^;]+;)", sv)
@@ -196,7 +320,10 @@ def certificate(out):
     return (
         (FORMAL / "Ports.lean.in")
         .read_text()
-        .replace("@cones@", pick + entry + ports + memory + gates)
+        .replace(
+            "@cones@",
+            pick + entry + ports + memory + gates + handshakes + decode + install,
+        )
         .replace("@depth@", str(depth))
         .replace("@ptr@", str(w))
     )

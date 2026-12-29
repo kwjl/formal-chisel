@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
 from build import NATIVE_SYSTEM, SYSTEM
-from native_system import CACHE_PROOFS, FABRIC_PROOFS, certificate
+from native_system import BOOM_PROOFS, FABRIC_PROOFS, cache_proofs, certificate
 from sources import circt_verilog
 
 
@@ -88,11 +88,11 @@ def test(tmp, simulate):
         info = json.loads((out / "manifest.json").read_text())
         if "Platform.lean" not in info["lean"] or info["mode"] != "native-systems":
             raise AssertionError("Unverified manifest")
-        shared = FABRIC_PROOFS | CACHE_PROOFS
+        shared = FABRIC_PROOFS | cache_proofs(json.loads((out / "fabric.json").read_text())["tiles"])
         expected = set(shared) if "NativeFabric.sv" in info["rtl"] else set()
         if "NativeAXI4TL.sv" in info["rtl"]:
             expected.add("Bridge.lean")
-        if (shared | {"Bridge.lean"}).intersection(info["lean"]) != expected:
+        if (shared | BOOM_PROOFS | {"Bridge.lean"}).intersection(info["lean"]) != expected:
             raise AssertionError(f"Wrong fabric proofs for {out.name}")
         for name, digest in info["sha256"].items():
             with (out / name).open("rb") as f:

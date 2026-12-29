@@ -37,16 +37,44 @@ def GrantAck (s : Slot) (p : Pins) (n : Slot) : Prop :=
     (s.state_q = 7 → p.ack = 0 → n.state_q = 7) ∧
     n.acquire_q = 1 ∧ (n.acked_q = 1 ↔ s.acked_q = 1 ∨ p.ack = 1)
 
-theorem rules (s : Slot) (p : Pins) :
-    let n := tick s p
+def Rules (s : Slot) (p : Pins) (n : Slot) : Prop :=
     (p.reset = 1 → n.state_q = 0) ∧
     (Legal s p → Frame s p n ∧ (p.reset = 0 →
       (s.state_q = 2 → Probes s p n) ∧
       (Fresh p → p.is_c = 0 ∧ (p.op = 6 ∨ p.op = 7) ∧ p.atomic = 0 →
         p.corrupt = 0 ∧ p.addr.getLsbD 31 = true ∧ p.sz = 6 → Grant p n) ∧
-      (s.acquire_q = 1 → (s.state_q = 5 ∨ s.state_q = 6 ∨ s.state_q = 7) → GrantAck s p n))) := by
-  unfold Legal Frame Early Probes Grant GrantAck Fresh line tick slotHW
-  bv_decide
+      (s.acquire_q = 1 → (s.state_q = 5 ∨ s.state_q = 6 ∨ s.state_q = 7) → GrantAck s p n)))
+
+def Aligned (p : Pins) : Prop :=
+  (p.sz = 6 → p.addr.extractLsb' 0 6 = 0) ∧
+  (p.sz = 5 → p.addr.extractLsb' 0 5 = 0)
+
+def InLine (s : Slot) : Prop :=
+  s.state_q ≠ 0 → s.beat_q ≤ s.last_q ∧
+    (s.last_q = 0 ∨ (s.last_q = 1 ∧ s.base_q.extractLsb' 0 5 = 0) ∨
+      s.base_q.extractLsb' 0 6 = 0)
+
+def LineStep (s : Slot) (p : Pins) (v : Slot) : Prop :=
+  InLine s → (Fresh p → Aligned p) →
+  InLine v ∧ (Fire p ∨ (s.state_q = 4 ∧ ¬Returned p) → v.state_q = 4)
+
+namespace Check
+
+-- Share one hardware expansion across the two universal slot laws.
+theorem rules (s : Slot) (p : Pins) :
+    Rules s p (tick s p) ∧ (Legal s p → p.reset = 0 → LineStep s p (tick s p)) := by
+  unfold Rules LineStep Legal Frame Early Probes Grant GrantAck Fresh Aligned InLine line
+    Fire Returned tick slotHW
+  slot_decide
+
+end Check
+
+theorem rules (s : Slot) (p : Pins) : Rules s p (tick s p) := (Check.rules s p).1
+
+theorem slot_step (s : Slot) (p : Pins) (legal : Legal s p) (run : p.reset = 0)
+    (ok : InLine s) (alignment : Fresh p → Aligned p) :
+    InLine (tick s p) ∧ (Fire p ∨ (s.state_q = 4 ∧ ¬Returned p) → (tick s p).state_q = 4) :=
+  (Check.rules s p).2 legal run ok alignment
 
 theorem frame (s : Slot) (p : Pins) (h : Legal s p) : Frame s p (tick s p) :=
   ((rules s p).2 h).1
@@ -74,7 +102,7 @@ theorem preserve (a b x y : Slot) (p q : Pins) (ha : Frame a p x) (hb : Frame b 
   unfold Fresh at ha hb hs
   unfold Early at ha hb h ⊢
   unfold line at ha hb h ⊢
-  bv_decide
+  slot_decide
 
 inductive Reachable : Slot → Slot → Prop
   | reset (s t : Slot) (p q : Pins) (hp : p.reset = 1) (hq : q.reset = 1) :
@@ -100,25 +128,6 @@ theorem reduction (s : Slot) (addr : BitVec 32) (op : BitVec 3)
       (s.state_q ≠ 0 → s.eviction_q = 0 → hart = 1 → atm = 1 → busy = 0)) ∧
     (actual.2.1 = 1 → projected.2.1 = 1 ∧ (op ≠ 4 → free = 1)) := by
   unfold admissionHW
-  bv_decide
-
-
-def Aligned (p : Pins) : Prop :=
-  (p.sz = 6 → p.addr.extractLsb' 0 6 = 0) ∧
-  (p.sz = 5 → p.addr.extractLsb' 0 5 = 0)
-
-def InLine (s : Slot) : Prop :=
-  s.state_q ≠ 0 → s.beat_q ≤ s.last_q ∧
-    (s.last_q = 0 ∨ (s.last_q = 1 ∧ s.base_q.extractLsb' 0 5 = 0) ∨
-      s.base_q.extractLsb' 0 6 = 0)
-
-theorem slot_step (s : Slot) (p : Pins) (legal : Legal s p) (run : p.reset = 0)
-    (ok : InLine s) (alignment : Fresh p → Aligned p) :
-    InLine (tick s p) ∧ (Fire p ∨ (s.state_q = 4 ∧ ¬Returned p) → (tick s p).state_q = 4) := by
-  unfold Legal at legal
-  unfold Fresh Aligned at alignment
-  unfold InLine at ok
-  unfold InLine Fire Returned tick slotHW
-  bv_decide
+  slot_decide
 
 end FabricRTL

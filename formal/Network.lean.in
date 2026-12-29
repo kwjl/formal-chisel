@@ -2,6 +2,8 @@ import Routing
 import Selection
 import Progress
 import AXILive
+import Transaction
+import Directory
 
 namespace NativeSystem.FabricRTL
 set_option maxHeartbeats 3000000
@@ -9,49 +11,411 @@ set_option maxRecDepth 4096
 abbrev Client := Fin @n@
 abbrev Id := Ports.Index
 
--- Each projection observes one bit of the two snoop masks. Phase,
--- address, request, D selection and memory signals are shared. Connect
--- every slot to every arbiter without assuming Legal, Shared or service.
-structure Network where
+-- Slot arrays are shared. Only the snoop and invalidate masks are
+-- projected for a particular client in the scalar transition circuit.
+def observe (s : Nat → Id → Slot) (b i : Client → Nat → Id → BitVec 1)
+    (h : Client) (n : Nat) (j : Id) : Slot :=
+  {s n j with probes_q := b h n j, invalidates_q := i h n j}
+
+def saved (s : Slot) (p : Pins) (old data : BitVec 128) (k : BitVec 2) :=
+  if s.state_q = 4 ∧ s.beat_q = k then
+    (sectorHW old data 0 p.resp_valid p.resp_match s.write_op_q s.payload_q s.mask_q
+      s.base_q 0 s.response_q s.denied_q 1 s.exclusive_q).1
+  else old
+
+def outgoing (s : Slot) (cell : BitVec 128 × BitVec 16) :=
+  sectorHW 0 0 0 0 0 s.write_op_q cell.1 cell.2 s.base_q s.beat_q
+    s.response_q s.denied_q 0 s.exclusive_q
+
+def handshake (q : Ports.State) (p : Ports.Pins) (j : Id) :=
+  Ports.crossHW q.b_active_q q.b_sent_q q.i_active_q q.d_active_q p.reset
+    p.b_ready p.i_ready p.d_ready p.c_ack p.line_match q.b_slot_q j
+
+structure EPort where
+  fire : BitVec 1
+  bad : BitVec 1
+  sink : BitVec 4
+
+def gateBus (s : Slot) (q : Ports.State) (p : Ports.Pins) (j : Id)
+    (h owner : Client) (d : Ports.State) (e : EPort) :=
+  Ports.gatesHW s.state_q s.probes_q s.invalidates_q (BitVec.ofBool (owner == h))
+    (handshake q p j).2.1 d.d_active_q e.fire e.bad j q.i_slot_q d.d_slot_q e.sink
+
+-- Equalities only at the cut pins of the translated cones. The D/E
+-- paths use the saved hart index. I and B use the watched client.
+structure PortNets (s : Slot) (u : Pins) (q : Ports.State) (p : Ports.Pins) (j : Id)
+    (h owner : Client) (d : Ports.State) (dp : Ports.Pins) (e : EPort) : Prop where
+  issue : Ports.pressed p.issuable j ↔ (gateBus s q p j h owner d e).2.1 = 1
+  b : Ports.pressed p.b_req j ↔ (gateBus s q p j h owner d e).2.2.1 = 1
+  i : Ports.pressed p.i_req j ↔ (gateBus s q p j h owner d e).2.2.2.1 = 1
+  req : Ports.pressed p.d_req j ↔ (gateBus s q p j h owner d e).2.2.2.2.1 = 1
+  snoop : u.snooped = (gateBus s q p j h owner d e).2.2.2.2.2.1
+  sel : u.selected = (gateBus s q p j h owner d e).2.2.2.2.2.2.2.1
+  ack : u.ack = (gateBus s q p j h owner d e).2.2.2.2.2.2.2.2
+  accept : u.d_accept = (handshake d dp j).2.2
+  take : u.take = p.take
+  winner : u.cw = p.cw
+
+def busDecode (s : Slot) (m j : Id) (tag : BitVec 4) :=
+  Ports.decodeHW s.state_q 0 0 0 0 0 0 0 m j tag
+
+structure BusNets (s : Id → Slot) (u : Id → Pins) (q : Ports.State) (p : Ports.Pins)
+    (cell : Id → BitVec 2 → BitVec 128 × BitVec 16)
+    (r : AXI.Responses.State) (a : AXI.Responses.Inputs) (i : AXI.Memory.Inputs) : Prop where
+  v : BitVec.ofBool a.valid = (Ports.memory q p).valid
+  ready : p.ready = BitVec.ofBool a.ready
+  tag : a.tag = (busDecode (s 0) (Ports.memory q p).slot 0 0).2.2.2.2.2.2.2.1
+  data :
+    let m := (Ports.memory q p).slot
+    let w := outgoing (s m) (cell m (s m).beat_q)
+    i.io_wdata = w.2.1 ∧ a.wmask = w.2.2.1 ∧ a.address = w.2.2.2.1
+  valid : ∀ j, (u j).valid = (Ports.memory q p).valid
+  rdy : ∀ j, (u j).ready = p.ready
+  sel : ∀ j, (u j).mem_sel = (busDecode (s j) (Ports.memory q p).slot j 0).2.2.2.2.2.2.1
+  resp : ∀ j, (u j).resp_valid = BitVec.ofBool (AXI.Responses.resp_valid r a)
+  err : ∀ j, (u j).resp_error = BitVec.ofBool (AXI.Responses.resp_error r a)
+  matchTag : ∀ j, (u j).resp_match =
+    (busDecode (s j) 0 j (AXI.Responses.resp_tag r a)).2.2.2.2.2.2.2.2
+
+-- The directory and ingress scheduler both see the selected pools.
+-- Compare their independently extracted priority encoders below.
+def Router.pool (b p : Ingress.Mask) := if b &&& p = 0 then b else b &&& p
+def Router.aPool (r : Router) := Router.pool r.bids.a r.arb.a
+def Router.cPool (r : Router) := Router.pool r.bids.c r.arb.c
+def Router.choice (r : Router) := Directory.chooseHW r.aPool r.cPool 0 r.arb.turn
+
+theorem Router.winning (r : Router) :
+    r.choice.1 = r.winner.a ∧ (r.choice.2.2 = 1 ↔ r.valid = 1 ∧ r.release = 0) ∧
+    r.winner.c = (Directory.winnersHW r.aPool r.cPool 0 r.arb.turn).2.1 := by
+  unfold choice aPool cPool pool winner valid release
+  unfold Directory.chooseHW Directory.winnersHW Ingress.win Ingress.pick Ingress.arbHW
+  unfold Ingress.Mask
+  bv_decide
+
+def allocation (r : Router) (p : Pins) : Directory.Grant :=
+  let v := Ports.installHW p.take p.continuation p.clean_reply p.is_c p.corrupt
+    p.op p.atomic p.sz p.addr
+  ⟨p.addr,r.winner.a,r.choice.2.1,v.1,v.2.1,v.2.2⟩
+
+theorem installed (r : Router) (p : Pins) (ok : Directory.installs (allocation r p)) :
+    p.take = 1 ∧ p.is_c = 0 := by
+  unfold Directory.installs allocation Ports.installHW at ok
+  bv_decide
+
+def readBit (v : BitVec @n@) (h : Client) :=
+  BitVec.ofBool ((v >>> BitVec.ofNat @h@ h.val).getLsbD 0)
+
+private theorem maskBit (v : BitVec @n@) (i : BitVec @h@) :
+    BitVec.ofBool ((v >>> i).getLsbD 0) =
+      if v &&& Directory.one i = 0#@n@ then 0 else 1 := by
+  unfold Directory.one
+  bv_decide
+
+private theorem releaseSource (r : Router) (i : BitVec @h@)
+    (win : BitVec.ofBool ((r.winner.c >>> i).getLsbD 0) = 1) :
+    i = r.choice.2.1 := by
+  have high (v : BitVec @n@) (j : BitVec @h@)
+      (bit : BitVec.ofBool ((v >>> i).getLsbD 0) = 1)
+      (one : v ≠ 0 → v = Directory.one j) : i = j := by
+    unfold Directory.one at one
+    bv_decide
+  apply high _ _ win
+  rw [r.winning.2.2]
+  exact (Directory.accepted_onehot r.aPool r.cPool r.arb.turn).2
+
+private theorem hartEq (a b : Client) (eq : BitVec.ofNat @h@ a.val = BitVec.ofNat @h@ b.val) :
+    a = b := by
+  have x := congrArg BitVec.toNat eq
+  simp only [BitVec.toNat_ofNat] at x
+  unfold Client at *
+  omega
+
+structure Circuit (ram : AXI.Memory.Trace) where
   route : Nat → Router
-  x : Client → Nat → Id → Slot
+  slots : Nat → Id → Slot
+  probe : Client → Nat → Id → BitVec 1
+  invMask : Client → Nat → Id → BitVec 1
   u : Client → Nat → Id → Pins
   q : Client → Nat → Ports.State
   io : Client → Nat → Ports.Pins
-  mine : Client → Nat → Id → Prop
-  ram : AXI.Memory.Trace
+  e : Client → Nat → EPort
+  src : Nat → Client
+  hart : Nat → Id → Client
+  cell : Nat → Id → BitVec 2 → BitVec 128 × BitVec 16
+  result : Nat → Id → BitVec 2 → BitVec 128
+  directory : Nat → BitVec 6 → Directory.State
+  directoryClock : ∀ h n j row, directory (n+1) row =
+    Directory.step row (directory n row) (allocation (route n) (u h n j))
+  targets : ∀ h n j, (u h n j).targets = readBit
+    (Directory.targets (route n).addr (directory n (Directory.indexHW (route n).addr))) h
+  sourceCode : ∀ n, BitVec.ofNat @h@ (src n).val = (route n).choice.2.1
+  winners : ∀ h n j, (u h n j).aw = readBit (route n).winner.a h ∧
+    (u h n j).cw = readBit (route n).winner.c h
+  probeHit : ∀ h n j, (u h n j).probe_hit = (handshake (q (src n) n) (io (src n) n) j).1
+  lineMatch : ∀ h n, (io h n).line_match =
+    BitVec.ofBool (line (route n).addr == line (slots n (q h n).b_slot_q).base_q)
+  cAck : ∀ h n, (io h n).c_ack = ((route n).decode (slots n 0) 0 0).2.2.1
   ingress : Ingress.Run (fun n => (route n).arb) (fun n => (route n).bids)
-  routing : ∀ h n, Routed (route n) (x h n) (u h n)
-  ports : ∀ h, (∀ n j, Ports.entry_phase (x h n j) (u h n j)) →
-    Ports.Wiring (q h) (io h) (x h) (u h) (mine h)
-  owner : ∀ n j, ∃ h, mine h n j
-  phase : ∀ h g n j, (x h n j).state_q = (x g n j).state_q
-  dGate : ∀ h g n j, (u h n j).selected = (u g n j).selected
-  dReady : ∀ h g n j, (u h n j).d_accept = (u g n j).d_accept
-  eGate : ∀ h n j, (u h n j).ack = 1 → Ports.delivery (x h n j) ∨ (x h n j).state_q = 7
-  probes : ∀ h n j, (u h n j).probes_pending = 1 ↔ ∃ g, (x g n j).probes_q = 1
-  inv : ∀ h n j, (u h n j).inv_pending = 1 ↔ ∃ g, (x g n j).invalidates_q = 1
-  bReq : ∀ h n j, (x h n j).state_q = 2 → (x h n j).probes_q = 1 →
-    Ports.pressed (io h n).b_req j
-  iReq : ∀ h n j, (x h n j).state_q = 2 → (x h n j).invalidates_q = 1 →
-    Ports.pressed (io h n).i_req j
-  bClear : ∀ h n j, Ports.served .b (q h n) (io h n) j →
-    (u h n j).take = 1 ∧ (u h n j).probe_hit = 1 ∧ (u h n j).cw = 1
-  iClear : ∀ h n j, Ports.served .i (q h n) (io h n) j → (u h n j).snooped = 1
-  stalled : ∀ h n j, (u h n j).stalled = 1 →
-    ∃ k, (x h n k).state_q ≠ 0 ∧ (x h n k).eviction_q = 1 ∧
-      line (x h n k).base_q = line (x h n j).base_q
+  routing : ∀ h n, Routed (route n) (observe slots probe invMask h n) (u h n)
+  run : ∀ h, Ports.Run (q h) (io h)
+  initial : ∀ h, (q h 0).mem_busy = 0 ∧ (q h 0).d_active_q = 0
+  start : ∀ j, (slots 0 j).state_q = 0
+  reset : ∀ h n j, (u h n j).reset = 0
+  clock : ∀ h n j, observe slots probe invMask h (n+1) j =
+    tick (observe slots probe invMask h n j) (u h n j)
+  ownerClock : ∀ n j, hart (n+1) j =
+    if ((route n).decode (slots n j) j 0).2.2.2.2.2.1 = 1 then src n else hart n j
+  cellClock : ∀ h n j k, cell (n+1) j k =
+    bank (observe slots probe invMask h n j) (u h n j) k (cell n j k)
+  cellZero : ∀ n j, cell n j 0 = ((slots n j).payload_q,(slots n j).mask_q)
+  resultClock : ∀ h n j k, result (n+1) j k =
+    saved (observe slots probe invMask h n j) (u h n j) (result n j k)
+      (AXI.Responses.resp_data (ram.mux n) (ram.port n)) k
+  nets : ∀ h n j, PortNets (observe slots probe invMask h n j) (u h n j) (q h n)
+    (io h n) j h (hart n j) (q (hart n j) n) (io (hart n j) n) (e (hart n j) n)
+  dBus : ∀ h n, let d := slots n (q h n).d_slot_q
+    (io h n).d_beat = d.beat_q ∧ (io h n).d_last = d.last_q
+  bus : ∀ h n, BusNets (slots n) (u h n) (q h n) (io h n)
+    (cell n) (ram.mux n) (ram.port n) (ram.i n)
+  probes : ∀ h n j, (u h n j).probes_pending = 1 ↔ ∃ g, probe g n j = 1
+  inv : ∀ h n j, (u h n j).inv_pending = 1 ↔ ∃ g, invMask g n j = 1
+
+structure Network where
+  ram : AXI.Memory.Trace
+  trace : Circuit ram
   link : AXI.Memory.Wiring ram
-  ready : ∀ h n, (ram.port n).ready → (io h n).ready = 1
-  command : ∀ h n j, Fire (u h n j) →
-    (ram.port n).valid ∧ (ram.port n).ready ∧ (ram.port n).tag = j.setWidth 4
-  response : ∀ h n j, (x h n j).state_q = 4 → AXI.Responses.resp_valid (ram.mux n) (ram.port n) →
-    AXI.Responses.resp_tag (ram.mux n) (ram.port n) = j.setWidth 4 → Returned (u h n j)
+
+namespace Network
+variable (z : Network)
+abbrev route := z.trace.route
+abbrev x := observe z.trace.slots z.trace.probe z.trace.invMask
+abbrev u := z.trace.u
+abbrev q := z.trace.q
+abbrev io := z.trace.io
+abbrev cell := z.trace.cell
+abbrev result := z.trace.result
+def mine (h : Client) (n : Nat) (j : Id) := z.trace.hart n j = h
+theorem owner (n : Nat) (j : Id) : ∃ h, z.mine h n j := ⟨z.trace.hart n j,rfl⟩
+theorem phase (h g : Client) (n : Nat) (j : Id) :
+    (z.x h n j).state_q = (z.x g n j).state_q := rfl
+theorem probes (h : Client) (n : Nat) (j : Id) :
+    (z.u h n j).probes_pending = 1 ↔ ∃ g, (z.x g n j).probes_q = 1 := z.trace.probes h n j
+theorem inv (h : Client) (n : Nat) (j : Id) :
+    (z.u h n j).inv_pending = 1 ↔ ∃ g, (z.x g n j).invalidates_q = 1 := z.trace.inv h n j
+theorem routing (h : Client) (n : Nat) : Routed (z.route n) (z.x h n) (z.u h n) :=
+  z.trace.routing h n
+abbrev directory := z.trace.directory
+
+theorem targets (h : Client) (t : Nat) (j : Id) {a : BitVec 32}
+    (same : Directory.line (z.u h t j).addr = Directory.line a) :
+    (z.u h t j).targets = if Directory.targets (z.u h t j).addr
+      (z.directory t (Directory.indexHW a)) &&& Directory.one (BitVec.ofNat @h@ h.val) = 0#@n@
+      then 0 else 1 := by
+  have addr := ((z.routing h t).signals j).2.2.1
+  rw [z.trace.targets, ← addr, ((Directory.line_fields _ _).mp same).1]
+  exact maskBit _ _
+
+-- Any number of intervening installs at other lines, including index
+-- collisions, are allowed between the actual grant and the handoff.
+theorem prior (h : Client) (j : Id) (s t : Nat) (lt : s < t) {a : BitVec 32}
+    (grant : Directory.installs (allocation (z.route s) (z.u h s j)))
+    (same : Directory.line (z.u h s j).addr = Directory.line a)
+    (src : z.trace.src s = h)
+    (other : ∀ n, s < n → n < t → Directory.installs (allocation (z.route n) (z.u h n j)) →
+      Directory.line (z.u h n j).addr ≠ Directory.line a) :
+    Directory.SinceGrant a (BitVec.ofNat @h@ h.val) (z.directory t (Directory.indexHW a)) := by
+  induction t with
+  | zero => omega
+  | succ t ih =>
+    rw [show z.directory (t+1) (Directory.indexHW a) = _ from z.trace.directoryClock h t j _]
+    by_cases first : s = t
+    · subst t
+      have info := installed _ _ grant
+      have sig := (z.routing h s).signals j
+      have win := (z.route s).winning
+      apply Directory.SinceGrant.issued _ _ (z.route s).aPool (z.route s).cPool (z.route s).arb.turn
+        _ grant same
+      · exact (z.trace.sourceCode s).symm.trans (congrArg (fun i : Client => BitVec.ofNat @h@ i.val) src)
+      · exact Prod.ext win.1 (Prod.ext rfl (win.2.1.mpr
+          ⟨sig.1.symm.trans info.1,sig.2.1.symm.trans info.2⟩))
+    · exact .next (ih (by omega) (fun n l r => other n l (by omega))) _
+        (other t (by omega) (by omega))
+
+theorem stalled (h : Client) (n : Nat) (j : Id) (hit : (z.u h n j).stalled = 1) :
+    ∃ k, (z.x h n k).state_q ≠ 0 ∧ (z.x h n k).eviction_q = 1 ∧
+      line (z.x h n k).base_q = line (z.x h n j).base_q := (z.routing h n).stalled j hit
+theorem cellClock (h : Client) (n : Nat) (j : Id) (k : BitVec 2) :
+    z.cell (n+1) j k = bank (z.x h n j) (z.u h n j) k (z.cell n j k) :=
+  z.trace.cellClock h n j k
+theorem resultClock (h : Client) (n : Nat) (j : Id) (k : BitVec 2) :
+    z.result (n+1) j k = saved (z.x h n j) (z.u h n j) (z.result n j k)
+      (AXI.Responses.resp_data (z.ram.mux n) (z.ram.port n)) k := z.trace.resultClock h n j k
+theorem error (h : Client) (n : Nat) (j : Id) : (z.u h n j).resp_error =
+    BitVec.ofBool (AXI.Responses.resp_error (z.ram.mux n) (z.ram.port n)) := (z.trace.bus h n).err j
+
+private theorem on (b : Bool) : BitVec.ofBool b = 1 ↔ b := by cases b <;> decide
+
+private theorem issue (h : Client) (n : Nat) (j : Id) :
+    ((z.u h n j).valid = 1 ∧ (z.u h n j).mem_sel = 1) ↔
+    Ports.selected .m (z.q h n) (z.io h n) j := by
+  have b := z.trace.bus h n
+  rw [b.valid, b.sel]
+  exact and_congr_right fun _ => (Ports.decode (z.x h n j).state_q 0 0 0 0 0 0 0
+    (Ports.memory (z.q h n) (z.io h n)).slot j 0).2.2.2.2.2.2.1
+
+private theorem findSlot (h : Client) (n : Nat) (j : Id) (f : Fire (z.u h n j)) :
+    (Ports.memory (z.q h n) (z.io h n)).slot = j :=
+  ((z.issue h n j).mp ⟨f.1,f.2.2⟩).2
+
+theorem ready (h : Client) (n : Nat) (rd : (z.ram.port n).ready) :
+    (z.io h n).ready = 1 := (z.trace.bus h n).ready.trans ((on _).mpr rd)
+
+theorem command (h : Client) (n : Nat) (j : Id) (f : Fire (z.u h n j)) :
+    (z.ram.port n).valid ∧ (z.ram.port n).ready ∧ (z.ram.port n).tag = j.setWidth 4 := by
+  have b := z.trace.bus h n
+  refine ⟨(on _).mp (b.v.trans ((b.valid j).symm.trans f.1)),
+    (on _).mp (b.ready.symm.trans ((b.rdy j).symm.trans f.2.1)), ?_⟩
+  rw [b.tag, ← z.findSlot h n j f]
+  exact (Ports.decode (z.x h n 0).state_q 0 0 0 0 0 0 0 _ 0 0).2.2.2.2.2.2.2.1
+
+theorem out (h : Client) (n : Nat) (j : Id) (f : Fire (z.u h n j)) :
+    let s := z.x h n j
+    let w := outgoing s (z.cell n j s.beat_q)
+    (z.ram.i n).io_wdata = w.2.1 ∧ (z.ram.port n).wmask = w.2.2.1 ∧
+      (z.ram.port n).address = w.2.2.2.1 := by
+  have a := (z.trace.bus h n).data
+  rw [z.findSlot h n j f] at a
+  exact a
+
+private theorem addr (s : Slot) (c : BitVec 128 × BitVec 16) :
+    (outgoing s c).2.2.2.1 = s.base_q + (s.beat_q.setWidth 32 <<< 4) := by
+  unfold outgoing sectorHW
+  bv_decide
+
+theorem address (h : Client) (n : Nat) (j : Id) (f : Fire (z.u h n j)) :
+    (z.ram.port n).address = (z.x h n j).base_q + ((z.x h n j).beat_q.setWidth 32 <<< 4) :=
+  (z.out h n j f).2.2.trans (addr _ _)
+
+theorem source (h : Client) (n : Nat) (v : (z.ram.port n).valid) (r : (z.ram.port n).ready) :
+    ∃ k, Fire (z.u h n k) ∧ (z.ram.port n).address =
+      (z.x h n k).base_q + ((z.x h n k).beat_q.setWidth 32 <<< 4) := by
+  let j := (Ports.memory (z.q h n) (z.io h n)).slot
+  have b := z.trace.bus h n
+  have sel := (z.issue h n j).mpr ⟨b.v.symm.trans ((on _).mpr v),rfl⟩
+  have f : Fire (z.u h n j) := ⟨sel.1,(b.rdy j).trans (z.ready h n r),sel.2⟩
+  exact ⟨j,f,z.address h n j f⟩
+
+theorem return_iff (h : Client) (n : Nat) (j : Id) :
+    Returned (z.u h n j) ↔ AXI.Responses.resp_valid (z.ram.mux n) (z.ram.port n) ∧
+      (z.x h n j).state_q = 4 ∧
+      AXI.Responses.resp_tag (z.ram.mux n) (z.ram.port n) = j.setWidth 4 := by
+  have b := z.trace.bus h n
+  unfold Returned
+  rw [b.resp,b.matchTag,on]
+  exact and_congr_right fun _ => (Ports.decode (z.x h n j).state_q 0 0 0 0 0 0 0 0 j _).2.2.2.2.2.2.2.2
+
+theorem response (h : Client) (n : Nat) (j : Id) (ph : (z.x h n j).state_q = 4)
+    (v : AXI.Responses.resp_valid (z.ram.mux n) (z.ram.port n))
+    (t : AXI.Responses.resp_tag (z.ram.mux n) (z.ram.port n) = j.setWidth 4) :
+    Returned (z.u h n j) := (z.return_iff h n j).mpr ⟨v,ph,t⟩
+
+private def gates (h : Client) (n : Nat) (j : Id) :=
+  let s := z.x h n j
+  let g := z.trace.hart n j
+  let e := z.trace.e g n
+  Ports.gates s.state_q s.probes_q s.invalidates_q (BitVec.ofBool (g == h))
+    (handshake (z.q h n) (z.io h n) j).2.1 (z.q g n).d_active_q e.fire e.bad j
+    (z.q h n).i_slot_q (z.q g n).d_slot_q e.sink
+
+private def fires (h : Client) (n : Nat) (j : Id) :=
+  let q := z.q h n
+  let p := z.io h n
+  Ports.handshake q.b_active_q q.b_sent_q q.i_active_q q.d_active_q p.reset
+    p.b_ready p.i_ready p.d_ready p.c_ack p.line_match q.b_slot_q j (z.trace.run h n).1
+
+theorem bReq (h : Client) (n : Nat) (j : Id) (ph : (z.x h n j).state_q = 2)
+    (bit : (z.x h n j).probes_q = 1) : Ports.pressed (z.io h n).b_req j :=
+  (z.trace.nets h n j).b.mpr ((z.gates h n j).2.2.1.mpr ⟨ph,bit⟩)
+
+theorem iReq (h : Client) (n : Nat) (j : Id) (ph : (z.x h n j).state_q = 2)
+    (bit : (z.x h n j).invalidates_q = 1) : Ports.pressed (z.io h n).i_req j :=
+  (z.trace.nets h n j).i.mpr ((z.gates h n j).2.2.2.1.mpr ⟨ph,bit⟩)
+
+theorem bClear (h : Client) (n : Nat) (j : Id) (b : Ports.served .b (z.q h n) (z.io h n) j) :
+    (z.u h n j).take = 1 ∧ (z.u h n j).probe_hit = 1 ∧ (z.u h n j).cw = 1 := by
+  obtain ⟨⟨act,slot⟩,⟨take,ack,cw,same⟩,ready⟩ := b
+  have w := z.trace.nets h n j
+  have win := (z.trace.winners h n j).2.symm.trans (w.winner.trans cw)
+  have source : z.trace.src n = h := hartEq _ _
+    ((z.trace.sourceCode n).trans (releaseSource (z.route n) _ win).symm)
+  have hit := z.trace.probeHit h n j
+  rw [source] at hit
+  exact ⟨w.take.trans take,hit.trans ((z.fires h n j).1.mpr ⟨ack,same,act,slot,ready⟩),
+    w.winner.trans cw⟩
+
+theorem iClear (h : Client) (n : Nat) (j : Id) (b : Ports.served .i (z.q h n) (z.io h n) j) :
+    (z.u h n j).snooped = 1 := by
+  obtain ⟨⟨act,slot⟩,ready⟩ := b
+  exact (z.trace.nets h n j).snoop.trans ((z.gates h n j).2.2.2.2.2.1.mpr
+    ⟨(z.fires h n j).2.1.mpr ⟨act,ready⟩,slot⟩)
+
+theorem eGate (h : Client) (n : Nat) (j : Id) (ack : (z.u h n j).ack = 1) :
+    Ports.delivery (z.x h n j) ∨ (z.x h n j).state_q = 7 := by
+  have ok := ((z.gates h n j).2.2.2.2.2.2.2.2.mp ((z.trace.nets h n j).ack.symm.trans ack)).1
+  exact or_assoc.mpr ok
+
+theorem dReady (h g : Client) (n : Nat) (j : Id) :
+    (z.u h n j).d_accept = (z.u g n j).d_accept :=
+  (z.trace.nets h n j).accept.trans (z.trace.nets g n j).accept.symm
+
+private theorem selected (h : Client) (n : Nat) (j : Id) :
+    (z.u h n j).selected = 1 ↔ Ports.delivery (z.x h n j) ∧
+      (z.q (z.trace.hart n j) n).d_active_q = 1 ∧ (z.q (z.trace.hart n j) n).d_slot_q = j := by
+  rw [(z.trace.nets h n j).sel]
+  exact (z.gates h n j).2.2.2.2.2.2.2.1
+
+theorem dGate (h g : Client) (n : Nat) (j : Id) :
+    (z.u h n j).selected = (z.u g n j).selected := by
+  have bit (a b : BitVec 1) (iff : a = 1 ↔ b = 1) : a = b := by bv_decide
+  exact bit _ _ ((z.selected h n j).trans (z.selected g n j).symm)
+
+private theorem hold (h : Client) (n : Nat) (j : Id) (ph : Ports.delivery (z.x h n j)) :
+    z.mine h (n+1) j ↔ z.mine h n j := by
+  unfold mine
+  rw [z.trace.ownerClock, if_neg]
+  intro update
+  have facts := (z.route n).facts (z.trace.slots n j) j 0
+  obtain ⟨take,clean,chosen,_⟩ := facts.2.2.2.2.2.1.mp update
+  have link := z.routing h n
+  obtain ⟨same,_,eq,_⟩ := link.decoder j
+  have sameClean : (z.u h n j).clean_reply = 0 := eq.trans clean
+  have use := entry link j ((link.signals j).1.trans take) sameClean
+    ((link.selected j).mpr (facts.2.2.2.2.1.mp chosen))
+  rcases use with ⟨_,p⟩|⟨_,p,_⟩ <;> simp [Ports.delivery,p] at ph
+
+end Network
 
 variable (z : Network)
 
-theorem wired (h : Client) : Ports.Wiring (z.q h) (z.io h) (z.x h) (z.u h) (z.mine h) :=
-  z.ports h (fun n j => entry (z.routing h n) j)
+theorem wired (h : Client) : Ports.Wiring (z.q h) (z.io h) (z.x h) (z.u h) (z.mine h) := by
+  refine ⟨z.trace.run h,z.trace.initial h,z.trace.start,z.trace.clock h,z.trace.reset h,
+    fun n j => entry (z.routing h n) j,?_,?_,z.issue h,fun n => (z.trace.bus h n).rdy,
+    fun n j sel => ((z.selected h n j).mp sel).1,z.hold h,?_,?_,?_⟩
+  · exact fun n j => (z.trace.nets h n j).issue.trans (z.gates h n j).2.1
+  · intro n j
+    refine (z.trace.nets h n j).req.trans ((z.gates h n j).2.2.2.2.1.trans ?_)
+    simp only [Network.on, beq_iff_eq, Network.mine]
+  · intro n j owner ph
+    rw [z.selected, show z.trace.hart n j = h from owner]
+    exact and_iff_right ph
+  · intro n j sel
+    have b := z.trace.dBus h n
+    rw [show (z.q h n).d_slot_q = j from sel.2] at b
+    exact b
+  · intro n j owner sel
+    rw [(z.trace.nets h n j).accept, show z.trace.hart n j = h from owner]
+    exact (z.fires h n j).2.2 sel.1
+
 
 theorem scheduled (h : Client) (j : Id) :
     Trace (fun n => z.x h n j) (fun n => z.u h n j) := by
@@ -90,7 +454,7 @@ def Offered (start : Nat) (result : Nat → Prop) : Prop :=
 theorem accept {t : Nat} {result : Nat → Prop} (bid : Offered z t result) :
     ∃ n ≥ t, result n := by
   obtain ⟨k,le,a,bit,one,pending,decode⟩ := bid
-  obtain ⟨n,hn,won⟩ := Ingress.served z.ingress a bit one k pending
+  obtain ⟨n,hn,won⟩ := Ingress.served z.trace.ingress a bit one k pending
   exact ⟨n,Nat.le_trans le hn,decode n hn won⟩
 
 structure Fair : Prop where

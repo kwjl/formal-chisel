@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cold/chipyard"))
-from bench_system import CACHE_PROOFS, FABRIC_PROOFS, system_digest
+from bench_system import BOOM_PROOFS, CACHE_PROOFS, FABRIC_PROOFS, system_digest
 
 
 class SystemDigestTest(unittest.TestCase):
@@ -65,6 +65,14 @@ class SystemDigestTest(unittest.TestCase):
                 system_digest(root)
             info["lean"].append("Bridge.lean")
             save("Bridge.lean", b"arbitration")
+            self.assertNotEqual(first, system_digest(root))
+            info["rtl"].append("BoomTile.sv")
+            save("BoomTile.sv", b"tile")
+            with self.assertRaisesRegex(RuntimeError, "Lean proof set"):
+                system_digest(root)
+            for name in sorted(BOOM_PROOFS):
+                info["lean"].append(name)
+                save(name, name.encode())
             self.assertNotEqual(first, system_digest(root))
             proof = root / "Fabric.lean"
             proof.write_bytes(b"unrecorded")

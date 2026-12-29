@@ -95,6 +95,16 @@ protocol-products: hybrid-tools
 	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/tlc-axi.yaml
 	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/protocols64.yaml
 
+.PHONY: verify-private-cache
+verify-private-cache: hybrid-tools
+	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --output build/generators/chipyard.fcgen
+	$(FC) elaborate build/generators/chipyard.fcgen --spec examples/products/boom64.yaml
+	python3 tests/wiring_proof.py
+	python3 tests/replay_proof.py
+	python3 tests/data_proof.py
+	python3 tests/permission_proof.py
+	python3 tests/probe_proof.py
+
 .PHONY: verify-fabric-proofs
 verify-fabric-proofs: direct-tools native-tools
 	python3 tests/test_fabric_verification.py

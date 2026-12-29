@@ -725,7 +725,15 @@ FABRIC_PROOFS = {"Atomic.lean", "Directory.lean", "Fabric.lean", "Memory.lean",
                  "Monitor.lean", "Transaction.lean", "Slot.lean", "Composition.lean",
                  "Ports.lean", "Ingress.lean", "Selection.lean", "Transfer.lean", "Progress.lean", "Routing.lean",
                  "AXILive.lean", "Network.lean", "Live.lean"}
-CACHE_PROOFS = {"Cache.lean", "CacheLink.lean", "CacheLive.lean", "Isolation.lean", "Coherence.lean"}
+CACHE_PROOFS = {"Cache.lean", "CacheLink.lean", "CacheLive.lean", "Wiring.lean", "Isolation.lean", "Coherence.lean"}
+
+BOOM_PROOFS = {"Permission.lean", "Probe.lean", "ProbeBase.lean", "ProbeUnit.lean",
+               "Grants.lean", "Replay.lean", "Data.lean", "Eviction.lean",
+               "Writeback.lean", "Private.lean", "Buffers.lean", "Xbar.lean"}
+
+
+def cache_proofs(tiles):
+    return CACHE_PROOFS | (BOOM_PROOFS if "boom" in tiles else set())
 
 
 def _fabric_inputs(folder, tiles, depth, adapters):
@@ -754,9 +762,14 @@ def _linked_fabric(out):
 
 
 def _cache_inputs(out):
-    if (out / "filelist.f").read_text().splitlines().count("NativePlatform.sv") != 1:
+    fabric = (out / "fabric.json").read_bytes()
+    names = ["NativePlatform.sv", "NativeSystem.sv"]
+    if "boom" in json.loads(fabric)["tiles"]:
+        names.append("BoomTile.sv")
+    linked = (out / "filelist.f").read_text().splitlines()
+    if any(linked.count(name) != 1 for name in names):
         raise ValueError("Cache proof inputs must be linked exactly once")
-    return {name: (out / name).read_bytes() for name in ("NativePlatform.sv", "fabric.json")}
+    return {"fabric.json": fabric} | {name: (out / name).read_bytes() for name in names}
 
 
 def _prove_fabric(inputs, lean, platform=None):
@@ -775,8 +788,12 @@ def _prove_fabric(inputs, lean, platform=None):
         todo, done, jobs = set(proofs), set(), {}
         if platform is not None:
             jobs[platform] = None
+        # Start long roots and the heads of dependent chains first, including
+        # the private-cache work that arrives after tile lowering.
+        first = {"Replay.lean", "Permission.lean", "ProbeBase.lean", "Cache.lean",
+                 "Memory.lean", "Slot.lean", "Network.lean"}
         while todo or jobs:
-            for name in sorted(todo):
+            for name in sorted(todo, key=lambda k: (k not in first, k)):
                 imports = re.findall(r"^import (\w+)", proofs[name], re.M)
                 if all(dep == "Std" or dep + ".lean" in done for dep in imports):
                     jobs[pool.submit(lean, folder, name, proofs[name], module=True)] = name
@@ -790,7 +807,7 @@ def _prove_fabric(inputs, lean, platform=None):
                     for key, data in result.items():
                         (folder / key).write_bytes(data)
                     cache = cache_certificates(folder)
-                    if cache.keys() != CACHE_PROOFS:
+                    if cache.keys() != cache_proofs(json.loads(inputs["fabric.json"])["tiles"]):
                         raise ValueError("Missing cache proof obligations")
                     proofs.update(cache)
                     todo.update(cache)

@@ -7,13 +7,21 @@ set_option maxHeartbeats 3000000
 set_option maxRecDepth 4096
 
 structure Coupled (z : Network) : Prop where
-  source : ∀ h n, (z.ram.port n).valid → (z.ram.port n).ready →
-    ∃ k, Fire (z.u h n k) ∧ (z.ram.port n).address =
-      (z.x h n k).base_q + ((z.x h n k).beat_q.setWidth 32 <<< 4)
-  returned : ∀ h n k, Returned (z.u h n k) →
-    AXI.Responses.resp_valid (z.ram.mux n) (z.ram.port n) ∧
-    AXI.Responses.resp_tag (z.ram.mux n) (z.ram.port n) = k.setWidth 4
   align : ∀ h n k, Fresh (z.u h n k) → Aligned (z.u h n k)
+
+-- Both implications use the concrete memory scheduler, tag decoder and
+-- sector bus. Alignment remains a condition on external request traffic.
+theorem Coupled.source {z : Network} (_wire : Coupled z) (h : Client) (n : Nat) :
+    (z.ram.port n).valid → (z.ram.port n).ready →
+    ∃ k, Fire (z.u h n k) ∧ (z.ram.port n).address =
+      (z.x h n k).base_q + ((z.x h n k).beat_q.setWidth 32 <<< 4) := z.source h n
+
+theorem Coupled.returned {z : Network} (_wire : Coupled z) (h : Client) (n : Nat) (k : Id)
+    (ret : Returned (z.u h n k)) :
+    AXI.Responses.resp_valid (z.ram.mux n) (z.ram.port n) ∧
+    AXI.Responses.resp_tag (z.ram.mux n) (z.ram.port n) = k.setWidth 4 := by
+  obtain ⟨valid,_,tag⟩ := (z.return_iff h n k).mp ret
+  exact ⟨valid,tag⟩
 
 -- On successful reads the slave supplies the two legal AXI R beats
 -- from the serialized byte image. No protection of tags or addresses

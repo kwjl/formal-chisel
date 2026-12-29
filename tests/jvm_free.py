@@ -30,6 +30,7 @@ def main():
         (work / "cold/chipyard").mkdir()
         for name in ("build.py", "sources.py", "generator.py", "cpu_adapters.py", "native_tree.py", "native_system.py", "Fabric.scala",
                      "comb_proof.py", "fabric_proof.py", "atomic_proof.py", "axi_proof.py", "directory_proof.py",
+                     "replay_proof.py", "data_proof.py", "buffers_proof.py", "permission_proof.py", "probe_proof.py", "wiring_proof.py",
                      "bridge_proof.py", "cache_proof.py", "port_proof.py", "scheduler_proof.py",
                      "ibex.py", "WordIbex.sv", "NativeWordTL.sv", "TLCIbex.sv", "system.lock", "vexii_sources.py",
                      "CoherentCVA6.sv", "NativeMemory.sv", "NativeResponses.sv", "NativeFabric.sv",
@@ -59,7 +60,7 @@ def main():
         from cva6 import WRAPPER as CVA6_WRAPPER
         from ibex import IBEX
         from ibex import WRAPPER as IBEX_WRAPPER
-        from native_system import CACHE_PROOFS, FABRIC_PROOFS
+        from native_system import FABRIC_PROOFS, cache_proofs
         from shuttle import PIN
         from sources import CACHE, source
         from vexii_sources import SPINAL, VEXII, WRAPPER
@@ -123,7 +124,7 @@ def main():
         system = work / "build/chipyard/native-systems/boom-64"
         if not (system / "Platform.lean").is_file() or not (system / "NativeSystem.sv").is_file():
             raise SystemExit("Missing native platform or Lean proof")
-        for proof in FABRIC_PROOFS | CACHE_PROOFS:
+        for proof in FABRIC_PROOFS | cache_proofs(["boom"]):
             if not (system / proof).is_file():
                 raise SystemExit(f"Missing {proof} for BOOM-64")
         subprocess.run(["python3", "cold/chipyard/build.py", "--native-system",
@@ -186,7 +187,8 @@ def main():
             out_dir = work / "detached" / Path(name).stem
             subprocess.run([driver, "elaborate", package, "--spec", ROOT / "examples/products" / name,
                             "--out", out_dir], cwd=work, env=env, check=True)
-            expected = FABRIC_PROOFS | CACHE_PROOFS | {"Platform.lean"}
+            tiles = json.loads((out_dir / "fabric.json").read_text())["tiles"]
+            expected = FABRIC_PROOFS | cache_proofs(tiles) | {"Platform.lean"}
             if (out_dir / "NativeAXI4TL.sv").is_file():
                 expected.add("Bridge.lean")
             if expected != {p.name for p in out_dir.glob("*.lean")}:

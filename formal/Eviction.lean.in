@@ -1,0 +1,243 @@
+import Data
+import Writeback
+import Probe
+import Private
+
+namespace NativeSystem.Eviction
+open Probe Data
+set_option maxRecDepth 4096
+
+structure State where
+  p : PState
+  w : WState
+  c : CState
+  ram : Memory
+  reading : Beat
+  returning : Beat
+
+structure Inputs where
+  external : Drives
+  write : Writes
+  read : Requests
+  unused : Way → Beat
+
+-- Substitute the actual request and response pins for the free fields.
+-- Competing LSU, replay and MSHR traffic is unrestricted.
+def requestAt (s : State) (i : Inputs) : Requests :=
+  { i.read with
+    idx := s.w.req_idx, count := s.w.data_req_cnt, ways := s.w.req_way_en,
+    valid := (wOut s.w i.external.wi).io_data_req_valid }
+
+def pins (s : State) (i : Inputs) :=
+  let wi := { i.external.wi with
+    io_data_req_ready := (read (requestAt s i)).1, io_data_resp := s.returning }
+  resolve s.p s.w s.c { i.external with wi }
+
+def edge (s : State) (i : Inputs) : State :=
+  let d := pins s i
+  ⟨pStep s.p d.pi,wStep s.w d.wi,cStep s.c d.ci,tick s.ram i.write,
+    response s.ram i.write (requestAt s i) i.unused,s.reading⟩
+
+def run (s : State) (i : Nat → Inputs) : Nat → State
+  | 0 => s
+  | t+1 => edge (run s i t) (i t)
+
+private theorem address (s : WState) (i : WInputs) (k : BitVec 2)
+    (go : issued s i k) : s.data_req_cnt.extractLsb' 0 2 = k := by
+  have h := go.2.2.2.2
+  dsimp only [wOut] at h
+  bv_decide
+
+-- Complete chain from an arbitrary one-hot way through a two-cycle
+-- synchronous read, writeback buffer and release data pin. A held
+-- output can stay here for an unbounded number of cycles.
+theorem release_data (s : State) (i : Nat → Inputs)
+    (active : ∀ t, (i t).external.ci.reset = 0)
+    (start : s.w.state = 0 ∧ well s.w) (n : Nat) (way : Way)
+    (sending : (run s i n).w.state = 3)
+    (one : (run s i n).w.req_way_en = 1#8 <<< way) :
+    let x := run s i
+    let wb := (x n).w
+    let out := wOut wb (pins (x n) (i n)).wi
+    out.io_release_valid = 1 ∧
+      ∃ t, t+2 < n ∧ issued (x t).w (pins (x t) (i t)).wi (wb.data_req_cnt.extractLsb' 0 2) ∧
+        out.io_release_bits_data = (x (t+1)).ram way (wb.req_idx ++ wb.data_req_cnt.extractLsb' 0 2) := by
+  let x := run s i
+  let d (n : Nat) := (pins (x n) (i n)).wi
+  let k := (x n).w.data_req_cnt.extractLsb' 0 2
+  obtain ⟨good,_,_,data⟩ := Probe.provenance (fun t => (x t).w) d (fun _ => rfl)
+    (fun t => active t) start k n
+  obtain ⟨t,lt,go,same,word⟩ := data (.inr (.inr sending))
+  have ways : (requestAt (x t) (i t)).ways = 1#8 <<< way := same.2.2.1.symm.trans one
+  have readData := writeback (x t).ram (i t).write (requestAt (x t) (i t))
+    (i t).unused way go.1 go.2.2.1 ways
+  have rhs : (d (t+2)).io_data_resp = (x (t+1)).ram way
+      ((x t).w.req_idx ++ (x t).w.data_req_cnt.extractLsb' 0 2) := readData
+  rw [address _ _ _ go, ← same.2.1] at rhs
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,valid,_,_,_,_,bits⟩ :=
+    w_step (x n).w (d n) good (active n)
+  exact ⟨valid.mpr sending,t,lt,go,bits.trans (word.trans rhs)⟩
+
+
+-- One synchronous execution of the private RAM, writeback engine, probe
+-- controller and C arbiter. Count accepted C beats independently of the
+-- hardware counters, with no assumptions on the downstream ready signal.
+abbrev atPins (s : State) (i : Nat → Inputs) (n : Nat) := pins (run s i n) (i n)
+def count (s : State) (i : Nat → Inputs) :=
+  accepted (fun n => (run s i n).p) (fun n => (run s i n).c) (fun n => (atPins s i n).ci)
+def output (s : State) (i : Nat → Inputs) (n : Nat) :=
+  cOut (run s i n).c (atPins s i n).ci
+
+def Sent (s : State) (i : Nat → Inputs) (way : Way) (k n : Nat) :=
+  let a := s.p.req_address
+  let o := output s i n
+  o.auto_out_c_valid = 1 ∧ (atPins s i n).ci.auto_out_c_ready = 1 ∧
+  o.auto_out_c_bits_opcode = 5 ∧ o.auto_out_c_bits_size = 6 ∧ o.auto_out_c_bits_param = 1 ∧
+  o.auto_out_c_bits_source = s.p.req_source ∧
+  o.auto_out_c_bits_address = a.extractLsb' 6 26 ++ 0#6 ∧
+  ∃ t, t+2 < n ∧ issued (run s i t).w (atPins s i t).wi (BitVec.ofNat 2 k) ∧
+    o.auto_out_c_bits_data = (run s i (t+1)).ram way (a.extractLsb' 6 6 ++ BitVec.ofNat 2 k)
+
+private theorem crossing (s : State) (i : Nat → Inputs) (k n : Nat) (lt : k < count s i n) :
+    ∃ j, j < n ∧ count s i j = k ∧ ours (run s i j).p (output s i j) ∧
+      (atPins s i j).ci.auto_out_c_ready = 1 := by
+  induction n with
+  | zero => exact absurd lt (Nat.not_lt_zero k)
+  | succ n ih =>
+    by_cases early : k < count s i n
+    · obtain ⟨j,h,b⟩ := ih early
+      exact ⟨j,by omega,b⟩
+    · refine ⟨n, Nat.lt_succ_self _, ?_⟩
+      unfold count at lt early ⊢
+      rw [accepted] at lt
+      split at lt
+      next h => exact ⟨by omega,h⟩
+      next => contradiction
+
+private theorem equalBeat (k : Nat) : (BitVec.ofNat 3 k).extractLsb' 0 2 = BitVec.ofNat 2 k := by
+  apply BitVec.eq_of_toNat_eq
+  simp
+
+theorem dirty_response (s : State) (i : Nat → Inputs) (way : Way)
+    (running : ∀ t, (i t).external.ci.reset = 0)
+    (beginning : cap s.p ∧ dirty s.p ∧ s.p.state = 7) (one : s.p.way_en = 1#8 <<< way)
+    (wb : s.w.state = 0 ∧ well s.w) (arb : locked s.c)
+    (n : Nat) (active : ∀ t, t < n → ¬revoke (run s i t).p (atPins s i t).pi)
+    (valid : (pOut (run s i n).p (atPins s i n).pi).io_meta_write_valid = 1) :
+    count s i n = 4 ∧ same (run s i n).p s.p ∧ (run s i n).p.way_en = s.p.way_en ∧
+      ∀ k, k < 4 → ∃ j, j < n ∧ count s i j = k ∧ Sent s i way k j := by
+  let x := run s i
+  let d := atPins s i
+  have links (t : Nat) : connected (pOut (x t).p (d t).pi) (d t).pi
+      (wOut (x t).w (d t).wi) (d t).wi (d t).ci (output s i t) :=
+    resolved (x t).p (x t).w (x t).c { (i t).external with
+      wi := { (i t).external.wi with
+              io_data_req_ready := (read (requestAt (x t) (i t))).1,
+              io_data_resp := (x t).returning } }
+  have h (t : Nat) (lt : t ≤ n) :=
+    dirty_history (fun u => (x u).p) (fun u => (d u).pi)
+      (fun u => (x u).w) (fun u => (d u).wi) (fun u => (x u).c) (fun u => (d u).ci)
+      (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) links
+      (fun u => ⟨running u,running u⟩) beginning wb.2 arb t (fun u hu => active u (by omega))
+  have saved (t : Nat) (lt : t ≤ n) : same (x t).p s.p ∧ (x t).p.way_en = s.p.way_en := by
+    induction t with
+    | zero => exact ⟨⟨rfl,rfl,rfl,rfl⟩,rfl⟩
+    | succ u ih =>
+      obtain ⟨prev,wayEq⟩ := ih (by omega)
+      obtain ⟨cp,dt,_,st⟩ := (h u (by omega)).2.1
+      have ph : ∃ sent, phase (x u).p sent := by
+        rcases st with st|st|st
+        · exact ⟨false,cp,.inr ⟨rfl,.inr (.inr ⟨st.1,dt⟩)⟩⟩
+        · exact ⟨true,cp,.inl ⟨rfl,.inl ⟨st.1,dt⟩⟩⟩
+        · exact ⟨true,cp,.inl ⟨rfl,.inr ⟨st.1,dt.1⟩⟩⟩
+      obtain ⟨sent,good⟩ := ph
+      obtain ⟨a,b,_⟩ := reply_step _ (d u).pi sent good (running u)
+      exact ⟨⟨a.1.trans prev.1, a.2.1.trans prev.2.1,
+        a.2.2.1.trans prev.2.2.1,a.2.2.2.trans prev.2.2.2⟩,b.trans wayEq⟩
+  have total : count s i n = 4 := (h n (Nat.le_refl n)).2.2.2 valid
+  refine ⟨total,(saved n (Nat.le_refl n)).1,(saved n (Nat.le_refl n)).2,?_⟩
+  intro k lt
+  obtain ⟨j,early,eq,own,ready⟩ := crossing s i k n (by omega)
+  obtain ⟨lock,inv,_⟩ := h j (Nat.le_of_lt early)
+  obtain ⟨_,send,num,op,size,param,src,addr,bits⟩ :=
+    (dirty_barrier _ _ _ _ _ _ _ inv lock (running j) (running j) (links j)).2.2.1 own
+  obtain ⟨sameReq,ways⟩ := saved j (Nat.le_of_lt early)
+  have ok : agrees (x j).p (x j).w := by
+    rcases inv.2.2.2 with a|a|a
+    · exact absurd (own.1.symm.trans a.1) (by decide)
+    · exact a.2.1
+    · exact absurd (own.1.symm.trans a.1) (by decide)
+  have code : (x j).w.data_req_cnt = BitVec.ofNat 3 k :=
+    num.symm.trans (congrArg (BitVec.ofNat 3) eq)
+  obtain ⟨_,t,earlier,go,word⟩ := release_data s i running wb j way send
+    (ok.2.2.1.trans (ways.trans one))
+  obtain ⟨_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,data⟩ :=
+    w_step (x j).w (d j).wi inv.2.2.1 (running j)
+  have payload : (output s i j).auto_out_c_bits_data = (x (t+1)).ram way
+      ((x j).w.req_idx ++ (x j).w.data_req_cnt.extractLsb' 0 2) := by
+    rw [num] at bits
+    exact bits.trans (data.symm.trans word)
+  change issued (x t).w (d t).wi ((x j).w.data_req_cnt.extractLsb' 0 2) at go
+  rw [code,equalBeat] at go payload
+  rw [ok.2.1,sameReq.1] at payload
+  refine ⟨j,early,eq,own.2,ready,op,size,param,src.trans sameReq.2.1,?_,t,earlier,go,payload⟩
+  exact addr.trans (congrArg (fun a : BitVec 32 => a.extractLsb' 6 26 ++ 0#6) sameReq.1)
+
+-- At a successful dirty tag lookup, the state entering writeback is
+-- computed by the probe flops. Keep the other units at arbitrary legal
+-- values on entry. No old-way coverage or outgoing data is supplied.
+def afterLookup (p : PState) (pi next : PInputs) (row : Private.Row) (r w m : BitVec 8) :=
+  pStep (pStep p (Private.sample p pi row r w m)) next
+
+theorem dirty_revoke (p : PState) (pi next : PInputs) (row old : Private.Row)
+    (r w m : BitVec 8) (way : Way)
+    (ok : cap p) (hit : looked p pi) (on : pi.reset = 0) (on' : next.reset = 0)
+    (one : (Permission.lookupHW row (0#8 ++ p.req_address) 1 r w m).1 = 1#8 <<< way)
+    (modified : (Permission.cell row way).extractLsb' 20 2 = 3)
+    (s : State) (entered : s.p = afterLookup p pi next row r w m)
+    (i : Nat → Inputs) (running : ∀ t, (i t).external.ci.reset = 0)
+    (wb : s.w.state = 0 ∧ well s.w) (arb : locked s.c)
+    (n : Nat) (active : ∀ t, t < n → ¬revoke (run s i t).p (atPins s i t).pi)
+    (valid : (pOut (run s i n).p (atPins s i n).pi).io_meta_write_valid = 1)
+    (later : Private.UntilInstall p.req_address row old)
+    (miss : Permission.Write) (rd : BitVec 1) (idx : BitVec 6) (cnt : BitVec 7)
+    (ready : (Private.port (Private.probeEvent (run s i n).p (atPins s i n).pi miss rd idx cnt)
+      p.req_address old).2.2.1 = 1) :
+    let e := Private.probeEvent (run s i n).p (atPins s i n).pi miss rd idx cnt
+    let cleared := Private.update e p.req_address old
+    s.p.req_address = p.req_address ∧ s.p.req_source = p.req_source ∧ count s i n = 4 ∧
+      (∀ k, k < 4 → ∃ j, j < n ∧ count s i j = k ∧ Sent s i way k j) ∧
+      Private.Covered p.req_address 0 cleared := by
+  let q := pStep p (Private.sample p pi row r w m)
+  obtain ⟨st,orig,copies⟩ := Private.captured p pi row r w m hit on
+  have cp : cap q := ⟨orig.2.2.1.trans ok.1,orig.2.2.2.trans ok.2⟩
+  obtain ⟨_,ways,oldState⟩ :=
+    ((p_step p (Private.sample p pi row r w m)).2.2.2.2.2 on).2.2.2.2.2.2 hit
+  have selected : q.way_en = 1#8 <<< way := ways.trans one
+  have dt : dirty q := by
+    refine ⟨?_,oldState.trans (((Permission.lookup row (0#8 ++ p.req_address) 1 way r w m
+        (.inl rfl)).2.2.2 one).trans modified)⟩
+    have nz (k : BitVec 3) : 1#8 <<< k ≠ 0 := by bv_decide
+    exact fun zero => nz way (selected.symm.trans zero)
+  obtain ⟨keep,mask,coh,_,_,_,enter,_⟩ :=
+    reply_step q next false ⟨cp,.inr ⟨rfl,.inl st⟩⟩ on'
+  have start : cap s.p ∧ dirty s.p ∧ s.p.state = 7 := by
+    rw [entered]
+    exact ⟨⟨keep.2.2.1.trans cp.1,keep.2.2.2.trans cp.2⟩,
+      ⟨mask.symm ▸ dt.1,coh.trans dt.2⟩,enter st dt⟩
+  have a := (congrArg PState.req_address entered).trans keep.1
+  have b := (congrArg PState.req_source entered).trans keep.2.1
+  have c := (congrArg PState.way_en entered).trans mask
+  obtain ⟨four,fixed,wayEq,all⟩ :=
+    dirty_response s i way running start (c.trans selected) wb arb n active valid
+  refine ⟨a.trans orig.1,b.trans orig.2.1,four,all,?_⟩
+  have addr := fixed.1.trans (a.trans orig.1)
+  have capN : cap (run s i n).p := ⟨fixed.2.2.1.trans start.1.1,fixed.2.2.2.trans start.1.2⟩
+  have covered : Private.Covered (run s i n).p.req_address (run s i n).p.way_en old := by
+    rw [addr,wayEq,c]
+    rw [orig.1] at copies
+    exact Private.holds copies later
+  rw [←addr] at ready ⊢
+  exact Private.invalidate _ _ _ _ _ _ _ capN
+    ((toN _ _ capN).2.2.1.mp valid) covered ready
+end NativeSystem.Eviction

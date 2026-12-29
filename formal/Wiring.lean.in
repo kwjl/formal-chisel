@@ -1,0 +1,93 @@
+import CacheLink
+
+namespace NativeSystem.Netlist
+open AXI
+set_option maxRecDepth 4096
+
+-- A single manager command, unconstrained external AXI pins, device and ROM.
+-- The internal fields in external are overwritten before clocking NativeMemory.
+structure Drive where
+  valid : Bool
+  address : BitVec 32
+  wmask : BitVec 16
+  wdata : BitVec 128
+  tag : BitVec 4
+  external : Memory.Inputs
+  deviceData : BitVec 128
+  deviceError : BitVec 1
+  rom : BitVec 128
+
+structure Registers where
+  s : Cache.State
+  m : Cache.RAM
+  r : Responses.State
+  q : Memory.State
+
+structure Cycle where
+  c : Cache.Inputs
+  b : Responses.Inputs
+  i : Memory.Inputs
+
+-- Evaluate the named nets in combinational dependency order. The initial
+-- b0 and i0 records are used only for cones independent of later drives.
+def launch (x : Registers) (d : Drive) (rst : Bool) : Cycle :=
+@nets@
+
+-- Definitional equality checks that no unused placeholder in the first
+-- pass can affect the composed circuit, including under reset.
+theorem connected (x : Registers) (d : Drive) (rst : Bool) :
+    let y := launch x d rst
+    Cache.Link x.s y.c x.r y.b x.q y.i := by
+  constructor <;> rfl
+
+theorem pins (x : Registers) (d : Drive) (rst : Bool) :
+    let y := launch x d rst
+    y.b.valid = d.valid ∧ y.b.address = d.address ∧ y.b.wmask = d.wmask ∧
+    y.b.tag = d.tag ∧ y.c.writeData = d.wdata ∧ y.b.reset = rst ∧
+    y.c.deviceData = d.deviceData ∧ y.c.deviceError = d.deviceError ∧
+    y.c.memError = 0 ∧ y.i = { d.external with
+      clock := true, reset := rst,
+      io_valid := y.b.mem_valid, io_address := d.address, io_tag := d.tag,
+      io_wdata := d.wdata, io_wmask := d.wmask,
+      io_resp_ready := Responses.mem_resp_ready x.r y.b } := by
+  exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+def edge (x : Registers) (y : Cycle) : Registers :=
+  ⟨Cache.step x.s y.c, Cache.commit x.m y.c, Responses.step x.r y.b, Memory.step x.q y.i⟩
+
+structure Execution where
+  before : Registers
+  initial : Drive
+  input : Nat → Drive
+
+namespace Execution
+def atCycle (e : Execution) : Nat → Registers
+  | 0 => edge e.before (launch e.before e.initial true)
+  | t+1 => let x := atCycle e t; edge x (launch x (e.input t) false)
+
+def tick (e : Execution) (t : Nat) := launch (e.atCycle t) (e.input t) false
+
+-- All link, reset and clock obligations are discharged here for every
+-- sequence of external inputs. No trace coherence invariant is supplied.
+def trace (e : Execution) : Cache.Trace where
+  cache t := (e.atCycle t).s
+  ram t := (e.atCycle t).m
+  c t := (e.tick t).c
+  mux t := (e.atCycle t).r
+  port t := (e.tick t).b
+  mem t := (e.atCycle t).q
+  i t := (e.tick t).i
+  cacheInit := ⟨e.before.s,(launch e.before e.initial true).c,rfl,rfl⟩
+  memInit := ⟨e.before.q,(launch e.before e.initial true).i,rfl,rfl⟩
+  cacheStep _ := rfl
+  ramStep _ := rfl
+  muxStep _ := rfl
+  memStep _ := rfl
+  run _ := rfl
+  link t := connected (e.atCycle t) (e.input t) false
+
+end Execution
+
+@routes@
+
+end NativeSystem.Netlist

@@ -1,0 +1,436 @@
+import Std
+namespace NativeSystem.Probe
+set_option maxRecDepth 4096
+set_option maxHeartbeats 3000000
+
+-- module ProbeBase
+@logic@
+
+-- A B-channel cap of toN. Metadata is sampled only on a lookup which
+-- both the MSHRs and the writeback hazard detector allow to proceed.
+def cap (s : PState) := s.req_param = 2 ∧ s.req_size = 6
+def dirty (s : PState) := s.way_en ≠ 0 ∧ s.old_coh_state = 3
+def same (a b : PState) := a.req_address = b.req_address ∧ a.req_source = b.req_source ∧
+  a.req_param = b.req_param ∧ a.req_size = b.req_size
+abbrev looked (s : PState) (i : PInputs) := s.state = 3 ∧ i.io_mshr_rdy = 1 ∧ i.io_wb_rdy = 1
+
+def request (s : PState) (i : PInputs) := (pOut s i).io_wb_req_valid = 1 ∧ i.io_wb_req_ready = 1
+def ack (s : PState) (i : PInputs) := (pOut s i).io_rep_valid = 1 ∧ i.io_rep_ready = 1
+def revoke (s : PState) (i : PInputs) := (pOut s i).io_meta_write_valid = 1 ∧ i.io_meta_write_ready = 1
+
+def report (s : PState) : BitVec 3 := if s.way_en = 0 ∨ s.old_coh_state = 0 then 5
+  else if s.old_coh_state = 1 then 2 else 1
+
+-- From the successful lookup to invalidation, remember whether the
+-- reply has been accepted. No assumptions about backpressure or latency.
+def phase (s : PState) (sent : Bool) :=
+  cap s ∧ ((sent = true ∧ ((s.state = 8 ∧ dirty s) ∨ (s.state = 9 ∧ s.way_en ≠ 0))) ∨
+    (sent = false ∧ (s.state = 4 ∨ ((s.state = 5 ∨ s.state = 6) ∧ ¬dirty s) ∨ (s.state = 7 ∧ dirty s))))
+
+def sentAfter (s : PState) (i : PInputs) (sent : Bool) :=
+  sent || decide ((pOut s i).io_rep_valid = 1 ∧ i.io_rep_ready = 1) ||
+    decide ((pOut s i).io_wb_req_valid = 1 ∧ i.io_wb_req_ready = 1)
+
+-- The two fired bits track reads still in flight. Subtraction gives
+-- the length of the contiguous prefix already written into the buffer.
+def pending (s : WState) : BitVec 3 :=
+  s.r1_data_req_fired.setWidth 3 + s.r2_data_req_fired.setWidth 3
+def received (s : WState) := s.data_req_cnt - pending s
+
+def well (s : WState) :=
+  (s.state ≠ 1 → s.r1_data_req_fired = 0 ∧ s.r2_data_req_fired = 0) ∧
+  (s.state = 1 → s.data_req_cnt ≤ 4 ∧ pending s ≤ s.data_req_cnt ∧
+    (s.r1_data_req_fired = 1 → s.r1_data_req_cnt = s.data_req_cnt - 1) ∧
+    (s.r2_data_req_fired = 1 → s.r2_data_req_cnt = received s)) ∧
+  (s.state = 2 → s.data_req_cnt = 0) ∧ (s.state = 3 → s.data_req_cnt < 4)
+
+def retained (n s : WState) := n.req_tag = s.req_tag ∧ n.req_idx = s.req_idx ∧
+  n.req_way_en = s.req_way_en ∧ n.req_source = s.req_source ∧
+  n.req_param = s.req_param ∧ n.req_voluntary = s.req_voluntary
+
+def buffer (s : WState) (k : BitVec 2) :=
+  if k = 0 then s.wb_buffer_0 else if k = 1 then s.wb_buffer_1
+  else if k = 2 then s.wb_buffer_2 else s.wb_buffer_3
+
+def filled (s : WState) (k : BitVec 2) :=
+  (s.state = 1 ∧ k.setWidth 3 < received s) ∨ s.state = 2 ∨ s.state = 3
+
+abbrev capture (s : WState) (k : BitVec 2) :=
+  s.state = 1 ∧ s.r2_data_req_fired = 1 ∧ s.r2_data_req_cnt = k.setWidth 3
+
+-- Only a four-beat writeback can lock C. B acceptance is synchronized
+-- with ProbeUnit even during the LR/SC exclusion window.
+def locked (s : CState) := s.beatsLeft ≠ 0 → s.state_0 = 1 ∧ s.state_1 = 0 ∧ s.beatsLeft ≤ 3
+
+-- An accepted read occurs exactly two clocks before the response is
+-- captured. "io_data_resp" is the data-array boundary of this proof.
+def issued (s : WState) (i : WInputs) (k : BitVec 2) :=
+  let o := wOut s i
+  o.io_data_req_valid = 1 ∧ i.io_meta_read_ready = 1 ∧ i.io_data_req_ready = 1 ∧
+  o.io_data_req_bits_way_en = s.req_way_en ∧ o.io_data_req_bits_addr = s.req_idx ++ k ++ 0#4
+
+def flying (s : WState) (k : BitVec 2) :=
+  s.state = 1 ∧ s.r1_data_req_fired = 1 ∧ s.r1_data_req_cnt = k.setWidth 3
+
+def agrees (p : PState) (w : WState) :=
+  w.req_tag = p.req_address.extractLsb' 12 20 ∧ w.req_idx = p.req_address.extractLsb' 6 6 ∧
+  w.req_way_en = p.way_en ∧ w.req_source = p.req_source ∧ w.req_param = 1 ∧ w.req_voluntary = 0
+
+-- Seed at entry to state 7 with zero acknowledged beats. One transaction
+-- tracks a dirty line, even if an older voluntary writeback is in flight.
+def barrier (p : PState) (w : WState) (beats : BitVec 3) :=
+  cap p ∧ dirty p ∧ well w ∧
+  ((p.state = 7 ∧ beats = 0) ∨
+    (p.state = 8 ∧ agrees p w ∧
+      (((w.state = 1 ∨ w.state = 2) ∧ beats = 0) ∨
+        (w.state = 3 ∧ beats = w.data_req_cnt) ∨ (w.state = 0 ∧ beats = 4))) ∨
+    (p.state = 9 ∧ beats = 4))
+
+abbrev ours (p : PState) (o : COutputs) := p.state = 8 ∧ o.auto_out_c_valid = 1
+
+-- Count handshake events with a natural number, independently of the
+-- controller's finite-width counters. Time zero is the dirty lookup's
+-- transition into request state 7. A stalled valid does not increment it.
+def accepted (p : Nat → PState) (c : Nat → CState) (ci : Nat → CInputs) : Nat → Nat
+  | 0 => 0
+  | t+1 => if ours (p t) (cOut (c t) (ci t)) ∧ (ci t).auto_out_c_ready = 1 then
+      accepted p c ci t + 1 else accepted p c ci t
+
+-- module Probe
+theorem dirty_barrier (p : PState) (pi : PInputs) (w : WState) (wi : WInputs)
+    (c : CState) (ci : CInputs) (beats : BitVec 3)
+    (inv : barrier p w beats) (lock : locked c)
+    (pr : pi.reset = 0) (wr : wi.reset = 0)
+    (pins : connected (pOut p pi) pi (wOut w wi) wi ci (cOut c ci)) :
+    let o := cOut c ci
+    let count := if ours p o ∧ ci.auto_out_c_ready = 1 then beats + 1 else beats
+    locked (cStep c ci) ∧
+    ((pOut p pi).io_meta_write_valid = 1 → beats = 4) ∧
+    (ours p o → beats < 4 ∧ w.state = 3 ∧ beats = w.data_req_cnt ∧
+      o.auto_out_c_bits_opcode = 5 ∧ o.auto_out_c_bits_size = 6 ∧
+      o.auto_out_c_bits_param = 1 ∧ o.auto_out_c_bits_source = p.req_source ∧
+      o.auto_out_c_bits_address = p.req_address.extractLsb' 6 26 ++ 0#6 ∧
+      o.auto_out_c_bits_data = buffer w (beats.extractLsb' 0 2)) ∧
+    (¬revoke p pi → barrier (pStep p pi) (wStep w wi) count) := by
+  dsimp only [barrier, cap, dirty, well, received, pending, agrees] at inv
+  dsimp only [locked] at lock
+  dsimp only [locked, ours, buffer, revoke, barrier, cap, dirty, well, received, pending, agrees]
+  dsimp only [connected, cOut, pOut, wOut] at pins
+  dsimp only [cStep, cOut, pOut, pStep, wStep]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem dirty_history (p : Nat → PState) (pi : Nat → PInputs)
+    (w : Nat → WState) (wi : Nat → WInputs) (c : Nat → CState) (ci : Nat → CInputs)
+    (ps : ∀ t, p (t+1) = pStep (p t) (pi t))
+    (ws : ∀ t, w (t+1) = wStep (w t) (wi t))
+    (cs : ∀ t, c (t+1) = cStep (c t) (ci t))
+    (pins : ∀ t, connected (pOut (p t) (pi t)) (pi t) (wOut (w t) (wi t)) (wi t)
+      (ci t) (cOut (c t) (ci t)))
+    (run : ∀ t, (pi t).reset = 0 ∧ (wi t).reset = 0)
+    (start : cap (p 0) ∧ dirty (p 0) ∧ (p 0).state = 7)
+    (wb : well (w 0)) (arb : locked (c 0))
+    (n : Nat) (active : ∀ t, t < n → ¬revoke (p t) (pi t)) :
+    locked (c n) ∧ barrier (p n) (w n) (BitVec.ofNat 3 (accepted p c ci n)) ∧
+    accepted p c ci n ≤ 4 ∧
+    ((pOut (p n) (pi n)).io_meta_write_valid = 1 → accepted p c ci n = 4) := by
+  have loop : ∀ k, k ≤ n → locked (c k) ∧
+      barrier (p k) (w k) (BitVec.ofNat 3 (accepted p c ci k)) ∧ accepted p c ci k ≤ 4 := by
+    intro k le
+    induction k with
+    | zero =>
+      exact ⟨arb, ⟨start.1, start.2.1, wb, .inl ⟨start.2.2, rfl⟩⟩, Nat.zero_le _⟩
+    | succ t ih =>
+      obtain ⟨lock, inv, bound⟩ := ih (by omega)
+      obtain ⟨lock', _, beat, advance⟩ :=
+        dirty_barrier _ _ _ _ _ _ _ inv lock (run t).1 (run t).2 (pins t)
+      have advanceResult := advance (active t le)
+      rw [ps t, ws t, cs t, accepted]
+      refine ⟨lock', ?_⟩
+      split
+      next fire =>
+          rw [if_pos fire] at advanceResult
+          have lt := (beat fire.1).1
+          rw [BitVec.lt_def, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)] at lt
+          rw [BitVec.ofNat_add]
+          exact ⟨advanceResult, lt⟩
+      next stall =>
+          rw [if_neg stall] at advanceResult
+          exact ⟨advanceResult, bound⟩
+  obtain ⟨lock, inv, bound⟩ := loop n (Nat.le_refl n)
+  refine ⟨lock, inv, bound, ?_⟩
+  intro valid
+  have four := (dirty_barrier _ _ _ _ _ _ _ inv lock (run n).1 (run n).2 (pins n)).2.1 valid
+  have h := congrArg BitVec.toNat four
+  rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)] at h
+  exact h
+
+-- Compose the actual three state machines, including both feedback
+-- paths. The outside stream can vary arbitrarily between clocks.
+structure Block where
+  p : PState
+  w : WState
+  c : CState
+
+def execute (init : Block) (d : Nat → Drives) : Nat → Block
+  | 0 => init
+  | t+1 =>
+    let s := execute init d t
+    let i := resolve s.p s.w s.c (d t)
+    ⟨pStep s.p i.pi,wStep s.w i.wi,cStep s.c i.ci⟩
+
+def drive (s : Nat → Block) (d : Nat → Drives) (t : Nat) :=
+  resolve (s t).p (s t).w (s t).c (d t)
+
+-- The internal connected predicate and the three clocks are proved
+-- for this execution. The count is of handshakes at the DCache C port.
+theorem wired_dirty (init : Block) (d : Nat → Drives)
+    (run : ∀ t, (d t).ci.reset = 0)
+    (start : cap init.p ∧ dirty init.p ∧ init.p.state = 7)
+    (wb : well init.w) (arb : locked init.c) (n : Nat)
+    (active : ∀ t, t < n → ¬revoke (execute init d t).p (drive (execute init d) d t).pi)
+    (valid : (pOut (execute init d n).p (drive (execute init d) d n).pi).io_meta_write_valid = 1) :
+    accepted (fun t => (execute init d t).p) (fun t => (execute init d t).c)
+      (fun t => (drive (execute init d) d t).ci) n = 4 := by
+  let s := execute init d
+  let i := drive s d
+  have h := dirty_history (fun t => (s t).p) (fun t => (i t).pi)
+    (fun t => (s t).w) (fun t => (i t).wi) (fun t => (s t).c) (fun t => (i t).ci)
+    (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)
+    (fun t => resolved (s t).p (s t).w (s t).c (d t))
+    (fun t => ⟨run t,run t⟩) start wb arb n active
+  exact h.2.2.2 valid
+
+-- module ProbeUnit
+theorem p_step (s : PState) (i : PInputs) :
+    let n := pStep s i
+    let o := pOut s i
+    (i.reset = 1 → n.state = 0) ∧
+    (o.io_req_ready = 1 ↔ s.state = 0) ∧
+    (o.io_meta_read_valid = 1 ↔ s.state = 1) ∧
+    o.io_meta_read_bits_idx = s.req_address.extractLsb' 6 6 ∧
+    o.io_meta_read_bits_tag = s.req_address.extractLsb' 12 20 ∧
+    (i.reset = 0 →
+      (o.io_req_ready = 1 → i.io_req_valid = 1 →
+        n.state = 1 ∧ n.req_address = i.io_req_bits_address ∧ n.req_source = i.io_req_bits_source ∧
+        n.req_param = i.io_req_bits_param ∧ n.req_size = i.io_req_bits_size) ∧
+      (s.state ≠ 0 → same n s) ∧
+      (s.state = 1 → n.state = if i.io_meta_read_ready = 1 then 2 else 1) ∧
+      (s.state = 2 → n.state = 3) ∧
+      (s.state = 10 → n.state = 0) ∧
+      (s.state = 3 → n.state = if looked s i then 4 else 1) ∧
+      (looked s i → n.state = 4 ∧ n.way_en = i.io_way_en ∧ n.old_coh_state = i.io_block_state_state)) := by
+  dsimp only [same, looked, pStep, pOut]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem toN (s : PState) (i : PInputs) (h : cap s) :
+    let o := pOut s i
+    (o.io_wb_req_valid = 1 ↔ s.state = 7) ∧ (o.io_rep_valid = 1 ↔ s.state = 6) ∧
+    (o.io_meta_write_valid = 1 ↔ s.state = 9) ∧
+    o.io_meta_write_bits_data_coh_state = 0 ∧ o.io_meta_write_bits_way_en = s.way_en ∧
+    o.io_meta_write_bits_idx = s.req_address.extractLsb' 6 6 ∧
+    o.io_meta_write_bits_data_tag = s.req_address.extractLsb' 12 20 ∧
+    o.io_wb_req_bits_way_en = s.way_en ∧ o.io_wb_req_bits_idx = s.req_address.extractLsb' 6 6 ∧
+    o.io_wb_req_bits_tag = s.req_address.extractLsb' 12 20 ∧
+    o.io_wb_req_bits_source = s.req_source ∧ o.io_wb_req_bits_param = report s ∧
+    o.io_rep_bits_address = s.req_address ∧ o.io_rep_bits_size = 6 ∧
+    o.io_rep_bits_source = s.req_source ∧ o.io_rep_bits_param = report s := by
+  dsimp only [cap] at h
+  dsimp only [report, pOut]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem reply_step (s : PState) (i : PInputs) (sent : Bool)
+    (good : phase s sent) (run : i.reset = 0) :
+    let n := pStep s i
+    let o := pOut s i
+    same n s ∧ n.way_en = s.way_en ∧ n.old_coh_state = s.old_coh_state ∧
+    (o.io_rep_valid = 1 → ¬dirty s ∧ sent = false) ∧
+    (o.io_wb_req_valid = 1 → dirty s ∧ sent = false) ∧
+    (o.io_meta_write_valid = 1 → s.way_en ≠ 0 ∧ sent = true) ∧
+    (s.state = 4 → dirty s → n.state = 7) ∧
+    (s.state = 8 → n.state = if i.io_wb_req_ready = 1 then 9 else 8) ∧
+    (revoke s i → n.state = 10) ∧
+    (ack s i → s.way_en = 0 → n.state = 0) ∧
+    (¬revoke s i → ¬(ack s i ∧ s.way_en = 0) →
+      phase n (sentAfter s i sent) ∧
+      (s.state < n.state ∨
+        (s.state = n.state ∧
+          ((s.state = 5 ∧ i.io_lsu_release_ready = 0) ∨ (s.state = 6 ∧ i.io_rep_ready = 0) ∨
+           ((s.state = 7 ∨ s.state = 8) ∧ i.io_wb_req_ready = 0) ∨
+           (s.state = 9 ∧ i.io_meta_write_ready = 0))))) := by
+  dsimp only [phase, cap, dirty] at good
+  dsimp only [phase, same, sentAfter, ack, revoke, cap, dirty, pOut, pStep]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem history (s : Nat → PState) (i : Nat → PInputs)
+    (step : ∀ t, s (t+1) = pStep (s t) (i t)) (run : ∀ t, (i t).reset = 0)
+    (a b : Nat) (le : a ≤ b) (start : cap (s a) ∧ (s a).state = 4)
+    (active : ∀ t, a ≤ t → t < b → ¬ revoke (s t) (i t) ∧ ¬ (ack (s t) (i t) ∧ (s t).way_en = 0)) :
+    same (s b) (s a) ∧ (s b).way_en = (s a).way_en ∧ (s b).old_coh_state = (s a).old_coh_state ∧
+    ∃ sent, phase (s b) sent ∧ (sent = true ↔
+      ∃ t, a ≤ t ∧ t < b ∧ (ack (s t) (i t) ∨ request (s t) (i t))) := by
+  induction le with
+  | refl =>
+    refine ⟨by simp [same], rfl, rfl, false, ⟨start.1, .inr ⟨rfl, .inl start.2⟩⟩, ?_⟩
+    constructor
+    · intro h; contradiction
+    · rintro ⟨t, l, r, _⟩; omega
+  | @step b le ih =>
+    obtain ⟨h, w, c, sent, ph, seen⟩ := ih (fun t l r => active t l (by omega))
+    obtain ⟨hn, wn, cn, _, _, _, _, _, _, _, advance⟩ := reply_step _ _ _ ph (run b)
+    obtain ⟨nr, na⟩ := active b le (by omega)
+    rw [step b]
+    refine ⟨?_, wn.trans w, cn.trans c, _, (advance nr na).1, ?_⟩
+    · exact ⟨hn.1.trans h.1, hn.2.1.trans h.2.1,
+        hn.2.2.1.trans h.2.2.1, hn.2.2.2.trans h.2.2.2⟩
+    · simp only [sentAfter, Bool.or_eq_true, decide_eq_true_eq, seen, ack, request]
+      constructor
+      · rintro ((⟨t,l,r,event⟩ | ha) | hw)
+        · exact ⟨t,l,by omega,event⟩
+        · exact ⟨b,le,by omega,.inl ha⟩
+        · exact ⟨b,le,by omega,.inr hw⟩
+      · rintro ⟨t,l,r,event⟩
+        by_cases eq : t = b
+        · subst t
+          exact event.elim (fun ha => .inl (.inr ha)) Or.inr
+        · exact .inl (.inl ⟨t,l,by omega,event⟩)
+
+-- module Writeback
+theorem w_reset (s : WState) (i : WInputs) (rst : i.reset = 1) :
+    let n := wStep s i
+    n.state = 0 ∧ well n := by
+  dsimp only [well, received, pending, wStep]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem w_step (s : WState) (i : WInputs) (h : well s) (run : i.reset = 0) :
+    let n := wStep s i
+    let o := wOut s i
+    well n ∧
+    (o.io_req_ready = 1 ↔ s.state = 0) ∧
+    (o.io_req_ready = 1 → i.io_req_valid = 1 → n.state = 1 ∧ n.data_req_cnt = 0 ∧
+      n.req_tag = i.io_req_bits_tag ∧ n.req_idx = i.io_req_bits_idx ∧
+      n.req_source = i.io_req_bits_source ∧ n.req_way_en = i.io_req_bits_way_en ∧
+      n.req_param = i.io_req_bits_param ∧ n.req_voluntary = i.io_req_bits_voluntary) ∧
+    (s.state ≠ 0 → retained n s) ∧
+    (o.io_idx_valid = 1 ↔ s.state ≠ 0) ∧ o.io_idx_bits = s.req_idx ∧
+    (o.io_data_req_valid = 1 ↔ s.state = 1 ∧ s.data_req_cnt < 4) ∧
+    o.io_meta_read_valid = o.io_data_req_valid ∧ o.io_meta_read_bits_idx = s.req_idx ∧
+    o.io_meta_read_bits_tag = s.req_tag ∧ o.io_data_req_bits_way_en = s.req_way_en ∧
+    o.io_data_req_bits_addr = s.req_idx ++ s.data_req_cnt.extractLsb' 0 2 ++ 0#4 ∧
+    (s.state = 1 → n.state = if capture s 3 then 2 else 1) ∧
+    (s.state = 2 → n.state = if i.io_lsu_release_ready = 1 then 3 else 2) ∧
+    (o.io_release_valid = 1 ↔ s.state = 3) ∧
+    (s.state = 3 →
+      (i.io_release_ready = 0 → n.state = 3 ∧ n.data_req_cnt = s.data_req_cnt) ∧
+      (i.io_release_ready = 1 → s.data_req_cnt ≠ 3 →
+        n.state = 3 ∧ n.data_req_cnt = s.data_req_cnt + 1) ∧
+      (i.io_release_ready = 1 → s.data_req_cnt = 3 → s.req_voluntary = 0 → n.state = 0)) ∧
+    (s.req_voluntary = 0 → o.io_release_bits_opcode = 5 ∧ o.io_release_bits_source = s.req_source) ∧
+    o.io_release_bits_address = s.req_tag ++ s.req_idx ++ 0#6 ∧
+    o.io_release_bits_param = s.req_param ∧
+    o.io_release_bits_data = buffer s (s.data_req_cnt.extractLsb' 0 2) := by
+  dsimp only [well, received, pending] at h
+  dsimp only [well, capture, received, pending, retained, buffer, wOut, wStep]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem buffer_step (s : WState) (i : WInputs) (k : BitVec 2) (h : well s) (run : i.reset = 0)
+    (f : filled (wStep s i) k) : retained (wStep s i) s ∧
+    ((capture s k ∧ buffer (wStep s i) k = i.io_data_resp) ∨
+      (filled s k ∧ buffer (wStep s i) k = buffer s k)) := by
+  dsimp only [well, received, pending] at h
+  dsimp only [filled, received, pending, wStep] at f
+  dsimp only [retained, capture, buffer, filled, received, pending, wStep]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem c_reset (s : CState) (i : CInputs) (rst : i.reset = 1) :
+    locked (cStep s i) ∧ (cStep s i).beatsLeft = 0 := by
+  dsimp only [locked, cStep]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem c_step (s : CState) (i : CInputs) (h : locked s) :
+    let n := cStep s i
+    let o := cOut s i
+    locked n ∧
+    (o.auto_out_b_ready = 1 ↔ i._prober_io_req_ready = 1 ∧ i.lrsc_count < 4) ∧
+    (o.p_req_valid = 1 ↔ i.auto_out_b_valid = 1 ∧ i.lrsc_count < 4) ∧
+    o.p_req_bits_address = i.auto_out_b_bits_address ∧
+    o.p_req_bits_param = i.auto_out_b_bits_param ∧
+    o.p_req_bits_size = i.auto_out_b_bits_size ∧
+    o.p_req_bits_source = i.auto_out_b_bits_source ∧
+    o.p_wb_req_ready = i._wb_io_req_ready ∧
+    (o.p_wb_rdy = 1 ↔ i._wb_io_idx_valid = 0 ∨
+      i._prober_io_meta_write_bits_idx ≠ i._wb_io_idx_bits) ∧
+    (i._prober_io_wb_req_valid = 1 →
+      o.w_req_valid = 1 ∧ o.w_req_bits_voluntary = 0 ∧
+      o.w_req_bits_tag = i._prober_io_wb_req_bits_tag ∧
+      o.w_req_bits_idx = i._prober_io_wb_req_bits_idx ∧
+      o.w_req_bits_param = i._prober_io_wb_req_bits_param ∧
+      o.w_req_bits_source = i._prober_io_wb_req_bits_source ∧
+      o.w_req_bits_way_en = i._prober_io_wb_req_bits_way_en) ∧
+    o.w_release_ready = i.auto_out_c_ready ∧
+    (o.p_rep_ready = 1 ↔ i.auto_out_c_ready = 1 ∧ s.beatsLeft = 0 ∧ i._wb_io_release_valid = 0) ∧
+    (o.auto_out_c_valid = 1 ↔ i._wb_io_release_valid = 1 ∨
+      (s.beatsLeft = 0 ∧ i._prober_io_rep_valid = 1)) ∧
+    (i._wb_io_release_valid = 1 →
+      o.auto_out_c_bits_opcode = i._wb_io_release_bits_opcode ∧
+      o.auto_out_c_bits_address = i._wb_io_release_bits_address ∧
+      o.auto_out_c_bits_param = i._wb_io_release_bits_param ∧
+      o.auto_out_c_bits_source = i._wb_io_release_bits_source ∧
+      o.auto_out_c_bits_size = 6 ∧ o.auto_out_c_bits_data = i._wb_io_release_bits_data) ∧
+    (o.p_rep_ready = 1 → i._prober_io_rep_valid = 1 →
+      o.auto_out_c_bits_opcode = 4 ∧
+      o.auto_out_c_bits_address = i._prober_io_rep_bits_address ∧
+      o.auto_out_c_bits_param = i._prober_io_rep_bits_param ∧
+      o.auto_out_c_bits_size = i._prober_io_rep_bits_size ∧
+      o.auto_out_c_bits_source = i._prober_io_rep_bits_source) ∧
+    (i.reset = 0 →
+      (s.beatsLeft ≠ 0 → n.beatsLeft =
+        if i.auto_out_c_ready = 1 ∧ i._wb_io_release_valid = 1 then s.beatsLeft - 1 else s.beatsLeft) ∧
+      (s.beatsLeft = 0 → n.beatsLeft =
+        if i.auto_out_c_ready = 1 ∧ i._wb_io_release_valid = 1 ∧
+          i._wb_io_release_bits_opcode.getLsbD 0 = true then 3 else 0)) := by
+  dsimp only [locked] at h
+  dsimp only [locked, cOut, cStep]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem retained.trans {a b c : WState} (h : retained a b) (g : retained b c) : retained a c :=
+  ⟨h.1.trans g.1, h.2.1.trans g.2.1, h.2.2.1.trans g.2.2.1, h.2.2.2.1.trans g.2.2.2.1,
+   h.2.2.2.2.1.trans g.2.2.2.2.1, h.2.2.2.2.2.trans g.2.2.2.2.2⟩
+
+theorem pipeline (s : WState) (i : WInputs) (k : BitVec 2) (h : well s) (run : i.reset = 0) :
+    (capture (wStep s i) k → flying s k ∧ retained (wStep s i) s) ∧
+    (flying (wStep s i) k → issued s i k ∧ retained (wStep s i) s) := by
+  dsimp only [well, received, pending] at h
+  dsimp only [capture, flying, retained, issued, wOut, wStep]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+-- For arbitrary stalls and arbitrarily many requests, every filled
+-- 128-bit beat can be traced to a read of its own way, set and offset.
+theorem provenance (s : Nat → WState) (i : Nat → WInputs)
+    (step : ∀ t, s (t+1) = wStep (s t) (i t)) (run : ∀ t, (i t).reset = 0)
+    (init : (s 0).state = 0 ∧ well (s 0)) (k : BitVec 2) (b : Nat) :
+    well (s b) ∧
+    (flying (s b) k → ∃ t, b = t+1 ∧ issued (s t) (i t) k ∧ retained (s b) (s t)) ∧
+    (capture (s b) k → ∃ t, b = t+2 ∧ issued (s t) (i t) k ∧ retained (s b) (s t)) ∧
+    (filled (s b) k → ∃ t, t+2 < b ∧ issued (s t) (i t) k ∧ retained (s b) (s t) ∧
+      buffer (s b) k = (i (t+2)).io_data_resp) := by
+  induction b with
+  | zero =>
+    refine ⟨init.2, ?_, ?_, ?_⟩ <;> simp [flying, capture, filled, init.1]
+  | succ b ih =>
+    obtain ⟨good, r1, r2, buf⟩ := ih
+    obtain ⟨second, first⟩ := pipeline _ _ k good (run b)
+    rw [step b]
+    refine ⟨(w_step _ _ good (run b)).1, ?_, ?_, ?_⟩
+    · intro f
+      exact ⟨b, rfl, first f⟩
+    · intro c
+      obtain ⟨t, eq, read, sameReq⟩ := r1 (second c).1
+      exact ⟨t, by omega, read, (second c).2.trans sameReq⟩
+    · intro f
+      obtain ⟨sameReq, fresh | old⟩ := buffer_step _ _ _ good (run b) f
+      · obtain ⟨t, eq, read, kept⟩ := r2 fresh.1
+        exact ⟨t,by omega,read,sameReq.trans kept,eq ▸ fresh.2⟩
+      · obtain ⟨t, lt, read, kept, data⟩ := buf old.1
+        exact ⟨t,by omega,read,sameReq.trans kept,old.2.trans data⟩
+
+end NativeSystem.Probe

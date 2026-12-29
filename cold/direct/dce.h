@@ -323,16 +323,18 @@ void IMDeadCodeElimPass::forwardConstantOutputPort(FModuleOp module) {
   // invalid value.
   SmallVector<std::pair<unsigned, std::optional<APSInt>>>
       constantPortIndicesAndValues;
-  auto ports = module.getPorts();
   auto *instanceGraphNode = instanceGraph->lookup(module);
 
-  for (const auto &e : llvm::enumerate(ports)) {
-    unsigned index = e.index();
-    auto port = e.value();
+  // Only direction and type determine whether an argument is an output.
+  // Avoid rebuilding every PortInfo, including names and annotations.
+  for (auto index : llvm::seq(module.getNumPorts())) {
     auto arg = module.getArgument(index);
+    if (module.getPortDirection(index) != Direction::Out ||
+        isTypeInOut(arg.getType()))
+      continue;
 
     // If the port has don't touch, don't propagate the constant value.
-    if (!port.isOutput() || hasDontTouch(arg))
+    if (hasDontTouch(arg))
       continue;
 
     // Remember the index and constant value connected to an output port.
@@ -357,7 +359,8 @@ void IMDeadCodeElimPass::forwardConstantOutputPort(FModuleOp module) {
     ImplicitLocOpBuilder builder(instance.getLoc(), instance);
     for (auto [index, constant] : constantPortIndicesAndValues) {
       auto result = instance.getResult(index);
-      assert(ports[index].isOutput() && "must be an output port");
+      assert(module.getPortDirection(index) == Direction::Out &&
+             !isTypeInOut(result.getType()));
 
       // Replace the port with the constant or invalid value.
       Value replacement;
@@ -603,9 +606,32 @@ void IMDeadCodeElimPass::runOnOperation() {
 void IMDeadCodeElimPass::visitValue(Value value) {
   assert(isKnownAlive(value) && "only alive values reach here");
 
-  // Propagate liveness through users.
-  for (Operation *user : value.getUsers())
-    visitUser(user);
+  // Single-result scalar primitives have no nested regions or
+  // reference result. Their value is a source, never a connect
+  // destination or aggregate parent, so only their operands matter.
+  if (auto *op = value.getDefiningOp();
+      op && isa<ConstantOp, InvalidValueOp, AndPrimOp, OrPrimOp, XorPrimOp,
+                EQPrimOp, NEQPrimOp, AddPrimOp, SubPrimOp, BitsPrimOp,
+                NotPrimOp, CatPrimOp, MuxPrimOp>(op) &&
+      isa<IntType>(value.getType())) {
+    for (auto operand : op->getOperands())
+      markAlive(operand);
+    return;
+  }
+
+  // The only user-side edges lead from a live connect destination
+  // to its source, or from an aggregate to a subelement. Both use
+  // operand zero. Following any other operand can only enqueue a
+  // duplicate when the destination is already live.
+  for (auto &use : value.getUses()) {
+    if (use.getOperandNumber() != 0)
+      continue;
+    auto *user = use.getOwner();
+    if (isa<MatchingConnectOp, ConnectOp>(user))
+      markAlive(user->getOperand(1));
+    else
+      visitUser(user);
+  }
 
   if (auto blockArg = dyn_cast<BlockArgument>(value)) {
     if (auto module =
@@ -668,9 +694,12 @@ void IMDeadCodeElimPass::visitValue(Value value) {
     for (auto &region : op->getRegions())
       for (auto &block : region)
         markBlockExecutable(&block);
+    // Only a forceable declaration with a second, reference result
+    // can introduce another live value.
+    if (op->getNumResults() == 1)
+      return;
   }
 
-  // If either result of a forceable declaration is alive, they both are.
   if (auto fop = value.getDefiningOp<Forceable>();
       fop && fop.isForceable() &&
       (fop.getData() == value || fop.getDataRef() == value)) {
@@ -791,7 +820,6 @@ void IMDeadCodeElimPass::rewriteModuleSignature(FModuleOp module) {
 
   ImplicitLocOpBuilder builder(module.getLoc(), module.getContext());
   builder.setInsertionPointToStart(module.getBodyBlock());
-  auto oldPorts = module.getPorts();
 
   for (auto index : llvm::seq(0u, numOldPorts)) {
     auto argument = module.getArgument(index);
@@ -811,7 +839,7 @@ void IMDeadCodeElimPass::rewriteModuleSignature(FModuleOp module) {
 
       // Check if the output port is demanded by any instance.  If not, then it
       // is only demanded internally to the module.
-      if (llvm::any_of(instanceGraph->lookup(module)->uses(),
+      if (llvm::any_of(instanceGraphNode->uses(),
                        [&](InstanceRecord *record) {
                          return isKnownAlive(
                              record->getInstance().getOperation()->getResult(

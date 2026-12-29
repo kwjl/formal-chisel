@@ -1,0 +1,196 @@
+import Std
+namespace NativeSystem.Replay
+set_option maxRecDepth 4096
+set_option maxHeartbeats 3000000
+@logic@
+
+def writes (cmd : BitVec 5) : Bool :=
+  cmd == 1 || cmd == 17 || cmd == 7 || cmd == 4 || (8 ≤ cmd && cmd ≤ 15)
+
+def intent (cmd : BitVec 5) : Bool := writes cmd || cmd == 3 || cmd == 6
+
+def quiet (s : MState) := s.state = 0 ∨ 13 ≤ s.state
+def owner (s : MState) :=
+  s.state ≤ 15 ∧ (14 ≤ s.state → s.finish_to_prefetch = 0) ∧
+    (3 ≤ s.state → intent s.req_uop_mem_cmd → 2 ≤ s.new_coh_state)
+
+def safe (s : MState) (i : MInputs) :=
+  owner s ∧ (quiet s → i._rpq_io_empty = 1) ∧
+    (i._rpq_io_deq_valid = 1 → writes i._rpq_io_deq_bits_uop_mem_cmd → intent s.req_uop_mem_cmd)
+
+-- Check reset and steady-state behavior together, sharing one translation
+-- of the MSHR register equations and their bit-vector decision problem.
+def obligations (s : MState) (i : MInputs) :=
+    let n := mStep s i
+    let o := mOut s i
+    owner n ∧
+    (quiet n → i._rpq_io_empty = 1 ∧ ¬ (o.enq = 1 ∧ i._rpq_io_enq_ready = 1)) ∧
+    (i._rpq_io_empty = 0 → intent s.req_uop_mem_cmd → intent n.req_uop_mem_cmd) ∧
+    (o.enq = 1 → writes i.io_req_uop_mem_cmd → intent n.req_uop_mem_cmd) ∧
+    (o.store = 1 ↔ s.state = 12 ∧ i.io_replay_ready = 1 ∧ i._rpq_io_deq_valid = 1 ∧
+      writes i._rpq_io_deq_bits_uop_mem_cmd) ∧
+    (o.store = 1 → o.hit = 1 ∧ 2 ≤ s.new_coh_state) ∧
+    (2 ≤ n.new_coh_state → 2 ≤ s.new_coh_state ∨ o.done = 1 ∨
+      (s.state = 0 ∧ i.io_req_pri_val = 1 ∧ i.io_req_tag_match = 1 ∧
+       2 ≤ i.io_req_old_meta_coh_state))
+
+theorem control (s : MState) (i : MInputs) :
+    (i.reset = 1 → (mStep s i).state = 0) ∧
+    (safe s i → i.reset = 0 → (i.io_mem_grant_valid = 1 → i.io_mem_grant_bits_param = 0) →
+      obligations s i) := by
+  dsimp only [obligations, safe, owner, quiet, intent, writes, mStep, mOut]
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+
+-- The circular queue contains 15 entries, plus the output register.
+-- Include dead entries in the occupied interval. Branch kills can only
+-- suppress a transfer, never introduce a different command.
+def live (q : QState) (k : BitVec 4) :=
+  k < 15 ∧ ((q.deq_ptr_value < q.enq_ptr_value ∧ q.deq_ptr_value ≤ k ∧ k < q.enq_ptr_value) ∨
+    (q.enq_ptr_value < q.deq_ptr_value ∧ (q.deq_ptr_value ≤ k ∨ k < q.enq_ptr_value)) ∨
+    (q.enq_ptr_value = q.deq_ptr_value ∧ q.maybe_full = 1))
+
+def tracked (q : QState) (k : BitVec 4) (cmd : BitVec 5) :=
+  q.enq_ptr_value < 15 ∧ q.deq_ptr_value < 15 ∧
+  (live q k → writes q.watched → intent cmd)
+
+def pipe (s : SState) (cmd : BitVec 5) :=
+  s.out_valid = 1 → writes s.out_uop_mem_cmd → intent cmd
+
+def joined (m : MState) (i : MInputs) (s : SState) (a : SInputs) (q : QState) (b : QInputs) :=
+  let o := mOut m i
+  let r := sOut s a
+  let v := qOut q b
+  b.io_enq_valid = o.enq ∧ b.io_enq_bits_uop_mem_cmd = i.io_req_uop_mem_cmd ∧
+  i._rpq_io_enq_ready = v.ready ∧ i._rpq_io_deq_valid = r.valid ∧
+  i._rpq_io_deq_bits_uop_mem_cmd = r.cmd ∧ i._rpq_io_empty = r.empty ∧
+  a.io_deq_ready = o.deq ∧ b.io_deq_ready = r.pull ∧
+  a._main_io_deq_valid = v.valid ∧ a._main_io_empty = v.empty ∧
+  i.reset = a.reset ∧ i.reset = b.reset
+
+theorem watch (m : MState) (i : MInputs) (s : SState) (a : SInputs)
+    (q : QState) (b : QInputs) (t : tracked q b.k m.req_uop_mem_cmd)
+    (w : joined m i s a q b) (n : MState) (carry : i._rpq_io_empty = 0 →
+      intent m.req_uop_mem_cmd → intent n.req_uop_mem_cmd)
+    (push : (mOut m i).enq = 1 → writes i.io_req_uop_mem_cmd → intent n.req_uop_mem_cmd)
+    (idle : quiet n → i._rpq_io_empty = 1 ∧ ¬ ((mOut m i).enq = 1 ∧ i._rpq_io_enq_ready = 1)) :
+    tracked (qStep q b) b.k n.req_uop_mem_cmd ∧
+    (quiet n → (qStep q b).enq_ptr_value = (qStep q b).deq_ptr_value ∧ (qStep q b).maybe_full = 0) ∧
+    (b.k = q.deq_ptr_value → a._main_io_deq_valid = 1 → writes q.watched → intent m.req_uop_mem_cmd) := by
+  dsimp only [joined, qOut, sOut] at w
+  unfold quiet at idle ⊢
+  dsimp only [tracked, live, intent, writes] at t
+  dsimp only [intent, writes] at carry push
+  dsimp only [tracked, live, intent, writes, qStep]
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+
+theorem skid (m : MState) (i : MInputs) (s : SState) (a : SInputs)
+    (q : QState) (b : QInputs) (w : joined m i s a q b)
+    (p : pipe s m.req_uop_mem_cmd) (n : MState) (carry : i._rpq_io_empty = 0 →
+      intent m.req_uop_mem_cmd → intent n.req_uop_mem_cmd)
+    (head : a._main_io_deq_valid = 1 → writes a._main_io_deq_bits_uop_mem_cmd → intent m.req_uop_mem_cmd)
+    (idle : quiet n → i._rpq_io_empty = 1 ∧ ¬ ((mOut m i).enq = 1 ∧ i._rpq_io_enq_ready = 1)) :
+    pipe (sStep s a) n.req_uop_mem_cmd ∧ (quiet n → (sStep s a).out_valid = 0) := by
+  dsimp only [joined, qOut, sOut] at w
+  unfold quiet at idle ⊢
+  dsimp only [pipe, intent, writes] at p
+  dsimp only [intent, writes] at carry head
+  dsimp only [pipe, intent, writes, sStep]
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+
+structure Cycle where
+  m : MState
+  i : MInputs
+  s : SState
+  a : SInputs
+  q : BitVec 4 → QState
+  b : QInputs
+
+def atSlot (x : Cycle) (k : BitVec 4) := {x.b with k := k}
+
+def wired (x : Cycle) :=
+  (∀ k, joined x.m x.i x.s x.a (x.q k) (atSlot x k)) ∧
+  ∃ k, (x.q k).deq_ptr_value = k ∧ x.a._main_io_deq_bits_uop_mem_cmd = (x.q k).watched
+
+def invariant (x : Cycle) :=
+  owner x.m ∧ pipe x.s x.m.req_uop_mem_cmd ∧
+  (∀ k, tracked (x.q k) k x.m.req_uop_mem_cmd) ∧
+  (quiet x.m → x.s.out_valid = 0 ∧ (x.q 0).enq_ptr_value = (x.q 0).deq_ptr_value ∧ (x.q 0).maybe_full = 0)
+
+def advance (x y : Cycle) :=
+  y.m = mStep x.m x.i ∧ y.s = sStep x.s x.a ∧ ∀ k, y.q k = qStep (x.q k) (atSlot x k)
+
+theorem current (x : Cycle) (ok : invariant x) (w : wired x) : safe x.m x.i := by
+  obtain ⟨o, p, _, e⟩ := ok
+  have j := w.1 0
+  generalize x.q 0 = q at j e
+  dsimp only [joined, sOut, qOut] at j
+  unfold pipe intent writes at p
+  unfold quiet at e
+  unfold safe quiet intent writes
+  exact ⟨o, by bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening⟩
+
+theorem step (x y : Cycle) (ok : invariant x) (w : wired x) (d : advance x y)
+    (run : x.i.reset = 0) (grant : x.i.io_mem_grant_valid = 1 → x.i.io_mem_grant_bits_param = 0) : invariant y := by
+  obtain ⟨own, idle, carry, push, _, _, _⟩ := (control x.m x.i).2 (current x ok w) run grant
+  have each := fun k => watch _ _ _ _ _ _ (ok.2.2.1 k) (w.1 k) _ carry push idle
+  obtain ⟨k, addr, cmd⟩ := w.2
+  have head := (each k).2.2 addr.symm
+  rw [← cmd] at head
+  have hold := skid _ _ _ _ _ _ (w.1 0) ok.2.1 _ carry head idle
+  unfold invariant
+  rw [d.1,d.2.1]
+  refine ⟨own,hold.1,?_,?_⟩
+  · intro j
+    rw [d.2.2 j]
+    exact (each j).1
+  · intro h
+    rw [d.2.2 0]
+    exact ⟨hold.2 h, (each 0).2.1 h⟩
+
+theorem initialized (x y : Cycle) (w : wired x) (d : advance x y) (rst : x.i.reset = 1) :
+    invariant y := by
+  have main := (control x.m x.i).1 rst
+  have empty : (sStep x.s x.a).out_valid = 0 := by
+    have j := (w.1 0).2.2.2.2.2.2.2.2.2.2.1
+    dsimp only [sStep]
+    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+  have ptr : ∀ k, (y.q k).enq_ptr_value = 0 ∧ (y.q k).deq_ptr_value = 0 ∧ (y.q k).maybe_full = 0 := by
+    intro k
+    have j := (w.1 k).2.2.2.2.2.2.2.2.2.2.2
+    rw [d.2.2 k]
+    dsimp only [qStep]
+    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+  unfold invariant
+  rw [d.1,d.2.1]
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · unfold owner
+    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+  · unfold pipe
+    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+  · intro k
+    have z := ptr k
+    unfold tracked live
+    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+  · exact fun _ => ⟨empty, (ptr 0).1.trans (ptr 0).2.1.symm, (ptr 0).2.2⟩
+
+theorem authority (x : Nat → Cycle) (w : ∀ t, wired (x t))
+    (d : ∀ t, advance (x t) (x (t+1))) (rst : (x 0).i.reset = 1)
+    (run : ∀ t, (x (t+1)).i.reset = 0)
+    (grant : ∀ t, (x (t+1)).i.io_mem_grant_valid = 1 → (x (t+1)).i.io_mem_grant_bits_param = 0) (t : Nat) :
+    let a := x (t+1)
+    let o := mOut a.m a.i
+    (o.store = 1 ↔ a.m.state = 12 ∧ a.i.io_replay_ready = 1 ∧ a.i._rpq_io_deq_valid = 1 ∧
+      writes a.i._rpq_io_deq_bits_uop_mem_cmd) ∧
+    (o.store = 1 → o.hit = 1 ∧ 2 ≤ a.m.new_coh_state) ∧
+    (2 ≤ (x (t+2)).m.new_coh_state → 2 ≤ a.m.new_coh_state ∨ o.done = 1 ∨
+      (a.m.state = 0 ∧ a.i.io_req_pri_val = 1 ∧ a.i.io_req_tag_match = 1 ∧
+       2 ≤ a.i.io_req_old_meta_coh_state)) := by
+  have ok : ∀ n, invariant (x (n+1)) := by
+    intro n
+    induction n with
+    | zero => exact initialized _ _ (w 0) (d 0) rst
+    | succ n ih => exact step _ _ ih (w _) (d _) (run n) (grant _)
+  rw [(d (t+1)).1]
+  exact ((control (x (t+1)).m (x (t+1)).i).2 (current _ (ok t) (w _)) (run t) (grant _)).2.2.2.2
+
+end NativeSystem.Replay

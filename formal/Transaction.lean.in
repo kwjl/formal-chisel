@@ -62,7 +62,7 @@ theorem transactions (s : Slot) (p : Pins) (h : Legal s p) (hr : p.reset = 0) :
       (s.state_q = 5 ∨ s.state_q = 6) → Delivery s n p) := by
   unfold Legal at h
   unfold Request Fresh Capture Single Advance Delivery Held tick slotHW
-  bv_decide
+  slot_decide
 
 theorem sector_io (s : Slot) (old data : BitVec 128) (valid matched active : BitVec 1) :
     let x := sectorHW old data 0 valid matched s.write_op_q s.payload_q s.mask_q
@@ -73,7 +73,7 @@ theorem sector_io (s : Slot) (old data : BitVec 128) (valid matched active : Bit
     x.2.2.2.2.1 = (if s.response_q.getLsbD 0 = true ∧ s.denied_q = 0 then old else 0) ∧
     (x.2.2.2.2.2 = 1 ↔ active = 1 ∧ s.exclusive_q = 1 ∧ s.denied_q = 0) := by
   unfold sectorHW
-  bv_decide
+  slot_decide
 
 def sectorAddress (s : Slot) :=
   (sectorHW 0 0 0 0 0 s.write_op_q s.payload_q s.mask_q s.base_q s.beat_q
@@ -81,6 +81,6 @@ def sectorAddress (s : Slot) :=
 
 theorem beat_address (s : Slot) : sectorAddress s = s.base_q + (s.beat_q.setWidth 32 <<< 4) := by
   unfold sectorAddress sectorHW
-  bv_decide
+  slot_decide
 
 end FabricRTL

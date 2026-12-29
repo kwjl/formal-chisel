@@ -20,9 +20,9 @@ def translate(sv, n):
     # Derive the relation between the winning A mask and encoded source.
     select = one(r"^  (function automatic \[H-1:0\] select_hart\(.*?^  endfunction)", sv)
     winners = "\n".join(wire(sv, k) for k in ("cw", "aw", "src", "is_c", "take"))
-    outputs = {"win": n, "hart": h, **bits("accept_a")}
+    outputs = {"win": n, "release_win": n, "hart": h, **bits("accept_a")}
     arb = cone(
-        "chooseHW",
+        "winnersHW",
         {"a_pool": n, "c_pool": n, "reset": 1, "favor_a": 1},
         outputs,
         constants
@@ -31,6 +31,7 @@ def translate(sv, n):
         + winners
         + """
 assign win = aw;
+assign release_win = cw;
 assign hart = src;
 assign accept_a = take && !is_c;
 """,

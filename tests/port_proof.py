@@ -89,6 +89,19 @@ def run(out):
             "issuable[t] = state[t] == WAIT_MEM",
             "gates",
         ),
+        ("assign tag = 4'(m);", "assign tag = 4'd0;", "decode"),
+        ("4'(r) == resp_tag", "4'(r) != resp_tag", "decode"),
+        ("ready && m == W'(t)", "ready && m <= W'(t)", "decode"),
+        (
+            "matching_probe && b_slot[src] == W'(t)",
+            "matching_probe && b_slot[src] != W'(t)",
+            "handshake",
+        ),
+        (
+            "assign c_collect[h][t] = state[t] == COLLECT",
+            "assign c_collect[h][t] = state[t] == COMPLETE",
+            "decode",
+        ),
         ("d_req[t] = state[t] == COMPLETE", "d_req[t] = state[t] == DELIVER", "gates"),
     ):
         if sv.count(before) != 1:
@@ -101,5 +114,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         run(Path(folder))
     print(
-        "PASS selected slot phases and fair B/I/D/memory service at 4, 8 and 16 slots plus nine RTL mutants"
+        "PASS selected slot phases and fair B/I/D/memory service at 4, 8 and 16 slots plus fourteen RTL mutants"
     )

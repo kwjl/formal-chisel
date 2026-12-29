@@ -1,0 +1,178 @@
+import Std
+
+namespace NativeSystem.Permission
+
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2000000
+
+-- CONES
+
+structure Write where
+  valid : BitVec 1
+  idx : BitVec 6
+  way : BitVec 8
+  coh : BitVec 2
+  tag : BitVec 20
+
+def step (m p : Write) :=
+  metadataHW m.valid m.idx m.way m.coh m.tag p.valid p.idx p.way p.coh p.tag
+
+def selected (mask : BitVec 8) (k : BitVec 3) : Bool := (mask >>> k).getLsbD 0
+
+def cell (row : BitVec 176) (k : BitVec 3) : BitVec 22 :=
+  if k = 0 then row.extractLsb' 0 22 else
+  if k = 1 then row.extractLsb' 22 22 else
+  if k = 2 then row.extractLsb' 44 22 else
+  if k = 3 then row.extractLsb' 66 22 else
+  if k = 4 then row.extractLsb' 88 22 else
+  if k = 5 then row.extractLsb' 110 22 else
+  if k = 6 then row.extractLsb' 132 22 else row.extractLsb' 154 22
+
+theorem priority (a b c d : Write) (r : BitVec 1) :
+    let w := if a.valid = 1 then a else if b.valid = 1 then b else
+             if c.valid = 1 then c else d
+    selectHW a.valid a.idx a.way a.coh a.tag b.valid b.idx b.way b.coh b.tag
+      c.valid c.idx c.way c.coh c.tag d.valid d.idx d.way d.coh d.tag r =
+      (r, r &&& ~~~a.valid, r &&& ~~~(a.valid ||| b.valid),
+       r &&& ~~~(a.valid ||| b.valid ||| c.valid), w.valid, w.idx, w.way, w.coh, w.tag) := by
+  cases a; cases b; cases c; cases d
+  dsimp only
+  split <;> (try split) <;> (try split) <;> simp only [selectHW, Prod.mk.injEq] <;> bv_decide
+
+/-- Concurrent requests and reset sweep are included. readAddr matters only when
+readValid is asserted. In that case the memory holds and the registered read
+returns its unmodified row at the next cycle. -/
+theorem metadata_step (m p : Write) (old : BitVec 176) (row ridx : BitVec 6)
+    (reset rd : BitVec 1) (cnt : BitVec 7) (k : BitVec 3) :
+    let s := step m p old row reset rd ridx cnt
+    let init := cnt.getLsbD 6
+    let ready := init && m.valid == 0 && p.valid == 0
+    s.1 = (if reset = 1 then 0 else if init then cnt else cnt + 1) ∧
+    s.2.1 = BitVec.ofBool init ∧
+    s.2.2.1 = BitVec.ofBool (init && m.valid == 0) ∧
+    s.2.2.2.1 = BitVec.ofBool ready ∧
+    s.2.2.2.2.1 = BitVec.ofBool (ready && rd == 1) ∧
+    (ready → s.2.2.2.2.2.1 = ridx) ∧
+    cell s.2.2.2.2.2.2 k =
+      (if !init then
+        if row = cnt.extractLsb' 0 6 then 0 else cell old k
+       else if m.valid = 1 then
+        if row = m.idx ∧ selected m.way k then m.coh ++ m.tag else cell old k
+       else if p.valid = 1 ∧ row = p.idx ∧ selected p.way k then p.coh ++ p.tag
+       else cell old k) := by
+  unfold step metadataHW cell selected
+  bv_decide
+
+/-- Any trace through the reset sweep. The first row contents are arbitrary,
+including X values resolved either way in the two-state projection. -/
+inductive Sweep (row : BitVec 6) : BitVec 7 → BitVec 176 → Prop
+  | start (old : BitVec 176) : Sweep row 0 old
+  | tick {cnt old} (m p : Write) (rd : BitVec 1) (ridx : BitVec 6)
+      (active : cnt < 64) (prev : Sweep row cnt old) :
+      Sweep row (step m p old row 0 rd ridx cnt).1
+        (step m p old row 0 rd ridx cnt).2.2.2.2.2.2
+
+theorem swept {row cnt old} (h : Sweep row cnt old) (k : BitVec 3) :
+    cnt ≤ 64 ∧ (row.setWidth 7 < cnt → cell old k = 0) := by
+  induction h with
+  | start => bv_decide
+  | @tick cnt old m p rd ridx active _ ih =>
+    have spec := metadata_step m p old row ridx 0 rd cnt k
+    rw [spec.1, spec.2.2.2.2.2.2]
+    clear spec
+    bv_decide
+
+theorem cleared {row old} (h : Sweep row 64 old) (k : BitVec 3) :
+    cell old k = 0 := (swept h k).2 (by bv_decide)
+
+theorem probe_installs (m p : Write) (old : BitVec 176) (k : BitVec 3)
+    (reset rd : BitVec 1) (ridx : BitVec 6) (cnt : BitVec 7)
+    (init : cnt.getLsbD 6 = true) (free : m.valid = 0) (fire : p.valid = 1)
+    (sel : selected p.way k = true) :
+    cell (step m p old p.idx reset rd ridx cnt).2.2.2.2.2.2 k = p.coh ++ p.tag := by
+  have h := (metadata_step m p old p.idx ridx reset rd cnt k).2.2.2.2.2.2
+  rw [init] at h
+  simpa [free, fire, sel] using h
+
+theorem install (st : BitVec 5) (coh : BitVec 2) (addr : BitVec 40) (way : BitVec 8) :
+    installHW st coh addr way =
+      (BitVec.ofBool (st == 7 || st == 13), addr.extractLsb' 6 6, way,
+       if st = 13 then coh else 0, addr.extractLsb' 12 20) := by
+  simp only [installHW, Prod.mk.injEq]
+  bv_decide
+
+def writes (cmd : BitVec 5) : Bool :=
+  cmd == 1 || cmd == 17 || cmd == 7 || cmd == 4 || (8 ≤ cmd && cmd ≤ 15)
+
+def intent (cmd : BitVec 5) : Bool := writes cmd || cmd == 3 || cmd == 6
+
+/-- Invalid, branch, clean trunk and dirty trunk use 0,1,2,3. -/
+def onGrant (cmd : BitVec 5) (cap : BitVec 2) : BitVec 2 :=
+  if cap = 0 then if writes cmd then 3 else 2
+  else if cap = 1 ∧ !intent cmd then 1 else 0
+
+/-- The complete permission D input, including competing secondary requests
+and replays. The secondary ready signal is an unconstrained cut. An exclusive
+permission can only originate in a previous exclusive permission, a matching
+exclusive primary allocation, a completed toT grant or a write replay.
+Excluding a write replay with inadequate old permissions requires a separate
+queue invariant. -/
+theorem grant_authority (reset valid same pri sec secReady clear replay deq : BitVec 1)
+    (st cmd req replayCmd : BitVec 5) (q cap prev : BitVec 2) (op : BitVec 3)
+    (size : BitVec 4) (count : BitVec 8) :
+    let g := grantHW reset st q cmd valid op size cap count req prev same pri sec secReady
+                      clear replayCmd replay deq
+    g.1 = BitVec.ofBool (st == 2 && valid == 1 &&
+       (count == 1 || !op.getLsbD 0 || size ≤ 4)) ∧
+    (reset = 1 → g.2 = 0) ∧
+    (reset = 0 → g.1 = 1 → g.2 = onGrant cmd cap) ∧
+    (2 ≤ g.2 → 2 ≤ q ∨ (g.1 = 1 ∧ cap = 0) ∨
+      (pri = 1 ∧ same = 1 ∧ 2 ≤ prev ∧ (st = 0 ∨ st = 17)) ∨
+      (st = 12 ∧ replay = 1 ∧ deq = 1 ∧ writes replayCmd)) := by
+  unfold grantHW onGrant intent writes
+  bv_decide
+
+/-- The accepted read address, the single-port RAM index, and the S1
+request type agree even in the presence of all other requesters. -/
+theorem read_request (ready replay probe wb data miss lsu resp data1 data2 : BitVec 1)
+    (a b : BitVec 40) (idx wi mi : BitVec 6) (tag wt mt : BitVec 20) (wa : BitVec 12) :
+    let r := readHW ready replay a probe idx tag wb wi wt data wa miss mi mt lsu b resp data1 data2
+    r.1 = (ready &&& ~~~replay) ∧
+    (r.1 = 1 → probe = 1 →
+      r.2.2.1 = 1 ∧ r.2.2.2.1 = idx ∧ r.2.2.2.2.1 = 1 ∧
+      r.2.2.2.2.2 = 0#8 ++ tag ++ idx ++ 0#6) ∧
+    (r.2.1 = 1 → lsu = 1 →
+      ready = 1 ∧ r.2.2.1 = 1 ∧ r.2.2.2.1 = b.extractLsb' 6 6 ∧
+      r.2.2.2.2.1 = 4 ∧ r.2.2.2.2.2 = b) := by
+  unfold readHW
+  bv_decide
+
+/-- Every way of a normal lookup or probe compares a non-invalid cell
+against the full physical tag. No uniqueness assumption is needed for
+the match vector. The state corollary is for a single matching way. -/
+theorem lookup (r : BitVec 176) (addr : BitVec 40) (kind k : BitVec 3)
+    (replay wb mshr : BitVec 8) (ordinary : kind = 1 ∨ kind = 4) :
+    let v := lookupHW r addr kind replay wb mshr
+    let line := cell r k
+    v.2.1 = kind ∧
+    selected v.1 k = (line.extractLsb' 20 2 != 0 &&
+      (0#8 ++ line.extractLsb' 0 20) == addr.extractLsb' 12 28) ∧
+    (v.1 = 0 → v.2.2 = 0) ∧
+    (v.1 = 1#8 <<< k → v.2.2 = line.extractLsb' 20 2) := by
+  unfold lookupHW selected cell
+  bv_decide
+
+def allows (q : BitVec 2) (cmd : BitVec 5) : Bool :=
+  if writes cmd then q == 3 else if intent cmd then 2 ≤ q else q != 0
+
+theorem normal_gates (ways : BitVec 8) (q : BitVec 2) (cmd : BitVec 5)
+    (blocked valid scFail nack respond nackHit secondary : BitVec 1) :
+    let v := gatesHW ways 4 q cmd blocked valid scFail nack respond nackHit secondary
+    let hit := ways != 0 && allows q cmd && blocked == 0
+    v.1 = BitVec.ofBool hit ∧
+    v.2.1 = BitVec.ofBool (valid == 1 && hit && writes cmd && scFail == 0 && nack == 0) ∧
+    (v.2.2 = 1 → hit ∧ respond = 1 ∧ nackHit = 0) := by
+  unfold gatesHW allows intent writes
+  bv_decide
+
+end NativeSystem.Permission

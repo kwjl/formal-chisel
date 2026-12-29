@@ -1,0 +1,207 @@
+import Permission
+import ProbeUnit
+
+namespace NativeSystem.Private
+open Permission Probe
+set_option maxRecDepth 4096
+set_option maxHeartbeats 1500000
+
+abbrev Row := BitVec 176
+abbrev Address := BitVec 32
+
+def index (a : Address) := a.extractLsb' 6 6
+def tag (a : Address) := a.extractLsb' 12 20
+def live (a : Address) (v : BitVec 22) :=
+  v.extractLsb' 20 2 ≠ 0 ∧ v.extractLsb' 0 20 = tag a
+
+-- A way mask over-approximating the copies of this block. Zero means
+-- absent. This includes duplicate tags and says nothing about other sets.
+def Covered (a : Address) (mask : BitVec 8) (r : Row) :=
+  ∀ k, live a (cell r k) → selected mask k
+
+private theorem match_bit (a : Address) (v : BitVec 22) :
+    (v.extractLsb' 20 2 != 0 && (0#8 ++ v.extractLsb' 0 20) ==
+      (0#8 ++ a).extractLsb' 12 28) = true ↔ live a v := by
+  unfold live tag
+  bv_decide
+
+-- Bind the lookup outputs to the two corresponding prober pins.
+def sample (p : PState) (pi : PInputs) (row : Row) (r w m : BitVec 8) :=
+  let v := lookupHW row (0#8 ++ p.req_address) 1 r w m
+  { pi with io_way_en := v.1, io_block_state_state := v.2.2 }
+
+theorem captured (p : PState) (pi : PInputs) (row : Row) (r w m : BitVec 8)
+    (ok : looked p pi) (run : pi.reset = 0) :
+    let n := pStep p (sample p pi row r w m)
+    n.state = 4 ∧ same n p ∧ Covered n.req_address n.way_en row := by
+  have st := (p_step p (sample p pi row r w m)).2.2.2.2.2 run
+  obtain ⟨next,ways,_⟩ := st.2.2.2.2.2.2 ok
+  have saved := st.2.1 (by simp [ok.1])
+  refine ⟨next,saved,?_⟩
+  dsimp only
+  rw [ways,saved.1]
+  intro k hit
+  exact ((lookup row (0#8 ++ p.req_address) 1 k r w m (.inl rfl)).2.1).trans
+    ((match_bit _ _).mpr hit)
+
+structure Event where
+  m : Write
+  p : Write
+  reset : BitVec 1
+  rd : BitVec 1
+  ridx : BitVec 6
+  cnt : BitVec 7
+
+def port (e : Event) (a : Address) (old : Row) :=
+  step e.m e.p old (index a) e.reset e.rd e.ridx e.cnt
+
+def update (e : Event) (a : Address) (old : Row) := (port e a old).2.2.2.2.2.2
+
+def installs (a : Address) (w : Write) (k : BitVec 3) :=
+  w.valid = 1 ∧ w.idx = index a ∧ selected w.way k ∧ w.coh ≠ 0 ∧ w.tag = tag a
+
+-- Exactly the two possible write sources with MSHR priority. A reset
+-- sweep, unrelated install or invalidation is allowed at every cycle.
+def insert (e : Event) (a : Address) :=
+  e.cnt.getLsbD 6 = true ∧ ∃ k, installs a e.m k ∨ (e.m.valid ≠ 1 ∧ installs a e.p k)
+
+private theorem created (a : Address) (w : Write) (h : live a (w.coh ++ w.tag)) :
+    w.coh ≠ 0 ∧ w.tag = tag a := by
+  unfold live at h
+  bv_decide
+
+private theorem origin (e : Event) (a : Address) (r : Row) (k : BitVec 3)
+    (hit : live a (cell (update e a r) k)) : live a (cell r k) ∨ insert e a := by
+  have eq := (metadata_step e.m e.p r (index a) e.ridx e.reset e.rd e.cnt k).2.2.2.2.2.2
+  unfold update port at hit
+  rw [eq] at hit
+  cases init : e.cnt.getLsbD 6 with
+  | false =>
+    rw [init] at hit
+    simp only [Bool.not_false, if_true] at hit
+    split at hit
+    · simp [live] at hit
+    · exact .inl hit
+  | true =>
+    rw [init] at hit
+    simp only [Bool.not_true, Bool.false_eq_true, if_false] at hit
+    split at hit
+    · rename_i m
+      split at hit
+      · rename_i sel
+        exact .inr ⟨init,k,.inl ⟨m,sel.1.symm,sel.2,created _ _ hit⟩⟩
+      · exact .inl hit
+    · rename_i m
+      split at hit
+      · rename_i sel
+        exact .inr ⟨init,k,.inr ⟨m,sel.1,sel.2.1.symm,sel.2.2,created _ _ hit⟩⟩
+      · exact .inl hit
+
+-- Unbounded clocked histories from any row, including stalls.
+inductive UntilInstall (a : Address) (start : Row) : Row → Prop
+  | now : UntilInstall a start start
+  | tick {r} (prev : UntilInstall a start r) (e : Event) (no : ¬ insert e a) :
+      UntilInstall a start (update e a r)
+
+theorem holds {a mask r s} (first : Covered a mask r) (later : UntilInstall a r s) :
+    Covered a mask s := by
+  induction later with
+  | now => exact first
+  | tick _ e no ih => exact fun k h => ih k ((origin e _ _ k h).resolve_right no)
+
+def writePins (o : POutputs) : Write :=
+  ⟨o.io_meta_write_valid, o.io_meta_write_bits_idx, o.io_meta_write_bits_way_en,
+   o.io_meta_write_bits_data_coh_state, o.io_meta_write_bits_data_tag⟩
+
+def probeEvent (p : PState) (pi : PInputs) (m : Write) (rd : BitVec 1)
+    (ridx : BitVec 6) (cnt : BitVec 7) : Event :=
+  ⟨m,writePins (pOut p pi),pi.reset,rd,ridx,cnt⟩
+
+-- A toN metadata handshake clears all matched ways. The clock edge is
+-- the actual probe/MSHR arbiter plus the masked, eight-way SRAM write.
+theorem invalidate (p : PState) (pi : PInputs) (m : Write) (rd : BitVec 1)
+    (ridx : BitVec 6) (cnt : BitVec 7) (old : Row)
+    (capN : cap p) (state : p.state = 9) (prior : Covered p.req_address p.way_en old)
+    (ready : (port (probeEvent p pi m rd ridx cnt) p.req_address old).2.2.1 = 1) :
+    Covered p.req_address 0 (update (probeEvent p pi m rd ridx cnt) p.req_address old) := by
+  let u := writePins (pOut p pi)
+  obtain ⟨_,_,v,coh,way,idx,_⟩ := toN p pi capN
+  have info (k : BitVec 3) := metadata_step m u old (index p.req_address) ridx pi.reset rd cnt k
+  have accepted : BitVec.ofBool (cnt.getLsbD 6 && m.valid == 0) = 1 :=
+    (info 0).2.2.1.symm.trans ready
+  have yes (b : Bool) (h : BitVec.ofBool b = 1) : b = true := by cases b <;> simp_all
+  obtain ⟨sweep,free⟩ := Bool.and_eq_true _ _ |>.mp (yes _ accepted)
+  have f := beq_iff_eq.mp free
+  have valid : u.valid = 1 := v.mpr state
+  have iw : u.idx = index p.req_address := idx
+  have mw : u.way = p.way_en := way
+  have cw : u.coh = 0 := coh
+  intro k hit
+  have word := (info k).2.2.2.2.2.2
+  change live _ (cell (step m u old (index p.req_address) pi.reset rd ridx cnt).2.2.2.2.2.2 k) at hit
+  rw [word,sweep,f,valid,iw,mw,cw] at hit
+  by_cases choose : selected p.way_en k
+  · simp [choose,live] at hit
+    bv_decide
+  · simp [choose] at hit
+    exact (choose (prior k hit)).elim
+
+-- Start at a successful tag lookup. No way mask, metadata contents
+-- after the lookup, controller output or coherence invariant is assumed.
+theorem revoke_history (p : PState) (pi : PInputs) (row old : Row) (r w u : BitVec 8)
+    (capN : cap p) (ok : looked p pi) (run : pi.reset = 0)
+    (s : Nat → PState) (i : Nat → PInputs)
+    (init : s 0 = pStep p (sample p pi row r w u))
+    (clock : ∀ t, s (t+1) = pStep (s t) (i t)) (running : ∀ t, (i t).reset = 0)
+    (n : Nat) (active : ∀ t, t < n → ¬ revoke (s t) (i t) ∧ ¬ (ack (s t) (i t) ∧ (s t).way_en = 0))
+    (later : UntilInstall p.req_address row old)
+    (m : Write) (rd : BitVec 1) (ridx : BitVec 6) (cnt : BitVec 7)
+    (valid : (pOut (s n) (i n)).io_meta_write_valid = 1)
+    (ready : (port (probeEvent (s n) (i n) m rd ridx cnt) p.req_address old).2.2.1 = 1) :
+    Covered p.req_address 0 (update (probeEvent (s n) (i n) m rd ridx cnt) p.req_address old) := by
+  have start := captured p pi row r w u ok run
+  dsimp only at start
+  rw [← init] at start
+  obtain ⟨state,saved,copies⟩ := start
+  have initial : cap (s 0) := by unfold cap; rw [saved.2.2.1,saved.2.2.2]; exact capN
+  obtain ⟨sameN,ways,_,_,phase,_⟩ :=
+    history s i clock running 0 n (Nat.zero_le _) ⟨initial,state⟩ (fun t _ => active t)
+  have addr := sameN.1.trans saved.1
+  have covered : Covered (s n).req_address (s n).way_en old := by
+    rw [sameN.1,ways]
+    apply holds copies
+    rwa [saved.1]
+  rw [← addr] at ready ⊢
+  exact invalidate _ _ _ _ _ _ _ phase.1 ((toN _ _ phase.1).2.2.1.mp valid) covered ready
+
+private theorem no_ways (mask : BitVec 8) (off : ∀ k, selected mask k = false) : mask = 0 := by
+  have h := And.intro (off 0) (And.intro (off 1) (And.intro (off 2) (And.intro (off 3)
+    (And.intro (off 4) (And.intro (off 5) (And.intro (off 6) (off 7)))))))
+  unfold selected at h
+  bv_decide
+
+theorem miss_until_install (a : Address) (s r : Row) (absent : Covered a 0 s)
+    (later : UntilInstall a s r) (replay wb mshr : BitVec 8) (cmd : BitVec 5)
+    (blocked valid scFail nack respond nackHit secondary : BitVec 1) :
+    let v := lookupHW r (0#8 ++ a) 4 replay wb mshr
+    let g := gatesHW v.1 4 v.2.2 cmd blocked valid scFail nack respond nackHit secondary
+    v.1 = 0 ∧ g.1 = 0 ∧ g.2.1 = 0 ∧ g.2.2 ≠ 1 := by
+  have h := holds absent later
+  let v := lookupHW r (0#8 ++ a) 4 replay wb mshr
+  have none : v.1 = 0 := by
+    apply no_ways
+    intro k
+    have eq := (lookup r (0#8 ++ a) 4 k replay wb mshr (.inr rfl)).2.1
+    cases bit : selected v.1 k
+    · rfl
+    · have bad := h k ((match_bit _ _).mp (eq.symm.trans bit))
+      unfold selected at bad
+      bv_decide
+  obtain ⟨a1,a2,a3⟩ := normal_gates v.1 v.2.2 cmd blocked valid scFail nack respond nackHit secondary
+  refine ⟨none, a1.trans ?_,a2.trans ?_,fun hit => ?_⟩
+  · simp [none]
+  · simp [none]
+  · have bad := (a3 hit).1
+    simp [none] at bad
+
+end NativeSystem.Private

@@ -41,8 +41,7 @@ def Still (s : Slot) (p : Pins) (v : Slot) : Prop :=
 
 -- Unconditional transition check over the extracted RTL, including
 -- continuation beats, dirty releases and early E acknowledgements.
-theorem decrease (s : Slot) (p : Pins) (legal : Legal s p) (hr : p.reset = 0) :
-    let v := tick s p
+def RankStep (s : Slot) (p : Pins) (v : Slot) : Prop :=
     (s.state_q ≤ 7 → v.state_q ≤ 7) ∧
     (v.state_q = 4 → s.state_q ≠ 4 → Fire p) ∧
     (v.state_q = 6 → s.state_q ≠ 6 → p.selected = 1) ∧
@@ -53,11 +52,44 @@ theorem decrease (s : Slot) (p : Pins) (legal : Legal s p) (hr : p.reset = 0) :
       (s.state_q = 2 → v.state_q = 2 →
         (v.probes_q = 1 → s.probes_q = 1) ∧ (v.invalidates_q = 1 → s.invalidates_q = 1)) ∧
       (s.eviction_q = 1 → s.state_q ≠ 2 → v.state_q ≠ 2)) ∧
-    (s.state_q = 0 → v.eviction_q = 1 → v.state_q ≠ 2) := by
-  unfold Legal at legal
-  unfold Still rank remaining Waiting Blocked CaptureBeat Fire Returned DFire tick slotHW
-  bv_decide
+    (s.state_q = 0 → v.eviction_q = 1 → v.state_q ≠ 2)
 
+-- Get and AcquireBlock reads. A watched beat must move forward in
+-- memory order, then be delivered once in D order. A stall is a stutter.
+def Plain (s : Slot) : Prop :=
+  s.eviction_q = 0 ∧ s.write_op_q = 0 ∧ s.atomic_op_q = 0 ∧
+  s.response_q.getLsbD 0 = true ∧ s.beat_q ≤ s.last_q
+
+def Pending (s : Slot) (k : BitVec 2) : Prop := Plain s ∧ s.beat_q = k ∧ s.state_q = 4
+
+def Buffered (s : Slot) (k : BitVec 2) : Prop := Plain s ∧ k ≤ s.last_q ∧
+  (((s.state_q = 3 ∨ s.state_q = 4) ∧ k < s.beat_q) ∨
+    ((s.state_q = 5 ∨ s.state_q = 6) ∧ s.beat_q ≤ k))
+
+def Sent (s : Slot) (p : Pins) (k : BitVec 2) : Prop := DFire p ∧ s.beat_q = k
+
+def BufferStep (s : Slot) (p : Pins) (k : BitVec 2) (v : Slot) : Prop :=
+    (Plain s → Fire p → Pending v s.beat_q) ∧
+    (Pending s k → (¬Returned p → Pending v k) ∧
+      (Returned p → Buffered v k ∧ (v.denied_q = 0 → p.resp_error = 0))) ∧
+    (Buffered s k → s.state_q ≠ 0 ∧ (s.state_q = 4 → s.beat_q ≠ k) ∧
+      (¬Sent s p k → Buffered v k ∧ (v.denied_q = 0 → s.denied_q = 0)))
+
+-- Both obligations use the same hardware outputs. Bit-blast the shared
+-- next-state logic once, with a symbolic watched beat.
+private theorem progress_step (s : Slot) (p : Pins) (k : BitVec 2)
+    (legal : Legal s p) (hr : p.reset = 0) :
+    RankStep s p (tick s p) ∧ BufferStep s p k (tick s p) := by
+  unfold Legal at legal
+  unfold RankStep BufferStep Still rank remaining Waiting Blocked CaptureBeat
+    Pending Buffered Plain Sent Fire Returned DFire tick slotHW
+  slot_decide
+
+theorem decrease (s : Slot) (p : Pins) (legal : Legal s p) (hr : p.reset = 0) :
+    RankStep s p (tick s p) := (progress_step s p 0 legal hr).1
+
+theorem buffer_step (s : Slot) (p : Pins) (k : BitVec 2) (legal : Legal s p) (run : p.reset = 0) :
+    BufferStep s p k (tick s p) := (progress_step s p k legal run).2
 
 -- A minimum of a tail exists even if service times have no bound.
 theorem minimum (f : Nat → Nat) (t : Nat) :
@@ -115,30 +147,5 @@ theorem stuck (x : Trace s p) (t : Nat) (never : ∀ n ≥ t, (s n).state_q ≠ 
       have z := stable (k+d) (by omega) ih.2
       exact ⟨z.1.trans ih.1, (congrArg BitVec.toNat z.2.2).trans ih.2⟩
   exact ⟨k,hk,fun n hn => ⟨(sameTail n hn).1,(stable n hn (sameTail n hn).2).2.1⟩⟩
-
--- Get and AcquireBlock reads. A watched beat must move forward in
--- memory order, then be delivered once in D order. A stall is a stutter.
-def Plain (s : Slot) : Prop :=
-  s.eviction_q = 0 ∧ s.write_op_q = 0 ∧ s.atomic_op_q = 0 ∧
-  s.response_q.getLsbD 0 = true ∧ s.beat_q ≤ s.last_q
-
-def Pending (s : Slot) (k : BitVec 2) : Prop := Plain s ∧ s.beat_q = k ∧ s.state_q = 4
-
-def Buffered (s : Slot) (k : BitVec 2) : Prop := Plain s ∧ k ≤ s.last_q ∧
-  (((s.state_q = 3 ∨ s.state_q = 4) ∧ k < s.beat_q) ∨
-    ((s.state_q = 5 ∨ s.state_q = 6) ∧ s.beat_q ≤ k))
-
-def Sent (s : Slot) (p : Pins) (k : BitVec 2) : Prop := DFire p ∧ s.beat_q = k
-
-theorem buffer_step (s : Slot) (p : Pins) (k : BitVec 2) (legal : Legal s p) (run : p.reset = 0) :
-    let v := tick s p
-    (Plain s → Fire p → Pending v s.beat_q) ∧
-    (Pending s k → (¬Returned p → Pending v k) ∧
-      (Returned p → Buffered v k ∧ (v.denied_q = 0 → p.resp_error = 0))) ∧
-    (Buffered s k → s.state_q ≠ 0 ∧ (s.state_q = 4 → s.beat_q ≠ k) ∧
-      (¬Sent s p k → Buffered v k ∧ (v.denied_q = 0 → s.denied_q = 0))) := by
-  unfold Legal at legal
-  unfold Pending Returned Buffered Plain Sent DFire Fire tick slotHW
-  bv_decide
 
 end NativeSystem.FabricRTL

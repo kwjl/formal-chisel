@@ -45,18 +45,111 @@ def Drain (s q : Slot) (p : Pins) : Prop :=
   (admissionHW q.state_q q.eviction_q q.base_q s.base_q p.addr
     0 0 0 0 1 1 0 0 1 1 0 0 p.op).2.2 = 1 → p.stalled = 1
 
+def Router.decode (r : Router) (s : Slot) (j : Ports.Index) (same : BitVec 1) :=
+  Ports.decodeHW s.state_q s.eviction_q same r.valid r.release r.entry.2 r.op r.entry.1 0 j 0
+
+def Router.facts (r : Router) (s : Slot) (j : Ports.Index) (same : BitVec 1) :=
+  Ports.decode s.state_q s.eviction_q same r.valid r.release r.entry.2 r.op r.entry.1 0 j 0
+
+-- A vector reduction is observed pointwise at each index. The raw
+-- decoder outputs, not their phase or mutual exclusion laws, drive
+-- the arbiter, slot writer and owner register.
+def dependent (s q : Slot) (p : Pins) :=
+  (admissionHW q.state_q q.eviction_q q.base_q s.base_q p.addr
+    0 0 0 0 1 1 0 0 1 1 0 0 p.op).2.2
+
+-- For the winning channel, extract the corresponding term of each
+-- conflict reduction. Only the OR of the other terms is needed here.
+structure BidInputs where
+  hart : BitVec 1
+  src : BitVec 1
+  atomic : BitVec 1
+  busy : BitVec 1
+  av : BitVec 1
+  cv : BitVec 1
+  otherA : BitVec 1
+  otherC : BitVec 1
+
+def Router.room (r : Router) := BitVec.ofBool ((r.free <<< 1) != 0)
+def Router.anyFree (r : Router) := BitVec.ofBool (r.free != 0)
+def eligibility (r : Router) (s : Slot) (b : BidInputs) :=
+  admissionHW s.state_q s.eviction_q s.base_q r.addr r.addr b.hart b.src b.atomic b.busy
+    b.av b.cv r.entry.2 r.entry.2 r.room r.anyFree b.otherA b.otherC r.op
+
+def maskBid (winner : Ingress.Mask) (eligible : BitVec 1) :=
+  if eligible = 1 then winner else 0
+
+private theorem maskSelected (winner : Ingress.Mask) (nz : winner ≠ 0) (eligible : BitVec 1) :
+    maskBid winner eligible = winner ↔ eligible = 1 := by
+  unfold maskBid
+  split
+  · exact iff_of_true rfl (by assumption)
+  · exact iff_of_false (Ne.symm nz) (by assumption)
+
 structure Routed (r : Router) (s : Ports.Index → Slot) (p : Ports.Index → Pins) : Prop where
   signals : ∀ j, (p j).take = r.valid ∧ (p j).is_c = r.release ∧
     (p j).addr = r.addr ∧ (p j).op = r.op ∧ (p j).continuation = r.entry.2
-  selected : ∀ j, (p j).chosen_entry = 1 ↔ r.entry.1 = j
-  clean : ∀ j, r.release = 1 → r.entry.2 = 0 → r.op = 4 → (p j).clean_reply = 1
-  free : ∀ j, Ports.pressed r.free j ↔ (s j).state_q = 0
-  collecting : ∀ j, Ports.pressed r.collecting j →
-    (s j).state_q = 1 ∧ (s j).eviction_q = r.release
-  bids : ∀ j, r.entry.2 = 0 → BidsAt r (s j)
-  stall : ∀ j k, Drain (s j) (s k) (p j)
+  decoder : ∀ j, ∃ same,
+    let d := r.decode (s j) j same
+    (Ports.pressed r.collecting j ↔ d.1 = 1) ∧ (p j).clean_reply = d.2.1 ∧
+    (Ports.pressed r.free j ↔ d.2.2.2.1 = 1) ∧ (p j).chosen_entry = d.2.2.2.2.1
+  eligible : ∀ j, ∃ b,
+    (r.release = 0 → r.winner.a &&& r.bids.a = maskBid r.winner.a (eligibility r (s j) b).1) ∧
+    (r.release = 1 → r.winner.c &&& r.bids.c = maskBid r.winner.c (eligibility r (s j) b).2.1)
+  reduction : ∀ j, (p j).stalled = 1 ↔ ∃ k, dependent (s j) (s k) (p j) = 1
 
 variable {r : Router} {s : Ports.Index → Slot} {p : Ports.Index → Pins}
+
+theorem Routed.bids (link : Routed r s p) (j : Ports.Index) (fresh : r.entry.2 = 0) :
+    BidsAt r (s j) := by
+  obtain ⟨b,a,c⟩ := link.eligible j
+  unfold eligibility at a c
+  rw [fresh] at a c
+  refine ⟨b.hart,b.src,b.atomic,b.busy,b.av,b.cv,r.room,r.anyFree,b.otherA,b.otherC,?_,?_,?_,?_⟩
+  · intro ok eq
+    simp [Router.room,eq] at ok
+  · intro ok eq
+    simp [Router.anyFree,eq] at ok
+  · intro ch nz
+    rw [a ch]
+    exact maskSelected _ nz _
+  · intro ch nz
+    rw [c ch]
+    exact maskSelected _ nz _
+
+theorem Routed.selected (link : Routed r s p) (j : Ports.Index) :
+    (p j).chosen_entry = 1 ↔ r.entry.1 = j := by
+  obtain ⟨same,_,_,_,eq⟩ := link.decoder j
+  rw [eq]
+  exact (r.facts (s j) j same).2.2.2.2.1
+
+theorem Routed.clean (link : Routed r s p) (j : Ports.Index) :
+    r.release = 1 → r.entry.2 = 0 → r.op = 4 → (p j).clean_reply = 1 := by
+  obtain ⟨same,_,eq,_⟩ := link.decoder j
+  rw [eq]
+  exact (r.facts (s j) j same).2.1
+
+theorem Routed.free (link : Routed r s p) (j : Ports.Index) :
+    Ports.pressed r.free j ↔ (s j).state_q = 0 := by
+  obtain ⟨same,_,_,eq,_⟩ := link.decoder j
+  exact eq.trans (r.facts (s j) j same).2.2.2.1
+
+theorem Routed.collecting (link : Routed r s p) (j : Ports.Index) (hit : Ports.pressed r.collecting j) :
+    (s j).state_q = 1 ∧ (s j).eviction_q = r.release := by
+  obtain ⟨same,eq,_⟩ := link.decoder j
+  obtain ⟨ph,ev,_⟩ := (r.facts (s j) j same).1.mp (eq.mp hit)
+  exact ⟨ph,ev⟩
+
+theorem Routed.stall (link : Routed r s p) (j k : Ports.Index) : Drain (s j) (s k) (p j) :=
+  fun bit => (link.reduction j).mpr ⟨k,bit⟩
+
+theorem Routed.stalled (link : Routed r s p) (j : Ports.Index) (hit : (p j).stalled = 1) :
+    ∃ k, (s k).state_q ≠ 0 ∧ (s k).eviction_q = 1 ∧ line (s k).base_q = line (s j).base_q := by
+  obtain ⟨k,bit⟩ := (link.reduction j).mp hit
+  refine ⟨k,?_⟩
+  unfold dependent admissionHW at bit
+  unfold line
+  bv_decide
 
 theorem authorized (link : Routed r s p) (j k : Ports.Index) (fresh : Fresh (p j)) :
     let q := s k

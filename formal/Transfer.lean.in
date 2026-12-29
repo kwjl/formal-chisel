@@ -18,29 +18,40 @@ def Seek (s : Slot) (base : BitVec 32) (k : BitVec 2) : Prop :=
   ((s.state_q = 2 ∧ s.beat_q = 0 ∧ s.denied_q = 0) ∨
     (s.state_q = 3 ∧ s.beat_q ≤ k) ∨ (s.state_q = 4 ∧ s.beat_q < k))
 
-theorem seek_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
-    (legal : Legal s p) (run : p.reset = 0) :
-    (ReadRequest p k → Seek (tick s p) p.addr k) ∧
+def SeekStep (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2) (n : Slot) : Prop :=
+    (ReadRequest p k → Seek n p.addr k) ∧
     (Seek s base k → s.state_q ≠ 0 ∧
-      (¬(p.valid = 1 ∧ p.ready = 1 ∧ p.mem_sel = 1 ∧ s.beat_q = k) → Seek (tick s p) base k)) := by
-  unfold Legal at legal
-  unfold ReadRequest Fresh Seek tick slotHW
-  bv_decide
+      (¬(p.valid = 1 ∧ p.ready = 1 ∧ p.mem_sel = 1 ∧ s.beat_q = k) → Seek n base k))
 
 -- Observe a single grant from the edge of allocation to the first FREE.
 -- D and E are tracked separately because GrantAck may accompany the last beat.
 def LastD (s : Slot) (p : Pins) : Prop := DFire p ∧ s.beat_q = s.last_q
 
-theorem grant_steps (s : Slot) (p : Pins) (legal : Legal s p) (run : p.reset = 0) :
-    let v := tick s p
+def GrantStep (s : Slot) (p : Pins) (v : Slot) : Prop :=
     (Fresh p → p.is_c = 0 → v.eviction_q = 0) ∧
     (s.state_q ≠ 0 → s.eviction_q = 0 →
       (s.state_q ≠ 7 → ¬LastD s p → v.state_q ≠ 0 ∧ v.state_q ≠ 7 ∧ v.eviction_q = 0) ∧
       (s.acquire_q = 1 → s.acked_q = 0 → p.ack ≠ 1 →
-        v.state_q ≠ 0 ∧ v.eviction_q = 0 ∧ v.acquire_q = 1 ∧ v.acked_q = 0)) := by
+        v.state_q ≠ 0 ∧ v.eviction_q = 0 ∧ v.acquire_q = 1 ∧ v.acked_q = 0))
+
+namespace Transfer
+
+-- Share the extracted control path across read and grant checks.
+theorem seek_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
+    (legal : Legal s p) (run : p.reset = 0) :
+    SeekStep s p base k (tick s p) ∧ GrantStep s p (tick s p) := by
   unfold Legal at legal
-  unfold Fresh LastD DFire tick slotHW
-  bv_decide
+  unfold SeekStep GrantStep ReadRequest Fresh Seek LastD DFire tick slotHW
+  slot_decide
+
+end Transfer
+
+theorem seek_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
+    (legal : Legal s p) (run : p.reset = 0) :
+    SeekStep s p base k (tick s p) := (Transfer.seek_step s p base k legal run).1
+
+theorem grant_steps (s : Slot) (p : Pins) (legal : Legal s p) (run : p.reset = 0) :
+    GrantStep s p (tick s p) := (Transfer.seek_step s p 0 0 legal run).2
 
 -- A full dirty ProbeAckData or ReleaseData. Watch any of the four
 -- payload cells, including a continuation received during collection.
@@ -63,6 +74,6 @@ theorem dirty_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
   unfold Legal at legal
   simp only [Prod.ext_iff]
   unfold Dirty Writing Fire bank tick slotHW
-  bv_decide
+  slot_decide
 
 end NativeSystem.FabricRTL

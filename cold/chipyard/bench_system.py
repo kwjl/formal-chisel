@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from build import lean, publish
-from native_system import CACHE_PROOFS, FABRIC_PROOFS, ROOT, verified_build
+from native_system import BOOM_PROOFS, CACHE_PROOFS, FABRIC_PROOFS, ROOT, verified_build
 
 sys.path.insert(0, str(ROOT / "cold"))
 import prepare
@@ -99,6 +99,8 @@ def system_digest(result):
     # Frontend-specific generator reports deliberately have different formats.
     proofs = sorted(path.name for path in result.glob("*.lean"))
     required = FABRIC_PROOFS | CACHE_PROOFS | {"Platform.lean"}
+    if "BoomTile.sv" in info["rtl"]:
+        required |= BOOM_PROOFS
     if "NativeAXI4TL.sv" in info["rtl"]:
         required.add("Bridge.lean")
     if proofs != sorted(info["lean"]) or not required <= set(proofs):

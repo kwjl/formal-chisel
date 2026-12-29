@@ -539,11 +539,33 @@ def certificates(out):
 def cache_certificates(out):
     """Extract the final cache after the configured platform has been lowered."""
     import cache_proof
+    import wiring_proof
 
     bus = json.loads((out / "fabric.json").read_text())
     n = len(bus["tiles"])
     depth = bus["transactions"]
-    return {"Cache.lean": cache_proof.certificate(out)} | {
+    jobs = {"Cache.lean": cache_proof.certificate, "Wiring.lean": wiring_proof.certificate}
+    if "boom" in bus["tiles"]:
+        import buffers_proof
+        import data_proof
+        import permission_proof
+        import probe_proof
+        import replay_proof
+        jobs.update({
+            "Permission.lean": permission_proof.certificate,
+            "Data.lean": data_proof.certificate,
+            "Replay.lean": replay_proof.certificate,
+            "Eviction.lean": lambda _: (FORMAL / "Eviction.lean.in").read_text(),
+            "Buffers.lean": buffers_proof.certificate,
+            "Xbar.lean": buffers_proof.crossbar,
+            "Grants.lean": buffers_proof.grants,
+            "Private.lean": lambda _: (FORMAL / "Private.lean.in").read_text(),
+        })
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        results = {name: pool.submit(f, out) for name, f in jobs.items()}
+        proofs = probe_proof.modules(out) if "boom" in bus["tiles"] else {}
+        proofs.update({name: job.result() for name, job in results.items()})
+    return proofs | {
         name + ".lean": (FORMAL / (name + ".lean.in"))
         .read_text()
         .replace("@ptr@", str(depth.bit_length() - 1))

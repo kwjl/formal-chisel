@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Replay the private BOOM proofs on emitted RTL and targeted mutations."""
+
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "cold/chipyard"))
+
+from probe_proof import certificate, modules
+
+
+def check_modules(out):
+    """Compile the exact product imports in a fresh module directory."""
+    parts = modules(out)
+    lean = ROOT / ".tools/lean/bin/lean"
+    binary = os.getenv("LEAN") or (str(lean) if lean.is_file() else "lean")
+
+    def check(name):
+        src = out / name
+        src.write_text(parts[name])
+        subprocess.run(
+            [
+                binary,
+                "-DwarningAsError=true",
+                "--root=" + str(out),
+                "-o",
+                src.with_suffix(".olean"),
+                src,
+            ],
+            env=dict(os.environ, LEAN_PATH=str(out)),
+            check=True,
+            timeout=90,
+        )
+
+    check("ProbeBase.lean")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(check, ["Probe.lean", "ProbeUnit.lean", "Writeback.lean"]))
+
+
+def prove(out, expected=()):
+    code = certificate(out)
+    src = out / "Probe.lean"
+    src.write_text(code)
+    lean = ROOT / ".tools/lean/bin/lean"
+    proc = subprocess.run(
+        [
+            os.getenv("LEAN") or (str(lean) if lean.is_file() else "lean"),
+            "-DwarningAsError=true",
+            src,
+        ],
+        text=True,
+        capture_output=True,
+        timeout=90,
+        check=False,
+    )
+    diagnostics = proc.stdout + proc.stderr
+    bad = set()
+    for line in re.findall(
+        r"Probe.lean:(\d+):\d+: error: .*counterexample", diagnostics
+    ):
+        prefix = "\n".join(code.splitlines()[: int(line)])
+        bad.add(re.findall(r"^theorem (\w+)", prefix, re.MULTILINE)[-1])
+    if (
+        proc.returncode != int(bool(expected))
+        or not set(expected) <= bad
+        or diagnostics.count("error:") != len(bad)
+    ):
+        raise AssertionError(
+            f"expected counterexamples for {expected}, got {bad}: {diagnostics[:1200]}"
+        )
+
+
+def test(product):
+    tile = (product / "BoomTile.sv").read_text()
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d)
+        src = out / "BoomTile.sv"
+        src.write_text(tile)
+        check_modules(out)
+        altered = tile
+        for old, new in [
+            ("io_wb_req_ready ? 4'h9 : state", "io_wb_req_ready ? 4'h9 : 4'h9"),
+            (
+                "io_meta_write_bits_data_coh_state =\n    _GEN ?",
+                "io_meta_write_bits_data_coh_state =\n    1'b1 ?",
+            ),
+            ("wb_buffer_2 <= io_data_resp;", "wb_buffer_2 <= ~io_data_resp;"),
+            (
+                "io_out_bits_voluntary = ~io_in_0_valid;",
+                "io_out_bits_voluntary = io_in_0_valid;",
+            ),
+            (
+                "auto_out_c_bits_data = muxState_0 ? _wb_io_release_bits_data",
+                "auto_out_c_bits_data = muxState_0 ? ~_wb_io_release_bits_data",
+            ),
+        ]:
+            assert old in altered
+            altered = altered.replace(old, new, 1)
+        src.write_text(altered)
+        prove(out, ("toN", "reply_step", "buffer_step", "c_step", "dirty_barrier"))
+        key = "(s2_tag_match_way_0)"
+        src.write_text(tile.replace(key, "(8'hFF)"))
+        try:
+            certificate(out)
+        except ValueError as e:
+            assert "miswired prober.io_way_en" in str(e), e
+        else:
+            raise AssertionError("accepted disconnected probe lookup")
+
+
+if __name__ == "__main__":
+    test(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build/products/boom64")
+    print("BOOM probe, writeback and B/C routing proofs and mutations passed")

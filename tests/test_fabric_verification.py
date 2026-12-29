@@ -28,7 +28,7 @@ class VerificationTest(unittest.TestCase):
 
         def cache_certificates(src):
             self.caches.append((src / "NativePlatform.sv").read_bytes())
-            return {name: name for name in system.CACHE_PROOFS}
+            return {name: name for name in system.cache_proofs(["boom"])}
 
         def build(out, *args, **kwargs):
             self.assertTrue(
@@ -36,6 +36,8 @@ class VerificationTest(unittest.TestCase):
             )
             inputs = system._fabric_inputs(system.HERE, ["rocket", "boom"], 8, {})
             inputs["NativePlatform.sv"] = b"shared cache"
+            inputs["NativeSystem.sv"] = b"system"
+            inputs["BoomTile.sv"] = b"tile"
             for name, data in inputs.items():
                 (out / name).write_bytes(data)
             files = [name for name in inputs if name.endswith(".sv")]
@@ -60,7 +62,7 @@ class VerificationTest(unittest.TestCase):
         system.verified_build(self.out, "mixed", 2, {}, self.lean)
         self.assertEqual(
             {p.name for p in self.out.glob("*.lean")},
-            system.FABRIC_PROOFS | system.CACHE_PROOFS | {"Platform.lean"},
+            system.FABRIC_PROOFS | system.cache_proofs(["boom"]) | {"Platform.lean"},
         )
         self.assertEqual(len(self.checked), 1)
         self.assertEqual(self.caches, [b"shared cache"])
@@ -74,6 +76,8 @@ class VerificationTest(unittest.TestCase):
         for name, data in (
             ("NativeMemory.sv", "modified"),
             ("NativePlatform.sv", "modified"),
+            ("NativeSystem.sv", "modified"),
+            ("BoomTile.sv", "modified"),
             (
                 "fabric.json",
                 json.dumps({"tiles": ["boom", "rocket"], "transactions": 8}),

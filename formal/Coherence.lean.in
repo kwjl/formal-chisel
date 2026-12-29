@@ -2,6 +2,7 @@ import Live
 import Composition
 import Transfer
 import Isolation
+import Wiring
 
 namespace NativeSystem.FabricRTL
 set_option maxHeartbeats 4000000
@@ -52,11 +53,12 @@ theorem drained_before (z : Network) (h : Client) (j : Id) (a b : Nat) (le : a �
     exact ⟨keep,bit _ (fun zero => no (iff.mp zero))⟩
 
 theorem handoff (z : Network) (fair : Fair z) (h : Client) (j : Id) (t : Nat)
-    {a : BitVec 32} {d : Directory.State}
-    (past : Directory.SinceGrant a (BitVec.ofNat @h@ h.val) d)
-    (same : Directory.line (z.u h t j).addr = Directory.line a)
-    (port : (z.u h t j).targets = if Directory.targets (z.u h t j).addr d &&&
-      Directory.one (BitVec.ofNat @h@ h.val) = 0#@n@ then 0 else 1)
+    (s : Nat) (lt : s < t)
+    (grant : Directory.installs (allocation (z.route s) (z.u h s j)))
+    (src : z.trace.src s = h)
+    (last : ∀ n, s < n → n < t → Directory.installs (allocation (z.route n) (z.u h n j)) →
+      Directory.line (z.u h n j).addr ≠ Directory.line (z.u h s j).addr)
+    (same : Directory.line (z.u h t j).addr = Directory.line (z.u h s j).addr)
     (other : (z.u h t j).aw = 0) (hf : Fresh (z.u h t j))
     (ha : (z.u h t j).is_c = 0 ∧ ((z.u h t j).op = 6 ∨ (z.u h t j).op = 7) ∧
       (z.u h t j).atomic = 0)
@@ -66,6 +68,8 @@ theorem handoff (z : Network) (fair : Fair z) (h : Client) (j : Id) (t : Nat)
       (∀ n, t < n → n < r → (z.x h n j).state_q ≠ 0) := by
   have tr := scheduled z h j
   have step (n : Nat) := grant_steps _ _ (tr.legal n) (tr.run n)
+  have port := z.targets h t j same
+  have past := z.prior h j s t lt grant rfl src last
   have probes := owner_probed _ _ past same port other (tr.legal t) (tr.run t) hf ha hv
   have grant := (((rules _ _).2 (tr.legal t)).2 (tr.run t)).2.1 hf ha hv
   have ev := (step t).1 hf ha.1
@@ -96,33 +100,25 @@ theorem handoff (z : Network) (fair : Fair z) (h : Client) (j : Id) (t : Nat)
   obtain ⟨b,hb,le,reply⟩ := (drained_before z h j _ _ he grant.1 finish).1 probes
   exact ⟨b,e,r,hb,le,lt,reply,last,ack,done,active⟩
 
--- The addressed result cell and D output are both projections of the
--- same extracted RTL cone. All other cells are left untouched.
-def saved (s : Slot) (p : Pins) (old data : BitVec 128) (k : BitVec 2) :=
-  if s.state_q = 4 ∧ s.beat_q = k then
-    (sectorHW old data 0 p.resp_valid p.resp_match s.write_op_q s.payload_q s.mask_q
-      s.base_q 0 s.response_q s.denied_q 1 s.exclusive_q).1
-  else old
+-- Drive the actual master, response mux and platform from one reset
+-- and input stream. The manager transition relation shares these ports.
+def System := Σ hardware : Netlist.Execution, Circuit hardware.trace.axi
+
+abbrev System.l2 (s : System) := s.fst.trace
+def System.net (s : System) : Network := ⟨s.l2.axi, s.snd, s.l2.wiring⟩
 
 def delivered (s : Slot) (old : BitVec 128) :=
   (sectorHW old 0 0 0 0 s.write_op_q s.payload_q s.mask_q
     s.base_q 0 s.response_q s.denied_q 1 s.exclusive_q).2.2.2.2.1
 
-def strobe (s : Slot) :=
-  (sectorHW 0 0 0 0 0 s.write_op_q s.payload_q s.mask_q
-    s.base_q 0 s.response_q s.denied_q 0 s.exclusive_q).2.2.1
-
-structure DataPath (z : Network) (x : Cache.Trace) (h : Client) (j : Id) where
-  result : Nat → BitVec 2 → BitVec 128
-  clock : ∀ n k, result (n+1) k = saved (z.x h n j) (z.u h n j) (result n k)
-    (AXI.Responses.resp_data (x.mux n) (x.port n)) k
-  address : ∀ n, Fire (z.u h n j) → (x.c n).addr = sectorAddress (z.x h n j)
-  enable : ∀ n, Fire (z.u h n j) → (z.x h n j).write_op_q = 0 → (x.c n).mask = strobe (z.x h n j)
-  error : ∀ n, (z.u h n j).resp_error = BitVec.ofBool (AXI.Responses.resp_error (x.mux n) (x.port n))
+private theorem read_mask (s : Slot) (c : BitVec 128 × BitVec 16) (rd : s.write_op_q = 0) :
+    (outgoing s c).2.2.1 = 0 := by
+  unfold outgoing sectorHW
+  bv_decide
 
 -- A hit returns on the next edge. On a miss no other ID (including
 -- bypass traffic) can supply the same manager tag before retirement.
-theorem first_reply (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+private theorem first_reply (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
     (wire : Coupled z) (slave : Slave x) (fair : Fair z)
     (h : Client) (j : Id) (t : Nat) (fire : Fire (z.u h t j))
     (ram : Cache.InRAM (x.c t).addr) (rd : (x.c t).mask = 0) :
@@ -165,20 +161,21 @@ theorem first_reply (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
 
 -- Any sector of a Get/AcquireBlock, including a multibeat refill,
 -- reaches the requesting D port. A denied transfer cannot claim data.
-theorem end_to_end (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+private theorem end_to_end (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
     (wire : Coupled z) (slave : Slave x) (fair : Fair z)
-    (h : Client) (j : Id) (path : DataPath z x h j) (t : Nat)
+    (h : Client) (j : Id) (t : Nat)
     (fire : Fire (z.u h t j)) (read : Plain (z.x h t j)) (ram : Cache.InRAM (x.c t).addr) :
     ∃ d > t, Sent (z.x h d j) (z.u h d j) (z.x h t j).beat_q ∧
       ((z.x h d j).denied_q = 0 →
-        delivered (z.x h d j) (path.result d (z.x h d j).beat_q) =
+        delivered (z.x h d j) (z.result d j (z.x h d j).beat_q) =
           x.ram t (Cache.sector (x.c t).addr)) := by
   have tr := scheduled z h j
   let k := (z.x h t j).beat_q
   have step (n : Nat) := buffer_step _ _ k (tr.legal n) (tr.run n)
   have rd : (x.c t).mask = 0 := by
-    rw [path.enable t fire read.2.1,strobe,(sector_io _ 0 0 0 0 0).2.2.1]
-    simp [read.2.1]
+    have a := (z.out h t j fire).2.1
+    rw [bus] at a
+    exact (x.link t).mask.trans (a.trans (read_mask _ _ read.2.1))
   obtain ⟨n,gt,no,yes,data⟩ := first_reply z x bus wire slave fair h j t fire ram rd
   have wait (m : Nat) (lo : t+1 ≤ m) (hi : m ≤ n) : Pending (z.x h m j) k := by
     induction lo with
@@ -191,22 +188,25 @@ theorem end_to_end (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
   have captured := ((step n).2.1 pending).2 reply
   rw [← tr.clock] at captured
   let P (m : Nat) := Buffered (z.x h m j) k ∧
-    ((z.x h m j).denied_q = 0 → path.result m k = x.ram t (Cache.sector (x.c t).addr))
+    ((z.x h m j).denied_q = 0 → z.result m j k = x.ram t (Cache.sector (x.c t).addr))
   have start : P (n+1) := by
     refine ⟨captured.1,fun ok => ?_⟩
     have clean := captured.2 ok
-    rw [path.error] at clean
+    rw [z.error h n j,bus] at clean
     have err : AXI.Responses.resp_error (x.mux n) (x.port n) = false := by
       have off (b : Bool) (h : BitVec.ofBool b = 0) : b = false := by cases b <;> simp_all
       exact off _ clean
-    rw [path.clock, saved, if_pos ⟨pending.2.2,pending.2.1⟩, (sector_io _ _ _ _ _ 1).1,
+    have store := z.resultClock h n j k
+    rw [bus] at store
+    change _ = saved _ _ _ (AXI.Responses.resp_data (x.mux n) (x.port n)) _ at store
+    rw [store, saved, if_pos ⟨pending.2.2,pending.2.1⟩, (sector_io _ _ _ _ _ 1).1,
       if_pos ⟨reply.1,reply.2,pending.1.2.1⟩,data err]
   have keep (m : Nat) (p : P m) (none : ¬Sent (z.x h m j) (z.u h m j) k) : P (m+1) := by
     obtain ⟨_,different,next⟩ := (step m).2.2 p.1
     have good := next none
     rw [← tr.clock] at good
     refine ⟨good.1,fun ok => ?_⟩
-    rw [path.clock,saved,if_neg (fun eq => different eq.1 eq.2)]
+    rw [z.resultClock h m j k,saved,if_neg (fun eq => different eq.1 eq.2)]
     exact p.2 (good.2 ok)
   obtain ⟨r,le,idle⟩ := retires z fair h j (n+1)
   have reach (m : Nat) (lo : n+1 ≤ m) (hi : m ≤ r) :
@@ -228,14 +228,14 @@ theorem end_to_end (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
 
 -- Start at the actual A handshake. The line address is taken from the
 -- accepted request, not from a separately supplied memory transaction.
-theorem read_from_A (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+private theorem read_from_A_aux (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
     (wire : Coupled z) (slave : Slave x) (fair : Fair z)
-    (h : Client) (j : Id) (path : DataPath z x h j) (a : Nat) (k : BitVec 2)
+    (h : Client) (j : Id) (a : Nat) (k : BitVec 2)
     (req : ReadRequest (z.u h a j) k)
     (ram : Cache.InRAM ((z.u h a j).addr + (k.setWidth 32 <<< 4))) :
     ∃ t d, a < t ∧ t < d ∧ Fire (z.u h t j) ∧ Sent (z.x h d j) (z.u h d j) k ∧
       (z.x h t j).base_q = (z.u h a j).addr ∧
-      ((z.x h d j).denied_q = 0 → delivered (z.x h d j) (path.result d k) =
+      ((z.x h d j).denied_q = 0 → delivered (z.x h d j) (z.result d j k) =
         x.ram t (Cache.sector ((z.u h a j).addr + (k.setWidth 32 <<< 4)))) := by
   let base := (z.u h a j).addr
   let P (m : Nat) := Seek (z.x h m j) base k
@@ -255,10 +255,12 @@ theorem read_from_A (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
   obtain ⟨t,after,_,s,fire,beat⟩ := before le P (fun n => P n ∧ issue n) init next
     (fun q => ((step r).2 q).1 idle)
   obtain ⟨addr,ev,wr,op,resp,ok,_⟩ := s
-  have location := path.address t fire
+  have loc := z.address h t j fire
+  rw [bus] at loc
+  have location := (x.link t).addr.trans (loc.trans (beat_address _).symm)
   rw [beat_address,addr,beat] at location
   have target : Cache.InRAM (x.c t).addr := by rw [location]; exact ram
-  obtain ⟨d,gt,sent,data⟩ := end_to_end z x bus wire slave fair h j path t fire
+  obtain ⟨d,gt,sent,data⟩ := end_to_end z x bus wire slave fair h j t fire
     ⟨ev,wr,op,resp,ok⟩ target
   rw [beat] at sent
   rw [location,sent.2] at data
@@ -266,7 +268,7 @@ theorem read_from_A (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
 
 -- A full dirty sector supersedes every earlier byte, independent of
 -- aliasing refills or unrelated traffic in the intervening cycles.
-theorem last_write (x : Cache.Trace) (a t : Nat) (lt : a < t)
+private theorem last_write (x : Cache.Trace) (a t : Nat) (lt : a < t)
     (dirty : Cache.Store (x.c a)) (full : (x.c a).mask = 0xffff)
     (last : ∀ n, a < n → n < t → Cache.Store (x.c n) →
       Cache.sector (x.c n).addr ≠ Cache.sector (x.c a).addr) :
@@ -278,20 +280,6 @@ theorem last_write (x : Cache.Trace) (a t : Nat) (lt : a < t)
     rw [x.ramStep,Cache.commit,if_neg (fun eq => last m lt (by omega) eq.1 eq.2.symm)]
     exact ih (fun n lo hi => last n lo (by omega))
 
--- The array write port is sampled at the selected sector. The same
--- register bank supplies data and byte strobes to the AXI request.
-def outgoing (s : Slot) (cell : BitVec 128 × BitVec 16) :=
-  sectorHW 0 0 0 0 0 s.write_op_q cell.1 cell.2 s.base_q s.beat_q
-    s.response_q s.denied_q 0 s.exclusive_q
-
-structure WritePath (z : Network) (x : Cache.Trace) (h : Client) (j : Id) where
-  cell : Nat → BitVec 2 → BitVec 128 × BitVec 16
-  clock : ∀ n k, cell (n+1) k = bank (z.x h n j) (z.u h n j) k (cell n k)
-  route : ∀ n, Fire (z.u h n j) →
-    let s := z.x h n j
-    let w := outgoing s (cell n s.beat_q)
-    (x.c n).writeData = w.2.1 ∧ (x.c n).mask = w.2.2.1 ∧ (x.c n).addr = w.2.2.2.1
-
 private theorem send_full (s : Slot) (v : BitVec 128) (wr : s.write_op_q = 1) :
     let w := outgoing s (v,0xffff)
     w.2.1 = v ∧ w.2.2.1 = 0xffff ∧ w.2.2.2.1 = sectorAddress s := by
@@ -300,8 +288,8 @@ private theorem send_full (s : Slot) (v : BitVec 128) (wr : s.write_op_q = 1) :
 
 -- Each accepted dirty C beat, even a continuation, eventually overwrites
 -- all sixteen bytes of the corresponding sector in the serialized image.
-theorem write_from_C (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
-    (fair : Fair z) (h : Client) (j : Id) (path : WritePath z x h j)
+private theorem write_from_C_aux (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+    (fair : Fair z) (h : Client) (j : Id)
     (a : Nat) (base : BitVec 32) (k : BitVec 2)
     (dirty : Dirty (z.x h a j) (z.u h a j) base k)
     (ram : Cache.InRAM (base + (k.setWidth 32 <<< 4))) :
@@ -311,18 +299,18 @@ theorem write_from_C (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
       x.ram (t+1) (Cache.sector (x.c t).addr) = (z.u h a j).data ∧
       ∀ n, a < n → n ≤ t → Writing (z.x h n j) base k := by
   have tr := scheduled z h j
-  have step (n : Nat) := dirty_step _ _ base k (path.cell n k) (tr.legal n) (tr.run n)
-  let P (m : Nat) := Writing (z.x h m j) base k ∧ path.cell m k = ((z.u h a j).data,0xffff)
+  have step (n : Nat) := dirty_step _ _ base k (z.cell n j k) (tr.legal n) (tr.run n)
+  let P (m : Nat) := Writing (z.x h m j) base k ∧ z.cell m j k = ((z.u h a j).data,0xffff)
   let sent (m : Nat) := Fire (z.u h m j) ∧ (z.x h m j).beat_q = k
   have init : P (a+1) := by
     unfold P
-    rw [tr.clock,path.clock]
+    rw [tr.clock,z.cellClock h]
     exact (step a).1 dirty
   have next (n : Nat) (p : P n) (no : ¬(P n ∧ sent n)) :
       P (n+1) := by
     obtain ⟨wr,hold⟩ := ((step n).2 p.1).2 (fun e => no ⟨p,e⟩)
     unfold P
-    rw [tr.clock,path.clock,hold]
+    rw [tr.clock,z.cellClock h,hold]
     exact ⟨wr,p.2⟩
   obtain ⟨r,le,idle⟩ := retires z fair h j (a+1)
   let Q (m : Nat) := ∀ n, a < n → n ≤ m → P n
@@ -339,8 +327,10 @@ theorem write_from_C (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
   obtain ⟨t,gt,_,held,fire,beat⟩ := before le Q (fun n => Q n ∧ sent n) first
     keep (fun q => ((step r).2 (q r le (by omega)).1).1 idle)
   obtain ⟨wr,cell⟩ := held t gt (by omega)
-  have eq := path.route t fire
-  dsimp only at eq
+  obtain ⟨value,bytes,loc⟩ := z.out h t j fire
+  rw [bus] at value bytes loc
+  have eq := And.intro ((x.link t).writeData.symm.trans value)
+    (And.intro ((x.link t).mask.trans bytes) ((x.link t).addr.trans loc))
   rw [beat,cell] at eq
   obtain ⟨d,m,b⟩ := send_full _ (z.u h a j).data wr.2.2.1
   obtain ⟨data,mask,addr⟩ := eq
@@ -365,10 +355,9 @@ theorem write_from_C (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
 -- While A is snooping, a dirty C beat may use another slot. The
 -- manager must issue that store before the read, even on an L2 hit.
 -- The conditional data conclusion also accounts for any later writer.
-theorem dirty_handoff (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+private theorem dirty_handoff_aux (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
     (wire : Coupled z) (slave : Slave x) (fair : Fair z)
     (h : Client) (i j : Id) (different : i ≠ j)
-    (wp : WritePath z x h i) (rp : DataPath z x h j)
     (a c : Nat) (k : BitVec 2)
     (req : ReadRequest (z.u h a j) k)
     (dirty : Dirty (z.x h c i) (z.u h c i) (z.u h a j).addr k)
@@ -378,11 +367,11 @@ theorem dirty_handoff (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
       Sent (z.x h d j) (z.u h d j) k ∧
       ((∀ n, w < n → n < r → Cache.Store (x.c n) →
           Cache.sector (x.c n).addr ≠ Cache.sector (x.c w).addr) →
-        (z.x h d j).denied_q = 0 → delivered (z.x h d j) (rp.result d k) = (z.u h c i).data) := by
+        (z.x h d j).denied_q = 0 → delivered (z.x h d j) (z.result d j k) = (z.u h c i).data) := by
   obtain ⟨w,cw,_,store,address,mask,payload,_,held⟩ :=
-    write_from_C z x bus fair h i wp c _ k dirty ram
+    write_from_C_aux z x bus fair h i c _ k dirty ram
   obtain ⟨r,d,ar,rd,fire,sent,base,data⟩ :=
-    read_from_A z x bus wire slave fair h j rp a k req ram
+    read_from_A_aux z x bus wire slave fair h j a k req ram
   have phase := ((scheduled z h j).legal r).2.1 fire.1 fire.2.2
   have later : c < r := Nat.lt_of_not_ge (fun early => by
     have q := waiting r ar early
@@ -400,5 +389,43 @@ theorem dirty_handoff (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
   have word := last_write x w r order store mask last
   rw [address] at word
   exact (data clean).trans (word.trans payload)
+
+theorem read_from_A (sys : System)
+    (wire : Coupled sys.net) (slave : Slave sys.l2) (fair : Fair sys.net)
+    (h : Client) (j : Id) (a : Nat) (k : BitVec 2)
+    (req : ReadRequest (sys.net.u h a j) k)
+    (ram : Cache.InRAM ((sys.net.u h a j).addr + (k.setWidth 32 <<< 4))) :
+    ∃ t d, a < t ∧ t < d ∧ Fire (sys.net.u h t j) ∧ Sent (sys.net.x h d j) (sys.net.u h d j) k ∧
+      (sys.net.x h t j).base_q = (sys.net.u h a j).addr ∧
+      ((sys.net.x h d j).denied_q = 0 → delivered (sys.net.x h d j) (sys.net.result d j k) =
+        sys.l2.ram t (Cache.sector ((sys.net.u h a j).addr + (k.setWidth 32 <<< 4)))) :=
+  read_from_A_aux sys.net sys.l2 rfl wire slave fair h j a k req ram
+
+theorem write_from_C (sys : System)
+    (fair : Fair sys.net) (h : Client) (j : Id)
+    (a : Nat) (base : BitVec 32) (k : BitVec 2)
+    (dirty : Dirty (sys.net.x h a j) (sys.net.u h a j) base k)
+    (ram : Cache.InRAM (base + (k.setWidth 32 <<< 4))) :
+    ∃ t > a, Fire (sys.net.u h t j) ∧ Cache.Store (sys.l2.c t) ∧
+      (sys.l2.c t).addr = base + (k.setWidth 32 <<< 4) ∧ (sys.l2.c t).mask = 0xffff ∧
+      (sys.l2.c t).writeData = (sys.net.u h a j).data ∧
+      sys.l2.ram (t+1) (Cache.sector (sys.l2.c t).addr) = (sys.net.u h a j).data ∧
+      ∀ n, a < n → n ≤ t → Writing (sys.net.x h n j) base k :=
+  write_from_C_aux sys.net sys.l2 rfl fair h j a base k dirty ram
+
+theorem dirty_handoff (sys : System)
+    (wire : Coupled sys.net) (slave : Slave sys.l2) (fair : Fair sys.net)
+    (h : Client) (i j : Id) (different : i ≠ j)
+    (a c : Nat) (k : BitVec 2)
+    (req : ReadRequest (sys.net.u h a j) k)
+    (dirty : Dirty (sys.net.x h c i) (sys.net.u h c i) (sys.net.u h a j).addr k)
+    (waiting : ∀ n, a < n → n ≤ c → (sys.net.x h n j).state_q = 2)
+    (ram : Cache.InRAM ((sys.net.u h a j).addr + (k.setWidth 32 <<< 4))) :
+    ∃ w r d, c < w ∧ w < r ∧ r < d ∧ Cache.Store (sys.l2.c w) ∧ Fire (sys.net.u h r j) ∧
+      Sent (sys.net.x h d j) (sys.net.u h d j) k ∧
+      ((∀ n, w < n → n < r → Cache.Store (sys.l2.c n) →
+          Cache.sector (sys.l2.c n).addr ≠ Cache.sector (sys.l2.c w).addr) →
+        (sys.net.x h d j).denied_q = 0 → delivered (sys.net.x h d j) (sys.net.result d j k) = (sys.net.u h c i).data) :=
+  dirty_handoff_aux sys.net sys.l2 rfl wire slave fair h i j different a c k req dirty waiting ram
 
 end NativeSystem.FabricRTL
