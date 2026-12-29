@@ -259,3 +259,9 @@ Local wall-clock medians on an Apple M4 Pro using the release binary. The cold r
 Reproduce with `make bench` and `make bench-boom`. [The incremental benchmark](scripts/bench.py) uses three cold runs, seven unchanged runs, seven relinks where applicable and three proof reruns. It checks cache state and compares RTL bytes outside the timed subprocess. The three cold and seven warm measurements exclude proof execution, tool installation, Cargo compilation, snapshot preparation, upstream Chisel elaboration, simulation and synthesis. **The 317× result compares a BOOM snapshot cache miss to a cache hit.** The [fresh Scala versus native comparison](cold/README.md) uses separate measurements.
 
 The cache fingerprints the compiler executable, flags, inputs and annotations, or the generator binary and native core parameters. It checks the BLAKE3 digest of every output on reuse. Unchanged files keep their modification times. Use `fc build --fresh` to bypass the native cache, `--cache` for a different cluster cache, or a new `--out` for an independent `fc lower` run. Avoid modifying inputs during a build and use separate output directories for concurrent configurations.
+
+## Licensing
+
+Original Formal Chisel work is licensed under [Apache-2.0](LICENSE).
+Upstream ports retain their own terms. Read the [licensing guide](LICENSING.md)
+and [NOTICE](NOTICE) before distributing sources, generators or generated RTL.

@@ -1,0 +1,9 @@
+Formal Chisel
+Original work by the Formal Chisel contributors.
+
+This project includes modified hardware designs and compiler components.
+The original authors retain their copyrights. Preserve the applicable
+attributions and license texts identified in LICENSING.md, including
+cold/boom-licenses, cold/chipyard/boom3/BOOM-notices.txt,
+cold/chipyard/vexii_native/LICENSE.*, cold/direct/LICENSE.circt and
+the files listed in third_party/licenses/index.tsv.
