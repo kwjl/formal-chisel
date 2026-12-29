@@ -91,15 +91,20 @@ protocol-products: hybrid-tools
 	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --cpu-adapter ibex-tlc --cpu-adapter cva6 --cpu-adapter ibex --output build/generators/protocols.fcgen
 	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/ibex-tlc.yaml
 	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/cva6-axi.yaml
+	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/cva6-smp.yaml
 	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/tlc-axi.yaml
 	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/protocols64.yaml
 
 verify-protocol-adapters: protocol-products
 	python3 tests/axi4_tl.py
+	python3 tests/memory_nb.py
+	python3 tests/fabric_nb.py
 	python3 tests/generator_protocols.py
 	python3 tests/private_protocols.py
 
 boot-protocol-adapters: protocol-products
+	python3 tests/cva6_snoop.py
+	python3 tests/smp_boot.py build/products/cva6_smp
 	python3 tests/axi4_boot.py build/products/cva6_axi
 	python3 tests/tlc_boot.py build/products/ibex_tlc
 	python3 tests/tlc_boot.py build/products/tlc_axi

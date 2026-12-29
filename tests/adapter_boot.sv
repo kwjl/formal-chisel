@@ -14,7 +14,8 @@ module test;
   wire [2:0] size;
   wire [1:0] burst;
   bit held, reading, second, gap;
-  logic [31:0] base;
+  logic [31:0] base, pending_addr;
+  bit [3:0] rid, pending_id;
   logic [63:0] payload;
   wire ready = !reading && held;
   wire valid = reading && !gap;
@@ -43,7 +44,7 @@ module test;
     .mem_axi4_0_ar_bits_len(len), .mem_axi4_0_ar_bits_size(size),
     .mem_axi4_0_ar_bits_burst(burst),
     .mem_axi4_0_r_ready(rready), .mem_axi4_0_r_valid(valid),
-    .mem_axi4_0_r_bits_id(4'b0), .mem_axi4_0_r_bits_resp(2'b0),
+    .mem_axi4_0_r_bits_id(rid), .mem_axi4_0_r_bits_resp(2'b0),
     .mem_axi4_0_r_bits_data(payload), .mem_axi4_0_r_bits_last(second),
     .mem_axi4_0_aw_ready(1'b0), .mem_axi4_0_w_ready(1'b0),
     .mem_axi4_0_aw_valid(aw), .mem_axi4_0_w_valid(w),
@@ -67,16 +68,19 @@ module test;
   // beat. Once RVALID is asserted keep the payload stable until accepted.
   always @(posedge clock) if (running) begin
     if (fault || aw || w) $fatal(1, "unexpected fault or AXI write");
-    if (held && (!ar || addr !== base)) $fatal(1, "AR changed during stall");
+    if (held && (!ar || addr !== pending_addr || id !== pending_id)) $fatal(1, "AR changed during stall");
     if (ar) begin
-      if (reading || addr[3:0] != 0 || addr[31:12] != 20'h80000 ||
-          id != 0 || len != 1 || size != 3 || burst != 1)
+      if (addr[3:0] != 0 || addr[31:12] != 20'h80000 ||
+          len != 1 || size != 3 || burst != 1)
         $fatal(1, "invalid AXI request at %h", addr);
       if (!ready) begin
         held <= 1;
-        base <= addr;
+        pending_addr <= addr;
+        pending_id <= id;
       end else begin
         held <= 0;
+        base <= addr;
+        rid <= id;
         reading <= 1;
         gap <= 1;
         second <= 0;

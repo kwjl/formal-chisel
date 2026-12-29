@@ -20,6 +20,8 @@ class NativePlatform(
     val mem_ready = Input(Bool())
     val mem_error = Input(Bool())
     val mem_rdata = Input(UInt(128.W))
+    val refill_valid = Input(Bool())
+    val refill_address = Input(UInt(32.W))
     val device_valid = Output(Bool())
     val device_rdata = Input(UInt(128.W))
     val device_error = Input(Bool())
@@ -47,15 +49,23 @@ class NativePlatform(
   val present = RegInit(0.U(cacheLines.W))
   val hit = present(index) && line(lineBits - 1, 128) === tag
   val select = (1.U(cacheLines.W) << index)(cacheLines - 1, 0)
-  val fill = !write && !hit
-  io.mem_valid := io.valid && ram && (write || fill)
-  when (io.mem_valid && io.mem_ready) {
-    when (fill && !io.mem_error) {
-      lines.write(index, Cat(tag, io.mem_rdata))
-      present := present | select
-    } .elsewhen (write && hit) {
-      present := present & ~select
-    }
+  io.mem_valid := io.valid && ram && (write || !hit)
+
+  // The memory response is tagged separately from the current lookup.
+  // Merge a write invalidation and a refill into one valid-bit update.
+  // A write to the returning sector cancels the fill. If only the indices
+  // alias, installing the other tag safely evicts the previous entry.
+  val returning = io.refill_address
+  val refillIndex = returning(tagLo - 1, 4)
+  val refillSelect = (1.U(cacheLines.W) << refillIndex)(cacheLines - 1, 0)
+  val invalidate = io.mem_valid && io.mem_ready && write
+  val discard = invalidate && returning(31, 4) === a(31, 4)
+  val cleared = Mux(invalidate && hit, present & ~select, present)
+  when (io.refill_valid && !discard) {
+    lines.write(refillIndex, Cat(returning(31, tagLo), io.mem_rdata))
+    present := cleared | refillSelect
+  } .elsewhen (invalidate && hit) {
+    present := cleared
   }
   io.device_valid := io.valid && device
   io.ready := !io.mem_valid || io.mem_ready

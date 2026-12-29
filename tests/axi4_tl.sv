@@ -23,6 +23,9 @@ module test #(parameter integer ID_BITS=4, DEPTH=4);
   wire [63:0] io_axi_rdata;
   wire [1:0] io_axi_rresp, io_axi_bresp;
 
+  wire [5:0] io_axi_awatop = 0;
+  wire [5:0] atomic;
+  wire exclusive_ok = 0;
   bit a_ready, d_valid, d_denied, d_corrupt;
   bit [2:0] d_opcode;
   bit [1:0] d_param;

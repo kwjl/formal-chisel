@@ -93,8 +93,10 @@ They omit the debug module, external MMIO port, pads and harness.
   native Diplomacy solver computes the port order, widths, ID allocation
   and address ranges in `fabric.json`. The linker binds tile inputs and
   outputs to those ports. Each instance gets its own hart ID.
-* [NativeCoherence.sv](NativeCoherence.sv) serializes TileLink operations
-  and grants exclusive ownership. A last-owner table reduces probes.
+* [NativeFabric.sv](NativeFabric.sv) overlaps TileLink requests on
+  independent 64-byte lines. Each outstanding Grant has its own sink.
+  The default eight contexts include one reserved for writebacks.
+  A last-owner table reduces probes.
   Collisions trigger probes of potential owners. Dirty data is written
   back before a conflicting read. The controller retains the physical
   client and its local source ID while servicing a request. It does not
@@ -104,9 +106,13 @@ They omit the debug module, external MMIO port, pads and harness.
   unsupported.
 * [NativePlatform.scala](NativePlatform.scala) elaborates the negotiated
   address decoder, boot image and a direct-mapped 16 KiB write-through
-  cache with 16-byte sectors. [NativeAXI.scala](NativeAXI.scala) emits
-  aligned two-beat bursts on the 64-bit `mem_axi4_0_*` port. Use private
-  backing memory. External writers cannot invalidate cached sectors.
+  cache with 16-byte sectors. [NativeMemory.sv](NativeMemory.sv) issues
+  concurrent aligned two-beat bursts on the 64-bit `mem_axi4_0_*` port.
+  Echo the four-bit ARID and AWID on R and B. [NativeResponses.sv](NativeResponses.sv)
+  routes hits and tagged refills. Use private backing memory. External
+  writers cannot invalidate cached sectors. The fixed one-hart Ibex and
+  CVA6 adapters retain [NativeAXI.scala](NativeAXI.scala). For cached SMP
+  CVA6 use [the reusable preset](CPU_ADAPTERS.md#coherent-write-through-cpus).
 * The Ibex and CVA6 adapters wrap the pinned upstream SystemVerilog
   cores. Sodor uses the [standalone adaptations](README.md#hardware-boundaries)
   and elaborates the CPU, boot ROM, scratchpad and MMIO routing together
@@ -134,7 +140,9 @@ Lean. `Platform.lean` specializes the hart ID theorem to extracted tile
 bindings and verifies capacity and pairwise separation of source ranges
 and address windows. Vexii checks the uncached and coherent partitions,
 the internal clients' source ranges and the return route for every local
-source ID. Ibex, CVA6 and Sodor also retain their scoped CPU
+source ID. Shared systems check the memory credit, tag and sink widths
+and snoop mask and include the [line and reservation model](../../formal/Nonblocking.lean).
+Ibex, CVA6 and Sodor also retain their scoped CPU
 proofs. The source extraction, hardware linker and RTL matching are trusted.
 The proofs do not cover ISA execution or protocol correctness.
 

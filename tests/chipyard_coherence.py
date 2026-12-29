@@ -30,10 +30,11 @@ def check(n: int, tmp: Path):
 def handoff(out, bus, bounds):
     import native_system as system
 
+    bus["transactions"] = 8
     (out / "tiles.svh").write_text(system.coherent(out, bus, bounds))
     subprocess.run(["iverilog", "-g2012", "-s", "test", "-DRANDOMIZE_REG_INIT",
                     "-DRANDOMIZE_MEM_INIT", "-DRANDOM=32'h0", "-o", "pair",
-                    *(system.TILE_NAMES[k] + ".sv" for k in bounds), "NativeCoherence.sv",
+                    *(system.TILE_NAMES[k] + ".sv" for k in bounds), "NativeFabric.sv",
                     ROOT / "tests/chipyard_coherence_boot.sv"], cwd=out, check=True)
     result = subprocess.run(["vvp", "pair"], cwd=out, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, timeout=120)

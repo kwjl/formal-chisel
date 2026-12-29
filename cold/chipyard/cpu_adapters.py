@@ -41,7 +41,7 @@ IBEX = {"name": "Ibex", "top": "WordIbex", "isa": "rv32imc", "bootOffset": 128, 
 IBEX_TLC = dict(
     IBEX, name="IbexTLC", top="TLCIbex", kind="ibex-tlc", protocol="tlc", endSourceId=4, probeSource=1
 )
-CVA6 = {
+LEGACY_CVA6 = {
     "name": "CVA6",
     "kind": "cva6",
     "top": "AxiCVA6",
@@ -53,9 +53,12 @@ CVA6 = {
     "idBits": 4,
     "depth": 4,
 }
+CVA6 = dict(LEGACY_CVA6, top="CoherentCVA6", protocol="axi4wt")
+AXI = ("axi4", "axi4wt")
 PRESETS = {d["kind"]: d for d in (IBEX, IBEX_TLC, CVA6)}
-BRIDGES = {"word": "NativeWordTL", "axi4": "NativeAXI4TL"}
+BRIDGES = {"word": "NativeWordTL", **dict.fromkeys(AXI, "NativeAXI4TL")}
 OPTIONS = {"word": {}, "tlc": {"endSourceId": 16, "probeSource": 0}, "axi4": {"idBits": 4, "depth": 4}}
+OPTIONS["axi4wt"] = OPTIONS["axi4"]
 
 
 def protocol(desc):
@@ -70,8 +73,8 @@ def geometry(desc):
     return {
         "beatBytes": 16,
         "protocol": mode,
-        "wordBytes": 8 if mode == "axi4" else 0,
-        "endSourceId": desc["depth"] if mode == "axi4" else desc["endSourceId"],
+        "wordBytes": 8 if mode in AXI else 0,
+        "endSourceId": desc["depth"] if mode in AXI else desc["endSourceId"],
         "probeSource": desc.get("probeSource", 0),
         "idBits": desc.get("idBits", 0),
     }
@@ -88,8 +91,8 @@ def mixin(desc, count):
 def client(desc):
     if protocol(desc) == "tlc":
         return f":tlc:{desc['probeSource']}"
-    if protocol(desc) == "axi4":
-        return f":axi4:{desc['idBits']}"
+    if protocol(desc) in AXI:
+        return f":{protocol(desc)}:{desc['idBits']}"
     return ":ul"
 
 
@@ -119,7 +122,10 @@ def interface(desc):
             {"io_valid": 1, "io_address": 32, "io_wdata": 32, "io_wmask": 4},
         )
     inputs, outputs = COMMON.copy(), {}
-    if mode == "axi4":
+    if mode in AXI:
+        if mode == "axi4wt":
+            inputs.update(io_inv_valid=1, io_inv_address=32)
+            outputs.update(io_inv_ready=1, io_axi_awatop=6)
         address = {"id": desc["idBits"], "addr": 64, "len": 8, "size": 3, "burst": 2, "lock": 1}
         payloads = {
             "ar": address,
@@ -197,7 +203,7 @@ def validate(desc):
         end, probe = desc["endSourceId"], desc["probeSource"]
         if type(end) is not int or type(probe) is not int or not 0 <= probe < end <= 16:
             raise ValueError("TL-C requires 0 <= probeSource < endSourceId <= 16")
-    if mode == "axi4":
+    if mode in AXI:
         check_depth(desc["depth"])
         if type(desc["idBits"]) is not int or not 1 <= desc["idBits"] <= 8:
             raise ValueError("AXI4 idBits must be in [1, 8]")
@@ -210,6 +216,8 @@ def validate(desc):
     ):
         raise ValueError(f"reserved or invalid CPU name {family!r}")
     for kind, preset in PRESETS.items():
+        if desc == LEGACY_CVA6:
+            continue
         if (desc["kind"] == kind or family.lower() == preset["name"].lower()) and desc != preset:
             raise ValueError(f"use the {kind} preset for {preset['name']}")
     if (
@@ -317,7 +325,7 @@ def bundle(work, paths, output, read_generator, signature):
             if desc == CVA6:
                 import cva6 as core
 
-                wrapper = "AxiCVA6.sv"
+                wrapper = "CoherentCVA6.sv"
             else:
                 import ibex as core
 
@@ -325,7 +333,8 @@ def bundle(work, paths, output, read_generator, signature):
             if core not in built:
                 folder = work / f"preset-{i}"
                 folder.mkdir()
-                built[core] = folder / (core.build(folder) + ".sv")
+                build = core.coherent_build if desc == CVA6 else core.build
+                built[core] = folder / (build(folder) + ".sv")
             units = [built[core], HERE / wrapper]
             if desc == IBEX_TLC:
                 units.append(HERE / "TLCIbex.sv")
@@ -423,7 +432,7 @@ def materialize(product, out, lower, contents):
             if desc["kind"] == "cva6":
                 import cva6
 
-                cva6.specialize(src, dest, product.memory, len(product.tiles) == 1)
+                cva6.specialize(src, dest, product.memory, protocol(desc) == "axi4wt" or len(product.tiles) == 1)
             else:
                 shutil.copyfile(src, dest)
             for f in notices(desc):
@@ -452,8 +461,10 @@ def route(desc, ports, bridge, manager, sv):
         bus = {p.replace("io_tl_", "auto_buffer_out_"): net for p, net in pins.items()}
     else:
         expected = BRIDGES[mode]
-        if mode == "axi4":
+        if mode in AXI:
             expected += f" #(.ID_BITS({desc['idBits']}), .DEPTH({desc['depth']}))"
+        if mode == "axi4wt":
+            expected = expected[:-1] + ", .WT(1))"
         if not bridge or bridge[0] != expected:
             raise ValueError("incorrect CPU bridge or parameters")
         bus = bindings(bridge[1])
@@ -470,7 +481,14 @@ def route(desc, ports, bridge, manager, sv):
         raise ValueError("incorrect CPU entry or interrupt wiring")
     if mode != "tlc":
         widths = inputs | outputs
+        if mode == "axi4wt" and (bus.get("atomic") != f"cpu_atomic[{slot}]" or
+                                bus.get("exclusive_ok") != f"cpu_exokay[{slot}]"):
+            raise ValueError("incorrect CPU atomic connection")
         for p in pins.keys() - COMMON.keys():
+            if p.startswith("io_inv_"):
+                if pins[p] != f"{p[3:]}[{slot}]":
+                    raise ValueError("incorrect CPU invalidation connection")
+                continue
             if (
                 pins[p] != f"{mode}_{i}_{p}"
                 or pins[p] != bus.get(p)
@@ -519,7 +537,7 @@ def proof(out, adapters, routes, edges, sv):
                     e["beatBytes"],
                 )
             )
-        elif e.get("protocol") == "axi4":
+        elif e.get("protocol") in AXI:
             masters.append(
                 (
                     e["endSourceId"],

@@ -8,7 +8,7 @@ module test;
   wire [31:0] address;
   wire [127:0] wdata;
   wire [15:0] wmask;
-  wire ready = cycle[1:0] != 0;
+  wire ready;
   wire error = 0;
   reg [127:0] mem [0:3];
 
@@ -25,6 +25,22 @@ module test;
                        (address & ~32'd63) == 32'h80002000 ? mem[address[5:4]] : 128'd0;
   wire [1:0] msip = 0, mtip = 0, meip = 0, seip = 0;
   `include "tiles.svh"
+
+  assign platform_ready = cycle[1:0] != 0;
+  assign pause = 0;
+  assign memory_fault = 0;
+  reg accepted = 0;
+  reg [3:0] accepted_tag;
+  reg [127:0] accepted_data;
+  always @(posedge clock) begin
+    accepted <= valid && ready;
+    accepted_tag <= tag;
+    accepted_data <= rdata;
+  end
+  assign resp_valid = accepted;
+  assign resp_tag = accepted_tag;
+  assign resp_data = accepted_data;
+  assign resp_error = 0;
 
   integer dirty_beats = 0;
   reg reader_store = 0;

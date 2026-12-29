@@ -180,6 +180,8 @@ def platform(work, out, bus, *, product=None):
     if actual[:len(raw)] != raw:
         raise ValueError("CIRCT boot ROM differs from the expected program and device tree")
     (out / "NativePlatform.sv").write_text(body)
+    if "transactions" in bus:
+        return ((product.assets if product else HERE) / "NativeMemory.sv").read_text()
     axi = run("NativeAXI")
     (out / "NativeAXI.sv").write_text(axi)
     return axi
@@ -190,7 +192,7 @@ def instance(module, name, ports):
     return f"  {module} {name} (\n    {bindings}\n  );\n"
 
 
-def adapter_master(desc, i, edge, ports):
+def adapter_master(desc, i, edge, ports, concurrent):
     """Bind all five coherent channels directly, or insert the negotiated A/D bridge."""
     cpu.check_edge(desc, edge)
     slot = edge["sinkPort"]
@@ -202,12 +204,18 @@ def adapter_master(desc, i, edge, ports):
     if mode != "tlc":
         inputs, outputs = cpu.interface(desc)
         for key, width in (inputs | outputs).items():
-            if key not in cpu.COMMON:
+            if key.startswith("io_inv_"):
+                pins[key] = f"{key[3:]}[{slot}]"
+            elif key not in cpu.COMMON:
                 net = f"{mode}_{i}_{key}"
                 signals[key] = net
                 rtl += f"  wire [{width - 1}:0] {net};\n"
         pins.update(signals)
     bridge = {**clock, **signals}
+    if mode == "axi4wt":
+        bridge.update(atomic=f"cpu_atomic[{slot}]", exclusive_ok=f"cpu_exokay[{slot}]")
+    elif mode == "axi4" and concurrent:
+        bridge.update(io_axi_awatop="6'b0", exclusive_ok="1'b0")
     for direction, _, pin in ports:
         net = f"{pin}[{slot}]"
         if mode == "tlc":
@@ -224,14 +232,17 @@ def adapter_master(desc, i, edge, ports):
     rtl += instance(desc["top"], f"tile_{i}", {desc["pins"].get(p, p): net for p, net in pins.items()})
     if mode != "tlc":
         module = cpu.BRIDGES[mode]
-        if mode == "axi4":
+        if mode in cpu.AXI:
             module += f' #(.ID_BITS({desc["idBits"]}), .DEPTH({desc["depth"]}))'
+        if mode == "axi4wt":
+            module = module[:-1] + ", .WT(1))"
         rtl += instance(module, f"bridge_{i}", bridge)
     return rtl
 
 
 def manager_ports(out):
-    hdr = (out / "NativeCoherence.sv").read_text().split(");", 1)[0]
+    manager_file = "NativeFabric.sv" if (out / "NativeFabric.sv").exists() else "NativeCoherence.sv"
+    hdr = (out / manager_file).read_text().split(");", 1)[0]
     ports = re.findall(r"(input|output) wire \[N-1:0\](\[\d+:0\])? (auto_buffer_out_\w+)", hdr)
     if len(ports) < 40:
         raise ValueError("Incomplete TileLink manager")
@@ -239,12 +250,25 @@ def manager_ports(out):
 
 
 def coherent(out, bus, boundaries, assets=HERE):
-    name = "NativeCoherence.sv"
+    concurrent = "transactions" in bus
+    name = "NativeFabric.sv" if concurrent else "NativeCoherence.sv"
     shutil.copyfile(assets / name, out / name)
     count = len(bus["tiles"])
     ports = manager_ports(out)
     rtl = "".join(f"  wire [{count - 1}:0]{width} {p};\n" for _, width, p in ports)
     adapters = bus.get("adapters", {})
+    if concurrent:
+        rtl += f"""  wire [{count-1}:0][5:0] cpu_atomic;
+  wire [{count-1}:0] cpu_exokay, inv_valid, inv_ready;
+  wire [{count-1}:0][31:0] inv_address;
+  wire fabric_fault, memory_fault, platform_ready, pause, refill_valid;
+  wire resp_valid, resp_error, mem_resp_valid, mem_resp_ready, mem_resp_error;
+  wire [3:0] tag, resp_tag, mem_resp_tag;
+  wire [31:0] refill_address;
+  wire [127:0] resp_data, mem_resp_data;
+  assign fault = fabric_fault || memory_fault;
+  assign ready = platform_ready && !pause;
+"""
     for file in cpu.bridges(adapters):
         shutil.copyfile(assets / file, out / file)
     unused = {}
@@ -255,8 +279,10 @@ def coherent(out, bus, boundaries, assets=HERE):
     for i, kind in enumerate(bus["tiles"]):
         edge = bus["edges"][i]
         slot = edge["sinkPort"]
+        if concurrent and edge.get("protocol") != "axi4wt":
+            rtl += f"  assign cpu_atomic[{slot}] = 0;\n  assign inv_ready[{slot}] = 0;\n"
         if kind in adapters:
-            rtl += adapter_master(adapters[kind], i, edge, ports)
+            rtl += adapter_master(adapters[kind], i, edge, ports, concurrent)
             continue
         tile = TILE_NAMES[kind]
         width = boundaries[kind]["sourceBits"]
@@ -292,12 +318,17 @@ def manager(bus):
             raise ValueError("Inconsistent probe bases")
         base = bases.pop()
         extra = f", .PROBE_SOURCE(4'd{base})" if base else ""
+    if "transactions" in bus:
+        wt = sum(1 << e["sinkPort"] for e in ports if e.get("protocol") == "axi4wt")
+        extra += f", .DEPTH({bus['transactions']}), .WT({len(ports)}'h{wt:x})"
+        return f"  NativeFabric #(.N({len(ports)}){extra}) manager (.*);\n"
     return f"  NativeCoherence #(.N({len(bus['tiles'])}){extra}) manager (.*);\n"
 
 
 def wrapper(out, bus, boundaries, axi, assets=HERE):
     count = len(bus["tiles"])
     first = bus["tiles"][0]
+    concurrent = "transactions" in bus
     master = {}
     pins = ["input wire clock, reset, external_irq", "output wire fault"]
     constants = []
@@ -307,12 +338,17 @@ def wrapper(out, bus, boundaries, axi, assets=HERE):
             name = f"mem_axi4_0_{side}_bits_{suffix}"
             bits = f"[{width - 1}:0] " if width > 1 else ""
             pins.append(f"output wire {bits}{name}")
+            if concurrent and suffix == "id":
+                master[f"io_{side}_bits_id"] = name
+                continue
             constants.append(f"  assign {name} = {width}'d{value};")
-    for direction, width, p in re.findall(r"^  (input|output) +(\[\d+:0\])? *(io_(?:ar|aw|w|r|b)_\w+)", axi, re.M):
+    for direction, width, p in re.findall(r"^  (input|output) +(?:wire +)?(\[\d+:0\])? *(io_(?:ar|aw|w|r|b)_\w+)", axi, re.M):
+        if p in master:
+            continue
         net = "mem_axi4_0_" + p[3:]
         pins.append(f"{direction} wire {width} {net}")
         master[p] = net
-    if len(master) != 21:
+    if len(master) != (23 if concurrent else 21):
         raise ValueError(f"Unexpected AXI interface: {list(master)}")
     rtl = "module NativeSystem(\n  " + ",\n  ".join(pins) + "\n);\n" + "\n".join(constants) + "\n"
     rtl += f"""  wire [{count-1}:0] msip, mtip, meip, seip;
@@ -359,9 +395,26 @@ def wrapper(out, bus, boundaries, axi, assets=HERE):
     common = {"clock": "clock", "reset": "reset", "io_address": "address", "io_wmask": "wmask"}
     router = ["valid", "ready", "rdata", "error", "mem_valid", "mem_ready", "mem_rdata", "mem_error",
               "device_valid", "device_rdata", "device_error"]
-    rtl += instance("NativePlatform", "platform", {**common, **{"io_" + p: p for p in router}})
-    rtl += instance("NativeAXI", "master", {**common, "io_valid": "mem_valid", "io_ready": "mem_ready",
-                   "io_rdata": "mem_rdata", "io_wdata": "wdata", "io_error": "mem_error", **master})
+    platform_pins = {**common, **{"io_" + p: p for p in router}}
+    if concurrent:
+        for filename in ("NativeMemory.sv", "NativeResponses.sv"):
+            shutil.copyfile(assets / filename, out / filename)
+        platform_pins.update(io_valid="valid && !pause", io_ready="platform_ready",
+                             io_mem_error="1'b0", io_mem_rdata="mem_resp_data",
+                             io_refill_valid="refill_valid", io_refill_address="refill_address")
+        rtl += "  NativeResponses responses (.*);\n"
+        rtl += instance(f"NativeMemory #(.DEPTH({bus['transactions']}))", "master",
+                        {**common, "io_valid": "mem_valid", "io_ready": "mem_ready",
+                         "io_wdata": "wdata", "io_tag": "tag", "fault": "memory_fault",
+                         **{"io_resp_" + k: "mem_resp_" + k for k in ("valid", "ready", "tag", "error", "data")},
+                         **master})
+    else:
+        if (assets / "NativeMemory.sv").exists():
+            platform_pins.update(io_refill_valid="mem_valid && mem_ready && !mem_error && !(|wmask)",
+                                 io_refill_address="address")
+        rtl += instance("NativeAXI", "master", {**common, "io_valid": "mem_valid", "io_ready": "mem_ready",
+                       "io_rdata": "mem_rdata", "io_wdata": "wdata", "io_error": "mem_error", **master})
+    rtl += instance("NativePlatform", "platform", platform_pins)
     (out / "NativeSystem.sv").write_text(rtl + "endmodule\n")
 
 
@@ -462,6 +515,9 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, produ
             limits = [boundaries[k]["endSourceId"] for k in tiles]
         if bus is None:
             bus = negotiate(out, tiles, limits, product=product)
+        if (boundaries or (product and product.adapters)) and (assets / "NativeFabric.sv").exists():
+            bus["transactions"] = product.transactions if product else 8
+            (out / "fabric.json").write_text(json.dumps(bus, indent=2) + "\n")
         axi = platform(work, out, bus, product=product)
         for lowering in lowerings:
             lowering.result()
@@ -472,6 +528,52 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, produ
         files.extend(p.name for p in sorted(out.glob("Native*.sv")) if p.name != "NativeSystem.sv")
         (out / "filelist.f").write_text("\n".join(files + ["NativeSystem.sv"]) + "\n")
     return "NativeSystem"
+
+
+def transaction_proof(out, bus, sv):
+    """Extract the active credit, tag and invalidation paths from the linked top."""
+    depth = bus["transactions"]
+    cde = out / "cde.json"
+    if cde.exists() and json.loads(cde.read_text())["resolved"]["memoryTransactions"] != depth:
+        raise ValueError("CDE and fabric transaction counts differ")
+    (contexts, clients, wt), = re.findall(
+        r"^  NativeFabric .*?\.DEPTH\((\d+)\), \.WT\((\d+)'h([0-9a-f]+)\)\) manager", sv, re.M)
+    (entries, master), = re.findall(
+        r"^  NativeMemory #\(\.DEPTH\((\d+)\)\) master \((.*?)\n  \);", sv, re.M | re.S)
+    (router,) = re.findall(r"^  NativePlatform platform \((.*?)\n  \);", sv, re.M | re.S)
+    widths = []
+    for side in ("ar", "aw", "r", "b"):
+        pin = f"{side}_bits_id"
+        direction = "output" if side in ("ar", "aw") else "input"
+        (high,) = re.findall(rf"^  {direction} wire \[(\d+):0\] mem_axi4_0_{pin},", sv, re.M)
+        widths.append(int(high) + 1)
+        if f".io_{pin}(mem_axi4_0_{pin})" not in master:
+            raise ValueError("Incorrect AXI memory ID routing")
+    if (int(entries) != depth or int(contexts) != depth or widths != [4] * 4 or
+            "  NativeResponses responses (.*);" not in sv or
+            "  assign ready = platform_ready && !pause;" not in sv or
+            ".io_tag(tag)" not in master or
+            any(f".io_resp_{p}(mem_resp_{p})" not in master for p in ("tag", "valid", "ready", "data", "error")) or
+            any(p not in router for p in (".io_refill_valid(refill_valid)", ".io_refill_address(refill_address)",
+                                          ".io_valid(valid && !pause)", ".io_mem_rdata(mem_resp_data)"))):
+        raise ValueError("Incorrect tagged memory path")
+    slots = [(e["sinkPort"], int(e.get("protocol") == "axi4wt")) for e in bus["edges"][:-1]]
+    endpoint = bus["edges"][-1]
+    end = endpoint["endSinkId"]
+    # Uncached-only graphs can negotiate no GrantAck sinks. They still
+    # need the full set of internal memory tags.
+    coherent = str(any(e["hasBCE"] for e in bus["edges"][:-1])).lower()
+    return (ROOT / "formal/Nonblocking.lean").read_text().removeprefix("import Std") + f"""
+theorem transaction_capacity : {contexts} = {entries} ∧ {entries} = {depth} ∧
+    {depth} ∈ ([4, 8, 16] : List Nat) ∧ {depth} ≤ 2^{widths[0]} ∧
+    ({coherent} = true → {depth} ≤ {end} ∧ {end} ≤ 2^{endpoint['sinkBits']}) := by decide
+theorem distinct_tags (i j : Fin {contexts}) (different : i ≠ j) :
+    BitVec.ofNat {widths[0]} i.val ≠ BitVec.ofNat {widths[0]} j.val :=
+  HartId.distinct (by decide) i j different
+def snoopRoutes : List (Nat × Nat) := {slots}
+theorem snoop_mask : snoopRoutes.length = {clients} ∧
+    snoopRoutes.all (fun (slot, wt) => decide ({int(wt, 16)} / 2^slot % 2 = wt)) = true := by decide
+"""
 
 
 def certificate(out, tiles, memory=0x10000000, cache_lines=1024, order=None, adapters=None):
@@ -568,10 +670,12 @@ theorem cache_geometry : {depth} = 2^{index} ∧ {index} + ({entry} - 128) + 4 =
         proof += cpu.proof(out, adapters, routes, [bus["edges"][i] for i, _ in routes], sv)
         if "CVA6" in adapters:
             import cva6
-            proof += cva6.adapter_proof(out / adapters["CVA6"]["file"], memory, count == 1)
+            proof += cva6.adapter_proof(out / adapters["CVA6"]["file"], memory, cpu.protocol(adapters["CVA6"]) == "axi4wt" or count == 1)
     elif tiles[0] == "vexii":
         from vexii_native import probe_proof
         proof = probe_proof(bus)
+    if "transactions" in bus:
+        proof += transaction_proof(out, bus, sv)
     return (ROOT / "formal/HartId.lean").read_text() + (ROOT / "formal/Platform.lean").read_text().removeprefix("import Std") + f"""
 namespace NativeSystem
 def routed : List Nat := {ids}

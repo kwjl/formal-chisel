@@ -64,14 +64,16 @@ Add [reusable CPU adapters](cold/chipyard/CPU_ADAPTERS.md) with
 `--cpu-adapter ibex`, `ibex-tlc` or `cva6`. Repeat `--cpu-adapter cpu.json`
 for local RTL and compiled Chisel modules. Native CDE assigns hart IDs and
 Diplomacy negotiates word, coherent TileLink-C and nonblocking 64-bit AXI4
-clients. `make protocol-products` compiles once and emits four designs,
-including a [64-hart mix](examples/products/protocols64.yaml). Run
-`make verify-protocol-adapters` for link, protocol and Lean checks or
-`make boot-protocol-adapters` for Verilator 5 tests of outstanding AXI
-requests and dirty cache-line transfers. The shared manager serializes
-memory service. The word-only examples remain in `make adapter-products`.
+clients. `make protocol-products` compiles once and emits five designs,
+including a [coherent CVA6 pair](examples/products/cva6-smp.yaml) and
+a [64-hart mix](examples/products/protocols64.yaml). The shared manager
+and AXI RAM port support 4, 8 or 16 transaction slots. The external RAM
+must echo AXI IDs. Run `make verify-protocol-adapters` for link, protocol
+and Lean checks or `make boot-protocol-adapters` for cache handoffs and
+contended AMO and LR/SC tests on two real CVA6 harts. The word-only
+examples remain in `make adapter-products`.
 
-On the 64-hart Large BOOM v4 product, [three matched cold pairs](benchmarks/generators-system.json)
+On the earlier 64-hart Large BOOM v4 fabric, [three matched cold pairs](benchmarks/generators-system.json)
 measured **3.869 s native and 34.428 s Scala Chisel (8.90×)**. Reusing the
 first compiled generator took **3.277 s** median. The 100× target requires
 0.344 s at this Scala median. Run `make bench-generators` to reproduce.

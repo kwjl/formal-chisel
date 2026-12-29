@@ -1,0 +1,10 @@
+system:
+  name: cva6_smp
+  cores:
+    - generator: CVA6
+      count: 2
+  axiDepths:
+    CVA6: 8
+  interconnect:
+    transactions: 8
+    portOrder: [1, 0]

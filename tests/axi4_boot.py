@@ -13,8 +13,8 @@ def boot(product):
     edge = bus["edges"][0]
     if (
         bus["tiles"] != ["CVA6"]
-        or cpu.get("top") != "AxiCVA6"
-        or edge.get("protocol") != "axi4"
+        or cpu.get("top") != "CoherentCVA6"
+        or edge.get("protocol") != "axi4wt"
         or edge.get("wordBytes") != 8
         or edge.get("idBits") != 4
         or edge["hasBCE"]

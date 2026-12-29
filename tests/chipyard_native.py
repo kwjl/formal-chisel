@@ -81,7 +81,7 @@ def test(tmp, simulate):
     if {p.name for p in base.iterdir() if p.is_dir()} != expected:
         raise AssertionError("Incomplete native system matrix")
     if simulate:
-        memory_test(base / "rocket-1")
+        memory_test(base / "ibex-1")
     for out in sorted(base.iterdir()):
         if not out.is_dir():
             continue

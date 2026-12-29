@@ -37,8 +37,10 @@ For an adapter, check reset polarity and vector, hart identity, interrupt routin
 
 For TileLink-C, check the negotiated probe source, all five channels,
 dirty writeback and GrantAck. For AXI4, verify the ID width, queue depth,
-response ordering and W-before-AW behavior. The shared manager serializes
-memory service. AXI4 receives no probes. Verify the supplier's policy for
-caching shared writes and handling atomics before claiming SMP support.
+response ordering and W-before-AW behavior. The shared RAM must echo
+AXI IDs. Check `interconnect.transactions` separately from `axiDepths`.
+Plain AXI4 receives no probes. Use `axi4wt` only for a supplier-approved
+write-through interface implementing snoops and atomics. Verify stale
+refill suppression, peer stores, AMOs and LR/SC before claiming SMP support.
 
 For generated products, distinguish Lean 4 interface, address, identifier and cache checks from CPU behavior or ISA equivalence. Give only the approved summary. If the job fails, keep the raw log private, diagnose locally within scope or reproduce with a synthetic example. Keep earlier successful products separate from a failed batch. Follow the workspace's retention rules.

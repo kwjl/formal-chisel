@@ -2,6 +2,7 @@ system:
   name: ibex_tlc
   config: new WithNAdapterCores("IbexTLC", 2)
   interconnect:
+    transactions: 4
     portOrder: [1, 0]
   memory:
     size: 64MiB

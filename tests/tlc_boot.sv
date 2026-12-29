@@ -13,6 +13,7 @@ module test;
   wire [63:0] wdata;
   bit reading, second, writing, response;
   bit [4:0] index_r, index_w;
+  bit [3:0] rid, bid, written;
   bit [63:0] mem [0:31];
   integer cycle = 0;
   wire arready = !reading && cycle[1];
@@ -24,13 +25,13 @@ module test;
     .clock(clock), .reset(reset), .external_irq(1'b0), .fault(fault),
     .mem_axi4_0_ar_ready(arready), .mem_axi4_0_ar_valid(ar), .mem_axi4_0_ar_bits_addr(araddr),
     .mem_axi4_0_r_ready(rready), .mem_axi4_0_r_valid(rvalid),
-    .mem_axi4_0_r_bits_id(4'b0), .mem_axi4_0_r_bits_resp(2'b0),
+    .mem_axi4_0_r_bits_id(rid), .mem_axi4_0_r_bits_resp(2'b0),
     .mem_axi4_0_r_bits_data(mem[index_r]), .mem_axi4_0_r_bits_last(second),
     .mem_axi4_0_aw_ready(awready), .mem_axi4_0_aw_valid(aw), .mem_axi4_0_aw_bits_addr(awaddr),
     .mem_axi4_0_w_ready(wready), .mem_axi4_0_w_valid(w),
     .mem_axi4_0_w_bits_data(wdata), .mem_axi4_0_w_bits_strb(wstrb), .mem_axi4_0_w_bits_last(wlast),
     .mem_axi4_0_b_ready(bready), .mem_axi4_0_b_valid(response),
-    .mem_axi4_0_b_bits_id(4'b0), .mem_axi4_0_b_bits_resp(2'b0)
+    .mem_axi4_0_b_bits_id(bid), .mem_axi4_0_b_bits_resp(2'b0)
   );
 
   // Hart 0 is on slot 1 in both test products. Hart 1 is either a second
@@ -68,6 +69,7 @@ module test;
     if (ar && arready) begin
       if (araddr[31:8] != 24'h800000 || araddr[3:0] != 0) $fatal(1, "bad read %h", araddr);
       index_r <= araddr[7:3];
+      rid <= dut.mem_axi4_0_ar_bits_id;
       reading <= 1;
       second <= 0;
     end
@@ -77,13 +79,16 @@ module test;
       second <= 1;
     end
     if (aw && awready) begin
-      if (awaddr !== 32'h80000040 + 8*writes || writes >= 8) $fatal(1, "bad write %h", awaddr);
+      if (awaddr[31:6] != 26'h2000001 || awaddr[3:0] != 0 || written[awaddr[5:4]])
+        $fatal(1, "duplicate or invalid writeback %h", awaddr);
+      written[awaddr[5:4]] <= 1;
+      bid <= dut.mem_axi4_0_aw_bits_id;
       index_w <= awaddr[7:3];
       writing <= 1;
     end
     if (w && wready) begin
       if (wstrb !== 8'hff || wlast !== index_w[0]) $fatal(1, "bad writeback");
-      if (wdata !== (writes == 7 ? 64'h00000123_00000013 : mem[index_w]))
+      if (wdata !== (index_w == 15 ? 64'h00000123_00000013 : mem[index_w]))
         $fatal(1, "wrong writeback beat %d: %h", writes, wdata);
       writes <= writes + 1;
       mem[index_w] <= wdata;

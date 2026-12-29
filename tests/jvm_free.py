@@ -30,6 +30,7 @@ def main():
         (work / "cold/chipyard").mkdir()
         for name in ("build.py", "sources.py", "generator.py", "cpu_adapters.py", "native_tree.py", "native_system.py", "Fabric.scala",
                      "ibex.py", "WordIbex.sv", "NativeWordTL.sv", "TLCIbex.sv", "system.lock", "vexii_sources.py",
+                     "CoherentCVA6.sv", "NativeMemory.sv", "NativeResponses.sv", "NativeFabric.sv",
                      "cva6.py", "AxiCVA6.sv", "NativeAXI4TL.sv",
                      "NativeAXI.scala", "NativePlatform.scala", "NativeCoherence.sv", "NativeDevices.sv"):
             shutil.copy2(ROOT / "cold/chipyard" / name, work / "cold/chipyard" / name)
@@ -168,7 +169,7 @@ def main():
             for source in (work / "cold/chipyard").glob(ext):
                 source.unlink()
         for name in ("mixed.yaml", "boom64.yaml", "ibex-rocket.yaml", "ibex-pair.yaml",
-                     "ibex-tlc.yaml", "cva6-axi.yaml", "tlc-axi.yaml"):
+                     "ibex-tlc.yaml", "cva6-axi.yaml", "cva6-smp.yaml", "tlc-axi.yaml"):
             out_dir = work / "detached" / Path(name).stem
             subprocess.run([driver, "elaborate", package, "--spec", ROOT / "examples/products" / name,
                             "--out", out_dir], cwd=work, env=env, check=True)
@@ -176,7 +177,11 @@ def main():
         for item in json.loads((system / "manifest.json").read_text())["sha256"]:
             if (system / item).read_bytes() != (detached / item).read_bytes():
                 raise SystemExit(f"Detached generator changed BOOM-64 {item}")
-        print("PASS: detached generator produced word, TL-C, AXI4, mixed and matched 64-hart products")
+        smp = work / "detached/cva6-smp"
+        if ("theorem snoop_mask" not in (smp / "Platform.lean").read_text() or
+                "NativeFabric #(.N(2), .DEPTH(8), .WT(2'h3))" not in (smp / "NativeSystem.sv").read_text()):
+            raise SystemExit("Missing coherent CVA6 pair or proof")
+        print("PASS: detached generator produced word, TL-C, AXI4, CVA6 SMP, mixed and matched 64-hart products")
         if log.exists():
             raise SystemExit("Unexpected tool invocation " + log.read_text())
         out = work / "build/cold64"

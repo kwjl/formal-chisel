@@ -10,8 +10,8 @@ CLINT, PLIC and optional MMIO device.
 | --- | --- | --- | --- |
 | Blocking 32-bit word | `ibex` | `Ibex` | [Single-source A/D bridge](NativeWordTL.sv) |
 | Coherent TileLink-C | `ibex-tlc` | `IbexTLC` | [Ibex with a small write-back cache](TLCIbex.sv), direct A/B/C/D/E |
-| Nonblocking 64-bit AXI4 | `cva6` | `CVA6` | [Chipyard CVA6](AxiCVA6.sv) via [queued AXI4 to TileLink](NativeAXI4TL.sv) |
-| Any of these three contracts | `path/to/cpu.json` | Descriptor's `name` | Ordered local RTL or compiled Chisel module |
+| Write-through AXI4 with snoops and atomics | `cva6` | `CVA6` | [Coherent CVA6](CoherentCVA6.sv) via [queued AXI4 to TileLink](NativeAXI4TL.sv) |
+| Word, TL-C, plain AXI4 or AXI4 with snoops | `path/to/cpu.json` | Descriptor's `name` | Ordered local RTL or compiled Chisel module |
 
 The generated `NativeSystem` uses the repository's Chipyard-compatible
 platform and requires external AXI4 RAM. Stock Chipyard harnesses, the
@@ -32,7 +32,7 @@ lib=build/generators/protocols.fcgen
 "$fc" compile-generator --top ChipyardSystem --sources .tools/upstream \
   --cpu-adapter ibex-tlc --cpu-adapter cva6 --cpu-adapter ibex --output "$lib"
 "$fc" inspect-generator "$lib"
-for spec in ibex-tlc cva6-axi tlc-axi protocols64; do
+for spec in ibex-tlc cva6-axi cva6-smp tlc-axi protocols64; do
   "$fc" elaborate "$lib" --spec "examples/products/$spec.yaml"
 done
 ```
@@ -41,6 +41,7 @@ done
 | --- | --- | --- | ---: |
 | [ibex_tlc](../../examples/products/ibex-tlc.yaml) | 2 coherent Ibex | 1, 0 | — |
 | [cva6_axi](../../examples/products/cva6-axi.yaml) | CVA6 | 0 | 8 |
+| [cva6_smp](../../examples/products/cva6-smp.yaml) | 2 cache-enabled CVA6 | 1, 0 | 8 |
 | [tlc_axi](../../examples/products/tlc-axi.yaml) | Coherent Ibex, CVA6, Big Rocket | 2, 0, 1 | 4 |
 | [protocols64](../../examples/products/protocols64.yaml) | 16 coherent Ibex, 16 CVA6, 1 word Ibex, 15 Big Rocket, 16 Large BOOM | 0 through 63 | 16 |
 
@@ -199,6 +200,34 @@ AXI ID bits. Changing the port order moves each client's probe source
 with it. The RTL manager uses a separate slot for each client and preserves
 local source IDs. The graph also assigns disjoint global source intervals.
 
+## Nonblocking shared memory
+
+Set `system.interconnect.transactions` to 4, 8 (default) or 16. This
+selects the native CDE key `NativeMemoryTransactions`. The number of
+shared contexts is independent of each CPU's `system.axiDepths` setting.
+[NativeFabric](NativeFabric.sv) accepts A requests for different 64-byte
+lines with distinct local sources, including from the same hart. Each
+context holds a complete four-sector line and its response. One context
+is reserved for C traffic so a full set of misses can still drain dirty
+probes. Pending B, D, E and write-through invalidations on one port allow
+independent work on other ports. MMIO is ordered. An A request holds its
+line through the last D beat and, for a grant, the matching E. C data
+for an owner drains before a conflicting access proceeds.
+
+The Chisel [shared cache](NativePlatform.scala) accepts new lookups
+during misses. [NativeResponses](NativeResponses.sv) uses the returning
+transaction tag to recover the correct refill address and merges local
+hits with external responses. Each context can have one RAM sector in
+flight. [NativeMemory](NativeMemory.sv) allocates a separate physical ID
+per live sector, queues AR, AW and W independently and reassembles R data
+by ID. The external RAM must echo the four-bit ARID on both R beats and
+AWID on B. It may interleave reads and return writes out of order.
+Monitor the sticky `fault` pin for protocol and writeback failures.
+
+Recompile archives made with the earlier single-request manager to
+use this path. The loader retains their original primitives. Supplying
+`transactions` to such an archive is an error.
+
 ## Common CPU pins
 
 Use flat integer ports with these names, directions relative to the CPU,
@@ -232,7 +261,7 @@ only a subset of its bit patterns must obey its declared limit.
 Use `io_tl_<channel>_valid`, `io_tl_<channel>_ready` and
 `io_tl_<channel>_bits_<field>`, for example `io_tl_c_bits_data`. The sender
 drives valid and the payload, the receiver drives ready. All handshakes are
-one bit. Payload widths match the flat [manager](NativeCoherence.sv) interface,
+one bit. Payload widths match the flat [manager](NativeFabric.sv) interface,
 including its padded four-bit size and sink fields.
 
 | Channel | Sender | Payload fields and widths |
@@ -244,7 +273,7 @@ including its padded four-bit size and sink fields.
 | e | CPU | sink 4 |
 
 Acquire only in tracked RAM. The manager grants exclusive permission,
-uses a single active sink, and probes to N before conflicting requests.
+assigns distinct live grant sinks and probes to N before conflicting requests.
 It supports AcquireBlock, AcquirePerm, ProbeBlock, ProbeAck with or without
 data, Release with or without data, ReleaseAck, Grant, GrantData and GrantAck.
 Each 64-byte line has four 16-byte data beats. Honor probes even when an
@@ -278,9 +307,8 @@ The bridge admits up to `depth` read and `depth` write bursts independently,
 buffers W before AW and shares `depth` TileLink source tags across issued
 beats. It reserves response storage before issue. Returning D beats can be
 out of order. R and B retire in issue order within each channel, including
-repeated IDs. Each beat becomes a Get or PutPartialData. The shared coherence
-manager and external RAM engine still service one operation at a time.
-Multiple outstanding requests improve decoupling at the CPU boundary.
+repeated IDs. Each plain beat becomes a Get or PutPartialData and can
+overlap other beats accessing different lines.
 
 - FIXED, INCR and WRAP bursts support 1, 2, 4 or 8-byte beats. Use little-endian
   natural lanes. A zero write strobe is an acknowledged no-op. Unaligned
@@ -294,10 +322,45 @@ Multiple outstanding requests improve decoupling at the CPU boundary.
   receive probes. Disable private caching of shared writable memory or
   provide coherence externally. AXI accesses can trigger writebacks from
   other TL-C owners through the platform manager.
-- The public `CVA6` preset binds execute and cache region rules to RAM size.
-  Multi-hart products disable the CPU's cacheability rules. Its upstream
-  atomic unit resolves operations locally. There is **no system-wide atomicity
-  guarantee** for CVA6 AMOs or LR/SC. Do not rely on them for inter-hart locks.
+
+## Coherent write-through CPUs
+
+The `cva6` preset and local `"protocol":"axi4wt"` descriptors use the
+AXI4 pins above with four additions. This is a platform-specific extension.
+
+| CPU direction | Pin | Contract |
+| --- | --- | --- |
+| Input | `io_inv_valid` | Invalidate the addressed line, including outstanding fills |
+| Input | `io_inv_address[31:0]` | Aligned 64-byte physical line |
+| Output | `io_inv_ready` | Acknowledge only when stale data can no longer be used or installed |
+| Output | `io_axi_awatop[5:0]` | Zero for ordinary transfers, `0x20–0x27` for ADD, CLR, XOR, SET, SMAX, SMIN, UMAX, UMIN and `0x30` for SWAP |
+
+Use a write-through data cache. Every store must reach the manager.
+Service invalidations while awaiting a memory response, including for the
+writer's own transaction. The manager holds valid and address until the
+acknowledgment edge. An aligned two-beat 64-bit INCR refill in RAM becomes
+one 16-byte Get, with both R beats taken from that snapshot. The CPU must
+order fences and drain older data traffic as required by its ISA.
+
+Atomic accesses use one naturally aligned 32- or 64-bit transfer in
+tracked RAM with all operand bytes enabled. An ATOP write gets both B
+and an R containing the old value. CVA6 inverts the AND operand for CLR.
+The manager keeps the line locked from the read through the masked write.
+Locked AR and AW select LR and SC, respectively. A successful access returns
+EXOKAY. A failed SC returns OKAY without a store. Each hart has one
+reservation keyed by exact address and size. An SC consumes it. Any
+participating write, dirty writeback or grant of exclusive ownership to
+the same 64-byte line invalidates matching reservations. The scope is
+traffic through this manager. Unsnooped external RAM writers are unsupported.
+
+[The preset builder](cva6.py) checks each edit against the pinned RTL,
+bypasses the per-core atomic converter and exposes the write-through
+D-cache invalidation port. A snoop invalidates all ways at the four
+16-byte set indices, conservatively evicting aliases. Misses that race
+a snoop cannot install an old refill. The public preset retains private
+cache regions in SMP builds. Software must synchronize instruction
+caches with FENCE.I on executing harts. Plain AXI4 descriptors have
+neither the invalidation channel nor the atomic extension.
 
 ## Blocking word master
 
@@ -320,6 +383,18 @@ crossing or speculative response queue in this interface.
 
 ## Evidence and limits
 
+- `make verify-protocol-adapters` exercises the queues, grant sinks,
+  dirty probes, snoops, atomic lanes, independent AXI stalls, interleaved
+  reads and reverse-order B responses. With firtool available, the fabric
+  and RAM tests repeat on RTL re-exported through CIRCT HW. The private
+  runner uses public fixtures.
+- `make boot-protocol-adapters` runs Verilator 5 including a two-CVA6 program
+  with all nine AMOs at both widths, contended increments, successful SC
+  and conflicting stores. Replay varied timing with
+  `python3 tests/smp_boot.py build/products/cva6_smp --seed 42`.
+  Add `--round-trip` to re-export the specialized AXI bridges, fabric,
+  response arbiter and RAM engine through CIRCT and firtool in a temporary
+  simulation directory. The generated product stays intact.
 - `make verify-cpu-adapters` covers native CDE and Diplomacy, bridge masks,
   stalls, errors, PLIC routing, ROM handoff, registration, private reuse,
   and negative cases including a 31-bit CPU address bus.
@@ -336,7 +411,12 @@ crossing or speculative response queue in this interface.
   Lean checks widths and directions, hart and slot routing, source and
   address bounds, probe routing, queue and ID geometry, fresh ring slots,
   lane and sector arithmetic, cache geometry, reset handoffs
-  and PLIC context ordering. See `Platform.lean` alongside `manifest.json`.
+  and PLIC context ordering. Each shared product also checks memory IDs,
+  grant capacity and snoop routing. The [Lean model](../../formal/Nonblocking.lean)
+  proves preservation of unique A-side locks and writeback capacity,
+  SC consumption, reservation invalidation and masked updates. CVA6 adds
+  sector coverage and collision suppression for a pending miss. See
+  `Platform.lean` alongside `manifest.json`.
   The source parser, extraction and link checks remain trusted. These
   certificates do not prove ISA behavior, coherence, timing or arbitrary
   vendor logic. The pinned Ibex wrapper leaves unused integrity pins open

@@ -18,9 +18,11 @@ def public():
     info = json.loads(subprocess.check_output([FC, "inspect-generator", ARCHIVE]))
     registry = info["interface"]["adapters"]
     assert registry["CVA6"]["depth"] == 4 and registry["IbexTLC"]["probeSource"] == 1
+    assert registry["CVA6"]["protocol"] == "axi4wt"
     for name, tiles, slots, depth in (
         ("ibex_tlc", ["IbexTLC"] * 2, [1, 0], None),
         ("cva6_axi", ["CVA6"], [0], 8),
+        ("cva6_smp", ["CVA6"] * 2, [1, 0], 8),
         ("tlc_axi", ["IbexTLC", "CVA6", "rocket"], [1, 2, 0], 4),
         (
             "protocols64",
@@ -36,9 +38,15 @@ def public():
         for f, digest in manifest["sha256"].items():
             assert hashlib.sha256((out / f).read_bytes()).hexdigest() == digest
         fabric = data(out / "fabric.json")
+        credits = {"ibex_tlc": 4, "protocols64": 16}.get(name, 8)
+        assert fabric["transactions"] == data(out / "cde.json")["resolved"]["memoryTransactions"] == credits
         assert fabric["tiles"] == tiles
         assert [e["sinkPort"] for e in fabric["edges"][:-1]] == slots
         impl = manifest["rtl"]
+        assert all(f in impl for f in ("NativeFabric.sv", "NativeMemory.sv", "NativeResponses.sv"))
+        assert "NativeAXI.sv" not in impl and "NativeCoherence.sv" not in impl
+        proof = (out / "Platform.lean").read_text()
+        assert all("theorem " + t in proof for t in ("distinct_tags", "snoop_mask", "admit_safe", "store_kills_lr"))
         assert ("NativeAXI4TL.sv" in impl) == ("CVA6" in tiles)
         assert ("NativeWordTL.sv" in impl) == ("Ibex" in tiles)
         assert ("LICENSE.ibex" in manifest["sha256"]) == ("IbexTLC" in tiles)
@@ -46,10 +54,10 @@ def public():
         if depth:
             assert fabric["adapters"]["CVA6"]["depth"] == depth
             unit = (out / registry["CVA6"]["file"]).read_text()
-            count = 5 if len(tiles) == 1 else 0
+            count = 5
             assert f".CACHE_REG_CNT(64'h{count})" in unit
-            assert "theorem cache_map" in (out / "Platform.lean").read_text()
-    print("PASS four verified products from one generator, up to 64 harts and five CPU families")
+            assert "theorem cache_map" in proof and "theorem all_sectors" in proof
+    print("PASS five verified products from one generator, up to 64 harts and five CPU families")
 
 
 def negatives(root):
@@ -60,23 +68,31 @@ def negatives(root):
     original = top.read_text()
     for source, change in (
         (".DEPTH(4)", ".DEPTH(2)"),
-        ("wire [63:0] axi4_1_io_axi_wdata;", "wire [31:0] axi4_1_io_axi_wdata;"),
+        ("wire [63:0] axi4wt_1_io_axi_wdata;", "wire [31:0] axi4wt_1_io_axi_wdata;"),
         ("io_tl_b_valid(auto_buffer_out_b_valid[1])", "io_tl_b_valid(auto_buffer_out_b_valid[2])"),
         ("io_tl_e_valid(auto_buffer_out_e_valid[1])", "io_tl_e_valid(auto_buffer_out_e_valid[0])"),
-        ("io_axi_rid(axi4_1_io_axi_rid)", "io_axi_rid(axi4_1_io_axi_bid)"),
+        ("io_axi_rid(axi4wt_1_io_axi_rid)", "io_axi_rid(axi4wt_1_io_axi_bid)"),
         ("PROBE_SOURCES(12'h10)", "PROBE_SOURCES(12'h1)"),
+        ("WT(3'h4)", "WT(3'h2)"),
+        ("io_inv_valid(inv_valid[2])", "io_inv_valid(inv_valid[1])"),
+        ("atomic(cpu_atomic[2])", "atomic(cpu_atomic[1])"),
+        ("NativeMemory #(.DEPTH(8))", "NativeMemory #(.DEPTH(4))"),
+        ("io_resp_tag(mem_resp_tag)", "io_resp_tag(tag)"),
+        ("io_refill_address(refill_address)", "io_refill_address(address)"),
+        ("io_r_bits_id(mem_axi4_0_r_bits_id)", "io_r_bits_id(mem_axi4_0_b_bits_id)"),
     ):
         assert source in original
         top.write_text(original.replace(source, change, 1))
         try:
             native_system.certificate(folder, bus["tiles"], 128 << 20, 1024, [2, 0, 1], bus["adapters"])
         except ValueError as err:
-            assert "CPU" in str(err) or "coherence manager" in str(err), err
+            assert any(s in str(err) for s in ("CPU", "coherence manager", "memory")), err
         else:
             raise AssertionError(f"accepted mutation {change}")
     lean = os.getenv("LEAN") or ROOT / ".tools/lean/bin/lean"
     proof = (folder / "Platform.lean").read_text()
-    for old, bad in (("16 / 16^slot", "1 / 16^slot"), ("[(4, 2, 4, 8, 16, 0)]", "[(5, 2, 4, 8, 16, 0)]")):
+    for old, bad in (("16 / 16^slot", "1 / 16^slot"), ("[(4, 2, 4, 8, 16, 0)]", "[(5, 2, 4, 8, 16, 0)]"),
+                     ("4 / 2^slot", "2 / 2^slot"), ("8 = 8 ∧ 8 = 8", "8 = 4 ∧ 8 = 8")):
         assert old in proof
         wrong = root / "Bad.lean"
         wrong.write_text(proof.replace(old, bad, 1))

@@ -34,6 +34,7 @@ struct Config {
   std::vector<Value> tiles;
   int numTiles, beatBytes, cacheBlockBytes, hartBits;
   bool monitorsEnabled;
+  int memoryTransactions = 8;
 };
 
 // The path contains the pinned boom/ and rocket-chip/ source roots. Explicit

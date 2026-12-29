@@ -9,6 +9,7 @@ module test;
   wire [2:0] size;
   bit reading, second;
   logic [31:0] base;
+  bit [3:0] rid;
   integer cycle = 0, reads = 0;
   wire ready = !reading && (cycle%3 != 0);
   wire valid = reading && (cycle%4 != 0);
@@ -28,7 +29,7 @@ module test;
     .mem_axi4_0_ar_ready(ready), .mem_axi4_0_ar_valid(ar),
     .mem_axi4_0_ar_bits_addr(addr), .mem_axi4_0_ar_bits_len(len), .mem_axi4_0_ar_bits_size(size),
     .mem_axi4_0_r_ready(rready), .mem_axi4_0_r_valid(valid),
-    .mem_axi4_0_r_bits_id(4'b0), .mem_axi4_0_r_bits_resp(2'b0),
+    .mem_axi4_0_r_bits_id(rid), .mem_axi4_0_r_bits_resp(2'b0),
     .mem_axi4_0_r_bits_data(payload), .mem_axi4_0_r_bits_last(second),
     .mem_axi4_0_aw_ready(1'b0), .mem_axi4_0_w_ready(1'b0), .mem_axi4_0_aw_valid(aw), .mem_axi4_0_w_valid(w),
     .mem_axi4_0_b_valid(1'b0), .mem_axi4_0_b_bits_id(4'b0), .mem_axi4_0_b_bits_resp(2'b0)
@@ -49,6 +50,7 @@ module test;
           $fatal(1, "bad AXI read at %h",addr);
         reads <= reads + 1;
         base <= addr;
+        rid <= dut.mem_axi4_0_ar_bits_id;
         reading <= 1;
         second <= 0;
       end

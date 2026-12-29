@@ -28,12 +28,13 @@ DIRECT = system.TOOLS / "direct"
 FORMAT = "formal-chisel/generator/1"
 SYSTEM = "ChipyardSystem"
 MODULE_FILES = {"module.ir"}
-SYSTEM_FILES = {"upstream.ir", "NativePlatform.ir", "NativeAXI.ir",
-                "NativeCoherence.sv", "NativeDevices.sv"}
+CONCURRENT = {"NativeFabric.sv", "NativeMemory.sv", "NativeResponses.sv"}
+SYSTEM_FILES = {"upstream.ir", "NativePlatform.ir", "NativeDevices.sv"}
+LEGACY = {"NativeAXI.ir", "NativeCoherence.sv"}
 # Rightmost attachments acquire the lowest hart IDs in these CDE mixins.
 FAMILIES = {"LargeBoom": ("WithNLargeBooms", "BoomTileAttachParams", "boom"),
             "BigRocket": ("WithNBigCores", "RocketTileAttachParams", "rocket")}
-PREFIX = ("new Config((site, here, up) => { case MaxHartIdBits => 10 "
+PREFIX = ("new Config((site, here, up) => { case NativeMemoryTransactions => %d case MaxHartIdBits => 10 "
           "case SystemBusKey => up(SystemBusKey, site).copy(beatBytes = 16) }) ++ ")
 SUFFIX = " ++ new WithoutTLMonitors ++ new BaseSubsystemConfig"
 
@@ -118,12 +119,10 @@ def compile_system(work, sources, fabric):
         extra[path.name] = path
     files = [item for pair in extra.items() for item in pair]
     subprocess.run([CHISEL, "--compile-library", root, work / "upstream.ir", *files], check=True)
-    for top in ("NativeAXI", "NativePlatform"):
-        subprocess.run([CHISEL, "--compile-module", work / (top + ".ir"), top,
-                        system.HERE / (top + ".scala")], check=True)
-    # These two primitives are hand-authored parameterized RTL, like the
-    # plusarg reader in the upstream library. Never store generated RTL.
-    for file in ("NativeCoherence.sv", "NativeDevices.sv"):
+    subprocess.run([CHISEL, "--compile-module", work / "NativePlatform.ir", "NativePlatform",
+                    system.HERE / "NativePlatform.scala"], check=True)
+    # Archive only parameterized primitives and compiled generator code.
+    for file in ("NativeDevices.sv", *CONCURRENT):
         shutil.copyfile(system.HERE / file, work / file)
 
 
@@ -137,7 +136,7 @@ def compile_generator(sources, top, output, fabric=None, peripheral=None, cpu_ad
         work = Path(tmp)
         if top == SYSTEM:
             compile_system(work, sources, fabric)
-            members = SYSTEM_FILES
+            members = SYSTEM_FILES | CONCURRENT
             if cpu_adapters:
                 members = members | cpu.bundle(work, cpu_adapters, output, read_generator, signature)
             if peripheral:
@@ -187,6 +186,8 @@ def read_generator(path, assets=None):
         meta = json.loads(archive.read("generator.json"))
         top = name(meta["top"])
         expected = SYSTEM_FILES if top == SYSTEM else MODULE_FILES
+        if top == SYSTEM:
+            expected = expected | (CONCURRENT if "NativeFabric.sv" in keys else LEGACY)
         if top == SYSTEM and "adapters.json" in keys:
             if archive.getinfo("adapters.json").file_size > 1 << 20:
                 raise ValueError("oversized adapter metadata")
@@ -234,7 +235,7 @@ def signature(image):
     return json.loads(subprocess.check_output([CHISEL, "--inspect-module", image]))
 
 
-def system_expression(spec, adapters):
+def system_expression(spec, adapters, transactions):
     """Interpret the two equivalent spellings of a product's CDE mixin chain."""
     if ("cores" in spec) == ("config" in spec):
         raise ValueError("specify exactly one of system.cores and system.config")
@@ -272,7 +273,7 @@ def system_expression(spec, adapters):
             else:
                 raise ValueError(f"unsupported core generator {family!r} in this archive")
     integer(count, 1, 64, "total harts")
-    return PREFIX + " ++ ".join(chain) + SUFFIX, count
+    return PREFIX % transactions + " ++ ".join(chain) + SUFFIX, count
 
 
 class Product:
@@ -280,19 +281,24 @@ class Product:
         fields(spec, ("name", "config", "cores", "cache", "memory", "interconnect",
                       "peripheral", "adapterParameters", "axiDepths"), "system")
         adapters = cpu.available(assets)
-        masters = {k for k, d in adapters.items() if cpu.protocol(d) == "axi4"}
+        masters = {k for k, d in adapters.items() if cpu.protocol(d) in cpu.AXI}
         depths = fields(spec.get("axiDepths", {}), masters, "axiDepths")
         for family, depth in depths.items():
             cpu.check_depth(depth)
             adapters[family]["depth"] = depth
-        self.expression, count = system_expression(spec, adapters)
         memory = fields(spec.get("memory", {}), ("size",), "memory")
         self.memory = capacity(memory.get("size", "256MiB"), 1 << 20, 1 << 30, "RAM")
         cache = fields(spec.get("cache", {}), ("shared",), "cache")
         self.lines = capacity(cache.get("shared", "16KiB"), 256, 64 << 10, "shared cache") // 16
-        fabric = fields(spec.get("interconnect", {}), ("protocol", "portOrder"), "interconnect")
+        fabric = fields(spec.get("interconnect", {}), ("protocol", "portOrder", "transactions"), "interconnect")
         if fabric.get("protocol", "TileLink") != "TileLink":
             raise ValueError("the native interconnect requires TileLink")
+        depth = fabric.get("transactions", 8)
+        if type(depth) is not int or depth not in (4, 8, 16):
+            raise ValueError("interconnect.transactions must be 4, 8 or 16")
+        if "transactions" in fabric and not (assets / "NativeFabric.sv").exists():
+            raise ValueError("recompile the legacy archive for a nonblocking fabric")
+        self.expression, count = system_expression(spec, adapters, depth)
         self.order = fabric.get("portOrder", list(range(count)))
         if (not isinstance(self.order, list) or any(type(x) is not int for x in self.order) or
                 sorted(self.order) != list(range(count))):
@@ -327,6 +333,9 @@ class Product:
         self.root = assets / "virtual"  # never materialize a source tree
         self.command = [CHISEL, "--library", assets / "upstream.ir", self.root]
         cfg = json.loads(subprocess.check_output([*self.command, "--config", self.root, self.expression]))
+        self.transactions = cfg["memoryTransactions"]
+        if self.transactions != depth:
+            raise ValueError("CDE memory transaction depth disagrees with the spec")
         attachments = sorted(cfg["tiles"], key=lambda t: t["tileParams"]["tileId"])
         if (cfg["numTiles"] != count or [t["tileParams"]["tileId"] for t in attachments] != list(range(count))
                 or cfg["beatBytes"] != 16 or cfg["cacheBlockBytes"] != 64 or cfg["hartBits"] != 10

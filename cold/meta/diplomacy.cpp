@@ -112,9 +112,12 @@ Bundle join(const Client &client, const Manager &manager) {
     if (client.protocol == Protocol::TLC && r.acquireB.max)
       require(r.acquireB.contains({64, 64}) && r.acquireT.contains({64, 64}),
               "TL-C adapter requires 64-byte AcquireB and AcquireT");
+    if (client.protocol == Protocol::AXI4WT && r.kind == "TRACKED")
+      require(r.get.contains({16, 16}) && r.putPartial.contains({4, 8}),
+              "write-through client requires sector reads and atomic writeback");
     if (client.wordBytes) {
       // AXI size encodes byte, halfword, word and doubleword requests.
-      Transfer word{client.protocol == Protocol::AXI4 ? 1u : client.wordBytes,
+      Transfer word{client.protocol == Protocol::Native ? client.wordBytes : 1u,
                     client.wordBytes};
       require(r.get.contains(word), "manager cannot service a CPU Get");
       if (r.putFull.max)
@@ -159,7 +162,7 @@ void Graph::client(string name, vector<Client> ports) {
       require(validTLC(p.endSourceId, p.probeSource) && p.probeBytes == 64 &&
                   !p.wordBytes && !p.idBits,
               "invalid TL-C client " + name);
-    else if (p.protocol == Protocol::AXI4)
+    else if (p.protocol == Protocol::AXI4 || p.protocol == Protocol::AXI4WT)
       require(validAXI4(p.endSourceId, p.idBits) && !p.probeBytes &&
                   !p.probeSource && p.wordBytes == 8,
               "invalid AXI4 client " + name);
@@ -2015,7 +2018,8 @@ string Boundary::json() const {
         << ",\"sourceOffset\":" << e.sourceOffset
         << ",\"sinkOffset\":" << e.sinkOffset << ",";
     if (e.protocol != Protocol::Native)
-      out << "\"protocol\":\"" << (e.protocol == Protocol::TLC ? "tlc" : "axi4")
+      out << "\"protocol\":\"" << (e.protocol == Protocol::TLC ? "tlc" :
+                                  e.protocol == Protocol::AXI4WT ? "axi4wt" : "axi4")
           << "\",\"probeSource\":" << e.probeSource << ",\"idBits\":" << e.idBits
           << ",";
     if (e.wordBytes || e.protocol != Protocol::Native)

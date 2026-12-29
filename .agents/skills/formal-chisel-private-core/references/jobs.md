@@ -78,6 +78,10 @@ system archive without the original files.
 For a coherent CPU descriptor use `"protocol":"tilelink-c"`, `"endSourceId":8`
 and `"probeSource":2` for an example three-bit source interface. For a
 64-bit AXI4 CPU use `"protocol":"axi4"`, `"idBits":4` and `"depth":4`.
+Use `"protocol":"axi4wt"` only if the wrapper also implements the documented
+invalidation handshake, AWATOP and exclusive access contract. Keep the
+four-bit IDs on all external RAM responses. A product spec can select
+4, 8 or 16 shared slots with `"interconnect":{"transactions":8}`.
 Set these fields from the approved interface. A second system spec can
 override queue capacity with `"axiDepths":{"LocalHart":8}`. Use local
 descriptor paths only. The public presets may download dependencies

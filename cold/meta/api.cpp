@@ -33,6 +33,7 @@ namespace {
 string summarize(const Config &cfg) {
   std::ostringstream out;
   out << "{\"numTiles\":" << cfg.numTiles << ",\"beatBytes\":" << cfg.beatBytes
+      << ",\"memoryTransactions\":" << cfg.memoryTransactions
       << ",\"cacheBlockBytes\":" << cfg.cacheBlockBytes
       << ",\"hartBits\":" << cfg.hartBits
       << ",\"monitorsEnabled\":" << std::boolalpha << cfg.monitorsEnabled

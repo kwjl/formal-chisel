@@ -139,6 +139,8 @@ def test(work, boot):
     for patch, reason in (
         ({"cores": [{"generator": "LargeBoom", "parameters": {"robEntries": 192}}]}, "unsupported core"),
         ({"interconnect": {"portOrder": [0, 0]}}, "portOrder"),
+        ({"interconnect": {"transactions": 3}}, "transactions must be"),
+        ({"interconnect": {"transactions": True}}, "transactions must be"),
         ({"cores": [{"generator": "BigRocket", "count": 65}]}, "count must be"),
         ({"memory": {"size": "3MiB"}}, "power of two"),
         ({"peripheral": {"address": 0x10000001}}, "aligned"),

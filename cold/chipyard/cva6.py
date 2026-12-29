@@ -95,8 +95,9 @@ def _regions(memory: int, cache: bool) -> dict[str, int]:
     }
     params = {}
     for kind, ranges in regions.items():
-        # A plain AXI master cannot accept TileLink probes. With multiple
-        # harts, make every lookup miss the private cacheability rules.
+        # An unsnooped AXI master in a shared system requires cache=False.
+        # The coherent preset has a separate invalidation port and keeps
+        # these regions enabled even when several harts share the fabric.
         params[f"{kind}_REG_CNT"] = 0 if kind == "CACHE" and not cache else 5
         for i, (addr, length) in enumerate(ranges + [(0, 0)] * (5 - len(ranges))):
             params[f"{kind}_REG_BASE_{i}"] = addr
@@ -130,7 +131,7 @@ def _assemble(destination: Path, standalone: bool) -> None:
     makefile = (vsrc / "Makefile").read_text().replace("\\\n", " ")
 
     def files(group):
-        for path in re.search(rf"^{group} = (.+)$", makefile, re.M)[1].split():
+        for path in re.search(rf"^{group} = (.+)$", makefile, re.MULTILINE)[1].split():
             if not path.startswith("$(cva6_dir)/") or ".." in Path(path).parts:
                 raise ValueError(f"Unexpected CVA6 input {path}")
             rel = Path(path.removeprefix("$(cva6_dir)/"))
@@ -181,6 +182,114 @@ def build(out: Path) -> str:
     return TOP
 
 
+# This public adaptation targets only the locked WT_DCACHE configuration.
+# Keep it separate from build(), whose output matches the standalone source
+# hierarchy. Only the coherent preset has a fabric-level atomic monitor.
+_INV_PORTS = """  input wire fc_inv_valid,
+  input wire [31:0] fc_inv_address,
+  output wire fc_inv_ready,
+"""
+_INV_BINDINGS = "    .fc_inv_valid, .fc_inv_address, .fc_inv_ready,"
+
+# Use the same RAM port as the local invalidate path. wr_cl_vld_o makes the
+# read controllers replay a concurrent hit and tells the write buffer to
+# recheck its cached way information. The write-through buffer retains its
+# pending stores. A late fill may still satisfy its original load but cannot
+# establish a stale hit after the manager grants a writer permission.
+_SNOOP = """
+  // Formal Chisel fabric. One 64-byte snoop spans four 16-byte cache sets.
+  logic [1:0] fc_sector;
+  logic [1:0] fc_gap;
+  logic fc_poison;
+  wire fc_idle = !flush_en && !inv_vld && !load_ack;
+  wire fc_invalidate = fc_inv_valid && fc_idle && (fc_gap == 0);
+  wire fc_collision = fc_inv_valid && mshr_vld_q &&
+                      mshr_q.paddr[riscv::PLEN-1:6] == {{(riscv::PLEN-32){1'b0}}, fc_inv_address[31:6]};
+  assign fc_inv_ready = fc_invalidate && (&fc_sector);
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      fc_sector <= '0;
+      fc_gap <= '0;
+      fc_poison <= 1'b0;
+    end else begin
+      // A local grant and tag check take two consecutive SRAM cycles.
+      // Leave both available even under continuous probe traffic.
+      if (fc_inv_ready) fc_gap <= 2'd2;
+      else if (fc_gap != 0) fc_gap <= fc_idle ? fc_gap - 1'b1 : 2'd2;
+      if (fc_invalidate) fc_sector <= fc_sector + 1'b1;
+      if (mshr_allocate || load_ack) fc_poison <= 1'b0;
+      else if (fc_collision) fc_poison <= 1'b1;
+    end
+  end
+"""
+
+# A RISC-V AMO returns its old value on R and an independent B response.
+# The CPU can observe R first. Retain the B decoder's AMO/SC distinction
+# until the corresponding response pops, even when AW is backpressured.
+_AMO_WAIT = """
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) fc_amo_b_pending <= 1'b0;
+    else if (b_pop && wr_id_out[1]) fc_amo_b_pending <= 1'b0;
+    else if (axi_wr_gnt && |axi_wr_atop) fc_amo_b_pending <= 1'b1;
+  end
+"""
+
+
+def _integrate_coherence(text: str) -> str:
+    def edit(old: str, new: str, count: int = 1):
+        nonlocal text
+        if text.count(old) != count:
+            raise ValueError(f"Unexpected coherent CVA6 source near {old!r}")
+        text = text.replace(old, new)
+
+    # Route ariane's original AWATOP and AR/AWLOCK to the platform instead
+    # of completing them inside this hart's private AXI wrapper.
+    first = text.index("    AXI_BUS #(", text.index("axi_master_connect i_axi_master_connect_ariane"))
+    last = text.index("    // connect axi_master_bus", first)
+    if "i_axi_riscv_atomics (" not in text[first:last]:
+        raise ValueError("Expected a private CVA6 AXI atomic monitor")
+    text = text[:first] + text[last:]
+    edit("axi_slave_bus", "axi_master_bus", 2)
+
+    # Carry the invalidation port from the generated CPU shell down to the
+    # single-miss D-cache. Both ariane instances are preprocessor variants.
+    for module in ("ariane", "wt_cache_subsystem", "wt_dcache", "wt_dcache_missunit"):
+        header = text.index(f"module {module} import ")
+        pos = text.index("\n) (\n", header) + len("\n) (\n")
+        text = text[:pos] + _INV_PORTS + text[pos:]
+    edit("    input clk_i,\n    input rst_ni,", _INV_PORTS + "    input clk_i,\n    input rst_ni,", 2)
+    wt = "    .ArianeCfg            ( ArianeCfg     )\n  ) i_cache_subsystem (\n"
+    edit(wt, wt + _INV_BINDINGS + "\n")
+    for instance, count in (("i_ariane", 2), ("i_wt_dcache", 1), ("i_wt_dcache_missunit", 1)):
+        pin = f") {instance} (\n"
+        edit(pin, pin + _INV_BINDINGS + "\n", count)
+
+    edit("  // cacheline write port\n  assign wr_cl_nc_o", _SNOOP + "\n  assign wr_cl_nc_o")
+    for signal, value in (("wr_cl_we_o", "'1"), ("wr_cl_idx_o", "{fc_inv_address[11:6], fc_sector}")):
+        pin = f"assign {signal:<16}= "
+        edit(pin, pin + f"fc_invalidate ? {value} :\n                           ")
+    edit("assign cl_write_en     = load_ack & ~mshr_q.nc;",
+         "assign cl_write_en     = load_ack & ~mshr_q.nc & ~fc_poison & ~fc_collision;")
+
+    # SC.W at byte offset 4 encodes its failure bit in bit 32. Preserve
+    # that offset throughout a delayed response (the pinned default clears it).
+    edit("\n    amo_off_d    = '0;", "\n    amo_off_d    = amo_off_q;")
+    edit("logic amo_gen_r_d, amo_gen_r_q;", "logic amo_gen_r_d, amo_gen_r_q, fc_amo_b_pending;")
+    edit("dcache_wr_full    |", """dcache_wr_full    |
+                                (fc_amo_b_pending && dcache_data.rtype == DCACHE_ATOMIC_REQ) |""")
+    edit("  logic b_full, b_empty, b_push, b_pop;", "  logic b_full, b_empty, b_push, b_pop;\n" + _AMO_WAIT)
+    return text
+
+
+def coherent_build(out: Path) -> str:
+    """Build the snoopable write-through CVA6 with fabric-level atomics."""
+    name = build(out)
+    unit = out / f"{name}.sv"
+    unit.write_text(_integrate_coherence(unit.read_text()))
+    return name
+
+
 _RULE = re.compile(r"\.((?:EXEC|CACHE)_REG_\w+)\(64'h([0-9a-f]{1,16})\)")
 
 
@@ -215,9 +324,57 @@ def proof(out: Path) -> str:
     return "import Std.Tactic.BVDecide\n" + adapter_proof(out / f"{TOP}.sv", 0x10000000, True)
 
 
+def _snoop_proof(rtl: str) -> str:
+    """Bind a per-MSHR model to the emitted WT invalidation and refill controls."""
+    if "fc_inv_valid" not in rtl:
+        return ""
+    required = (
+        _SNOOP,
+        "DCACHE_INDEX_WIDTH = 12;",
+        "DCACHE_LINE_WIDTH  = 128;",
+        "assign wr_cl_we_o      = fc_invalidate ? '1 :",
+        "assign cl_write_en     = load_ack & ~mshr_q.nc & ~fc_poison & ~fc_collision;",
+    )
+    if any(rtl.count(fragment) != 1 for fragment in required):
+        raise ValueError("Unexpected CVA6 write-through snoop or fill controls")
+    pattern = r"assign wr_cl_idx_o\s*= fc_invalidate \? \{fc_inv_address\[(\d+):(\d+)\], fc_sector\} :"
+    ((hi, lo),) = re.findall(pattern, rtl)
+    return f"""
+-- A completed four-sector sweep includes the set of every byte in the
+-- manager's 64-byte line. Take the actual selector from the linked CPU.
+def snoopSet (addr : BitVec 32) (sector : BitVec 2) : BitVec 8 :=
+  ((addr.extractLsb' {lo} {int(hi) - int(lo) + 1}) ++ sector).setWidth 8
+
+theorem all_sectors (snoop addr : BitVec 32) (same : snoop >>> 6 = addr >>> 6) :
+    let idx := addr.extractLsb' 4 8
+    idx = snoopSet snoop 0 ∨ idx = snoopSet snoop 1 ∨
+    idx = snoopSet snoop 2 ∨ idx = snoopSet snoop 3 := by
+  simp only [snoopSet]
+  bv_decide
+
+-- Trace of fc_collision between allocation of one MSHR and its load_ack.
+-- The final collision is checked combinationally even on that ack cycle.
+def pending (poisoned : Bool) : List Bool → Bool
+  | [] => poisoned
+  | hit :: rest => pending (poisoned || hit) rest
+
+theorem sticky (old : Bool) (hits : List Bool) :
+    pending old hits = (old || hits.any id) := by
+  induction hits generalizing old with
+  | nil => simp [pending]
+  | cons _ _ ih => simp [pending, ih, Bool.or_assoc]
+
+theorem refill_on_ack (hits : List Bool) (now nc : Bool) :
+    (!nc && !(pending false hits) && !now) = true ↔
+    nc = false ∧ hits.any id = false ∧ now = false := by
+  simp [sticky, and_assoc]
+"""
+
+
 def adapter_proof(path: Path, memory: int, cache: bool) -> str:
-    """Prove the emitted CVA6 region tests against the selected product map."""
-    _, params = _bindings(path.read_text())
+    """Check the selected product map and, for snoopable CPUs, WT fill controls."""
+    text = path.read_text()
+    _, params = _bindings(text)
     end = hex(0x80000000 + memory)
 
     def union(kind: str) -> str:
@@ -254,6 +411,6 @@ theorem execute_map (a : BitVec 64) :
   bv_decide
 
 theorem cache_map (a : BitVec 64) : {cache_map}
-
+{_snoop_proof(text)}
 end CVA6
 """

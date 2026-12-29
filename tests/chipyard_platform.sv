@@ -18,6 +18,7 @@ module test;
     .clock(clock), .reset(reset), .io_valid(valid), .io_address(addr), .io_wmask(mask),
     .io_ready(ready), .io_error(error), .io_rdata(result), .io_mem_valid(request),
     .io_mem_ready(ack), .io_mem_error(fault), .io_mem_rdata(memdata),
+    .io_refill_valid(request && ack && !fault && !(|mask)), .io_refill_address(addr),
     .io_device_valid(device), .io_device_rdata(128'd17), .io_device_error(1'b0)
   );
   NativeAXI master(

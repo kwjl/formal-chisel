@@ -1,4 +1,4 @@
-"""Exercise the private runner's coherent and AXI4 CPU paths with public RTL."""
+"""Exercise the private runner's TL-C, AXI4 and snoopable AXI4 paths with local RTL."""
 
 import shutil
 import tempfile
@@ -13,7 +13,8 @@ def delivery(root, core, desc, *units):
     # public pins. The private runner receives ordinary local files.
     folder = root / desc["name"]
     folder.mkdir()
-    files = [core.build(folder) + ".sv"]
+    build = core.coherent_build if desc["protocol"] == "axi4wt" else core.build
+    files = [build(folder) + ".sv"]
     if desc["protocol"] == "axi4":
         # A fixed local delivery retains its cache settings in every product.
         # Prepare it for shared memory before handing it to the private runner.
@@ -45,10 +46,12 @@ def check_product(product, families, order, depth):
     assert fabric["tiles"] == families and cfg["numTiles"] == len(families)
     assert fabric["hasBCE"] == ("LocalCache" in families)
     assert set(pins) == set(families) == set(fabric["adapters"])
-    assert sv.count("NativeAXI4TL #(") == families.count("LocalAxi")
+    assert sv.count("NativeAXI4TL #(") == families.count("LocalAxi") + families.count("LocalWT")
     assert not (product / "NativeWordTL.sv").exists()
-    supervisor = "".join("1" if name == "LocalAxi" else "0" for name in reversed(families))
+    supervisor = "".join("0" if name == "LocalCache" else "1" for name in reversed(families))
     assert f".SUPERVISOR_MASK({len(families)}'b{supervisor})" in sv
+    wt_mask = sum(1 << slot for slot, i in enumerate(order) if families[i] == "LocalWT")
+    assert f".WT({len(families)}'h{wt_mask:x})" in sv
     if "LocalCache" in families:
         probe = 2 << (4 * order.index(families.index("LocalCache")))
         assert f".PROBE_SOURCES({4 * len(families)}'h{probe:x})" in sv
@@ -70,13 +73,30 @@ def check_product(product, families, order, depth):
             assert f".request_valid(auto_buffer_out_a_valid[{slot}])" in sv
             assert f".release_source(auto_buffer_out_c_bits_source[{slot}][1:0])" in sv
         else:
-            assert edge["protocol"] == "axi4" and not edge["hasBCE"] and not edge["probeBytes"]
+            mode = "axi4wt" if family == "LocalWT" else "axi4"
+            assert edge["protocol"] == mode and not edge["hasBCE"] and not edge["probeBytes"]
             assert edge["idBits"] == 4 and edge["wordBytes"] == 8 and edge["endSourceId"] == depth
             assert pins[family]["io_axi_rid"] == {"width": 4, "direction": "input"}
             assert pins[family]["io_axi_wdata"] == {"width": 64, "direction": "output"}
-            assert f".read_tag(axi4_{i}_io_axi_arid)" in sv
-            assert f".response_tag(axi4_{i}_io_axi_rid)" in sv
-            assert f"NativeAXI4TL #(.ID_BITS(4), .DEPTH({depth})) bridge_{i}" in sv
+            assert f".read_tag({mode}_{i}_io_axi_arid)" in sv
+            assert f".response_tag({mode}_{i}_io_axi_rid)" in sv
+            wt = ", .WT(1)" if mode == "axi4wt" else ""
+            assert f"NativeAXI4TL #(.ID_BITS(4), .DEPTH({depth}){wt}) bridge_{i}" in sv
+            if mode == "axi4wt":
+                assert pins[family]["io_axi_awatop"] == {"width": 6, "direction": "output"}
+                assert pins[family]["io_inv_address"] == {"width": 32, "direction": "input"}
+                assert pins[family]["io_inv_valid"] == {"width": 1, "direction": "input"}
+                assert pins[family]["io_inv_ready"] == {"width": 1, "direction": "output"}
+                assert f".atomic_op(axi4wt_{i}_io_axi_awatop)" in sv
+                assert f".snoop_request(inv_valid[{slot}])" in sv
+                assert f".snoop_address(inv_address[{slot}])" in sv
+                assert f".snoop_accept(inv_ready[{slot}])" in sv
+                assert f".atomic(cpu_atomic[{slot}])" in sv
+                assert f".exclusive_ok(cpu_exokay[{slot}])" in sv
+            else:
+                assert "io_axi_awatop" not in pins[family] and "io_inv_ready" not in pins[family]
+                assert f"assign cpu_atomic[{slot}] = 0;" in sv
+                assert f"assign inv_ready[{slot}] = 0;" in sv
 
 
 def test(root):
@@ -113,11 +133,37 @@ def test(root):
         },
         "AxiCVA6.sv",
     )
+    wt_pins = {
+        "io_axi_arid": "read_tag",
+        "io_axi_rid": "response_tag",
+        "io_axi_awatop": "atomic_op",
+        "io_inv_valid": "snoop_request",
+        "io_inv_address": "snoop_address",
+        "io_inv_ready": "snoop_accept",
+    }
+    wt = delivery(
+        root,
+        cva6,
+        {
+            "name": "LocalWT",
+            "top": "CoherentCVA6",
+            "isa": "rv64imafdc",
+            "supervisor": True,
+            "protocol": "axi4wt",
+            "idBits": 4,
+            "depth": 4,
+            "pins": wt_pins,
+        },
+        "CoherentCVA6.sv",
+    )
+    reversed_snoop = dict(wt_pins, io_inv_valid="snoop_accept", io_inv_ready="snoop_request")
     for path, patch, reason in (
         (cache, {"probeSource": 3}, "probeSource"),
         (cache, {"endSourceId": 5}, "incompatible CPU port io_tl_"),
         (axi, {"depth": 3}, "AXI4 depth"),
         (axi, {"idBits": 3}, "incompatible CPU port io_axi_"),
+        (axi, {"protocol": "axi4wt"}, "incompatible CPU port set"),
+        (wt, {"pins": reversed_snoop}, "incompatible CPU port io_inv_valid"),
     ):
         original = data(path)
         write(path, {**original, **patch})
@@ -140,12 +186,15 @@ def test(root):
         root,
         {
             "upstream": "@pinned",
-            "cpuAdapters": [str(p.relative_to(root)) for p in (cache, axi)],
+            "cpuAdapters": [str(p.relative_to(root)) for p in (cache, axi, wt)],
             "specs": ["mixed.json"],
         },
     )
     check_product(system / "product-1", first, [1, 0], 2)
-    for path in (cache, axi):
+    deliveries = {}
+    for path in (cache, axi, wt):
+        desc = data(path)
+        deliveries[desc["name"]] = b"\n".join((path.parent / f).read_bytes() for f in desc["rtl"])
         shutil.rmtree(path.parent)
 
     # The same archive binds multiple harts and a new bridge depth without
@@ -163,10 +212,33 @@ def test(root):
     )
     only = {"cores": [{"generator": "LocalAxi"}]}
     write(root / "axi.json", {"system": only})
-    again = run(root, {"generator": archive, "specs": ["deeper.json", "axi.json"]})
+    # The two CVA6 source deliveries define different implementations of
+    # the same internal modules. Select only one per generated product.
+    write(
+        root / "snoops.json",
+        {
+            "system": {
+                "config": 'new WithNAdapterCores("LocalWT", 2) ++ new WithNAdapterCores("LocalCache", 1)',
+                "interconnect": {"portOrder": [2, 0, 1]},
+                "axiDepths": {"LocalWT": 16},
+            }
+        },
+    )
+    write(root / "wt.json", {"system": {"cores": [{"generator": "LocalWT"}]}})
+    specs = ["deeper.json", "axi.json", "snoops.json", "wt.json"]
+    again = run(root, {"generator": archive, "specs": specs})
     assert not (again / "generator.fcgen").exists()
     check_product(again / "product-1", ["LocalCache", "LocalAxi", "LocalAxi"], [1, 0, 2], 8)
     check_product(again / "product-2", ["LocalAxi"], [0], 2)
+    check_product(again / "product-3", ["LocalCache", "LocalWT", "LocalWT"], [2, 0, 1], 16)
+    check_product(again / "product-4", ["LocalWT"], [0], 4)
+    # Changing the fabric depth or number of harts must leave each opaque
+    # delivery intact, including its original cache configuration.
+    for index in range(1, len(specs) + 1):
+        product = again / f"product-{index}"
+        for family, desc in data(product / "fabric.json")["adapters"].items():
+            assert desc["kind"] == "rtl"
+            assert (product / desc["file"]).read_bytes() == deliveries[family] + b"\n"
     for depths, reason in (({"LocalAxi": 5}, "AXI4 depth"), ({"LocalCache": 4}, "axiDepths")):
         write(root / "bad.json", {"system": {**only, "axiDepths": depths}})
         failed = run(root, {"generator": archive, "specs": ["bad.json"]}, 1)
@@ -176,7 +248,7 @@ def test(root):
     )
     unused = run(root, {"generator": archive, "specs": ["bad.json"]}, 1)
     assert "axiDepths" in (unused / "private.log").read_text() and not (unused / "product-1").exists()
-    print("PASS local TL-C and AXI4 deliveries, renamed pins, source-free depth changes and invalid inputs")
+    print("PASS local TL-C, AXI4 and AXI4WT deliveries, renamed pins, source-free depth changes and invalid inputs")
 
 
 if __name__ == "__main__":

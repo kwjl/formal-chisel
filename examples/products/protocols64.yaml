@@ -1,5 +1,7 @@
 system:
   name: protocols64
+  interconnect:
+    transactions: 16
   cores:
     - generator: IbexTLC
       count: 16

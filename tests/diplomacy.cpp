@@ -165,6 +165,16 @@ void adapterClients() {
   };
   auto single = connect({1, 64, 0, 0, Protocol::TLC}, ram);
   check(single.hasBCE && single.endSourceId == 1, "single-source TL-C");
+  const Client wt{4, 0, 0, 8, Protocol::AXI4WT, 0, 4};
+  auto snooped = connect(wt, ram);
+  check(snooped.protocol == Protocol::AXI4WT && !snooped.hasBCE &&
+            snooped.endSourceId == 4, "snooped write-through AXI4");
+  changed = ram;
+  changed.get = {1, 8};
+  rejected([&] { connect(wt, changed); }, "sector reads");
+  changed = ram;
+  changed.putPartial = {1, 4};
+  rejected([&] { connect(wt, changed); }, "atomic writeback");
   auto uncached = ram;
   uncached.kind = "UNCACHED";
   uncached.acquireB = uncached.acquireT = {};

@@ -552,6 +552,7 @@ Evaluator::Evaluator(const path &sources, int beat, int blockSize, int bits)
   defaults.emplace("TilesLocated(InSubsystem)", V("Seq"));
   defaults.emplace("NumTiles", V::integer(0));
   defaults.emplace("CacheBlockBytes", V::integer(blockSize));
+  defaults.emplace("NativeMemoryTransactions", V::integer(8));
   defaults.emplace("MaxHartIdBits", V::integer(bits));
   defaults.emplace("MonitorsEnabled", V::boolean(true));
   defaults.emplace("PossibleTileLocations", V("Seq"));
@@ -657,9 +658,9 @@ void Evaluator::install(const string &name, Slice args, const Env &scope) {
       env.emplace("wordBytes", V::integer(4));
     } else {
       const auto &protocol = env.at("protocol").asString();
-      if (protocol != "tlc" && protocol != "axi4")
+      if (protocol != "tlc" && protocol != "axi4" && protocol != "axi4wt")
         bad(args, "unknown CPU adapter protocol");
-      env.emplace("wordBytes", V::integer(protocol == "axi4" ? 8 : 0));
+      env.emplace("wordBytes", V::integer(protocol == "tlc" ? 0 : 8));
     }
     products.try_emplace("AdapterTileParams",
                          Signature{{"name", "String", {}},
@@ -1417,7 +1418,7 @@ Config evaluate(const path &sources, string_view expression, int beat,
         if (!native::diplomacy::validTLC(sources, probe) || bits || word ||
             beat != 16 || lookup("CacheBlockBytes").asInt() != 64)
           fail("invalid TL-C adapter transfer geometry");
-      } else if (protocol == "axi4") {
+      } else if (protocol == "axi4" || protocol == "axi4wt") {
         if (!native::diplomacy::validAXI4(sources, bits) || probe ||
             word != 8 || beat != 16)
           fail("invalid AXI4 adapter transfer geometry");
@@ -1448,12 +1449,15 @@ Config evaluate(const path &sources, string_view expression, int beat,
         fail("scratchpad requires a direct-mapped blocking cache");
     }
   }
+  int transactions = lookup("NativeMemoryTransactions").asInt();
+  if (transactions != 4 && transactions != 8 && transactions != 16)
+    fail("NativeMemoryTransactions must be 4, 8 or 16");
   return {std::move(tiles.items),
           n,
           lookup("SystemBusKey").at("beatBytes").asInt(),
           lookup("CacheBlockBytes").asInt(),
           lookup("MaxHartIdBits").asInt(),
-          lookup("MonitorsEnabled").asBool()};
+          lookup("MonitorsEnabled").asBool(), transactions};
 }
 } // namespace meta
 

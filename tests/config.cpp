@@ -133,6 +133,16 @@ void adapters(const fs::path &root) {
   )");
   check(cfg.numTiles == 6 && cfg.hartBits == 3 && cfg.beatBytes == 16,
         "adapter site parameter propagation");
+  check(cfg.memoryTransactions == 8, "default fabric credits");
+  auto wt = evaluate(root, R"(
+    new Config((s,h,u) => { case NativeMemoryTransactions => 16 })
+      ++ new WithNAdapterCores("Snooped", 2, "axi4wt", 4, 0, 5)
+  )");
+  check(wt.memoryTransactions == 16 && wt.numTiles == 2 &&
+            tile(wt).at("protocol").asString() == "axi4wt",
+        "CDE write-through client with independent fabric depth");
+  rejection(root, R"(new Config((s,h,u) => { case NativeMemoryTransactions => 3 })
+                  ++ new WithNBigCores(1))", "NativeMemoryTransactions");
   int expected[] = {4, 5, 3, 2, 1, 0};
   for (size_t i = 0; i < cfg.tiles.size(); ++i) {
     const auto &p = tile(cfg, i);

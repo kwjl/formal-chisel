@@ -6,12 +6,16 @@
 // repeated IDs and interleaved bursts. The platform orders memory effects
 // at A acceptance. DEPTH is 2, 4, 8 or 16. ID_BITS is in [1,8].
 //
-// No locks, cache hints, user fields or ATOP. Accept FIXED/INCR/WRAP,
+// WT enables the CVA6 extension for exclusive accesses, AXI ATOP and
+// one indivisible sector Get per 16-byte cache fill. The plain AXI4
+// profile rejects locks. Neither profile consumes cache hints or USER.
+// Accept FIXED/INCR/WRAP,
 // including narrow strobes. The physical map occupies the low 32 bits.
 // Unaligned RAM accesses use an aligned transfer and natural byte lanes.
 // Reject unaligned device accesses to avoid preceding read side effects.
 module NativeAXI4TL #(
   parameter integer ID_BITS = 4,
+  parameter integer WT = 0,
   parameter integer DEPTH = 4
 ) (
   input wire clock,
@@ -32,6 +36,9 @@ module NativeAXI4TL #(
   input wire [2:0] io_axi_awsize,
   input wire [1:0] io_axi_awburst,
   input wire io_axi_awlock,
+  input wire [5:0] io_axi_awatop,
+  output reg [5:0] atomic,
+  input wire exclusive_ok,
   input wire io_axi_wvalid,
   output wire io_axi_wready,
   input wire [63:0] io_axi_wdata,
@@ -77,6 +84,7 @@ module NativeAXI4TL #(
 
   wire ar_space, aw_space, w_space, ar_valid, aw_valid, w_valid;
   wire [CMD-1:0] ar_head, aw_head;
+  wire [5:0] atop;
   wire [63:0] w_data;
   wire [7:0] w_mask;
   wire w_last, pop_ar, pop_aw, pop_w;
@@ -92,10 +100,10 @@ module NativeAXI4TL #(
     .payload({io_axi_arid, io_axi_araddr, io_axi_arlen, io_axi_arsize, io_axi_arburst, io_axi_arlock}),
     .space(ar_space), .valid(ar_valid), .head(ar_head)
   );
-  NativeAXI4TLQueue #(.WIDTH(CMD), .DEPTH(DEPTH)) aw (
+  NativeAXI4TLQueue #(.WIDTH(CMD+6), .DEPTH(DEPTH)) aw (
     .clock(clock), .reset(reset), .push(push_aw), .pop(pop_aw),
-    .payload({io_axi_awid, io_axi_awaddr, io_axi_awlen, io_axi_awsize, io_axi_awburst, io_axi_awlock}),
-    .space(aw_space), .valid(aw_valid), .head(aw_head)
+    .payload({WT != 0 ? io_axi_awatop : 6'd0, io_axi_awid, io_axi_awaddr, io_axi_awlen, io_axi_awsize, io_axi_awburst, io_axi_awlock}),
+    .space(aw_space), .valid(aw_valid), .head({atop,aw_head})
   );
   NativeAXI4TLQueue #(.WIDTH(73), .DEPTH(DEPTH)) w (
     .clock(clock), .reset(reset), .push(io_axi_wvalid && io_axi_wready), .pop(pop_w),
@@ -111,24 +119,28 @@ module NativeAXI4TL #(
   reg [DEPTH-1:0] r_done, b_done, r_last, b_last;
   reg [1:0] r_status [0:DEPTH-1], b_status [0:DEPTH-1];
   reg [1:0] accumulated;
-  reg [63:0] r_data [0:DEPTH-1];
+  reg [63:0] r_data [0:DEPTH-1], r_high [0:DEPTH-1];
+  reg [DEPTH-1:0] r_pair, r_atomic;
+  reg high_beat;
   assign io_axi_rvalid = !reset && |r_count && r_done[r_head];
   assign io_axi_rid = r_id[r_head];
-  assign io_axi_rlast = r_last[r_head];
+  assign io_axi_rlast = r_last[r_head] && (!r_pair[r_head] || high_beat);
   assign io_axi_rresp = r_status[r_head];
-  assign io_axi_rdata = r_data[r_head];
+  assign io_axi_rdata = high_beat ? r_high[r_head] : r_data[r_head];
   wire write_complete = !reset && |b_count && b_done[b_head];
   assign io_axi_bvalid = write_complete && b_last[b_head];
   assign io_axi_bid = b_id[b_head];
   assign io_axi_bresp = accumulated | b_status[b_head];
-  wire pop_r = io_axi_rvalid && io_axi_rready;
+  wire r_fire = io_axi_rvalid && io_axi_rready;
+  wire pop_r = r_fire && (!r_pair[r_head] || high_beat);
   wire pop_b = write_complete && (!b_last[b_head] || io_axi_bready);
-  wire end_r = pop_r && io_axi_rlast;
+  wire end_r = pop_r && io_axi_rlast && !r_atomic[r_head];
   wire end_b = io_axi_bvalid && io_axi_bready;
 
   // Reserve a free TL source while A is stalled. The registered output
   // holds its source, payload and address until the fabric accepts it.
-  reg [DEPTH-1:0] reserved, is_write, upper;
+  reg [DEPTH-1:0] reserved, is_write, upper, is_amo, is_exclusive;
+  reg [PTR-1:0] read_slot [0:DEPTH-1];
   reg [PTR-1:0] destination [0:DEPTH-1];
   reg [2:0] expected_size [0:DEPTH-1];
   reg [PTR-1:0] source;
@@ -145,10 +157,12 @@ module NativeAXI4TL #(
   assign auto_buffer_out_a_bits_corrupt = 0;
   wire a_open = !a_valid || auto_buffer_out_a_ready;
   wire can_read = ar_valid && !r_count[PTR];
-  wire can_write = aw_valid && w_valid && !b_count[PTR];
+  wire returns_old = WT != 0 && atop[5];
+  wire can_write = aw_valid && w_valid && !b_count[PTR] && (!returns_old || (!r_count[PTR] && read_index == 0));
   wire writing = can_write && (!can_read || prefer_write);
   wire issue = !reset && a_open && !(&reserved) && (can_read || can_write);
-  wire push_r = issue && !writing;
+  wire amo = writing && returns_old;
+  wire push_r = issue && (!writing || amo);
   wire push_b = issue && writing;
 
   wire [ID_BITS-1:0] id;
@@ -159,8 +173,10 @@ module NativeAXI4TL #(
   wire locked;
   assign {id, start, len, size, burst, locked} = writing ? aw_head : ar_head;
   wire [7:0] index = writing ? write_index : read_index;
-  wire last = index == len;
-  assign pop_ar = push_r && last;
+  wire pair_read = WT != 0 && !writing && !locked && len == 1 && size == 3 &&
+                   burst == INCR && start[3:0] == 0 && start[31];
+  wire last = index == len || pair_read;
+  assign pop_ar = push_r && !writing && last;
   assign pop_aw = push_b && (last || w_last);
   assign pop_w = push_b;
 
@@ -175,14 +191,18 @@ module NativeAXI4TL #(
   wire [31:0] address = burst == FIXED ? aligned : burst == WRAP ?
     (aligned & ~wrap_mask) | (linear & wrap_mask) : linear;
   wire unaligned = |(start[31:0] & align_mask);
-  wire invalid = locked || |start[63:32] || size > 3 || burst == 3 ||
+  wire special = locked || (writing && |atop);
+  wire bad_atomic = special && (WT == 0 || len != 0 || unaligned || !start[31] ||
+    (size != 2 && size != 3) || (writing && |atop &&
+      (locked || !(atop == 6'h30 || atop[5:3] == 3'b100))));
+  wire invalid = bad_atomic || |start[63:32] || size > 3 || burst == 3 ||
     (unaligned && !start[31]) || (burst == FIXED && len > 15) ||
     (burst == INCR && ({20'b0, aligned[11:0]} + span > 4096)) ||
     (burst == WRAP && (unaligned || !(len == 1 || len == 3 || len == 7 || len == 15)));
 
   wire [7:0] lanes = (8'hff >> (8 - step)) << address[2:0];
   wire [7:0] enabled = lanes & ((index == 0 || burst == FIXED) ? (8'hff << start[2:0]) : 8'hff);
-  wire malformed = writing && (w_last != last || |(w_mask & ~enabled));
+  wire malformed = writing && (w_last != last || |(w_mask & ~enabled) || (special && w_mask != enabled));
   wire [7:0] mask = writing ? w_mask : lanes;
   // A zero-strobe write is an acknowledged no-op, never a Get.
   wire local_completion = invalid || malformed || !(|mask);
@@ -193,6 +213,7 @@ module NativeAXI4TL #(
   // response can never consume another transaction's reserved result slot.
   wire [PTR-1:0] tag = auto_buffer_out_d_bits_source[PTR-1:0];
   wire [PTR-1:0] result_slot = destination[tag];
+  wire [PTR-1:0] rd_slot = read_slot[tag];
   // A combinational manager can condition A.ready on D.ready. Do not
   // depend on A.ready, or inspect the D payload while D.valid is low.
   wire matched = reserved[tag] && (4'(tag) == auto_buffer_out_d_bits_source);
@@ -202,7 +223,7 @@ module NativeAXI4TL #(
   // AccessAck[Data] carries no grant, so the sink field is unspecified.
   wire unused_sink = ^auto_buffer_out_d_bits_sink;
   wire failed = auto_buffer_out_d_bits_denied || auto_buffer_out_d_bits_corrupt ||
-                auto_buffer_out_d_bits_opcode != (is_write[tag] ? ACCESS_ACK : ACCESS_DATA) ||
+                auto_buffer_out_d_bits_opcode != (is_write[tag] && !is_amo[tag] ? ACCESS_ACK : ACCESS_DATA) ||
                 auto_buffer_out_d_bits_size != {1'b0, expected_size[tag]} ||
                 auto_buffer_out_d_bits_param != 0;
 
@@ -211,6 +232,7 @@ module NativeAXI4TL #(
       reads <= 0;
       writes <= 0;
       r_count <= 0;
+      high_beat <= 0;
       b_count <= 0;
       r_head <= 0;
       r_tail <= 0;
@@ -230,14 +252,18 @@ module NativeAXI4TL #(
       if (a_open) a_valid <= allocate;
       if (issue) prefer_write <= !writing;
       if (push_r) begin
-        read_index <= last ? 0 : read_index + 1'b1;
+        if (!writing) read_index <= last ? 0 : read_index + 1'b1;
+        r_pair[r_tail] <= pair_read;
+        r_atomic[r_tail] <= amo;
+        r_high[r_tail] <= 0;
         r_id[r_tail] <= id;
-        r_last[r_tail] <= last;
+        r_last[r_tail] <= last || amo;
         r_done[r_tail] <= local_completion;
         r_status[r_tail] <= local_status;
         r_data[r_tail] <= 0;
         r_tail <= r_tail + 1'b1;
       end
+      if (r_fire) high_beat <= !pop_r;
       if (pop_r) r_head <= r_head + 1'b1;
       if (push_b) begin
         write_index <= pop_aw ? 0 : write_index + 1'b1;
@@ -252,28 +278,36 @@ module NativeAXI4TL #(
         accumulated <= b_last[b_head] ? OKAY : accumulated | b_status[b_head];
       end
       if (allocate) begin
-        auto_buffer_out_a_bits_opcode <= writing ? PUT_PARTIAL : GET;
-        auto_buffer_out_a_bits_size <= {1'b0, size};
+        atomic <= locked ? (writing ? 6'd2 : 6'd1) : writing ? atop : 6'd0;
+        auto_buffer_out_a_bits_opcode <= writing && !amo ? PUT_PARTIAL : GET;
+        auto_buffer_out_a_bits_size <= pair_read ? 4'd4 : {1'b0, size};
         auto_buffer_out_a_bits_source <= 4'(source);
         auto_buffer_out_a_bits_address <= address;
-        auto_buffer_out_a_bits_mask <= address[3] ? {mask, 8'd0} : {8'd0, mask};
+        auto_buffer_out_a_bits_mask <= pair_read ? 16'hffff : address[3] ? {mask, 8'd0} : {8'd0, mask};
         auto_buffer_out_a_bits_data <= writing ? {2{w_data}} : 128'd0;
         reserved[source] <= 1;
         is_write[source] <= writing;
         upper[source] <= address[3];
         destination[source] <= writing ? b_tail : r_tail;
-        expected_size[source] <= size;
+        expected_size[source] <= pair_read ? 3'd4 : size;
+        read_slot[source] <= r_tail;
+        is_amo[source] <= amo;
+        is_exclusive[source] <= locked;
       end
       if (reply) begin
         reserved[tag] <= 0;
         if (is_write[tag]) begin
-          b_status[result_slot] <= failed ? SLVERR : OKAY;
+          b_status[result_slot] <= failed ? SLVERR :
+            is_exclusive[tag] && exclusive_ok ? 2'd1 : OKAY;
           b_done[result_slot] <= 1;
-        end else begin
-          r_status[result_slot] <= failed ? SLVERR : OKAY;
-          r_data[result_slot] <= failed ? 64'b0 :
+        end
+        if (!is_write[tag] || is_amo[tag]) begin
+          r_status[rd_slot] <= failed ? SLVERR :
+            is_exclusive[tag] && exclusive_ok ? 2'd1 : OKAY;
+          r_high[rd_slot] <= failed ? 64'b0 : auto_buffer_out_d_bits_data[127:64];
+          r_data[rd_slot] <= failed ? 64'b0 :
             upper[tag] ? auto_buffer_out_d_bits_data[127:64] : auto_buffer_out_d_bits_data[63:0];
-          r_done[result_slot] <= 1;
+          r_done[rd_slot] <= 1;
         end
       end
     end

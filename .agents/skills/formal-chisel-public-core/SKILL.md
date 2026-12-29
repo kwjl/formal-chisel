@@ -63,9 +63,11 @@ For registered CPUs select a family in `cores` or use
 boot and the same public model delivered through a local descriptor.
 For TileLink-C or nonblocking AXI4 run `make verify-protocol-adapters`
 and `make boot-protocol-adapters`. Check probe IDs by negotiated slot and
-`system.axiDepths` by family. Distinguish outstanding CPU requests from
-the shared manager's serialized memory service. State the cacheability
-and system-wide atomicity assumptions for any AXI master.
+`system.axiDepths` by family. Set `system.interconnect.transactions`
+to 4, 8 or 16 for the shared fabric. Ensure backing RAM echoes IDs.
+Use `cva6-smp.yaml` for cache-enabled CVA6 and check the snoop mask,
+contended AMOs and LR/SC. Plain `axi4` lacks those extensions. Check
+each master's cache and atomic contract before claiming SMP support.
 
 - Use `manifest.json` for the top, RTL order, proof names and digests. Run consumers from the product directory with `filelist.f`. Confirm the output has the requested top and parameters.
 - `fc elaborate` performs linked CIRCT import and Lean 4 checks. Explain the proven properties, such as interface widths or ID and address separation. Require simulation or differential evidence for behavioral claims. A stub only validates the wrapper.

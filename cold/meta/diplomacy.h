@@ -25,7 +25,7 @@ struct Region {
 };
 // A reusable CPU adapter's local interface, before conversion to TileLink.
 // A source limit describes a half-open interval, independent of probe support.
-enum class Protocol { Native, TLC, AXI4 };
+enum class Protocol { Native, TLC, AXI4, AXI4WT };
 constexpr bool validTLC(unsigned sources, unsigned probeSource) {
   return sources <= 16 && probeSource < sources;
 }

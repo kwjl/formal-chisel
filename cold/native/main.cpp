@@ -727,14 +727,15 @@ int main(int argc, char **argv) {
             client.protocol = Protocol::TLC;
             client.probeBytes = 64;
             client.probeSource = native::program_detail::integer(arg.substr(4));
-          } else if (arg.starts_with("axi4:")) {
-            client.protocol = Protocol::AXI4;
+          } else if (arg.starts_with("axi4:") || arg.starts_with("axi4wt:")) {
+            bool wt = arg.starts_with("axi4wt:");
+            client.protocol = wt ? Protocol::AXI4WT : Protocol::AXI4;
             client.wordBytes = 8;
-            client.idBits = native::program_detail::integer(arg.substr(5));
+            client.idBits = native::program_detail::integer(arg.substr(wt ? 7 : 5));
           } else
             error("unknown fabric adapter protocol");
         }
-        coherent |= client.probeBytes != 0;
+        coherent |= client.probeBytes != 0 || client.protocol == Protocol::AXI4WT;
         graph.client(name, {client});
         if (i != 4)
           scala += ", ";

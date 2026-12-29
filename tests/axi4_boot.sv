@@ -15,7 +15,8 @@ module test;
   bit started, jumped, dtb, fetching, overlapped;
   bit [3:0] fetched;
   bit [1:0] stores, acks;
-  logic [31:0] base, scratch;
+  logic [31:0] base, scratch, pending_addr;
+  bit [3:0] rid, bid, pending_id;
   logic [63:0] payload;
   wire arready = !reading && held;
   wire rvalid = reading && !gap;
@@ -45,13 +46,13 @@ module test;
     .clock(clock), .reset(reset), .external_irq(1'b0), .fault(fault),
     .mem_axi4_0_ar_ready(arready), .mem_axi4_0_ar_valid(ar), .mem_axi4_0_ar_bits_addr(araddr),
     .mem_axi4_0_r_ready(rready), .mem_axi4_0_r_valid(rvalid),
-    .mem_axi4_0_r_bits_id(4'b0), .mem_axi4_0_r_bits_resp(2'b0),
+    .mem_axi4_0_r_bits_id(rid), .mem_axi4_0_r_bits_resp(2'b0),
     .mem_axi4_0_r_bits_data(payload), .mem_axi4_0_r_bits_last(second),
     .mem_axi4_0_aw_ready(awready), .mem_axi4_0_aw_valid(aw), .mem_axi4_0_aw_bits_addr(awaddr),
     .mem_axi4_0_w_ready(wready), .mem_axi4_0_w_valid(w),
     .mem_axi4_0_w_bits_data(wdata), .mem_axi4_0_w_bits_strb(wstrb), .mem_axi4_0_w_bits_last(wlast),
     .mem_axi4_0_b_ready(bready), .mem_axi4_0_b_valid(bvalid),
-    .mem_axi4_0_b_bits_id(4'b0), .mem_axi4_0_b_bits_resp(2'b0)
+    .mem_axi4_0_b_bits_id(bid), .mem_axi4_0_b_bits_resp(2'b0)
   );
 
   initial begin
@@ -69,16 +70,19 @@ module test;
   // the second W until AW has transferred. This memory only allows the
   // one expected masked store to 0x8000100c.
   always @(posedge clock) if (running) begin
-    if (held && (!ar || araddr !== base)) $fatal(1, "AR changed during stall");
+    if (held && (!ar || araddr !== pending_addr || dut.mem_axi4_0_ar_bits_id !== pending_id)) $fatal(1, "AR changed during stall");
     if (ar) begin
-      if (reading || araddr[3:0] != 0 || dut.mem_axi4_0_ar_bits_id != 0 ||
+      if (araddr[3:0] != 0 ||
           dut.mem_axi4_0_ar_bits_len != 1 || dut.mem_axi4_0_ar_bits_size != 3 ||
           dut.mem_axi4_0_ar_bits_burst != 1 ||
           (araddr[31:12] != 20'h80000 && !(araddr == 32'h80001000 && wrote)))
         $fatal(1, "unexpected AXI read at %h", araddr);
       held <= !arready;
-      base <= araddr;
+      pending_addr <= araddr;
+      pending_id <= dut.mem_axi4_0_ar_bits_id;
       if (arready) begin
+        base <= araddr;
+        rid <= dut.mem_axi4_0_ar_bits_id;
         reading <= 1;
         gap <= 1;
         second <= 0;
@@ -93,11 +97,14 @@ module test;
       second <= !second;
     end
     if (aw) begin
-      if (accepted_aw || awaddr != 32'h80001000 || dut.mem_axi4_0_aw_bits_id != 0 ||
+      if (accepted_aw || awaddr != 32'h80001000 ||
           dut.mem_axi4_0_aw_bits_len != 1 || dut.mem_axi4_0_aw_bits_size != 3 ||
           dut.mem_axi4_0_aw_bits_burst != 1)
         $fatal(1, "unexpected AXI write at %h", awaddr);
-      if (awready) accepted_aw <= 1;
+      if (awready) begin
+        accepted_aw <= 1;
+        bid <= dut.mem_axi4_0_aw_bits_id;
+      end
     end
     if (w) begin
       if (accepted_w || wlast !== first_w || wstrb !== (first_w ? 8'hf0 : 8'h00) ||
