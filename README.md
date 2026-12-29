@@ -101,8 +101,8 @@ program replay and [conditional refinement of the instruction sequence](cold/sai
 Full-core refinement for arbitrary programs remains open.
 `make verify-rvfi` runs the native Sail comparison and project Lean checks.
 [CIRCT-to-Lean](cold/direct/README.md) now translates both ALUs, the
-retirement counter, BOOM forwarding, the shared cache, the AXI response
-merger, TileLink buffers and crossbar, metadata memory and the A/C arbiter. The
+retirement counter, BOOM forwarding, shared cache, AXI response merger,
+TileLink buffers and crossbar, metadata memory and the A/C arbiter. The
 [proof boundary](formal/Fabric.md#direct-hardware-translation) lists
 remaining Python projections.
 
@@ -110,20 +110,24 @@ remaining Python projections.
 
 [Three matched pairs](benchmarks/generators-efficiency.json) include
 generator compilation, lowering, linking, 66 Lean sources and publication.
-This measurement predates the full AXI response transition in `Memory.lean`.
 Each row compares medians per verified product. Higher ratios are better.
 
 | Metric | JVM-free | Scala Chisel | Scala / native | Goal |
 | --- | ---: | ---: | ---: | ---: |
-| Wall time | 17.512 s | 44.736 s | 2.55× | 100× |
-| CPU time | 150.61 s | 252.70 s | 1.68× | 10× |
-| Peak summed RSS | 4.785 GiB | 4.716 GiB | 0.985× | 10× |
+| Wall time | 16.462 s | 44.956 s | 2.73× | 100× |
+| CPU time | 149.69 s | 254.69 s | 1.70× | 10× |
+| Peak summed RSS | 4.927 GiB | 4.733 GiB | 0.961× | 10× |
 
-All nine product digests matched. Archive reuse took **16.740 s**.
+All nine product digests matched. Archive reuse took **16.821 s**.
 None of the three targets was met. Run `make bench-generators` to
 [reproduce the comparison](cold/chipyard/GENERATORS.md#measuring-cold-compilation-and-generator-reuse).
 Both paths share the native fabric and direct CIRCT backend. Sail
 simulation and model checks run separately.
+
+In a [three-worker trial](cold/chipyard/GENERATORS.md#trials-with-three-workers),
+the same native product used 2.79 GiB peak RSS and 123.11 CPU seconds,
+with a wall time of 30.86 s. Use `FC_LEAN_JOBS=3 LEAN_NUM_THREADS=1`
+when memory is the tighter constraint.
 
 ## Chipyard CPUs and integrated systems
 
