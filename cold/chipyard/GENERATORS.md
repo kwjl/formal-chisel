@@ -348,25 +348,31 @@ Lean runs with warnings treated as errors. Both checks must succeed.
 | `Interface.lean`, `ports.json` | Positive extracted port widths and the optional user-specified width constraints at their actual port indices |
 | `Platform.lean` | Emitted contiguous hart IDs, distinct ten-bit encodings, unique in-range crossbar slots, non-overlapping address and source ranges, and cache tag/index/offset arithmetic against emitted SRAM geometry |
 | [Fabric modules](../../formal/Fabric.md) | Extracted register transitions, line exclusion and directory coverage, grant acknowledgements, AMO data and sequencing, LR/SC history, AXI ID ownership, burst assembly, write lanes, scheduler progress and coherent reads from A through D |
+| [Wiring](../../formal/Wiring.lean.in) | Named connections from the manager through the shared cache, response mux and AXI path, plus the negotiated BOOM tile routes |
+| [Large BOOM v4 DCache](../../formal/Eviction.lean.in) | Tag sweep and invalidation, forwarding, dirty probe handshakes and SRAM data, replay permissions, TLBuffer ordering and crossbar selection |
 | Attached module | ABI names and directions checked by the driver, port-width proof appended to the system certificate |
 | CPU adapters | Linked Moore interface widths and directions, bridge slots, probe sources, AXI queue and ID geometry, byte lanes, reset handoffs and per-hart PLIC routing |
 | Import, simulation and differential tests | Link and type consistency, behavior exercised by the tests, and exact output agreement at the selected reference boundary |
 
-A shared nonblocking product contains 23 Lean sources, plus
-`Bridge.lean` when a CPU AXI bridge is linked. Independent checks begin
-during tile elaboration. As the configured platform becomes available,
-the driver extracts its cache SRAM and control logic. It runs the proof
-dependency graph in an empty module directory on each build and checks
-that the linked inputs still match the checked snapshots before publication.
-Recompile old archives to include the current A/C arbitration and
-same-line admission logic.
+A shared nonblocking product contains 24 Lean sources. Instantiating Large
+BOOM v4 adds 12 private-cache sources once per design. A linked CPU AXI
+bridge adds `Bridge.lean`. BOOM-64 therefore checks 36 modules and
+`protocols64` checks 37. Independent checks begin during tile elaboration.
+Once CIRCT emits the configured platform, wrapper and tile, the driver
+extracts the wiring and cache logic in parallel. It runs the proof graph
+in an empty module directory on every build, including generator reuse.
+It checks the linked RTL against the snapshots before publication.
+Recompile older archives to pick up changes in the bundled RTL.
 
 The [proof guide](../../formal/Fabric.md) explains how to replay the proofs,
 the wiring projections and the fairness assumptions. Liveness covers
 continuously eligible requests and accepted transactions. It requires
 participating clients and RAM. The parser, RTL projection and linking remain
-trusted. The proofs do not establish ISA equivalence, arbitrary private
-cache compliance or equivalence to arbitrary Scala code.
+trusted. BOOM's private results cover particular transitions and histories.
+For example, `dirty_revoke` traces all four C beats and the accepted
+invalidation under a one-hot dirty hit and no competing installation of the
+same tag. Global coherence of all private caches, ISA equivalence and
+equivalence to arbitrary Scala code remain open.
 
 ### 5. Consume the product
 
@@ -400,6 +406,7 @@ memory remain separate tasks.
 | `make verify-generators` | Deterministic and relocatable IR, corruption and typo rejection, parameter changes, mixed CDE, custom fabric, peripheral relocation, invalid specs and preservation of the last good product. Requires Icarus. |
 | `make protocol-products` | One archive with three public CPU presets and five products up to 64 harts. |
 | `make verify-fabric-proofs` | Lean transition proofs and rejection of semantic RTL mutations, unsupported wiring and mismatched proof inputs. |
+| `make verify-private-cache` | Rebuild BOOM-64, check the linked wiring, buffers, crossbar, replay, metadata and dirty probe path, and reject mutated RTL. |
 | `make verify-protocol-adapters` | Queued AXI4 bridge, multi-line fabric, interleaved RAM responses, typed CPU links, negative proof tests and private runner tests with public fixtures. |
 | `make boot-protocol-adapters` | Verilator 5 tests for CVA6 snoops, contended AMOs, LR/SC and dirty line handoff to Ibex and CVA6. |
 | `make boot-generators` | Public CLI tests plus Verilator 5 boot from AXI, peripheral reset, word and byte writes, readback and MSIP. Set `VERILATOR` if needed. |
@@ -418,22 +425,22 @@ their own JVM. Run `make scala-tools` to provision the reference.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The
-[coherence and liveness benchmark](../../benchmarks/generators-live.json)
-on an Apple M4 Pro measured **4.81× cold**. All nine outputs agreed on
+[private cache and wiring benchmark](../../benchmarks/generators-private.json)
+on an Apple M4 Pro measured **3.80× cold**. All nine outputs agreed on
 the complete comparison digest. Times are wall seconds.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 7.590 | 35.519 | 6.919 |
-| 2 | 7.290 | 35.536 | 7.363 |
-| 3 | 7.394 | 35.929 | 7.016 |
-| Median | **7.394** | **35.536** | **7.016** |
+| 1 | 11.173 | 40.588 | 11.564 |
+| 2 | 10.346 | 40.677 | 10.664 |
+| 3 | 10.671 | 38.129 | 10.259 |
+| Median | **10.671** | **40.588** | **10.664** |
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.182 s. Extraction took 0.061 s. The median product step took
-  7.099 s. These medians are independent and exclude worker startup.
+  step took 0.180 s. Extraction took 0.059 s. The median product step took
+  10.387 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -451,18 +458,23 @@ simulation and synthesis are outside the timers. Fresh processes and
 generated outputs define cold here. The operating system's file cache
 is left intact. The results live in `build/chipyard/bench-generators.json`.
 
-The [previous 6.69× run](../../benchmarks/generators-fabric.json)
-checked nine Lean sources. The current BOOM-64 comparison checks 23,
-including the actual A/C, B, invalidation, D and memory schedulers,
-the generated shared cache, dirty handoff and conditional retirement.
-Independent CIRCT projections run concurrently. Lean can start dependent
-checks as each import finishes, while the generator elaborates the platform.
-The AXI proof rewrites individual register updates using equalities checked
-by reduction, avoiding repeated expansion of the full transition function.
-The [earlier 8.90× run](../../benchmarks/generators-system.json) used a
-different manager and a smaller proof set.
+The [prior scheduler run](../../benchmarks/generators-live.json) took
+7.394 s native and 35.536 s Scala with 23 Lean sources. The current
+36-source run is slower overall. The added work includes extracting the
+linked wrapper, deriving the cache and memory connections, and checking
+the private BOOM tag, SRAM, replay and probe paths. The comparison across
+these runs changes proof coverage and cannot isolate a compiler speedup.
 
-At the measured Scala median a 100× build would need **0.355 s**. The
+The driver starts long Lean proofs as their inputs arrive and shares each
+checked import within the current build. The per-client directory and
+network proofs share a single A/C winner-mask argument. Probe, writeback
+and private metadata checks share extracted controller definitions.
+The [direct CIRCT dead-code pass](../direct/dce.h) avoids rebuilding port
+metadata while checking constant outputs and prunes redundant walks of
+scalar users. `make verify-direct` compares the optimized path with release
+lowering and the Scala reference.
+
+At this Scala median a 100× build would need **0.406 s**. The native
 product phase alone exceeds that budget. The
 [16-pair direct experiment](../../benchmarks/native-system-widths.json)
 reduced median width inference from 97.25 to 41.60 ms with all 220 files

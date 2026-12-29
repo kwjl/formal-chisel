@@ -1,0 +1,46 @@
+{
+  "design": "64 Large BOOM v4 tiles on the native platform",
+  "sha256": "197ff7f6bf634659c27aa5505d6dd1a5c66ecba4ed12e60977b107e7c0e0bacf",
+  "seconds": {
+    "native": [
+      11.172672624998086,
+      10.346230707997165,
+      10.671181333003915
+    ],
+    "scala": [
+      40.58825845800311,
+      40.677283749995695,
+      38.128994917002274
+    ],
+    "reuse": [
+      11.564161624999542,
+      10.664102542003093,
+      10.259291000002122
+    ]
+  },
+  "median_seconds": {
+    "native": 10.671181333003915,
+    "scala": 40.58825845800311,
+    "reuse": 10.664102542003093
+  },
+  "speedup": 3.8035393825116084,
+  "target_seconds_100x": 0.4058825845800311,
+  "median_phase_seconds": {
+    "native": {
+      "prepare": 0.05877787499775877,
+      "compile_generator": 0.17989229199883994,
+      "elaborate_lower_verify_publish": 10.387409750001098
+    },
+    "scala": {
+      "prepare": 26.024791959003778,
+      "generate_lower_verify": 14.390611750000971,
+      "publish": 0.008026792005694006
+    },
+    "reuse": {
+      "elaborate_lower_verify_publish": 10.611608415994851
+    }
+  },
+  "generator_sha256": "2adec19825dfbaf15ffacb9f67944d62a7f39292c1dd68b651b6b159ad006ed8",
+  "spec": "examples/products/boom64.yaml",
+  "scope": "Native includes source extraction, fc compile-generator and fc elaborate. Scala recompiles and elaborates the tile on the same native platform. Reuse runs fc elaborate against the first archive separately after each pair. All include linked import, fresh platform and RTL Lean checks and publication. Installed compilers excluded."
+}
