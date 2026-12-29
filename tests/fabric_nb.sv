@@ -444,6 +444,42 @@ module test #(parameter integer DEPTH=4, N=4);
     end
   endtask
 
+  // Present a late ReleaseData after the AMO has read its old value.
+  // It must wait through the entire write and stalled D, then make progress.
+  task automatic late_release;
+    start(8);
+    a(2,6,X,4,3,9,16'hff,6'h20);
+    memory(X,22);
+    ca[0]=X;
+    co[0]=7;
+    csrc[0]=6;
+    cp[0]=1;
+    cd[0]=128'hd000;
+    cv[0]=1;
+    fork
+      begin
+        do begin
+          @(posedge clock);
+          if (cr[0]) $fatal(1,"late writeback broke AMO exclusion");
+        end while (!(dv[2] && dr[2]));
+      end
+      begin
+        memory(X,31,16'hff);
+        repeat (4) @(negedge clock);
+        d(2,6,22,1,3);
+      end
+    join
+    for (integer i=0;i<4;i=i+1) begin
+      cd[0]=128'hd000+i;
+      do @(posedge clock); while (!cr[0]);
+      @(negedge clock);
+    end
+    cv[0]=0;
+    for (integer i=0;i<4;i=i+1) memory(X+16*i,128'hd000+i,16'hffff);
+    d(0,6,0,6,6);
+    idle();
+  endtask
+
   task automatic invalidations;
     start(5);
     ir[3]=0;
@@ -556,6 +592,7 @@ module test #(parameter integer DEPTH=4, N=4);
     invalidations();
     atomics();
     release_race();
+    late_release();
     if (N>4) all_clients();
     $display("PASS NativeFabric N=%0d depth=%0d, concurrent TL-C, dirty handoff, AMO.W/D and LR/SC",N,DEPTH);
     $finish;

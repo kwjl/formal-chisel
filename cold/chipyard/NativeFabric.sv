@@ -221,8 +221,9 @@ module NativeFabric #(
       end
     end
     for (h=0; h<N; h=h+1) begin : ports
-      wire [DEPTH-1:0] conflict, b_req, i_req, d_req;
+      wire [DEPTH-1:0] conflict, c_conflict, b_req, i_req, d_req;
       wire [31:0] candidate = auto_buffer_out_a_bits_address[h];
+      wire [31:0] release_addr = auto_buffer_out_c_bits_address[h];
       for (t=0; t<DEPTH; t=t+1) begin : check
         assign conflict[t] = state[t] != FREE &&
           (candidate[31:6] == line[t] ||
@@ -230,6 +231,10 @@ module NativeFabric #(
            (!eviction[t] && hart[t] == H'(h) &&
              (source[t] == auto_buffer_out_a_bits_source[h] ||
               (cpu_atomic[h] != 0 && atomic_op[t] != 0))));
+        // A racing release must drain before SNOOP can complete. Once the
+        // line is past SNOOP, no C write may interpose in a read/modify/write.
+        assign c_conflict[t] = state[t] != FREE && release_addr[31:6] == line[t] &&
+          (eviction[t] || (state[t] != SNOOP && state[t] != COLLECT));
         assign a_collect[h][t] = state[t] == COLLECT && !eviction[t] && hart[t] == H'(h);
         assign c_collect[h][t] = state[t] == COLLECT && eviction[t] && hart[t] == H'(h);
         assign b_req[t] = state[t] == SNOOP && probes[t][h];
@@ -238,7 +243,8 @@ module NativeFabric #(
       end
       assign a_eligible[h] = auto_buffer_out_a_valid[h] && (|a_collect[h] ||
         (|free_slots[DEPTH-2:0] && !(|conflict)));
-      assign c_eligible[h] = auto_buffer_out_c_valid[h] && (|c_collect[h] || |free_slots ||
+      assign c_eligible[h] = auto_buffer_out_c_valid[h] && (|c_collect[h] ||
+        (|free_slots && !(|c_conflict)) ||
         auto_buffer_out_c_bits_opcode[h] == 4);
       wire [W-1:0] b = b_slot[h], d = d_slot[h], inv = i_slot[h];
       assign auto_buffer_out_b_valid[h] = !reset && b_active[h] && !b_sent[h];
