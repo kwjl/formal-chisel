@@ -3,7 +3,7 @@ namespace NativeSystem.BridgeRTL
 set_option maxHeartbeats 1500000
 set_option maxRecDepth 4096
 
-@choices@
+@logic@
 
 structure State where
   active : BitVec 1
@@ -110,7 +110,7 @@ structure Burst where
 
 def transfer (s : State) (p : Pins) (b : Burst) :=
   let v := choose s p
-  burstHW v.2.2.2.2.2.2.2.2 v.2.2.2.2.1 v.2.2.2.2.2.1 b.pairRead b.wLast
+  burstHW 0 v.2.2.2.2.2.2.2.2 v.2.2.2.2.1 v.2.2.2.2.2.1 b.pairRead b.wLast
     p.readIndex b.writeIndex b.readLen b.writeLen
 
 def Pop (s : State) (p : Pins) (b : Burst) (dir : BitVec 1) : Prop :=
@@ -167,7 +167,6 @@ theorem burst_service (x : Trace) (b : Nat → Burst) (dir : BitVec 1)
   omega
 
 @depths@
-@source@
 
 -- One watched source. The reply may be concurrent with a different
 -- allocation, but can affect only its own reserved bit.

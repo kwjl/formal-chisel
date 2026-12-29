@@ -1,0 +1,95 @@
+{
+  "boomD": {
+    "file": "BoomTile.sv",
+    "top": "DecodeUnit",
+    "inputs": {
+      "io_enq_uop_inst": 32,
+      "io_enq_uop_is_sfb": 1,
+      "io_interrupt": 1
+    },
+    "outputs": {
+      "io_deq_uop_fcn_dw": 1,
+      "io_deq_uop_fcn_op": 5,
+      "io_deq_uop_op1_sel": 2,
+      "io_deq_uop_op2_sel": 3,
+      "io_deq_uop_lrs1": 6,
+      "io_deq_uop_lrs2": 6,
+      "io_deq_uop_ldst": 6,
+      "io_deq_uop_is_mov": 1,
+      "io_deq_uop_imm_sel": 3,
+      "io_deq_uop_imm_packed": 20
+    }
+  },
+  "boomX": {
+    "file": "BoomTile.sv",
+    "top": "ALUUnit",
+    "inputs": {
+      "io_req_bits_uop_op1_sel": 2,
+      "io_req_bits_uop_op2_sel": 3,
+      "io_req_bits_uop_fcn_dw": 1,
+      "io_req_bits_uop_fcn_op": 5,
+      "io_req_bits_rs1_data": 64,
+      "io_req_bits_rs2_data": 64,
+      "io_req_bits_imm_data": 64,
+      "io_req_bits_uop_is_mov": 1,
+      "io_req_bits_uop_is_rvc": 1,
+      "io_req_bits_uop_is_sfb": 1,
+      "io_req_bits_uop_br_type": 4,
+      "io_req_bits_pred_data": 1,
+      "io_req_bits_uop_ldst_is_rs1": 1,
+      "io_req_bits_ftq_info_0_pc": 40,
+      "io_req_bits_uop_pc_lob": 6,
+      "io_req_bits_uop_edge_inst": 1,
+      "io_req_bits_uop_pimm": 5,
+      "io_req_bits_uop_prs1": 7
+    },
+    "outputs": {
+      "alu.io_dw": 1,
+      "alu.io_fn": 5,
+      "alu.io_in2": 64,
+      "alu.io_in1": 64,
+      "io_resp_bits_data": 64
+    }
+  },
+  "rocketD": {
+    "file": "RocketTile.sv",
+    "top": "RocketIntegerProbe",
+    "inputs": {
+      "dut.ibuf.io_inst_0_bits_inst_bits": 32
+    },
+    "outputs": {
+      "controls": 12
+    },
+    "harness": "RocketObserve.sv"
+  },
+  "rocketX": {
+    "file": "RocketTile.sv",
+    "top": "Rocket_Rocket",
+    "inputs": {
+      "ex_ctrl_alu_dw": 1,
+      "ex_ctrl_alu_fn": 5,
+      "ex_ctrl_sel_alu1": 2,
+      "ex_ctrl_sel_alu2": 3,
+      "ex_ctrl_sel_imm": 3,
+      "ex_reg_inst": 32,
+      "ex_reg_pc": 40,
+      "ex_reg_rvc": 1,
+      "ex_reg_rs_bypass_0": 1,
+      "ex_reg_rs_lsb_0": 2,
+      "ex_reg_rs_msb_0": 62,
+      "ex_reg_rs_bypass_1": 1,
+      "ex_reg_rs_lsb_1": 2,
+      "ex_reg_rs_msb_1": 62,
+      "mem_reg_wdata": 64,
+      "wb_reg_wdata": 64,
+      "io_dmem_resp_bits_data_word_bypass": 64
+    },
+    "outputs": {
+      "alu.io_dw": 1,
+      "alu.io_fn": 5,
+      "alu.io_in2": 64,
+      "alu.io_in1": 64,
+      "alu.io_out": 64
+    }
+  }
+}

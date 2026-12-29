@@ -18,6 +18,45 @@ LOCAL_LEAN = ROOT / ".tools/lean/bin/lean"
 LEAN = os.getenv("LEAN") or (str(LOCAL_LEAN) if LOCAL_LEAN.is_file() else "lean")
 
 
+def integer_views(product, out, *, faults=False):
+    """Translate the decoder and execution-unit boundaries of the mixed product."""
+    from comb_proof import extract
+
+    views = json.loads((SAIL / "IntegerViews.json").read_text())
+    lines = [
+        "import Std.Tactic.BVDecide",
+        "namespace IntegerFaults" if faults else "namespace IntegerViews",
+        "set_option maxRecDepth 16384",
+        "set_option maxHeartbeats 3000000",
+    ]
+    swaps = {
+        "boomX": ("_GEN[io_req_bits_uop_op1_sel]", "io_req_bits_rs2_data"),
+        "rocketX": (
+            "ex_ctrl_sel_alu1 == 2'h1 ? div_io_req_bits_in1",
+            "ex_ctrl_sel_alu1 == 2'h1 ? div_io_req_bits_in2",
+        ),
+    }
+    for name, binding in views.items():
+        rtl = (product / binding["file"]).read_text()
+        if faults:
+            if name not in swaps:
+                continue
+            before, after = swaps[name]
+            if rtl.count(before) != 1:
+                raise AssertionError(f"unexpected {name} mutation site")
+            rtl = rtl.replace(before, after)
+        if "harness" in binding:
+            rtl += "\n" + (SAIL / binding["harness"]).read_text()
+        lines.append(
+            extract(
+                rtl, binding["top"], binding["inputs"], binding["outputs"], name,
+                slice=True,
+            )
+        )
+    lines.append("end IntegerFaults" if faults else "end IntegerViews")
+    out.write_text("\n".join(lines) + "\n")
+
+
 def check_counterexample(root, name, binding, before, after):
     """Change the hardware only. Lean must give a semantic counterexample."""
     from fabric_proof import module_proof
@@ -62,6 +101,10 @@ def main():
     )
     modules = [order, PRODUCT / "Data.lean", PRODUCT / "Load.lean"]
     product_sources = modules[1:] + [PRODUCT / "RVFI.lean"]
+    views = OUT / "IntegerViews.lean"
+    integer_views(PRODUCT, views)
+    faults = OUT / "IntegerFaults.lean"
+    integer_views(PRODUCT, faults, faults=True)
     # Each standalone certificate scopes its own options. The additional
     # address folds also need enough depth outside those namespaces.
     lines = [
@@ -69,6 +112,7 @@ def main():
         "import LoadPort",
         "import Addresses",
         "import PacketChecks",
+        "import IntegerChecks",
         "open SailBridge.Sequence",
         "set_option maxRecDepth 8192",
         "set_option maxHeartbeats 4000000",
@@ -160,6 +204,10 @@ def main():
         "#print axioms BoomLoads_load_value",
         "#print axioms BoomLoads_load_step",
         "#print axioms RocketLoads_store_step",
+        "#print axioms SailBridge.Registers.boom_step",
+        "#print axioms SailBridge.Registers.rocket_step",
+        "#print axioms SailBridge.Registers.sequence_ok",
+        "#print axioms SailBridge.Registers.register_program",
     ]
     check = OUT / "GeneratedCheck.lean"
     check.write_text("\n".join(lines) + "\n")
@@ -171,7 +219,13 @@ def main():
             SAIL / "Addresses.lean",
             SAIL / "Sequence.lean",
             SAIL / "Decode.lean",
+            views,
+            SAIL / "IntegerHW.lean",
+            SAIL / "IntegerStep.lean",
+            SAIL / "IntegerDecoder.lean",
+            faults,
             SAIL / "MachineState.lean",
+            SAIL / "IntegerChecks.lean",
             SAIL / "Execution.lean",
             SAIL / "Stuttering.lean",
             SAIL / "Lanes.lean",
@@ -182,7 +236,8 @@ def main():
     )
     subprocess.run([SAIL / "setup.sh", "--lean", check, *modules], check=True)
     print(
-        "PASS emitted ALUs, load port, sparse retirement ranks, Sail decoding, sequence and loop refinement"
+        "PASS emitted decode and execution views, ALUs, operand fault witnesses, "
+        "load port, sparse retirement ranks, Sail decoding, sequence and loop refinement"
     )
 
 

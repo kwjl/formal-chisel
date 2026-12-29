@@ -86,6 +86,23 @@ class HardwareSlice {
     }
     Value found;
     for (auto &op : *block) {
+      // A surviving LLHD process can leave a named signal and a probe.
+      // Expose its current value only at an explicit input cut. Tracing
+      // through the process or asking for its next state still fails.
+      if (auto sig = dyn_cast<llhd::SignalOp>(op);
+          !next && sig && sig.getName() == name) {
+        Value read;
+        for (auto probe : sig.getResult().getUsers())
+          if (auto prb = dyn_cast<llhd::ProbeOp>(probe)) {
+            if (read)
+              fail("ambiguous LLHD probe " + name);
+            read = prb.getResult();
+          }
+        if (!read || found)
+          fail("expected one named LLHD probe " + name);
+        found = read;
+        continue;
+      }
       auto reg = dyn_cast<seq::FirRegOp>(op);
       auto hint = op.getAttrOfType<StringAttr>("sv.namehint");
       if ((reg && reg.getName() == name) ||

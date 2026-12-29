@@ -45,7 +45,7 @@ def test(out):
     mutant = original
     for before, after in (
         ("prefer_write <= !writing", "prefer_write <= writing"),
-        ("issue && (!writing || amo)", "issue && !writing"),
+        ("selected_read || (issue && amo)", "selected_read"),
         ("if (!reserved[s])", "if (reserved[s])"),
         ("read_index + 1'b1", "read_index - 1'b1"),
         ("rd <= rd + 1'b1", "rd <= rd - 1'b1"),
@@ -77,7 +77,7 @@ def test(out):
     try:
         certificate(out)
     except ValueError as err:
-        if "unexpected bridge scheduler register writer" not in str(err):
+        if "unexpected AXI bridge parent wiring" not in str(err):
             raise
     else:
         raise AssertionError("accepted a second preference register writer")

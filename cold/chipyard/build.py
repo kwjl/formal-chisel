@@ -59,6 +59,9 @@ def lean(out, filename, code, *, module=False):
         # Each proof graph gets a new, initially empty module path. Never
         # import compiled declarations from another system or earlier run.
         env = dict(os.environ, LEAN_PATH=str(out.resolve()))
+        # Closed subterms of SAT certificates are single-use. Avoid emitting
+        # helper declarations for each one. Keep kernel and tactic checks on.
+        command.append("-Dcompiler.extract_closed=false")
         command.extend(["--root=" + str(out.resolve()), "-o", path.with_suffix(".olean")])
     subprocess.run([*command, path], cwd=ROOT, check=True, env=env)
 

@@ -229,8 +229,9 @@ transitions for the same row.
 
 [BOOM's metadata proof](../../formal/Permission.lean.in) uses this
 observation for all eight ways and every possible watched index. The
-[boundary adapter](../chipyard/permission_proof.py) checks parent pins and
-connects the emitted write arbiter and metadata array. The native
+[typed views](../../formal/modules.json) follow the parent write arbiter
+to the metadata array's pins. `ram_ready` justifies evaluating the
+arbiter before applying the selected write to the array. The native
 translator follows the RAM instance and its drivers. `tag_readback`
 quantifies over unrelated read values and shows when the registered
 response returns exactly the watched word. `metadata_step` checks the
@@ -248,9 +249,8 @@ through `circt-lean.so` and falls back to the command when only the executable
 is installed. Every call builds a fresh context and graph. The worker never
 reuses a previous translation. The shared library avoids loading the SDK
 afresh for each cone. [Isolated measurements](../../benchmarks/sail-translation.json)
-compare both paths with the earlier printed-MLIR importer. The older
-core-specific projections still select signals and construct individual
-proof obligations. The ALUs, retirement counter, AXI memory controller
+compare both paths with the earlier printed-MLIR importer. Contracts select typed pins, state and observations.
+Python assembles proof obligations and checks outer connections. The ALUs, retirement counter, AXI memory controller
 and response merger, complete TileLink buffers, crossbar and A/C scheduler
 enter directly as whole modules. The [merger proof](../../formal/Responses.lean.in) checks
 all next state, including an arbitrary row of its 448-bit sector table.
@@ -297,6 +297,20 @@ check every data bank. A verification-only SystemVerilog `harness`
 can expose an internal wire that lowering would otherwise discard.
 [ReplayObserve.sv](../../formal/ReplayObserve.sv) demonstrates this
 for the replay decisions. Observed wires require one unconditional driver.
+A binding may list several harness files. Each file is included once per
+snapshot, so the metadata, hazard and load views share one instrumented
+DCache. A surviving LLHD signal can supply an explicit current-value
+input only through a unique `llhd.prb`. An undeclared read, an ambiguous
+probe or a request for that signal's next state fails translation.
+
+[Slice lowering](slice_pipeline.h) follows the pinned CIRCT LLHD pipeline.
+After removing control flow it canonicalizes the expanded branches
+before merging drives and recovering registers. It defers common
+subexpression elimination until after those reductions. This avoids
+an expensive pass over the expanded LSU graph. The ordinary whole-module
+path retains the SDK pipeline. Any SDK upgrade should recheck this pass
+sequence against the upstream pipeline and run `make verify-fabric-proofs`,
+`make verify-private-cache` and `make verify-sail`.
 
 The [proof driver](../chipyard/fabric_proof.py) batches views of the
 same source snapshot, parent module, parameters and lowering options.

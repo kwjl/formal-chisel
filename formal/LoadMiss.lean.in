@@ -8,12 +8,19 @@ set_option maxHeartbeats 3000000
 
 @logic@
 
+-- These obligations are already bit-vector circuits. Keep record splitting
+-- for queue entries and requests, skipping integer and enum conversion.
+
 abbrev K := BitVec 2
 abbrev Bit := BitVec 1
 structure Reply where
   valid : Bit
   ldq : BitVec 6
   data : BitVec 64
+
+theorem long_pins (reset ready : Bit) (ack : Beat) (r : Reply) :
+    longPinsHW reset ready ack r.valid r.ldq r.data =
+      (reset,reset,ready,ack,r.valid,r.ldq,r.data) := by rfl
 
 structure Lane where
   state : BitVec 5
@@ -36,7 +43,7 @@ private theorem from_line (q : Request) (s : BitVec 5) (v : Bit) (old : BitVec 6
       x.2.1 = q.ldq ∧ offsetHW s j q.addr = q.addr.extractLsb' 4 2 ∧
       (aligned q → x.2.2 = decode q (word q b)) := by
   dsimp only [drainHW,offsetHW,aligned,decode,RVFI.extend,word]
-  bv_decide -structures -fixedInt -enums
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 -- A dequeued MSHR load sees exactly the corresponding GrantData beat.
 -- This path may bypass both the refill write port and tag installation.
@@ -75,7 +82,7 @@ theorem winner (a b c d u : Reply) :
       fromPort y.1 a y.2.1 ∨ fromPort y.1 b y.2.2.1 ∨ fromPort y.1 c y.2.2.2.1 ∨
       fromPort y.1 d y.2.2.2.2.1 ∨ fromPort y.1 u y.2.2.2.2.2 := by
   dsimp only [fromPort,choose,chooseHW]
-  bv_decide
+  bv_decide -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 def pick (p : Ports) := choose (drain p.m0) (drain p.m1) (drain p.m2) (drain p.m3) p.mmio 1
 
@@ -94,6 +101,20 @@ structure Queue where
 
 def get (x : Queue) (k : K) :=
   if k = 0 then x.a else if k = 1 then x.b else if k = 2 then x.c else x.d
+
+-- Slang places logical row zero at the high end of the packed memory.
+-- Prove an arbitrary-row refinement directly against the 260-bit RAM.
+def memory (x : Queue) := x.a.data ++ x.b.data ++ x.c.data ++ x.d.data
+
+def payload (x : Queue) (k wa : K) (push : Bit) (data : BitVec 65) :=
+  if push = 1 ∧ wa = k then data else (get x k).data
+
+theorem payload_step (x : Queue) (rd wa : BitVec 2) (push : BitVec 1) (data : BitVec 65) :
+    let next := fun k => payload x k wa push data
+    payloadHW rd wa push data (memory x) =
+      ((get x rd).data, next 0 ++ next 1 ++ next 2 ++ next 3) := by
+  simp only [payloadHW, memory, payload, get, Prod.mk.injEq, K, Bit]
+  bv_decide -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 structure Inputs where
   enq : K
@@ -114,10 +135,20 @@ structure Inputs where
   uc : Bit
   ud : Bit
 
-def transition (x : Queue) (i : Inputs) (r : Reply) (rst : Bit) (k : K) :=
-  let (v,h,d,a,b,c,e,f) := queueHW rst i.enq i.deq i.full i.ready i.kills i.flush
+def pins (x : Queue) (i : Inputs) (r : Reply) (rst : Bit) (old : BitVec 65) :=
+  queueHW rst i.enq i.deq i.full i.ready i.kills i.flush
     i.mask i.uses i.hella i.ma i.mb i.mc i.md i.ua i.ub i.uc i.ud r.valid r.ldq r.data
-    x.a.valid x.b.valid x.c.valid x.d.valid x.a.ldq x.b.ldq x.c.ldq x.d.ldq k (get x k).data
+    x.a.valid x.b.valid x.c.valid x.d.valid x.a.ldq x.b.ldq x.c.ldq x.d.ldq old
+
+theorem read_pins (x : Queue) (i : Inputs) (r : Reply) (rst : Bit) (old : BitVec 65) :
+    let (_,_,_,_,_,_,_,_,_,_,_,_,_,_,_,addr,en) := pins x i r rst old
+    addr = i.deq ∧ en = 1 := by exact ⟨rfl,rfl⟩
+
+def transition (x : Queue) (i : Inputs) (r : Reply) (rst : Bit) (k : K) :=
+  let (v0,v1,v2,v3,h0,h1,h2,h3,a,b,c,e,f,wa,wd,_,_) := pins x i r rst (get x i.deq).data
+  let v := if k = 0 then v0 else if k = 1 then v1 else if k = 2 then v2 else v3
+  let h := if k = 0 then h0 else if k = 1 then h1 else if k = 2 then h2 else h3
+  let d := payload x k wa b wd
   (Cell.mk v h d, a,b,Reply.mk c e f)
 
 def paired (e : Cell) (r : Reply) :=
@@ -128,14 +159,14 @@ theorem entry (x : Queue) (i : Inputs) (r : Reply) (rst : Bit) (k : K) :
     y.1.valid = 1 → rst = 0 ∧
       ((y.2.1 = 1 ∧ y.2.2.1 = 1 ∧ r.valid = 1 ∧ paired y.1 r) ∨
        ((get x k).valid = 1 ∧ y.1.ldq = (get x k).ldq ∧ y.1.data = (get x k).data)) := by
-  dsimp only [transition,queueHW,paired,get]
-  bv_decide
+  dsimp only [transition,pins,queueHW,payload,paired,get]
+  bv_decide -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem pop (x : Queue) (i : Inputs) (r : Reply) :
     let y := (transition x i r 0 i.deq).2.2.2
     y.valid = 1 → (get x i.deq).valid = 1 ∧ paired (get x i.deq) y := by
-  dsimp only [transition,queueHW,paired,get]
-  bv_decide
+  dsimp only [transition,pins,queueHW,payload,paired,get]
+  bv_decide -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 -- The queue pointers, fullness bit and kill inputs can vary arbitrarily.
 -- Neither pointer fairness nor well-formedness is needed for provenance.
@@ -312,7 +343,7 @@ theorem device_step (x : Dev) (i : Pins) (rst : Bit) :
     (y.reply.valid = 1 → x.phase = 3 ∧ y.reply.ldq = x.q.ldq ∧
        (aligned x.q → y.reply.data = decode x.q x.saved)) := by
   dsimp only [getPins,device,deviceHW,ackHW,word,decode,RVFI.extend,Load.read,aligned]
-  bv_decide
+  bv_decide -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 structure DeviceTrace where
   seed : Dev

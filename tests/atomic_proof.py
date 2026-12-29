@@ -115,14 +115,14 @@ example (a b : BitVec 4) (en c : BitVec 1) :
     manager.write_text(fabric.replace("!atomic_op_q[1]", "!atomic_op_q[2]"))
     bridge.write_text(
         axi.replace("address[3] ? {mask", "!address[3] ? {mask")
-        .replace("WT == 0 || len != 0", "len != 0")
-        .replace("upper[tag] ?", "!upper[tag] ?")
+        .replace("!wt_mode || len != 0", "len != 0")
+        .replace("upper ?", "!upper ?")
     )
     check(out, certificate(out), expected)
     bridge.unlink()
     manager.write_text(fabric.replace("lane_select = base_q[3:2]", "lane_select = base_q[4:3]"))
     check(out, certificate(out), ("modified_correct",))
-    manager.write_text(fabric.replace("payload_q[0] <= modified;", "payload_q[0] <= resp_data;"))
+    manager.write_text(fabric.replace("payload_n = modified;", "payload_n = data;"))
     expect_rejection(certificate, out)
 
 

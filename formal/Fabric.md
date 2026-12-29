@@ -18,6 +18,20 @@ module, parameter values, ports, registers and Lean template. The
 Slang into CIRCT and walks typed operations and child instances. It
 rejects unsupported dependencies. The following checks use that path.
 
+* [Slot](Slot.lean.in) and [Transaction](Transaction.lean.in) use
+  [observation modules](ManagerObserve.sv) that connect instances of
+  the same RTL primitives as [NativeFabric](../cold/chipyard/NativeFabric.sv).
+  `NativeSlotControl` computes the ordered updates and the write enables.
+  Each `NativeTargetUpdate` handles one probe and invalidation bit. Each
+  `NativeWordUpdate` handles one payload and mask lane. The Lean functions
+  quantify over the selected target and lane. Cross-slot reductions and
+  returning data enter at explicit ports. No Python pass rewrites
+  nonblocking assignments or infers the priority of overlapping writes.
+* [Ports](Ports.lean.in) uses the instantiated round-robin selector,
+  entry picker, B/I/D channel state, issue cursor, handshakes, probe match,
+  request classification, phase and response checks. The [scheduler
+  regression](../tests/port_proof.py) checks depths 4, 8 and 16 and
+  requires semantic counterexamples for fourteen mutations.
 * [Ingress](Ingress.lean.in) models the instantiated `NativeIngress`
   hierarchy and its three priority registers. `Router.source_pin` connects
   the selected index to the same `NativeWinners` logic used for the
@@ -37,9 +51,20 @@ rejects unsupported dependencies. The following checks use that path.
   including all ten memories. [Xbar](Xbar.lean.in) translates the
   complete tile crossbar. The surrounding tile pin identities are
   separate structural checks.
-* [Permission](Permission.lean.in) uses the emitted metadata array
-  and the three arbiters. `tag_readback` relates the clocked result to
-  the selected row. Unobserved rows remain unconstrained.
+* [Permission](Permission.lean.in) connects the emitted metadata array
+  to typed slices of the three arbiters. `ram_ready` proves the write
+  port's readiness depends only on the reset counter. `tag_readback`
+  relates the clocked result to the selected row. Unobserved rows remain
+  unconstrained. [HazardBits](HazardBits.lean.in) traces the MSHR
+  transition, probe admission and pipeline gates. [Hazard](Hazard.lean.in)
+  composes them across four concurrent lanes.
+* The optional [AXI bridge](Bridge.lean.in) translates the live scheduler,
+  burst counters, source tags and queue cursors at depths 2, 4, 8 and 16.
+  [AtomicBridge](AtomicBridge.lean.in) checks first-beat commands and
+  matched D responses against the [atomic contracts](Atomic.lean).
+  [Read-only taps](BridgeObserve.sv) expose the scheduler cuts. A digest
+  pins the parent connections, command packing and reorder register writes.
+  These checks leave the response reorder arrays outside the Lean model.
 * [MemoryRTL](MemoryRTL.lean.in) checks the full linked AXI queue at its
   configured depth. `AXI.Memory.memory_step` equates the 18 channel outputs
   and 24 state elements with the [model](Memory.lean.in) used by the safety
@@ -52,6 +77,11 @@ rejects unsupported dependencies. The following checks use that path.
   the word and doubleword datapath. Request conflicts, admission, drain
   and [D-channel source capture](ReplyManager.lean.in) also use linked
   RTL modules.
+* [Load](Load.lean.in), [LoadMiss](LoadMiss.lean.in) and
+  [LoadLSU](LoadLSU.lean.in) use the private DCache, MSHR, reply RAM,
+  LSU and age selector graphs. The writeback lemma first quantifies over
+  any expanded store word. The selected store provides the instance used
+  by the load proof. The outer tile port identities remain structural checks.
 * [Replay](Replay.lean.in), [refill](Refill.lean.in), [data](Data.lean.in),
   [probe](Probe.lean.in) and [tag sampling](Tag.lean.in) use typed views
   of the BOOM hierarchy. The slice follows dependencies across instances
@@ -66,8 +96,7 @@ rejects unsupported dependencies. The following checks use that path.
   The arbitration and sink capture theorems check the corresponding
   transitions. The proof treats the unobserved inputs as arbitrary.
 
-Python still assembles the graph and projects some manager contexts,
-ports, bridge logic, private paths and outer wiring. The
+Python still assembles the graph and checks wiring around typed views. The
 [extraction boundary](#assumptions-and-limits) lists these dependencies.
 The Lean proofs concern the resulting functions. There is no independent
 proof of Slang, CIRCT or the translator itself.
@@ -423,7 +452,7 @@ failed writes or faulty devices.
 1. [The driver](../cold/chipyard/native_system.py) starts fabric proofs
    alongside tile elaboration using the ordered clients, selected RTL
    primitives and negotiated depth. The emitted `NativePlatform.sv`,
-   `NativeSystem.sv`, `fabric.json` and the linked `BoomTile.sv` or `RocketTile.sv` files
+   `NativeSystem.sv`, `NativeDevices.sv`, `fabric.json` and linked tile sources
    join the proof graph after lowering. Before publication
    the driver checks the linked inputs against the snapshots and requires
    each relevant RTL file exactly once. Lean uses a fresh module directory
@@ -431,11 +460,11 @@ failed writes or faulty devices.
 2. [Manager extraction](../cold/chipyard/fabric_proof.py) specializes
    the [typed module contracts](modules.json) at the configured port and
    queue widths. The [native translator](../cold/direct/circt-lean.cpp)
-   walks HW, Comb and Seq operations in memory. Python still projects
-   slot and result-sector logic, [ports](../cold/chipyard/port_proof.py)
-   and parts of the optional [bridge](../cold/chipyard/bridge_proof.py)
-   and [atomic adapter](../cold/chipyard/atomic_proof.py). These
-   projections must preserve old-state reads and last-assignment priority.
+   walks HW, Comb and Seq operations in memory. The
+   [bridge](../cold/chipyard/bridge_proof.py) and
+   [atomic adapter](../cold/chipyard/atomic_proof.py) bind the emitted
+   RTL to the corresponding Lean templates. The bridge proof repeats
+   its source and queue theorems at each supported depth.
 3. [Typed memory translation](../cold/direct/observe.h) checks the emitted
    SRAM wrapper, asynchronous lookup and clocked writers. It projects one
    arbitrary column of the packed valid bits, retains the write index and
@@ -445,26 +474,32 @@ failed writes or faulty devices.
    memory and response merger modules. Indexed arrays become functions
    from bit-vector indices to rows. Partial indices, unsupported element
    types and unmodeled changes of representation fail translation.
-4. [Wrapper extraction](../cold/chipyard/wiring_proof.py) resolves the
-   named instances, the manager wildcard, clock and reset, pause gate,
-   response mux, 23 AXI pins and 42 TL-C pins per BOOM instance. Unsupported
-   drivers and pin shapes stop generation. The extractor emits a Lean
-   function in dependency order. The proof checks the resulting internal
-   drives for arbitrary register and external input values, then clocks the
-   connected system. A `System` pairs that execution with a manager circuit
-   indexed by its exact AXI trace. `read_from_A`, `write_from_C` and
-   `dirty_handoff` derive the command, result and cache links internally.
+4. [Wrapper extraction](../cold/chipyard/wiring_proof.py) imports the
+   emitted `NativeSystem` and linked module declarations. Slang resolves
+   named and wildcard connections. Five typed views follow the command,
+   platform, feedback, AXI master and reply pins. [Wiring](Wiring.lean.in)
+   evaluates these functions in dependency order. Lean checks internal
+   drives for arbitrary registers and external inputs, including the
+   manager's ready and return path. The memory and response transitions
+   are checked separately. The wrapper proof takes the optional device
+   reply after the MMIO mux as external. Adapter groups outside these
+   views are omitted after exact comparison with the negotiated pin maps.
+   Clock and reset checks, 23 AXI pins and BOOM TileLink port permutations
+   still use structural checks. A `System` pairs the resulting execution
+   with a manager circuit indexed by its AXI trace. `read_from_A`,
+   `write_from_C` and `dirty_handoff` derive the command, result and
+   cache links internally.
 5. The private checks specialize one shared BOOM v4 tile for all harts.
    [Data](DataObserve.sv), [replay](ReplayObserve.sv) and
    [tag](TagObserve.sv) harnesses provide observation points for typed
    translation. [Probe](../cold/chipyard/probe_proof.py) assembles
    related modules. The [tile binding](../cold/chipyard/tag_proof.py)
-   checks the outer LSU and DCache connections. Python remains involved
-   in [buffer links](../cold/chipyard/buffers_proof.py),
-   [metadata](../cold/chipyard/permission_proof.py),
-   [interlocks](../cold/chipyard/hazard_proof.py) and
-   [load paths](../cold/chipyard/load_proof.py). The controller proofs
-   use the computed feedback signals in their clock functions.
+   checks the outer LSU and DCache connections. Python checks the
+   [buffer links](../cold/chipyard/buffers_proof.py) and
+   [outer load ports](../cold/chipyard/load_proof.py). The metadata
+   and interlock views share the lowered DCache and MSHR modules.
+   The controller proofs use the computed feedback signals in their
+   clock functions.
 6. Lean checks bit-vector facts with `bv_decide` and uses induction and
    descending ranks for histories and unbounded executions. The trusted
    base includes the extractors, CIRCT, wrapper checks and Lean's native
@@ -532,9 +567,11 @@ failed writes or faulty devices.
   four-state behavior, RVWMO, ISA execution and whole-SoC equivalence
   are outside the claims.
 
-Run `make verify-private-cache` for BOOM-64 and mutations of the linked
+Run `make -j4 verify-private-cache` for BOOM-64 and mutations of the linked
 wrapper, D grant, FIFO, crossbar, MSHR, data RAM, permission, probe interlock
-and refill logic. The [two-hart RTL test](../tests/boom_competing.sv) in
+and refill logic. Every suite uses its own temporary directory. The
+shared product is built once. Omit `-j4` to run suites sequentially.
+The [two-hart RTL test](../tests/boom_competing.sv) in
 `make check-chipyard-native-systems` alternates writers for eight turns.
 It checks the sender and all 60 dirty beats for two lines that alias in
 the directory and L1 set, observes concurrent acquisitions by different

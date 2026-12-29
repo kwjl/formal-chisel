@@ -1,5 +1,6 @@
 """Check actual private BOOM metadata paths and require localized counterexamples."""
 
+import json
 import os
 import re
 import subprocess
@@ -10,7 +11,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
 
-from permission_proof import certificate
+from fabric_proof import FORMAL, module_proof
+
+
+def certificate(out):
+    binding = json.loads((FORMAL / "modules.json").read_text())["Permission"]
+    return module_proof(out, "Permission", binding)
 
 
 def mutate(sv, module, before, after):
@@ -88,22 +94,16 @@ def test(out, sv):
     for edit in mutations.values():
         broken = mutate(broken, *edit)
     check(out, broken, mutations.keys())
-    for before, after in (
+    for before, after, goal in (
         (
             ".io_meta_write_ready         (_metaWriteArb_io_in_1_ready),",
             ".io_meta_write_ready (_metaWriteArb_io_in_0_ready),",
+            "metadata_step",
         ),
-        ("(s2_tag_match_way_0),", "(8'h00),"),
+        ("(s2_tag_match_way_0),", "(8'h00),", "lookup"),
     ):
         broken = mutate(sv, dc, before, after)
-        (out / "BoomTile.sv").write_text(broken)
-        try:
-            certificate(out)
-        except ValueError as exc:
-            if "expected .io_" not in str(exc):
-                raise
-        else:
-            raise AssertionError(f"unchecked probe pin {before}")
+        check(out, broken, [goal])
 
 
 if __name__ == "__main__":

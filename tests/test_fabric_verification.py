@@ -38,6 +38,7 @@ class VerificationTest(unittest.TestCase):
             inputs = system._fabric_inputs(system.HERE, ["rocket", "boom"], 8, {})
             inputs["NativePlatform.sv"] = b"shared cache"
             inputs["NativeSystem.sv"] = b"system"
+            inputs["NativeDevices.sv"] = b"devices"
             inputs["BoomTile.sv"] = b"tile"
             inputs["RocketTile.sv"] = b"rocket"
             for name, data in inputs.items():
@@ -79,6 +80,7 @@ class VerificationTest(unittest.TestCase):
             ("NativeMemory.sv", "modified"),
             ("NativePlatform.sv", "modified"),
             ("NativeSystem.sv", "modified"),
+            ("NativeDevices.sv", "modified"),
             ("BoomTile.sv", "modified"),
             ("RocketTile.sv", "modified"),
             (

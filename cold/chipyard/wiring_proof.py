@@ -1,4 +1,4 @@
-"""Elaborate NativeSystem named connections into the Lean cycle function."""
+"""Check wrapper structure and translate the emitted NativeSystem wiring via CIRCT."""
 
 import json
 import re
@@ -136,7 +136,7 @@ def certificate(out):
     )
     master = named(sv, rf"NativeMemory #\(\.DEPTH\({depth}\)\) master")
     platform = named(sv, "NativePlatform platform")
-    ready = re.sub(r"\s+", "", single(sv, r"^  assign ready = ([^;]+);$"))
+    single(sv, r"^  assign ready = ([^;]+);$")
     # Only permit the one logic gate and one assignment driving the
     # response path. Inputs such as device data are external cut points.
     driven = re.findall(r"\bassign\s+(\w+)", sv)
@@ -178,102 +178,128 @@ def certificate(out):
     )
     for pins in (master, platform):
         require(pins["clock"] == "clock" and pins["reset"] == "reset", "clock/reset")
-    # Resolve inputs by their connected net. The only strings copied to
-    # Lean are fixed expressions from this table, never raw RTL.
-    nets = {s: "d." + s for s in ("valid", "address", "wmask", "wdata", "tag")}
-    nets.update(
-        {
-            "reset": "rst",
-            "1'b0": "false",
-            "device_error": "d.deviceError",
-            "device_rdata": "d.deviceData",
-        }
-    )
-
-    def drive(net, value):
-        require(net not in nets and re.fullmatch(r"\w+", net), "driver " + net)
-        nets[net] = value
-
-    def read(net):
-        if net.endswith("&&!pause"):
-            return f"({read(net[:-8])} && !{read('pause')})"
-        require(net in nets, "undriven " + net)
-        return nets[net]
-
-    code = ["  let i0 := { d.external with clock := true, reset := rst }"]
-    for port in ("ready", "resp_valid", "resp_tag", "resp_data", "resp_error"):
-        drive(master["io_" + port], f"(Memory.io_{port} x.q i0)")
-    code.append(
-        "  let b0 : Responses.Inputs := {\n    clock := true, reset := rst, ready := false,"
-    )
-    code.append("    mem_valid := false, rdata := 0, error := false,")
-    code.append(
-        "    "
-        + ",\n    ".join(
-            f"{p} := {read(p)}"
-            for p in [
-                "valid",
-                "address",
-                "wmask",
-                "tag",
-                "mem_resp_valid",
-                "mem_resp_tag",
-                "mem_resp_data",
-                "mem_resp_error",
-            ]
-        )
-        + " }"
-    )
-    for p in ("pause", "refill_address", "refill_valid"):
-        drive(p, f"(Responses.{p} x.r b0)")
-    cpins = {
-        "reset": "reset",
-        "valid": "io_valid",
-        "addr": "io_address",
-        "mask": "io_wmask",
-        "memReady": "io_mem_ready",
-        "memError": "io_mem_error",
-        "data": "io_mem_rdata",
-        "fill": "io_refill_valid",
-        "returning": "io_refill_address",
-        "deviceData": "io_device_rdata",
-        "deviceError": "io_device_error",
-    }
-    cache = {k: read(platform[p]) for k, p in cpins.items()}
-    for p in ("reset", "valid", "memReady", "memError", "fill"):
-        cache[p] = "BitVec.ofBool " + cache[p]
-    cache.update(bootData="d.rom", writeData=read(master["io_wdata"]))
-    code.append(
-        "  let c : Cache.Inputs := {\n    "
-        + ",\n    ".join(f"{k} := {v}" for k, v in cache.items())
-        + " }"
-    )
-    code.append("  let y := Cache.ports x.s c")
-    for pin, name in (
-        ("ready", "ready"),
-        ("error", "error"),
-        ("mem_valid", "memValid"),
-    ):
-        drive(platform["io_" + pin], f"(decide (y.{name} = 1))")
-    drive(platform["io_rdata"], "y.rdata")
-    drive("ready", read(ready))
-    code.append(
-        "  let b := { b0 with\n    "
-        + ",\n    ".join(
-            f"{k} := {read(k)}" for k in ("ready", "mem_valid", "error", "rdata")
-        )
-        + " }"
-    )
-    drive("mem_resp_ready", "(Responses.mem_resp_ready x.r b)")
-    code.append(
-        "  let i := { i0 with\n    "
-        + ",\n    ".join(
-            f"io_{k} := {read(master['io_' + k])}"
-            for k in ("valid", "address", "wmask", "wdata", "tag", "resp_ready")
-        )
-        + " }"
-    )
-    code.append("  ⟨c,b,i⟩")
     template = (FORMAL / "Wiring.lean.in").read_text()
     paths = routes(out, sv, bus, {"sources": sources, "wt": int(param[3], 16)})
-    return template.replace("@nets@", "\n".join(code)).replace("@routes@", paths)
+    return template.replace("@nets@", netlist(out, sv, bus)).replace("@routes@", paths)
+
+
+def netlist(out, sv, bus):
+    from comb_proof import extract
+    from native_system import TILE_NAMES, adapter_master, manager_ports
+
+    # The leaf transitions are checked separately. Bind the actual
+    # declarations so Slang resolves all wildcard ports and parameters.
+    # Exclude only external adapter groups that match the negotiated
+    # pin map byte for byte. They terminate on the tile side of manager,
+    # outside all five views. A changed binding fails before removal.
+
+    names = [
+        "NativeMemory",
+        "NativeFabric",
+        "NativeResponses",
+        "NativePlatform",
+        "NativeDevices",
+    ]
+    for i, kind in enumerate(bus["tiles"]):
+        if kind in bus.get("adapters", {}):
+            actual = adapter_master(
+                bus["adapters"][kind], i, bus["edges"][i], manager_ports(out), True
+            )
+            require(sv.count(actual) == 1, "adapter " + kind)
+            sv = sv.replace(actual, "")
+        elif kind in TILE_NAMES:
+            names.append(TILE_NAMES[kind])
+        else:
+            raise ValueError("Unsupported tile " + kind)
+    for name in dict.fromkeys(names):
+        text = re.sub(r"//[^\n]*", "", (out / (name + ".sv")).read_text())
+        sv += "\n" + single(text, rf"^module\s+{name}\b[^;]+;") + "\nendmodule\n"
+    device = {"devices.rdata": 128, "devices.error": 1}
+    if "peripheral" in bus:
+        # The MMIO response may be selected by a wrapper mux. Keep the
+        # mux in place and preserve the post-mux external cut by name.
+        name = bus["peripheral"]["top"]
+        require(re.fullmatch(r"[A-Za-z_]\w*", name), "peripheral name")
+        sv += f"""
+module {name}(input clock, reset, io_valid, input [11:0] io_address,
+  input [127:0] io_wdata, input [15:0] io_wmask,
+  output [127:0] io_rdata, output io_error);
+endmodule
+"""
+        device = {"device_rdata": 128, "device_error": 1}
+
+    def pins(inst, **widths):
+        return {inst + "." + key: width for key, width in widths.items()}
+
+    command = pins("manager", valid=1, address=32, wmask=16, tag=4)
+    response = pins(
+        "master", io_resp_valid=1, io_resp_tag=4, io_resp_data=128, io_resp_error=1
+    )
+    b = {"reset": 1} | command | response
+    bo = pins(
+        "responses",
+        reset=1,
+        valid=1,
+        address=32,
+        wmask=16,
+        tag=4,
+        mem_resp_valid=1,
+        mem_resp_tag=4,
+        mem_resp_data=128,
+        mem_resp_error=1,
+    )
+    c = (
+        {"reset": 1}
+        | pins("manager", valid=1, address=32, wmask=16, wdata=128)
+        | pins("responses", pause=1, refill_valid=1, refill_address=32)
+        | pins("master", io_ready=1, io_resp_data=128)
+        | device
+    )
+    co = pins(
+        "platform",
+        reset=1,
+        io_valid=1,
+        io_address=32,
+        io_wmask=16,
+        io_refill_valid=1,
+        io_refill_address=32,
+        io_mem_ready=1,
+        io_mem_rdata=128,
+        io_mem_error=1,
+        io_device_rdata=128,
+        io_device_error=1,
+    ) | pins("master", io_wdata=128)
+    f = pins("platform", io_ready=1, io_mem_valid=1, io_error=1, io_rdata=128) | pins(
+        "responses", pause=1
+    )
+    fo = pins("responses", ready=1, mem_valid=1, error=1, rdata=128) | pins(
+        "manager", ready=1
+    )
+    m = (
+        {"reset": 1}
+        | pins("platform", io_mem_valid=1)
+        | pins("manager", address=32, wmask=16, wdata=128, tag=4)
+        | pins("responses", mem_resp_ready=1)
+    )
+    mo = pins(
+        "master",
+        reset=1,
+        io_valid=1,
+        io_address=32,
+        io_wmask=16,
+        io_wdata=128,
+        io_tag=4,
+        io_resp_ready=1,
+    )
+    reply = {"resp_valid": 1, "resp_tag": 4, "resp_data": 128, "resp_error": 1}
+    views = [
+        ("responseHW", b, bo),
+        ("cacheHW", c, co),
+        ("feedbackHW", f, fo),
+        ("masterHW", m, mo),
+        ("replyHW", pins("responses", **reply), pins("manager", **reply)),
+    ]
+    name, inputs, outputs = views[0]
+    return extract(
+        sv, "NativeSystem", inputs, outputs, name, slice=True, views=views[1:]
+    )

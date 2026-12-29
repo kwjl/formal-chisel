@@ -10,7 +10,52 @@ set_option maxHeartbeats 2000000
 scoped macro "tag_decide" : tactic =>
   `(tactic| bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening)
 
--- CONES
+@logic@
+
+-- Hoisting closed subexpressions of these single-use SAT certificates
+-- adds compiled declarations and inflates the .olean. The generated RTL
+-- functions above retain the default code generation settings.
+set_option compiler.extract_closed false
+
+-- The array's ready signal depends only on the reset counter, so the
+-- actual arbiter and RAM can be evaluated in that order at a clock edge.
+theorem ram_ready (rst rv wv : BitVec 1) (ri wi row addr : BitVec 6)
+    (we : BitVec 8) (coh : BitVec 2) (tag : BitVec 20) (cnt : BitVec 7)
+    (en mode : BitVec 1) (old other : BitVec 176) :
+    (metaRAM rst rv ri wv wi we coh tag row other cnt addr en mode old).2.1 =
+      BitVec.ofBool (cnt.getLsbD 6) := by rfl
+
+theorem reset_pins (rst : BitVec 1) : resetPinsHW rst = (rst,rst) := by rfl
+
+def tagPort (mv : BitVec 1) (mi : BitVec 6) (mw : BitVec 8) (mc : BitVec 2)
+    (mt : BitVec 20) (pv : BitVec 1) (pi : BitVec 6) (pw : BitVec 8)
+    (pc : BitVec 2) (pt : BitVec 20) (rst rd : BitVec 1) (idx row : BitVec 6)
+    (other : BitVec 176) (cnt : BitVec 7) (addr : BitVec 6) (en mode : BitVec 1)
+    (old : BitVec 176) :=
+  let (a,b,reset,v,i,w,c,t) :=
+    writePinsHW mv mi mw mc mt pv pi pw pc pt (BitVec.ofBool (cnt.getLsbD 6)) rst
+  let (r,_,c0,t0,c1,t1,c2,t2,c3,t3,c4,t4,c5,t5,c6,t6,c7,t7,n,q,e,m,x) :=
+    metaRAM reset rd idx v i w c t row other cnt addr en mode old
+  let packed := c7 ++ t7 ++ c6 ++ t6 ++ c5 ++ t5 ++ c4 ++ t4 ++
+    c3 ++ t3 ++ c2 ++ t2 ++ c1 ++ t1 ++ c0 ++ t0
+  (a,b,r,packed,n,q,e,m,x)
+
+-- The D inputs of the S2 registers, followed by the actual probe pins.
+def lookupHW (r : BitVec 176) (addr : BitVec 40) (kind : BitVec 3)
+    (replay wb mshr : BitVec 8) :=
+  let (w,k,a,b,c,d,e,f,g,h) := sampleHW
+    (r.extractLsb' 20 2) (r.extractLsb' 0 20)
+    (r.extractLsb' 42 2) (r.extractLsb' 22 20)
+    (r.extractLsb' 64 2) (r.extractLsb' 44 20)
+    (r.extractLsb' 86 2) (r.extractLsb' 66 20)
+    (r.extractLsb' 108 2) (r.extractLsb' 88 20)
+    (r.extractLsb' 130 2) (r.extractLsb' 110 20)
+    (r.extractLsb' 152 2) (r.extractLsb' 132 20)
+    (r.extractLsb' 174 2) (r.extractLsb' 154 20)
+    addr kind replay wb mshr
+  let (ways,q) := sampleStateHW w a b c d e f g h
+  (ways,k,q)
+
 
 -- CIRCT indexes the ascending SV array in reverse packed order. The old
 -- read address and enable affect only the response, independently of the
@@ -31,8 +76,11 @@ theorem tag_readback (mv : BitVec 1) (mi : BitVec 6) (mw : BitVec 8) (mc : BitVe
       tagPort mv mi mw mc mt pv pi pw pc pt reset rd idx (63 - row) other cnt addr en mode old
     (n,a,b,c,e &&& ~~~w,q,v) = metadataHW mv mi mw mc mt pv pi pw pc pt old row reset rd idx cnt ∧
     (addr = row → en = 1 → mode = 0 → r = old) := by
-  dsimp only [metadataHW, tagPort]
-  exact ⟨rfl, by tag_decide⟩
+  dsimp only [metadataHW, tagPort, writePinsHW, metaRAM]
+  refine ⟨rfl, ?_⟩
+  intro haddr hen hmode
+  subst addr en mode
+  tag_decide
 
 structure Write where
   valid : BitVec 1
@@ -62,9 +110,10 @@ theorem priority (a b c d : Write) (r : BitVec 1) :
       c.valid c.idx c.way c.coh c.tag d.valid d.idx d.way d.coh d.tag r =
       (r, r &&& ~~~a.valid, r &&& ~~~(a.valid ||| b.valid),
        r &&& ~~~(a.valid ||| b.valid ||| c.valid), w.valid, w.idx, w.way, w.coh, w.tag) := by
-  cases a; cases b; cases c; cases d
-  dsimp only
-  split <;> (try split) <;> (try split) <;> simp only [selectHW, Prod.mk.injEq] <;> tag_decide
+  -- Project the winning write through the mux once for all grant cases.
+  simp only [selectHW, Prod.mk.injEq, apply_ite Write.valid, apply_ite Write.idx,
+    apply_ite Write.way, apply_ite Write.coh, apply_ite Write.tag]
+  tag_decide
 
 /-- Concurrent requests and reset sweep are included. readAddr matters only when
 readValid is asserted. In that case the memory holds and the registered read
@@ -87,7 +136,7 @@ theorem metadata_step (m p : Write) (old : BitVec 176) (row ridx : BitVec 6)
         if row = m.idx ∧ selected m.way k then m.coh ++ m.tag else cell old k
        else if p.valid = 1 ∧ row = p.idx ∧ selected p.way k then p.coh ++ p.tag
        else cell old k) := by
-  unfold step metadataHW tagPort cell selected
+  unfold step metadataHW tagPort writePinsHW metaRAM cell selected
   tag_decide
 
 /-- Any trace through the reset sweep. The first row contents are arbitrary,
@@ -163,7 +212,7 @@ theorem grant_authority (reset valid same pri sec secReady clear replay deq : Bi
 request type agree even in the presence of all other requesters. -/
 theorem read_request (ready replay probe wb data miss lsu resp data1 data2 : BitVec 1)
     (a b : BitVec 40) (idx wi mi : BitVec 6) (tag wt mt : BitVec 20) (wa : BitVec 12) :
-    let r := readHW ready replay a probe idx tag wb wi wt data wa miss mi mt lsu b resp data1 data2
+    let r := permissionReadHW ready replay a probe idx tag wb wi wt data wa miss mi mt lsu b resp data1 data2
     r.1 = (ready &&& ~~~replay) ∧
     (r.1 = 1 → probe = 1 →
       r.2.2.1 = 1 ∧ r.2.2.2.1 = idx ∧ r.2.2.2.2.1 = 1 ∧
@@ -171,7 +220,7 @@ theorem read_request (ready replay probe wb data miss lsu resp data1 data2 : Bit
     (r.2.1 = 1 → lsu = 1 →
       ready = 1 ∧ r.2.2.1 = 1 ∧ r.2.2.2.1 = b.extractLsb' 6 6 ∧
       r.2.2.2.2.1 = 4 ∧ r.2.2.2.2.2 = b) := by
-  unfold readHW
+  unfold permissionReadHW
   tag_decide
 
 /-- Every way of a normal lookup or probe compares a non-invalid cell
@@ -186,7 +235,7 @@ theorem lookup (r : BitVec 176) (addr : BitVec 40) (kind k : BitVec 3)
       (0#8 ++ line.extractLsb' 0 20) == addr.extractLsb' 12 28) ∧
     (v.1 = 0 → v.2.2 = 0) ∧
     (v.1 = 1#8 <<< k → v.2.2 = line.extractLsb' 20 2) := by
-  unfold lookupHW selected cell
+  unfold lookupHW sampleHW sampleStateHW selected cell
   tag_decide
 
 def allows (q : BitVec 2) (cmd : BitVec 5) : Bool :=

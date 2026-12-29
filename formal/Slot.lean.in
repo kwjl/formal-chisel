@@ -1,5 +1,70 @@
 namespace FabricRTL
-@definitions@
+@logic@
+
+structure Slot where
+  state_q : BitVec 4
+  base_q : BitVec 32
+  eviction_q : BitVec 1
+  write_op_q : BitVec 1
+  atomic_op_q : BitVec 6
+  beat_q : BitVec 2
+  last_q : BitVec 2
+  size_q : BitVec 4
+  response_q : BitVec 3
+  denied_q : BitVec 1
+  exclusive_q : BitVec 1
+  voluntary_q : BitVec 1
+  acquire_q : BitVec 1
+  acked_q : BitVec 1
+  probes_q : BitVec 1
+  invalidates_q : BitVec 1
+  payload_q : BitVec 128
+  mask_q : BitVec 16
+structure Pins where
+  reset : BitVec 1
+  take : BitVec 1
+  is_c : BitVec 1
+  clean_reply : BitVec 1
+  continuation : BitVec 1
+  chosen_entry : BitVec 1
+  valid : BitVec 1
+  ready : BitVec 1
+  mem_sel : BitVec 1
+  resp_valid : BitVec 1
+  resp_match : BitVec 1
+  resp_error : BitVec 1
+  ack : BitVec 1
+  selected : BitVec 1
+  d_accept : BitVec 1
+  probe_hit : BitVec 1
+  snooped : BitVec 1
+  cw : BitVec 1
+  stalled : BitVec 1
+  probes_pending : BitVec 1
+  inv_pending : BitVec 1
+  sc_pass : BitVec 1
+  corrupt : BitVec 1
+  targets : BitVec 1
+  aw : BitVec 1
+  WT : BitVec 1
+  op : BitVec 3
+  atomic : BitVec 6
+  sz : BitVec 4
+  addr : BitVec 32
+  data : BitVec 128
+  enables : BitVec 16
+  modified : BitVec 128
+
+def tick (s : Slot) (p : Pins) : Slot :=
+  let v := slotHW s.state_q s.base_q s.eviction_q s.write_op_q s.atomic_op_q s.beat_q s.last_q s.size_q s.response_q s.denied_q s.exclusive_q s.voluntary_q s.acquire_q s.acked_q s.probes_q s.invalidates_q s.payload_q s.mask_q
+    p.reset p.take p.is_c p.clean_reply p.continuation p.chosen_entry p.valid p.ready p.mem_sel p.resp_valid p.resp_match p.resp_error p.ack p.selected p.d_accept p.probe_hit p.snooped p.cw p.stalled p.probes_pending p.inv_pending p.sc_pass p.corrupt p.targets p.aw p.WT p.op p.atomic p.sz p.addr p.data p.enables p.modified 0
+  ⟨v.1, v.2.1, v.2.2.1, v.2.2.2.1, v.2.2.2.2.1, v.2.2.2.2.2.1, v.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
+
+def bank (s : Slot) (p : Pins) (k : BitVec 2) (old : BitVec 128 × BitVec 16) :=
+  let v := slotHW s.state_q s.base_q s.eviction_q s.write_op_q s.atomic_op_q s.beat_q s.last_q s.size_q s.response_q s.denied_q s.exclusive_q s.voluntary_q s.acquire_q s.acked_q s.probes_q s.invalidates_q old.1 old.2
+    p.reset p.take p.is_c p.clean_reply p.continuation p.chosen_entry p.valid p.ready p.mem_sel p.resp_valid p.resp_match p.resp_error p.ack p.selected p.d_accept p.probe_hit p.snooped p.cw p.stalled p.probes_pending p.inv_pending p.sc_pass p.corrupt p.targets p.aw p.WT p.op p.atomic p.sz p.addr p.data p.enables p.modified k
+  v.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+
 
 set_option maxHeartbeats 4000000
 set_option maxRecDepth 4096

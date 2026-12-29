@@ -9,7 +9,10 @@ conditions. The [local simulation theorem](../cold/sail/Stuttering.lean)
 covers arbitrary finite paths of a transition system satisfying its
 retirement contract. The supplied unbounded instance uses the emitted
 BOOM and Rocket ALU functions inside a two-instruction loop. Full-tile
-proofs of that contract remain open.
+proofs of that contract remain open. A separate [register-instruction
+proof](#register-instruction-refinement) connects decoder and execution
+logic from the mixed SoC to generated Sail actions for all ten RV64I
+register-register ALU operations.
 
 ## Reproduce the checks
 
@@ -117,6 +120,57 @@ paths that would overwrite the trace or program. Separate proof tests
 require Lean counterexamples after changing either ALU output or
 corrupting the first retirement-lane increment.
 
+## Register instruction refinement
+
+`make verify-sail` also checks ADD, SUB, SLL, SLT, SLTU, XOR, SRL, SRA,
+OR and AND on arbitrary 64-bit operands. This part uses the mixed
+product directly. It needs no input trace. The [view definitions](../cold/sail/IntegerViews.json)
+name the exact signals and widths. The generic CIRCT translator follows
+the hardware between these boundaries and writes
+`build/rvfi/IntegerViews.lean`. Python only supplies the view bindings
+and the two fault injections. The [Rocket observation wrapper](../cold/sail/RocketObserve.sv)
+concatenates existing ID wires for inspection outside the core.
+
+[IntegerHW](../cold/sail/IntegerHW.lean) quantifies over every 32-bit
+word with opcode `0x33` and the corresponding legal funct3 and funct7
+fields. This includes register aliases, x0, shifts with high source
+bits set and signed comparisons across the sign boundary.
+
+| Boundary | Lean checks | Open integration obligation |
+| --- | --- | --- |
+| BOOM DecodeUnit | Both source indices, destination, full-width ALU function, operand selectors and the ADD-from-x0 move flag | Non-interrupt, non-SFB input. The harness connects decoded fields to the execution unit directly. Rename, issue and transport of those fields are outside the slice. |
+| BOOM ALUUnit | Actual response data including move selection and the instantiated ALU | Supply uncompressed, non-SFB micro-ops and architectural operand values. The proof uses the x0 invariant from the reference register file. |
+| Rocket ID | Both integer source reads and integer write enabled. CSR, FP, JAL/JALR, memory, divide and AMO controls clear. | Pipeline acceptance, kill logic and transfer of the ALU control bits to EX remain open. |
+| Rocket EX | The operand muxes, bypass choices (zero, MEM, WB, cache), ALU input pins and ALU output | The EX registers are explicit inputs. Supply full width, register operands, the matching function and source values corresponding to the architectural register file. |
+
+[IntegerStep](../cold/sail/IntegerStep.lean) proves that the generated
+`encdec_forwards` encoder reproduces every word in scope. It reduces
+the generated `execute` and `execute_RTYPE` actions to reads and a
+successful write of the translated hardware result, including the
+discarded write to x0. The `sequence_ok` theorem composes arbitrary
+finite lists of these operations. It carries the register file forward
+after each instruction, using a reference register-file harness for
+BOOM and unforwarded EX operands for Rocket. The single-step Rocket
+lemma separately permits forwarding when the chosen values equal
+the architectural sources.
+
+[IntegerDecoder](../cold/sail/IntegerDecoder.lean) factors the generated
+backwards decoder using definitional equality. It proves dispatch for
+every encoding in scope. Four ADD encodings with rd and rs1 equal to x0
+and rs2 in x2 through x5 select higher-priority Zihintntl hints. The
+proof checks that the generated hints retire without a register write,
+agreeing with the discarded ADD result. For the other encodings the
+decoder returns the exact R-type instruction.
+The [register_program theorem](../cold/sail/IntegerChecks.lean)
+covers every finite sequence of the ten operations. It starts from
+`setupState` with arbitrary register contents subject to x0, runs the
+generated decoder and dispatcher, and advances PC and nextPC by four
+after each operation.
+It feeds the words directly, so instruction fetch, hazard selection
+and actual retirement are outside this proof. The same file checks
+two freshly translated RTL mutations that route rs2 to the left
+operand. Lean verifies that ADD(1,2) changes from 3 to 4 in both cores.
+
 ## Proof chain and assumptions
 
 1. The [generic translator](../cold/direct/README.md#translating-circt-modules-to-lean) imports SystemVerilog
@@ -133,8 +187,9 @@ corrupting the first retirement-lane increment.
    [Refinement](../cold/sail/Refinement.lean) specializes Sail's decoded
    register and immediate instruction actions for ADD, SUB, XOR, OR,
    AND and ADDI. Register indices and operand values are arbitrary.
-   The result assumes the correct operands and control signals reach the
-   ALU. The decode, bypass and commit networks still need their own proof.
+   The standalone ALU result assumes correct operands and control signals.
+   The [register proof](#register-instruction-refinement) checks additional
+   decoding and bypass logic in the mixed product.
 3. [RVFI](RVFI.lean) checks nonempty, contiguous observations, field
    validity and exact list equality. Its `extend` function is also used
    by the BOOM hit, miss and forwarding proofs. The generated

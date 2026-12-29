@@ -174,7 +174,8 @@ instance (q : Ports.State) (i : Ports.Pins) : Decidable (paid q i) := by
 private theorem ledger (q : Ports.State) (i : Ports.Pins) (rst : i.reset = 0) :
     bit ((Ports.step q i).b_active_q = 1 ∧ (Ports.step q i).b_sent_q = 1) + bit (paid q i) =
     bit (q.b_active_q = 1 ∧ q.b_sent_q = 1) + bit (fire q i) := by
-  dsimp only [paid,Ports.served, Ports.selected, Ports.done, Ports.reply, bit,fire, Ports.step,Ports.ports, Ports.portHW]
+  dsimp only [paid,Ports.served, Ports.selected, Ports.done, Ports.reply, bit,fire, Ports.step,Ports.ports, Ports.portHW,
+      Ports.portStepHW, Ports.probeMatchHW, Ports.handshakeHW]
   slot_decide
 
 private theorem account (z : Network) (h : Client) (n : Nat) :

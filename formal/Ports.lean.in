@@ -3,7 +3,7 @@ namespace NativeSystem.Ports
 
 abbrev Index := BitVec @ptr@
 abbrev Mask := BitVec @depth@
-@cones@
+@logic@
 
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 4096
@@ -14,6 +14,19 @@ scoped macro "port_decide" : tactic =>
   `(tactic| bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening)
 
 def pressed (mask : Mask) (i : Index) : Prop := (mask >>> i).getLsbD 0 = true
+
+-- The winning C hart supplies its registered probe and handshake bits to
+-- one shared line comparator. Only this hart's cw can retire its probe.
+def crossHW (ba sent ia da reset br ir dr ack same : BitVec 1) (b j : Index) :=
+  let (_,_,_,bf,ifire,dfire) := handshakeHW ba sent ia da reset br ir dr
+  let matched := probeMatchHW ba sent bf same
+  (probeHitHW ack matched b j, ifire, dfire)
+
+def portHW (b i d : Index) (ba sent ia da reset br ir dr take ack same cw : BitVec 1)
+    (bm im dm : Mask) (beat last : BitVec 2) :=
+  let (_,_,_,bf,_,_) := handshakeHW ba sent ia da reset br ir dr
+  portStepHW b i d ba sent ia da reset br ir dr take ack (probeMatchHW ba sent bf same)
+    cw bm im dm beat last
 
 -- Exact pointwise predicates, including the COMPLETE-only request mask,
 -- delivery through DELIVER, and comparison of all four E sink bits.
@@ -55,7 +68,7 @@ theorem handshake (ba sent ia da reset br ir dr ack same : BitVec 1) (b j : Inde
     (c.1 = 1 ↔ ack = 1 ∧ same = 1 ∧ ba = 1 ∧ b = j ∧ (sent = 1 ∨ br = 1)) ∧
     (c.2.1 = 1 ↔ ia = 1 ∧ ir = 1) ∧
     (da = 1 → c.2.2 = dr) := by
-  unfold crossHW Index at *
+  dsimp only [crossHW,handshakeHW,probeMatchHW,probeHitHW,Index] at *
   port_decide
 
 theorem entry_ok (collecting free : Mask) :
@@ -193,7 +206,8 @@ theorem rules (s : State) (p : Pins) (j : Index) :
       Rules .b s p n j ∧ Rules .i s p n j ∧ Rules .d s p n j ∧ Rules .m s p n j) := by
   unfold Rules served
   simp only [selected, busy, requests, previous, done, reply]
-  unfold step ports memory portHW memoryHW rotateHW
+  unfold step ports memory
+  dsimp only [portHW,portStepHW,handshakeHW,probeMatchHW,memoryHW,rotateHW]
   unfold Mask Index at *
   port_decide
 

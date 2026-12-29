@@ -1,0 +1,33 @@
+@logic@
+
+-- Check an issued first beat. The command also drives the actual parent
+-- source reservation, TileLink registers and response allocation controls.
+def issue : Issue := fun wt wr lk a sz burst op mask data len last =>
+  commandHW wt wr lk a sz burst op mask data len last 1 0
+
+set_option maxHeartbeats 1000000 in
+set_option maxRecDepth 8192 in
+theorem request_correct : IssuesAtomics issue := by
+  unfold IssuesAtomics
+  intro wr lk a sz burst op data hk hram hsz hb ha
+  unfold supported at hk
+  unfold issue commandHW axiStrobe strobes
+  bv_decide
+
+theorem writeback_correct : AtomicWrites issue modified :=
+  atomic_writes request_correct modified_correct
+
+set_option maxHeartbeats 1000000 in
+set_option maxRecDepth 8192 in
+theorem only_valid : OnlyValid issue := by
+  unfold OnlyValid
+  intro wt wr lk a sz burst op data mask len last hk ha
+  unfold issue commandHW at ha
+  unfold supported axiStrobe
+  bv_decide
+
+theorem reply_correct : DecodesReply reply := by
+  unfold DecodesReply
+  intros
+  unfold reply
+  bv_decide

@@ -19,7 +19,7 @@ theorem earlier (s : Hazard.HState) (i : Hazard.HInputs) (k : BitVec 2)
     (rst : i.reset = 0) (ok : Hazard.legal s) (op : Hazard.Grant s i)
     (new : covered (Hazard.hStep s i) k) :
     write s i k ∨ covered s k := by
-  dsimp only [Hazard.legal,Hazard.Grant,covered,write,Hazard.hStep] at *
+  dsimp only [Hazard.legal,Hazard.Grant,covered,write,Hazard.hStep, Hazard.hStepHW] at *
   slot_decide
 
 variable {a : Address} {z : Network} {h : Client} {c : Cache a}
@@ -33,7 +33,7 @@ private theorem entered (s : Hazard.HState) (i : Hazard.HInputs) (v p : BitVec 4
     (Hazard.hStep s i).req_addr = s.req_addr ∧
       (s.state = 3 ∨ (s.state = 2 ∧ i.io_mem_grant_valid = 1 ∧
         (ReplyPath.ack s i v p).2.2.2.2 = 1)) := by
-  dsimp only [Hazard.legal,Hazard.Grant,Hazard.hStep,ReplyPath.ack,ReplyPath.ackHW] at *
+  dsimp only [Hazard.legal,Hazard.Grant,Hazard.hStep, Hazard.hStepHW,ReplyPath.ack,ReplyPath.ackHW] at *
   slot_decide
 
 def acquired (t : Nat) (m : Lane) :=

@@ -1,5 +1,6 @@
 """Require concrete counterexamples for competing BOOM installation mutations."""
 
+import json
 import os
 import re
 import subprocess
@@ -9,7 +10,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
-from hazard_proof import modules
+from fabric_proof import FORMAL, module_proof
+
+
+def modules(out):
+    binding = json.loads((FORMAL / "modules.json").read_text())["HazardBits"]
+    return {
+        "HazardBits.lean": module_proof(out, "HazardBits", binding),
+        "Hazard.lean": (FORMAL / "Hazard.lean.in").read_text(),
+    }
 
 
 def mutate(sv, name, before, after):
@@ -29,14 +38,16 @@ def test(product, out):
     dc, mf, ms = "BoomNonBlockingDCache", "BoomMSHRFile", "BoomMSHR"
     for edit in [
         (dc, "(s2_req_0_addr),", "(s1_req_0_addr),"),
-        (mf, "(_mshrs_2_io_idx_bits),", "(_mshrs_1_io_idx_bits),"),
         (dc, "(_mshrs_io_probe_rdy),", "(_prober_io_req_ready),"),
+        (mf, "(_mshrs_2_io_idx_bits),", "(_mshrs_1_io_idx_bits),"),
     ]:
         src.write_text(mutate(tile, *edit))
         try:
             modules(out)
         except ValueError as err:
-            if "expected .io_" not in str(err):
+            if not any(
+                k in str(err) for k in ("undeclared slice", "undriven observed wire")
+            ):
                 raise
         else:
             raise AssertionError("accepted bad wiring " + edit[1])
@@ -68,6 +79,10 @@ def test(product, out):
     for edit in faults.values():
         tile = mutate(tile, *edit)
     src.write_text(tile)
+    counterexamples(out, faults)
+
+
+def counterexamples(out, faults):
     code = modules(out)["HazardBits.lean"]
     path = out / "HazardBits.lean"
     path.write_text(code)

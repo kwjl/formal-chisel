@@ -1,7 +1,87 @@
 // Read-only hierarchical observations preserve named combinational cuts.
 // CIRCT traces the actual registers and module pins separately. The names
 // of observed nets are declared in formal/modules.json, in Lean argument order.
-module TagLSU(input clock, output [76:0] observe);
+module TagLSU(input clock, output [76:0] observe,
+    output [0:0] tap_send_iresp,
+    output [0:0] tap_send_fresp,
+    output [0:0] tap_wb_ldst_forward_valid_0,
+    output [15:0] tap_iresp_0_bits_uop_br_mask,
+    output [63:0] tap__GEN_1287,
+    output [0:0] tap_addr_matches_0_0,
+    output [0:0] tap_addr_matches_0_1,
+    output [0:0] tap_addr_matches_0_2,
+    output [0:0] tap_addr_matches_0_3,
+    output [0:0] tap_addr_matches_0_4,
+    output [0:0] tap_addr_matches_0_5,
+    output [0:0] tap_addr_matches_0_6,
+    output [0:0] tap_addr_matches_0_7,
+    output [0:0] tap_addr_matches_0_8,
+    output [0:0] tap_addr_matches_0_9,
+    output [0:0] tap_addr_matches_0_10,
+    output [0:0] tap_addr_matches_0_11,
+    output [0:0] tap_addr_matches_0_12,
+    output [0:0] tap_addr_matches_0_13,
+    output [0:0] tap_addr_matches_0_14,
+    output [0:0] tap_addr_matches_0_15,
+    output [0:0] tap_addr_matches_0_16,
+    output [0:0] tap_addr_matches_0_17,
+    output [0:0] tap_addr_matches_0_18,
+    output [0:0] tap_addr_matches_0_19,
+    output [0:0] tap_addr_matches_0_20,
+    output [0:0] tap_addr_matches_0_21,
+    output [0:0] tap_addr_matches_0_22,
+    output [0:0] tap_addr_matches_0_23,
+    output [0:0] tap_age_matches_0_0,
+    output [0:0] tap_age_matches_0_1,
+    output [0:0] tap_age_matches_0_2,
+    output [0:0] tap_age_matches_0_3,
+    output [0:0] tap_age_matches_0_4,
+    output [0:0] tap_age_matches_0_5,
+    output [0:0] tap_age_matches_0_6,
+    output [0:0] tap_age_matches_0_7,
+    output [0:0] tap_age_matches_0_8,
+    output [0:0] tap_age_matches_0_9,
+    output [0:0] tap_age_matches_0_10,
+    output [0:0] tap_age_matches_0_11,
+    output [0:0] tap_age_matches_0_12,
+    output [0:0] tap_age_matches_0_13,
+    output [0:0] tap_age_matches_0_14,
+    output [0:0] tap_age_matches_0_15,
+    output [0:0] tap_age_matches_0_16,
+    output [0:0] tap_age_matches_0_17,
+    output [0:0] tap_age_matches_0_18,
+    output [0:0] tap_age_matches_0_19,
+    output [0:0] tap_age_matches_0_20,
+    output [0:0] tap_age_matches_0_21,
+    output [0:0] tap_age_matches_0_22,
+    output [0:0] tap_age_matches_0_23,
+    output [23:0] tap_fast_stq_valids,
+    output [7:0] tap_mask_union,
+    output [7:0] tap_mask_union_1,
+    output [7:0] tap_mask_union_2,
+    output [7:0] tap_mask_union_3,
+    output [7:0] tap_mask_union_4,
+    output [7:0] tap_mask_union_5,
+    output [7:0] tap_mask_union_6,
+    output [7:0] tap_mask_union_7,
+    output [7:0] tap_mask_union_8,
+    output [7:0] tap_mask_union_9,
+    output [7:0] tap_mask_union_10,
+    output [7:0] tap_mask_union_11,
+    output [7:0] tap_mask_union_12,
+    output [7:0] tap_mask_union_13,
+    output [7:0] tap_mask_union_14,
+    output [7:0] tap_mask_union_15,
+    output [7:0] tap_mask_union_16,
+    output [7:0] tap_mask_union_17,
+    output [7:0] tap_mask_union_18,
+    output [7:0] tap_mask_union_19,
+    output [7:0] tap_mask_union_20,
+    output [7:0] tap_mask_union_21,
+    output [7:0] tap_mask_union_22,
+    output [7:0] tap_mask_union_23,
+    output [7:0] tap__lcam_mask_mask_T_14,
+    output [4:0] tap_logic_io_youngest);
   LSU dut(.clock(clock));
   assign observe[0] = dut.s0_kills_0;
   assign observe[1] = dut.dmem_req_0_valid;
@@ -80,13 +160,95 @@ module TagLSU(input clock, output [76:0] observe);
   assign observe[74] = dut._GEN_996;
   assign observe[75] = dut._GEN_997;
   assign observe[76] = dut.lcam_younger_load_mask_0_0;
+  assign tap_send_iresp = dut.send_iresp;
+  assign tap_send_fresp = dut.send_fresp;
+  assign tap_wb_ldst_forward_valid_0 = dut.wb_ldst_forward_valid_0;
+  assign tap_iresp_0_bits_uop_br_mask = dut.iresp_0_bits_uop_br_mask;
+  assign tap__GEN_1287 = dut._GEN_1287;
+  assign tap_addr_matches_0_0 = dut.addr_matches_0_0;
+  assign tap_addr_matches_0_1 = dut.addr_matches_0_1;
+  assign tap_addr_matches_0_2 = dut.addr_matches_0_2;
+  assign tap_addr_matches_0_3 = dut.addr_matches_0_3;
+  assign tap_addr_matches_0_4 = dut.addr_matches_0_4;
+  assign tap_addr_matches_0_5 = dut.addr_matches_0_5;
+  assign tap_addr_matches_0_6 = dut.addr_matches_0_6;
+  assign tap_addr_matches_0_7 = dut.addr_matches_0_7;
+  assign tap_addr_matches_0_8 = dut.addr_matches_0_8;
+  assign tap_addr_matches_0_9 = dut.addr_matches_0_9;
+  assign tap_addr_matches_0_10 = dut.addr_matches_0_10;
+  assign tap_addr_matches_0_11 = dut.addr_matches_0_11;
+  assign tap_addr_matches_0_12 = dut.addr_matches_0_12;
+  assign tap_addr_matches_0_13 = dut.addr_matches_0_13;
+  assign tap_addr_matches_0_14 = dut.addr_matches_0_14;
+  assign tap_addr_matches_0_15 = dut.addr_matches_0_15;
+  assign tap_addr_matches_0_16 = dut.addr_matches_0_16;
+  assign tap_addr_matches_0_17 = dut.addr_matches_0_17;
+  assign tap_addr_matches_0_18 = dut.addr_matches_0_18;
+  assign tap_addr_matches_0_19 = dut.addr_matches_0_19;
+  assign tap_addr_matches_0_20 = dut.addr_matches_0_20;
+  assign tap_addr_matches_0_21 = dut.addr_matches_0_21;
+  assign tap_addr_matches_0_22 = dut.addr_matches_0_22;
+  assign tap_addr_matches_0_23 = dut.addr_matches_0_23;
+  assign tap_age_matches_0_0 = dut.age_matches_0_0;
+  assign tap_age_matches_0_1 = dut.age_matches_0_1;
+  assign tap_age_matches_0_2 = dut.age_matches_0_2;
+  assign tap_age_matches_0_3 = dut.age_matches_0_3;
+  assign tap_age_matches_0_4 = dut.age_matches_0_4;
+  assign tap_age_matches_0_5 = dut.age_matches_0_5;
+  assign tap_age_matches_0_6 = dut.age_matches_0_6;
+  assign tap_age_matches_0_7 = dut.age_matches_0_7;
+  assign tap_age_matches_0_8 = dut.age_matches_0_8;
+  assign tap_age_matches_0_9 = dut.age_matches_0_9;
+  assign tap_age_matches_0_10 = dut.age_matches_0_10;
+  assign tap_age_matches_0_11 = dut.age_matches_0_11;
+  assign tap_age_matches_0_12 = dut.age_matches_0_12;
+  assign tap_age_matches_0_13 = dut.age_matches_0_13;
+  assign tap_age_matches_0_14 = dut.age_matches_0_14;
+  assign tap_age_matches_0_15 = dut.age_matches_0_15;
+  assign tap_age_matches_0_16 = dut.age_matches_0_16;
+  assign tap_age_matches_0_17 = dut.age_matches_0_17;
+  assign tap_age_matches_0_18 = dut.age_matches_0_18;
+  assign tap_age_matches_0_19 = dut.age_matches_0_19;
+  assign tap_age_matches_0_20 = dut.age_matches_0_20;
+  assign tap_age_matches_0_21 = dut.age_matches_0_21;
+  assign tap_age_matches_0_22 = dut.age_matches_0_22;
+  assign tap_age_matches_0_23 = dut.age_matches_0_23;
+  assign tap_fast_stq_valids = dut.fast_stq_valids;
+  assign tap_mask_union = dut.mask_union;
+  assign tap_mask_union_1 = dut.mask_union_1;
+  assign tap_mask_union_2 = dut.mask_union_2;
+  assign tap_mask_union_3 = dut.mask_union_3;
+  assign tap_mask_union_4 = dut.mask_union_4;
+  assign tap_mask_union_5 = dut.mask_union_5;
+  assign tap_mask_union_6 = dut.mask_union_6;
+  assign tap_mask_union_7 = dut.mask_union_7;
+  assign tap_mask_union_8 = dut.mask_union_8;
+  assign tap_mask_union_9 = dut.mask_union_9;
+  assign tap_mask_union_10 = dut.mask_union_10;
+  assign tap_mask_union_11 = dut.mask_union_11;
+  assign tap_mask_union_12 = dut.mask_union_12;
+  assign tap_mask_union_13 = dut.mask_union_13;
+  assign tap_mask_union_14 = dut.mask_union_14;
+  assign tap_mask_union_15 = dut.mask_union_15;
+  assign tap_mask_union_16 = dut.mask_union_16;
+  assign tap_mask_union_17 = dut.mask_union_17;
+  assign tap_mask_union_18 = dut.mask_union_18;
+  assign tap_mask_union_19 = dut.mask_union_19;
+  assign tap_mask_union_20 = dut.mask_union_20;
+  assign tap_mask_union_21 = dut.mask_union_21;
+  assign tap_mask_union_22 = dut.mask_union_22;
+  assign tap_mask_union_23 = dut.mask_union_23;
+  assign tap__lcam_mask_mask_T_14 = dut._lcam_mask_mask_T_14;
+  assign tap_logic_io_youngest = dut.logic_io_youngest;
 endmodule
 
-module TagDCache(input clock, output [4:0] observe);
-  BoomNonBlockingDCache dut(.clock(clock));
-  assign observe[0] = dut.io_lsu_req_ready_0;
-  assign observe[1] = dut.wb_fire;
-  assign observe[2] = dut._s0_type_T_1;
-  assign observe[3] = dut._s0_send_resp_or_nack_T_1;
-  assign observe[4] = dut.s2_store_failed;
+module LoadReplyRam(
+    input clock,
+    input [1:0] readAddr, input [1:0] writeAddr,
+    input push, input [64:0] data, output [64:0] payload
+);
+  ram_4x65 ram(
+    .R0_addr(readAddr), .R0_en(1'b1), .R0_clk(clock), .R0_data(payload),
+    .W0_addr(writeAddr), .W0_en(push), .W0_clk(clock), .W0_data(data)
+  );
 endmodule

@@ -80,8 +80,8 @@ def check(product, temp):
             "sample",
         ),
         (
-            "if (!reset && take && !clean_reply && chosen_entry",
-            "if (take && !clean_reply && chosen_entry",
+            "if (!reset && capture)",
+            "if (capture)",
             "tag_output",
         ),
         (

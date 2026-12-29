@@ -11,6 +11,44 @@ abbrev Bit := BitVec 1
 abbrev Index := BitVec 5
 abbrev Mask := BitVec 24
 
+-- Trace each of the 24 address, age, data-valid and coverage tests to
+-- both instantiated priority encoders, including the common tail input.
+def coverage (bytes : Index → BitVec 8) (mask : BitVec 8) : Mask :=
+  let bit := fun i => BitVec.ofBool (bytes i == mask)
+  bit 23 ++ bit 22 ++ bit 21 ++ bit 20 ++ bit 19 ++ bit 18 ++
+  bit 17 ++ bit 16 ++ bit 15 ++ bit 14 ++ bit 13 ++ bit 12 ++
+  bit 11 ++ bit 10 ++ bit 9 ++ bit 8 ++ bit 7 ++ bit 6 ++
+  bit 5 ++ bit 4 ++ bit 3 ++ bit 2 ++ bit 1 ++ bit 0
+
+theorem match_inputs (addr older live dataValid : Mask) (tail : Index)
+    (bytes : Index → BitVec 8) (mask : BitVec 8) :
+    let bit := fun (m : Mask) i => m.extractLsb' i 1
+    let y := matchesHW
+      (bit addr 0) (bit addr 1) (bit addr 2) (bit addr 3) (bit addr 4) (bit addr 5)
+      (bit addr 6) (bit addr 7) (bit addr 8) (bit addr 9) (bit addr 10) (bit addr 11)
+      (bit addr 12) (bit addr 13) (bit addr 14) (bit addr 15) (bit addr 16) (bit addr 17)
+      (bit addr 18) (bit addr 19) (bit addr 20) (bit addr 21) (bit addr 22) (bit addr 23)
+      (bit older 0) (bit older 1) (bit older 2) (bit older 3) (bit older 4) (bit older 5)
+      (bit older 6) (bit older 7) (bit older 8) (bit older 9) (bit older 10) (bit older 11)
+      (bit older 12) (bit older 13) (bit older 14) (bit older 15) (bit older 16) (bit older 17)
+      (bit older 18) (bit older 19) (bit older 20) (bit older 21) (bit older 22) (bit older 23)
+      live
+      (bit dataValid 0) (bit dataValid 1) (bit dataValid 2) (bit dataValid 3) (bit dataValid 4) (bit dataValid 5)
+      (bit dataValid 6) (bit dataValid 7) (bit dataValid 8) (bit dataValid 9) (bit dataValid 10) (bit dataValid 11)
+      (bit dataValid 12) (bit dataValid 13) (bit dataValid 14) (bit dataValid 15) (bit dataValid 16) (bit dataValid 17)
+      (bit dataValid 18) (bit dataValid 19) (bit dataValid 20) (bit dataValid 21) (bit dataValid 22) (bit dataValid 23)
+      (bytes 0) (bytes 1) (bytes 2) (bytes 3) (bytes 4) (bytes 5)
+      (bytes 6) (bytes 7) (bytes 8) (bytes 9) (bytes 10) (bytes 11)
+      (bytes 12) (bytes 13) (bytes 14) (bytes 15) (bytes 16) (bytes 17)
+      (bytes 18) (bytes 19) (bytes 20) (bytes 21) (bytes 22) (bytes 23)
+      mask tail
+    let active := addr &&& older &&& live
+    y = (active, active &&& dataValid &&& coverage bytes mask, tail, tail) := by
+  simp only [matchesHW,coverage,Prod.mk.injEq]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+theorem integer_output (v : Bit) (d : BitVec 64) : integerPinsHW v d = (v,d) := by rfl
+
 def priorityHW (m : Mask) (tail : Index) := (priorityStep m tail 0 0).2.2
 
 -- Both current outputs are the registered values. Neither old value
@@ -29,12 +67,12 @@ theorem priority (m : Mask) (tail j : Index) :
     let x := priorityHW m tail
     x.1 = 1 → x.2 < 24 ∧ member m x.2 ∧ (member m j → rank tail j ≤ rank tail x.2) := by
   dsimp only [priorityHW,priorityStep,member,rank]
-  bv_decide -structures -fixedInt -enums
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem enabled (a b u v : Bit) (x y : Index) :
     enableHW a x b y u v = 1 → a = 1 ∧ b = 1 ∧ x = y ∧ u = 1 ∧ v = 0 := by
   unfold enableHW
-  bv_decide
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 structure Store where
   data : BitVec 64
@@ -92,17 +130,61 @@ structure Inputs where
   dst : BitVec 2
   q : Request
 
-def execute (i : Inputs) (f : Bit) (s : Store) :=
-  let a := i.fast
-  let b := i.slow
-  executeHW a.valid a.data a.usesLoad a.usesStore b.valid b.data b.usesLoad b.usesStore
-    i.w1 i.integer i.floating i.kills i.branch i.exception f i.dst i.q.size i.q.sign i.q.addr s.data s.size
-
 def expand (s : Store) : BitVec 64 :=
   if s.size = 0 then BitVec.replicate 8 (s.data.extractLsb' 0 8)
   else if s.size = 1 then BitVec.replicate 4 (s.data.extractLsb' 0 16)
   else if s.size = 2 then BitVec.replicate 2 (s.data.extractLsb' 0 32)
   else s.data
+
+-- The physical arrays have 32 entries including eight copies of slot zero.
+-- The selection theorem quantifies every index, including those padding slots.
+def storeWord (stores : Index → Store) (k : Index) :=
+  storeWordHW k
+    (stores 0).data (stores 1).data (stores 2).data (stores 3).data (stores 4).data (stores 5).data
+    (stores 6).data (stores 7).data (stores 8).data (stores 9).data (stores 10).data (stores 11).data
+    (stores 12).data (stores 13).data (stores 14).data (stores 15).data (stores 16).data (stores 17).data
+    (stores 18).data (stores 19).data (stores 20).data (stores 21).data (stores 22).data (stores 23).data
+    (stores 0).size (stores 1).size (stores 2).size (stores 3).size (stores 4).size (stores 5).size
+    (stores 6).size (stores 7).size (stores 8).size (stores 9).size (stores 10).size (stores 11).size
+    (stores 12).size (stores 13).size (stores 14).size (stores 15).size (stores 16).size (stores 17).size
+    (stores 18).size (stores 19).size (stores 20).size (stores 21).size (stores 22).size (stores 23).size
+
+def pickStore (stores : Index → Store) (k : Index) :=
+  if k = 1 then stores 1 else
+  if k = 2 then stores 2 else
+  if k = 3 then stores 3 else
+  if k = 4 then stores 4 else
+  if k = 5 then stores 5 else
+  if k = 6 then stores 6 else
+  if k = 7 then stores 7 else
+  if k = 8 then stores 8 else
+  if k = 9 then stores 9 else
+  if k = 10 then stores 10 else
+  if k = 11 then stores 11 else
+  if k = 12 then stores 12 else
+  if k = 13 then stores 13 else
+  if k = 14 then stores 14 else
+  if k = 15 then stores 15 else
+  if k = 16 then stores 16 else
+  if k = 17 then stores 17 else
+  if k = 18 then stores 18 else
+  if k = 19 then stores 19 else
+  if k = 20 then stores 20 else
+  if k = 21 then stores 21 else
+  if k = 22 then stores 22 else
+  if k = 23 then stores 23 else
+  stores 0
+
+theorem store_selection (stores : Index → Store) (k : Index) :
+    storeWord stores k = expand (pickStore stores k) := by
+  dsimp only [storeWord,storeWordHW,expand,pickStore]
+  bv_decide (config := {timeout := 45}) -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+def execute (i : Inputs) (f : Bit) (s : Store) :=
+  let a := i.fast
+  let b := i.slow
+  executeHW a.valid a.data a.usesLoad a.usesStore b.valid b.data b.usesLoad b.usesStore
+    i.w1 i.integer i.floating i.kills i.branch i.exception f i.dst i.q.size i.q.sign i.q.addr (expand s)
 
 def cache (i : Inputs) (ready : Bit) (value : BitVec 64) :=
   (i.fast.valid = 1 ∧ value = i.fast.data) ∨
@@ -118,8 +200,11 @@ theorem writeback (i : Inputs) (f : Bit) (s : Store) :
     y.1 = (~~~i.fast.valid &&& ~~~i.w1) ∧
     (y.2.1 = 1 → selected i f s y.1 y.2.2.1) ∧
     (y.2.2.2.1 = 1 → selected i f s y.1 y.2.2.2.2) := by
-  dsimp only [execute,executeHW,selected,cache,aligned,decode,RVFI.extend,expand]
-  bv_decide -structures -fixedInt -enums
+  dsimp only [execute,executeHW,selected,cache,aligned,decode,RVFI.extend]
+  -- Routing holds for any expanded word. Prove the store-size expansion
+  -- once in store_selection and keep its wide mux out of this SAT problem.
+  generalize expand s = data
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 def result (i : Inputs) (x : Search) :=
   execute i (forward x) (x.stores (slot x))

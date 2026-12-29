@@ -37,7 +37,7 @@ theorem capture (s : Hazard.HState) (i : Hazard.HInputs) (old wire : Sink) (rst 
     (pending (Hazard.hStep s i) →
       (s.state = 2 ∧ i.io_mem_grant_valid = 1 ∧ y.2.2.2.2 = 1 ∧ y.1 = wire) ∨
       (pending s ∧ y.1 = old ∧ ¬(y.2.2.1 = 1 ∧ i.io_mem_finish_ready = 1))) := by
-  dsimp only [pending,Hazard.hStep,ack,ackHW]
+  dsimp only [pending,Hazard.hStep, Hazard.hStepHW,ack,ackHW]
   slot_decide
 
 structure Port where
@@ -90,7 +90,7 @@ theorem counter_step (p : Hazard.HState) (u : Hazard.HInputs) (rst : u.reset = 0
       if p.state = 2 ∧ u.io_mem_grant_valid = 1 then p.r_counter.setWidth 2 - 1
       else p.r_counter.setWidth 2 := by
   unfold Hazard.Grant at good
-  dsimp only [Hazard.hStep]
+  dsimp only [Hazard.hStep, Hazard.hStepHW]
   slot_decide
 
 end NativeSystem.ReplyPath

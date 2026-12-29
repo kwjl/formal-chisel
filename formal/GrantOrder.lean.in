@@ -418,7 +418,8 @@ private theorem sent_step (q : Ports.State) (i : Ports.Pins)
     q.b_active_q = 1 ∧ (Ports.step q i).b_slot_q = q.b_slot_q ∧
     (q.b_sent_q = 1 ∨ i.b_ready = 1) := by
   have prev : q.b_active_q = 1 := by
-    dsimp only [Ports.step, Ports.ports, Ports.portHW] at active sent
+    dsimp only [Ports.step, Ports.ports, Ports.portHW,
+      Ports.portStepHW, Ports.probeMatchHW, Ports.handshakeHW] at active sent
     slot_decide
   obtain ⟨_,_,_,record,port,_⟩ := (Ports.rules q i 0).2 run
   exact ⟨prev,(port.1 prev).2.1,(record prev).mp sent⟩

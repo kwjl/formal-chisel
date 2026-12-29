@@ -163,6 +163,25 @@ cold/sail/setup.sh --lean cold/sail/Regression.lean \
   cold/sail/Execution.lean cold/sail/Stuttering.lean
 ```
 
+### Register instruction programs
+
+The mixed product supplies four [typed views](IntegerViews.json). Run
+`make verify-sail` to generate `build/rvfi/IntegerViews.lean` from the two
+linked tiles. The [hardware lemmas](IntegerHW.lean) check operand and
+control selection, and [IntegerStep](IntegerStep.lean) connects each
+result to the generated Sail register actions. [IntegerDecoder](IntegerDecoder.lean)
+checks dispatch through the generated backwards decoder, including
+the four Zihintntl encodings that overlap ADD.
+
+[`register_program`](IntegerChecks.lean) quantifies over any finite list
+of these ten RV64I register-register operations and initial register
+values with x0 fixed at zero. It feeds instruction words directly to
+the decoder and uses architectural operands. It checks the result and
+PC updates. Fetch, pipeline transport, Rocket EX control selection and
+physical retirement remain [separate obligations](../../formal/Sail.md#register-instruction-refinement).
+The same test translates two operand-routing faults and checks both
+erroneous results in Lean.
+
 ### Sparse retirement and 64-bit order
 
 [Cycles.simulates](Lanes.lean) lifts `Path.simulates` to a list of physical

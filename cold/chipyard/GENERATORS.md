@@ -442,38 +442,39 @@ their own JVM. Run `make scala-tools` to provision the reference.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The
-[67-module benchmark](../../benchmarks/generators-circt-lean.json)
-on an Apple M4 Pro measured **2.24× cold**. All nine outputs agreed on
+[67-module benchmark](../../benchmarks/generators-native-views.json)
+on an Apple M4 Pro measured **2.72× cold**. All nine outputs agreed on
 the complete comparison digest. Times are wall seconds.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 22.436 | 49.782 | 21.070 |
-| 2 | 20.999 | 50.015 | 21.680 |
-| 3 | 22.227 | 49.698 | 21.179 |
-| Median | **22.227** | **49.782** | **21.179** |
+| 1 | 16.191 | 43.184 | 16.196 |
+| 2 | 16.173 | 43.999 | 17.071 |
+| 3 | 16.646 | 43.978 | 15.851 |
+| Median | **16.191** | **43.978** | **16.196** |
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| CPU seconds | 164.93 | 268.58 | 164.02 | 1.63× |
-| Mean busy cores | 7.53 | 5.37 | 7.74 | — |
-| Peak RSS in GiB | 4.677 | 4.144 | 4.606 | 0.886× |
-| Peak macOS footprint in GiB | 2.344 | 3.746 | 2.279 | 1.60× |
-| RSS integral in GiB·s | 49.96 | 87.83 | 48.57 | 1.76× |
+| CPU seconds | 148.01 | 250.90 | 147.30 | 1.70× |
+| Mean busy cores | 9.00 | 5.74 | 9.05 | — |
+| Peak RSS in GiB | 4.111 | 3.893 | 4.423 | 0.947× |
+| Peak macOS footprint in GiB | 2.254 | 3.740 | 2.254 | 1.66× |
+| RSS integral in GiB·s | 43.20 | 83.60 | 43.39 | 1.94× |
 
-At these Scala medians, the three native budgets are **0.498 s**
-wall, **26.86 CPU seconds** and **0.414 GiB** peak RSS.
-The native path missed all three. Lean accounted for 69–74% of the
-summed RSS at the three native peaks. The Python processes loading the
-native translator accounted for another 19–20%. Two Scala runs peaked
-during verification. The third peaked with Java using 98% of summed RSS.
-Both paths incur the cost of verifying the same design and proof set.
+At these Scala medians, the three native budgets are **0.440 s**
+wall, **25.09 CPU seconds** and **0.389 GiB** peak RSS.
+The native path missed all three. Both paths incur the cost of verifying
+the same design and proof set. At the three native RSS peaks, Lean processes
+accounted for 60–78% of resident bytes. Python processes hosting the native
+translator accounted for 22–24%. Scala peaked twice during verification
+and once in the JVM. Native peak summed RSS was 5.6% higher than Scala's.
+The lower macOS physical footprint is a separate measurement.
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.184 s. Extraction took 0.063 s. The median product step took
-  21.921 s. These medians are independent and exclude worker startup.
+  step took 0.183 s. Extraction took 0.064 s. The median product step took
+  15.887 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -483,8 +484,8 @@ Both paths incur the cost of verifying the same design and proof set.
   product. All three cold archives must be byte-identical. No output from a
   previous elaboration is an input to the next product.
 
-Archive compilation is under 1% of median cold native time. Even
-generator reuse takes over 40 times the entire 100× time budget.
+Archive compilation took 1.1% of median cold native time.
+Generator reuse took 36.8 times the entire 100× time budget.
 The largest measured phase combines elaboration, lowering, verification
 and publication. Its timing alone cannot isolate the cost of Lean.
 The [translation and FIFO proof changes](../direct/README.md#typed-slices-and-batched-views)
@@ -499,6 +500,15 @@ The installed compiler binaries, SDKs, previously downloaded dependencies,
 simulation and synthesis are outside the timers. Fresh processes and
 generated outputs define cold here. The operating system's file cache
 is left intact. The results live in `build/chipyard/bench-generators.json`.
+
+The [previous 67-module comparison](../../benchmarks/generators-circt-lean.json)
+measured 22.227 s native and 49.782 s Scala, with 164.93 native CPU seconds
+and 4.677 GiB peak native RSS. The new native medians fell by 27.2% for
+wall time, 10.3% for CPU time and 12.1% for peak RSS.
+The new runs change the manager structure,
+translate additional logic and adjust scheduling and Lean compilation.
+Both frontends use the same implementation within each pair. Host load
+and changes to multiple stages limit attribution across revisions.
 
 The [earlier 66-module results](../../benchmarks/generators-efficiency.json)
 measured 16.462 s native and 44.956 s Scala. That run used a dedicated
@@ -565,7 +575,7 @@ RSS through shared mappings and increase contention for the SAT solver.
 ### Trials with three workers
 
 A [single matched pair](../../benchmarks/generators-circt-lean-limited.json)
-on the 67-module product used `FC_LEAN_JOBS=3 LEAN_NUM_THREADS=1` on both
+on the previous 67-module product used `FC_LEAN_JOBS=3 LEAN_NUM_THREADS=1` on both
 paths. The generator and product hashes matched the default run. The
 worker limit and Lean thread setting both changed. One observation per
 mode cannot isolate their effects.
@@ -576,7 +586,7 @@ mode cannot isolate their effects.
 | CPU seconds | 140.43 | 246.88 | 139.09 | 1.76× |
 | Peak RSS in GiB | 2.786 | 3.760 | 2.813 | 1.350× |
 
-Compared with the default native medians, this native run used 40% less
+Compared with the default native medians for that revision, this run used 40% less
 peak RSS and 15% fewer CPU seconds. Elapsed time increased by 43%.
 
 ### Earlier three-worker measurements
@@ -614,17 +624,19 @@ started separately for each call. All proof sources matched byte for byte.
 The `make verify-sail` simulations, external ISA model build and separate
 Lean 4.29 checks are outside the cold timers on both sides.
 
-The verification scheduler consumes translation and proof completions
-independently, with up to nine simultaneous Lean jobs plus the platform
-check. This allows the path through `Network`, `GrantOrder`, `Collector`
-and `Match` to advance while the other cache modules are being translated.
-`Router.pool_gates` proves the input mux identity before comparing encoder
-outputs by definitional equality. Independent interpreters extract BOOM
-logic on Python versions that provide `InterpreterPoolExecutor`. Other
-versions use a thread pool.
-Each product starts with an empty Lean module directory. Checked imports
-are shared only inside the build.
+The verification scheduler starts independent proofs as soon as their
+CIRCT views and Lean imports are available. It prioritizes the paths
+through load selection and grant ordering that meet in `LoadGrant`.
+The in-process native translator releases the Python interpreter lock.
+Independent worker threads use a shared, immutable snapshot and each
+translation owns its own MLIR context. A changed snapshot, missing
+obligation or unequal replica fails verification. The driver disables
+Lean's closed-term hoisting for module checks to reduce code generation
+and temporary object size for single-use SAT certificates. All theorems
+and certificates are still checked. Each product starts with an empty
+Lean module directory. Checked imports are shared only inside the build.
 
+An earlier comparison of Python executor choices used a smaller proof graph.
 [Four isolated extraction pairs](../../benchmarks/load-extraction.json)
 reduced median wall time for `cache_certificates` from **1.851 s to
 1.179 s**. Both executors used six workers on the same emitted BOOM-64

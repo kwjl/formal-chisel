@@ -98,30 +98,36 @@ Run `make verify-sail` for the [BOOM and Rocket ISA checks](formal/Sail.md).
 One compiled generator produces the two simulation tiles and a mixed SoC.
 Lean checks six single-hart traces with 390 retirements. It uses the
 generated Sail decoder and execution functions for 28 distinct instruction
-words. An [arbitrary-length loop proof](cold/sail/PacketLoop.lean)
-uses both emitted ALUs, with idle cycles, sparse retirement lanes and
-64-bit order wraparound. Full-core refinement still
-requires each pipeline to satisfy the [retirement and memory contracts](formal/Sail.md).
+words. Separately, the [register instruction proof](formal/Sail.md#register-instruction-refinement)
+covers arbitrary finite programs of the ten RV64I register-register ALU
+operations. It checks the emitted decoding and execution paths against
+Sail with a reference register file, including the four ADD encodings
+that decode as hints. The [loop proof](cold/sail/PacketLoop.lean)
+allows idle cycles, sparse retirement lanes and 64-bit order wraparound.
+Full-core refinement still requires each pipeline to satisfy the
+[retirement and memory contracts](formal/Sail.md).
 `make verify-rvfi` runs the native Sail comparison and project Lean checks.
+
 [CIRCT-to-Lean](cold/direct/README.md) translates the ALUs, retirement
 counter, forwarding, shared cache, AXI queues and response merger,
-directory, LR/SC monitor, AMO datapath, and selected TileLink and BOOM
-cache logic. The [proof guide](formal/Fabric.md#direct-hardware-translation)
-identifies the remaining Python projections and wiring assumptions.
+directory, LR/SC monitor, AMO datapath, TileLink scheduler and manager
+transitions, system feedback paths and selected BOOM cache and LSU logic.
+The [proof guide](formal/Fabric.md#direct-hardware-translation)
+identifies the remaining Python structural checks and wiring assumptions.
 
 ### Cold builds on 64 Large BOOM v4 harts
 
-[Three matched pairs](benchmarks/generators-circt-lean.json) include
+[Three matched pairs](benchmarks/generators-native-views.json) include
 generator compilation, lowering, linking, 67 Lean sources and publication.
 Each row compares medians per verified product. Higher ratios are better.
 
 | Metric | JVM-free | Scala Chisel | Scala / native | Goal |
 | --- | ---: | ---: | ---: | ---: |
-| Wall time | 22.227 s | 49.782 s | 2.24× | 100× |
-| CPU time | 164.93 s | 268.58 s | 1.63× | 10× |
-| Peak summed RSS | 4.677 GiB | 4.144 GiB | 0.886× | 10× |
+| Wall time | 16.191 s | 43.978 s | 2.72× | 100× |
+| CPU time | 148.01 s | 250.90 s | 1.70× | 10× |
+| Peak summed RSS | 4.111 GiB | 3.893 GiB | 0.947× | 10× |
 
-All nine product digests matched. Archive reuse took **21.179 s**.
+All nine product digests matched. Archive reuse took **16.196 s**.
 None of the three targets was met. Run `make bench-generators` to
 [repeat the comparison](cold/chipyard/GENERATORS.md#measuring-cold-compilation-and-generator-reuse).
 Both paths use the native fabric and direct CIRCT backend. The timing

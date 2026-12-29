@@ -68,35 +68,46 @@ def check(product, out):
     }
     for name, gen in generators.items():
         assert gen(out) == (product / name).read_text(), name
-    for module, before, after, why in [
-        (
-            "BoomTile",
-            ".io_lsu_ll_resp_bits_data       (_dcache_io_lsu_ll_resp_bits_data)",
-            ".io_lsu_ll_resp_bits_data       (_dcache_io_lsu_resp_0_bits_data)",
-            "expected .io_lsu_ll_resp_bits_data",
-        ),
+    path.write_text(mutate(
+        tile,
+        "BoomTile",
+        ".io_lsu_ll_resp_bits_data       (_dcache_io_lsu_ll_resp_bits_data)",
+        ".io_lsu_ll_resp_bits_data       (_dcache_io_lsu_resp_0_bits_data)",
+    ))
+    try:
+        rtl.lsu(out)
+    except ValueError as exc:
+        if "expected .io_lsu_ll_resp_bits_data" not in str(exc):
+            raise
+    else:
+        raise AssertionError("accepted broken long-latency data wiring")
+    # The constant fault removes the register during CIRCT folding.
+    # A second fault below preserves it and must fail the Lean proof.
+    path.write_text(mutate(
+        tile,
+        "BranchKillableQueue_8",
+        "uops_1_ldq_idx <= io_enq_bits_uop_ldq_idx;",
+        "uops_1_ldq_idx <= 6'h0;",
+    ))
+    try:
+        rtl.miss(out)
+    except ValueError as exc:
+        if "missing slice signal uops_1_ldq_idx" not in str(exc):
+            raise
+    else:
+        raise AssertionError("accepted removed load queue index register")
+    for module, before, after in [
         (
             "LSU",
             "_GEN_674[_logic_1_io_found_idx]",
             "_GEN_674[5'h0]",
-            "unexpected store forwarding data selector",
         ),
         (
             "LSU",
             "addr_matches_0_22 & stq_data_22_valid",
             "addr_matches_0_22 & stq_data_23_valid",
-            "unexpected store forwarding match ordering",
         ),
-    ]:
-        path.write_text(mutate(tile, module, before, after))
-        try:
-            rtl.lsu(out)
-        except ValueError as exc:
-            if why not in str(exc):
-                raise
-        else:
-            raise AssertionError(f"accepted broken wiring {before}")
-    for module, before, after in [
+        ("ram_4x65", "Memory[W0_addr] <= W0_data;", "Memory[~W0_addr] <= W0_data;"),
         (
             "BoomNonBlockingDCache",
             ".io_in_2_bits_req_0_addr (io_lsu_req_bits_0_bits_addr[11:0])",
@@ -116,7 +127,7 @@ def check(product, out):
         (
             "BranchKillableQueue_8",
             "uops_1_ldq_idx <= io_enq_bits_uop_ldq_idx;",
-            "uops_1_ldq_idx <= 6'h0;",
+            "uops_1_ldq_idx <= ~io_enq_bits_uop_ldq_idx;",
         ),
         (
             "BoomMSHRFile",
@@ -138,8 +149,8 @@ def check(product, out):
     path.write_text(tile)
     faults = {
         "Load.lean": {"arbitration", "format_full"},
-        "LoadMiss.lean": {"from_line", "winner", "entry", "device_step"},
-        "LoadLSU.lean": {"priority", "writeback"},
+        "LoadMiss.lean": {"from_line", "winner", "entry", "device_step", "payload_step"},
+        "LoadLSU.lean": {"priority", "writeback", "match_inputs", "store_selection"},
     }
     with ThreadPoolExecutor(max_workers=3) as pool:
 
@@ -168,7 +179,7 @@ def check(product, out):
         for test in tests:
             test.result()
     print(
-        "PASS BOOM load data, queue, source 5, LSU writeback and eleven RTL mutations"
+        "PASS BOOM load data, queue, source 5, LSU writeback and thirteen RTL mutations"
     )
 
 

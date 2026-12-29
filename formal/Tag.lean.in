@@ -96,7 +96,7 @@ structure Request where
   addr : BitVec 40
 
 def read (i : Inputs) (p : POutputs) (ready : BitVec 1) : Request :=
-  let v := readHW ready i.replay i.repAddr p.io_meta_read_valid p.io_meta_read_bits_idx
+  let v := permissionReadHW ready i.replay i.repAddr p.io_meta_read_valid p.io_meta_read_bits_idx
     p.io_meta_read_bits_tag i.wb i.wbIdx i.wbTag i.wbData i.wbAddr i.miss i.missIdx i.missTag
     i.lsu i.addr i.resp i.data1 i.data2
   ⟨v.1,v.2.1,v.2.2.1,v.2.2.2.1,v.2.2.2.2.1,v.2.2.2.2.2⟩
@@ -131,7 +131,7 @@ theorem request (i : Inputs) (p : POutputs) (ready : BitVec 1) :
       ready = 1 ∧ r.rd = 1 ∧ r.idx = p.io_meta_read_bits_idx ∧ r.kind = 1 ∧
       r.addr = 0#8 ++ p.io_meta_read_bits_tag ++ p.io_meta_read_bits_idx ++ 0#6 ∧
       r.lsuReady = 0) := by
-  dsimp only [read, readHW]
+  dsimp only [read, permissionReadHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem prior (s : PState) (i : PInputs) (run : i.reset = 0) :
@@ -145,14 +145,14 @@ theorem prior (s : PState) (i : PInputs) (run : i.reset = 0) :
 theorem normal (d : Stage) (idx : SetId) (ready : BitVec 1)
     (fire : (launch d idx ready).2.2 = 1) :
     d.valid = 1 ∧ (d.kind = 4 ∨ d.kind = 5) := by
-  dsimp only [launch,requestHW] at fire
+  dsimp only [launch,requestHW, delayHW, requestPortHW] at fire
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem tag (row : BitVec 176) (addr : BitVec 40) (a : BitVec 32) (r w m : BitVec 8)
     (hit : matchHW (lookupHW row addr 4 r w m).1 = 1)
     (same : addr.extractLsb' 12 20 = a.extractLsb' 12 20) :
     (lookupHW row (0#8 ++ a) 4 r w m).1 ≠ 0 := by
-  dsimp only [matchHW,fanoutHW,lookupHW] at hit ⊢
+  dsimp only [matchHW,fanoutHW,lookupHW,sampleHW,sampleStateHW] at hit ⊢
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 -- Offset bits play no part in the hardware comparison.
@@ -161,20 +161,20 @@ theorem bits (row : BitVec 176) (a : BitVec 32) (r w m : BitVec 8) :
     lookupHW row (0#8 ++ a) 1 r w m := by
   have high : (0#8 ++ a.extractLsb' 12 20 ++ a.extractLsb' 6 6 ++ 0#6).extractLsb' 12 28 =
       (0#8 ++ a).extractLsb' 12 28 := by bv_decide
-  simp only [lookupHW,high]
+  simp only [lookupHW,sampleHW,high]
 
 theorem stable (m p : Write) (row : BitVec 176) (idx ridx : BitVec 6)
     (rst rd : BitVec 1) (cnt : BitVec 7)
     (init : cnt.getLsbD 6 = true) (clear : p.valid = 0)
     (safe : m.valid = 1 → m.idx ≠ idx) :
     (Permission.step m p row idx rst rd ridx cnt).2.2.2.2.2.2 = row := by
-  dsimp only [Permission.step,metadataHW,tagPort]
+  dsimp only [Permission.step,metadataHW,tagPort,writePinsHW,metaRAM]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem write_equiv (s : HState) (i : HInputs) (coh : BitVec 2) (way : BitVec 8) :
     (installHW s.state coh s.req_addr way).1 = (hOut s i).write ∧
     (installHW s.state coh s.req_addr way).2.1 = s.req_addr.extractLsb' 6 6 := by
-  dsimp only [installHW,hOut]
+  dsimp only [installHW,hOut, hOutHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 end NativeSystem.Tag

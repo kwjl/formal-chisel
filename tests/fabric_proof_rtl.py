@@ -75,7 +75,7 @@ def test(out):
     reject(out, "Monitor.lean", [("PARTIAL=1, BLOCK=6", "PARTIAL=1, BLOCK=5")],
            "decision_fields")
     reject(out, "Fabric.lean", [("&& !c_busy", "|| c_busy")], "preserve")
-    reject(out, "Fabric.lean", [("!(|probes_q)", "(|probes_q)")], "rules")
+    reject(out, "Fabric.lean", [("!probes_pending", "probes_pending")], "rules")
     reject(
         out,
         "Transaction.lean",
@@ -85,7 +85,7 @@ def test(out):
     reject(
         out,
         "Transaction.lean",
-        [("write_op[m] ? mask", "!write_op[m] ? mask")],
+        [("wr ? mask", "!wr ? mask")],
         "sector_io",
     )
     reject(
@@ -114,7 +114,7 @@ def test(out):
     reject(
         out,
         "Transaction.lean",
-        [("{26'd0,beat[m],4'b0}", "{27'd0,beat[m],3'b0}")],
+        [("{26'd0,beat_num,4'b0}", "{27'd0,beat_num,3'b0}")],
         "beat_address",
     )
     reject(
@@ -126,10 +126,10 @@ def test(out):
     reject(
         out,
         "Transfer.lean",
-        [("payload_q[beat_q] <= data", "payload_q[0] <= data")],
+        [("cont && lane == beat_q", "cont && lane == 0")],
         "dirty_step",
     )
-    reject(out, "", [("4'(r) == resp_tag", "4'(r) != resp_tag")], None)
+    reject(out, "", [(".resp_match(response_tag)", ".resp_match(!response_tag)")], None)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,6 @@ SOURCES = ROOT / "cold/chipyard"
 sys.path.insert(0, str(SOURCES))
 
 import fabric_proof
-import port_proof
 
 
 def check(out, name, code, theorem=None):
@@ -54,11 +53,8 @@ def run(out):
     file = out / "NativeFabric.sv"
     sv = (SOURCES / file.name).read_text()
     file.write_text(sv)
-    slot = (
-        (ROOT / "formal/Slot.lean.in")
-        .read_text()
-        .replace("@definitions@", fabric_proof.transitions(re.sub(r"//[^\n]*", "", sv)))
-    )
+    binding = json.loads((fabric_proof.FORMAL / "modules.json").read_text())["Slot"]
+    slot = fabric_proof.module_proof(out, "Slot", binding)
     check(
         out,
         "Slot",
@@ -66,48 +62,48 @@ def run(out):
     )
     for depth in (8, 16, 4):
         (out / "fabric.json").write_text(json.dumps({"transactions": depth}))
-        check(out, "Ports", port_proof.certificate(out))
+        check(out, "Ports", fabric_proof.port_obligation(out))
         check(out, "Selection", (ROOT / "formal/Selection.lean.in").read_text())
     for before, after, theorem in (
         (
-            "select_slot(continuation ? collecting : free_slots)",
-            "select_slot(free_slots)",
+            ".mask(continuation ? collecting : free_slots)",
+            ".mask(free_slots)",
             "entry_ok",
         ),
         (
-            "rotate = select_slot((|upper) ? upper : mask);",
-            "rotate = select_slot(mask);",
+            ".mask((|upper) ? upper : mask)",
+            ".mask(mask)",
             "choose",
         ),
-        ("rotate(i_req,inv+1'b1)", "rotate(i_req,inv)", "rules"),
-        ("if (b_fire[h]) b_sent_q <= 1", "if (b_fire[h]) b_sent_q <= 0", "rules"),
-        ("beat[d] == last[d]", "beat[d] != last[d]", "rules"),
+        (".start(i_slot_q+1'b1)", ".start(i_slot_q)", "rules"),
+        ("if (b_fire) b_sent_q <= 1", "if (b_fire) b_sent_q <= 0", "rules"),
+        ("d_beat == d_last", "d_beat != d_last", "rules"),
         ("mem_busy <= !ready", "mem_busy <= ready", "rules"),
         ("cursor <= m + 1'b1", "cursor <= m", "rules"),
         (
-            "issuable[t] = state[t] == ISSUE",
-            "issuable[t] = state[t] == WAIT_MEM",
+            "assign issuable = phase == ISSUE",
+            "assign issuable = phase == FREE",
             "gates",
         ),
         ("assign tag = 4'(m);", "assign tag = 4'd0;", "decode"),
-        ("4'(r) == resp_tag", "4'(r) != resp_tag", "decode"),
-        ("ready && m == W'(t)", "ready && m <= W'(t)", "decode"),
+        ("resp_tag == 4'(t)", "resp_tag != 4'(t)", "decode"),
+        ("assign mem_sel = m == t", "assign mem_sel = m <= t", "decode"),
         (
-            "matching_probe && b_slot[src] == W'(t)",
-            "matching_probe && b_slot[src] != W'(t)",
+            "matching_probe && b_slot == t",
+            "matching_probe && b_slot != t",
             "handshake",
         ),
         (
-            "assign c_collect[h][t] = state[t] == COLLECT",
-            "assign c_collect[h][t] = state[t] == COMPLETE",
+            "assign c_collect = phase == COLLECT",
+            "assign c_collect = phase == COMPLETE",
             "decode",
         ),
-        ("d_req[t] = state[t] == COMPLETE", "d_req[t] = state[t] == DELIVER", "gates"),
+        ("d_req = phase == COMPLETE", "d_req = phase == SNOOP", "gates"),
     ):
         if sv.count(before) != 1:
             raise AssertionError(f"stale scheduler mutation for {before}")
         file.write_text(sv.replace(before, after))
-        check(out, "Ports", port_proof.certificate(out), theorem)
+        check(out, "Ports", fabric_proof.port_obligation(out), theorem)
 
 
 if __name__ == "__main__":

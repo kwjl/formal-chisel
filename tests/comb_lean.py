@@ -6,6 +6,7 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,6 +76,12 @@ BROADCAST = """module Fanout #(parameter integer N = 2, parameter [N-1:0] mask =
   assign active = gate;
 endmodule
 """
+PROBE = """hw.module @Watch(out y: i8) {
+  %state = llhd.sig : <i8>
+  %v = llhd.prb %state : i8
+  hw.output %v : i8
+}
+"""
 MEMORY = """hw.module @Ram(in %clk: !seq.clock, in %a: i1, in %d: i8, in %en: i1, out q: i8) {
   %ram = seq.firmem 0, 1, undefined, undefined : <2 x 8, mask 1>
   %q = seq.firmem.read_port %ram[%a], clock %clk : <2 x 8, mask 1>
@@ -103,7 +110,9 @@ def reject(reason, *args, **kwargs):
 
 def shared_lowering():
     """Batching must preserve the ordered declarations of every client."""
-    with tempfile.TemporaryDirectory() as tmp, patch.object(fabric_proof, "FORMAL", Path(tmp)):
+    with tempfile.TemporaryDirectory() as tmp, patch.object(
+        fabric_proof, "FORMAL", Path(tmp).resolve()
+    ):
         folder = Path(tmp)
         (folder / "rep.sv").write_text(REPLICAS)
         (folder / "proof.in").write_text("namespace @namespace@\n@logic@end @namespace@\n")
@@ -118,6 +127,32 @@ def shared_lowering():
             assert lower.call_count == 1
         for name, binding in (("A", a), ("B", b)):
             assert result[name] == fabric_proof.module_proof(folder, name, binding)
+
+        # Completion order is independent of the positional Lean contract.
+        # B can be consumed while A's first parent is still being imported.
+        (folder / "peer.sv").write_text(REPLICAS.replace("module Rep", "module Peer"))
+        peer = dict(view, top="Peer", function="peerSum")
+        combined = dict(a, views=[view, peer], harness=["peer.sv"])
+        standalone = dict(b, views=[dict(other, top="Peer")], harness="peer.sv")
+        clients = {"A": combined, "B": standalone}
+        expected = fabric_proof.module_batch(folder, clients)
+        release = Event()
+
+        def delayed(sv, top, *args, **opts):
+            if top == "Rep" and not release.wait(10):
+                raise AssertionError("independent translation did not start")
+            return hw.extract(sv, top, *args, **opts)
+
+        with ThreadPoolExecutor(max_workers=2) as pool, patch.object(
+            fabric_proof, "extract", side_effect=delayed
+        ) as lower:
+            stream = fabric_proof.batch_proofs(folder, clients, pool=pool)
+            try:
+                assert next(stream) == ("B", expected["B"])
+            finally:
+                release.set()
+            assert list(stream) == [("A", expected["A"])]
+            assert lower.call_count == 2
         for bad, reason in (
             (dict(view, outputs={"y0": 8}), "distinct outputs"),
             (dict(view, inputs={"a0": 8, "a{i}": 8, "b{i}": 8}), "duplicate hardware pin"),
@@ -176,6 +211,13 @@ def tests():
            constants=True, parameters={"mask": "2'h1"})
     reject("invalid constant output", BROADCAST, "Fanout", {}, {"missing": 1}, "bad", constants=True)
 
+    # An LLHD process boundary must be an explicit, unique input cut.
+    watch = ("Watch", {"state": 8}, {"y": 8}, "watchHW")
+    reject("dependency llhd.prb", PROBE, "Watch", {}, {"y": 8}, "bad", mlir=True, slice=True)
+    reject("invalid slice port", PROBE, "Watch", {"state.next": 8}, {"y": 8}, "bad",
+           mlir=True, slice=True)
+    duplicate = PROBE.replace("  hw.output", "  %v2 = llhd.prb %state : i8\n  hw.output")
+    reject("ambiguous LLHD probe", duplicate, *watch, mlir=True, slice=True)
     first = ("Rep", {"a0": 8, "b0": 8}, {"y0": 8}, "repSum")
     peers = [("repSum", {"a1": 8, "b1": 8}, {"y1": 8})]
     row = ("Row", {"en": 1, "a": 2, "r": 2, "d": 8}, {"q": 8}, "rowStep")
@@ -189,6 +231,7 @@ def tests():
     def graph(_):
         return (
             broadcast()
+            + hw.extract(PROBE, *watch, mlir=True, slice=True)
             + hw.extract(REPLICAS, *first, slice=True, views=peers)
             + hw.extract(ARRAY, *row, state={"cells": 32}, array_registers=True,
                          indexed_arrays=True)
@@ -285,6 +328,7 @@ example (en : BitVec 1) (a r k : BitVec 2) (d : BitVec 8) (cells : BitVec 2 → 
   have h : en = 0 ∨ en = 1 := by bv_decide
   rcases h with h | h <;> simp [rowStep, h]
 
+example (v : BitVec 8) : watchHW v = v := rfl
 example : fanoutHW = 21#6 := by decide
 
 example (d right left : BitVec 8) :

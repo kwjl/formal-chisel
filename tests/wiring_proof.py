@@ -43,6 +43,9 @@ def check(product, folder):
     for name in (
         "NativeSystem.sv",
         "NativeMemory.sv",
+        "NativePlatform.sv",
+        "NativeResponses.sv",
+        "NativeDevices.sv",
         "NativeFabric.sv",
         "BoomTile.sv",
         "fabric.json",
@@ -99,12 +102,6 @@ def check(product, folder):
             "auto_buffer_out_b_bits_source[0]",
             "auto_buffer_out_b_bits_source[1]",
         ),
-        (
-            top,
-            wiring_proof.certificate,
-            "assign ready = platform_ready && !pause;",
-            "assign ready = platform_ready && pause;",
-        ),
     ]:
         change(path, before, after)
         try:
@@ -119,6 +116,14 @@ def check(product, folder):
 
     # Deliberately keep these mutations well typed. Require a Lean proof
     # failure beyond the shape guards and the SystemVerilog type check.
+    change(
+        top,
+        "assign ready = platform_ready && !pause;",
+        "assign ready = platform_ready && pause;",
+    )
+    reject(folder, "BadReady", wiring_proof.certificate(folder), "tactic 'rfl' failed")
+    change(top, "io_resp_ready(mem_resp_ready)", "io_resp_ready(!mem_resp_ready)")
+    reject(folder, "BadMaster", wiring_proof.certificate(folder), "tactic 'rfl' failed")
     change(top, "io_valid(valid && !pause)", "io_valid(valid)")
     reject(folder, "BadPause", wiring_proof.certificate(folder), "tactic 'rfl' failed")
     change(top, "io_mem_rdata(mem_resp_data)", "io_mem_rdata(device_rdata)")
@@ -159,7 +164,7 @@ def check(product, folder):
     fabric.write_text(sv.replace(before, before.replace("= 0", "= 1")))
     reject(folder, "BadGrant", buffers_proof.grants(folder), "decide")
     print(
-        "PASS BOOM wrapper, buffer, grant and crossbar proofs and fourteen RTL mutations"
+        "PASS BOOM wrapper, buffer, grant and crossbar proofs and fifteen RTL mutations"
     )
 
 

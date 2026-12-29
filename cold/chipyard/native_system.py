@@ -779,11 +779,9 @@ def _linked_fabric(out):
 
 def _cache_inputs(out):
     fabric = (out / "fabric.json").read_bytes()
-    names = ["NativePlatform.sv", "NativeSystem.sv"]
+    names = ["NativePlatform.sv", "NativeSystem.sv", "NativeDevices.sv"]
     tiles = json.loads(fabric)["tiles"]
-    for core in ("boom", "rocket"):
-        if core in tiles:
-            names.append(TILE_NAMES[core] + ".sv")
+    names.extend(dict.fromkeys(name + ".sv" for core, name in TILE_NAMES.items() if core in tiles))
     linked = (out / "filelist.f").read_text().splitlines()
     if any(linked.count(name) != 1 for name in names):
         raise ValueError("Cache proof inputs must be linked exactly once")
@@ -821,13 +819,13 @@ def _prove_fabric(inputs, lean, platform=None):
         if platform is not None:
             platform.add_done_callback(events.put)
 
-        # Network -> GrantOrder -> Collector -> Match -> Global is a long
-        # serial path. Give its predecessors precedence over independent
-        # leaves as soon as all their imports have been checked.
-        order = """MemoryRTL Match Collector GrantOrder Network Routing Selection AXILive
-                   Slot Memory Ports Transaction Fabric Directory Ingress Progress
-                   Composition Transfer Permission Replay HazardBits ProbeBase
-                   LoadMiss Load Snoop Buffers RVFI Cache Data Refill""".split()
+        # Front-load the two deep dependency chains that meet at LoadGrant.
+        # The worker pool also checks independent leaves while CIRCT imports
+        # the private cache, so the schedule never waits for a preferred task.
+        order = """Memory Slot Ports Directory Transaction Ingress Fabric Data RVFI Load
+                   LoadLSU ProbeBase Permission HazardBits Replay ProbeUnit Refill LoadMiss
+                   Routing Selection AXILive Progress Network GrantOrder Collector Match
+                   Snoop Buffers Private TagBits ProbeClock ReplyA ReplyBits Composition Transfer""".split()
         priority = {name + ".lean": i for i, name in enumerate(order)}
 
         def extracted(name, code):

@@ -67,7 +67,13 @@ def launch (i : Control) :=
     launchHW i.lsu i.lane a.addr a.size a.sign a.cmd a.ldq i.replay b.addr b.size b.sign b.cmd b.ldq
     i.ready i.responding i.wbRead i.wbAddr i.wbMeta i.wbSet i.wbTag i.probe i.probeSet i.probeTag
     i.miss i.missSet i.missTag
-  Start.mk u v s k en r m t ⟨x,z,sg,c,h⟩
+  Start.mk u v s k en (r.extractLsb' 4 8) m t ⟨x,z,sg,c,h⟩
+
+-- Fields sampled by S1 feed S2 directly, including the command,
+-- signedness and LDQ index. Check the replay-way register in this view.
+theorem captured (q : Request) (kind : BitVec 3) (send : BitVec 1) (ways : BitVec 8) :
+    captureHW q.addr q.size q.sign q.cmd q.ldq kind send ways =
+      (q.addr,q.size,q.sign,q.cmd,q.ldq,kind,send,ways) := by rfl
 
 def accepted (i : Control) (r : Start) :=
   (r.kind = 4 ∧ i.lsu = 1 ∧ i.lane = 1 ∧ r.accept = 1 ∧ r.q = i.ordinary) ∨

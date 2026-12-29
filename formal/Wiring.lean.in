@@ -28,16 +28,66 @@ structure Cycle where
   b : Responses.Inputs
   i : Memory.Inputs
 
--- Evaluate the named nets in combinational dependency order. The initial
--- b0 and i0 records are used only for cones independent of later drives.
-def launch (x : Registers) (d : Drive) (rst : Bool) : Cycle :=
 @nets@
+
+-- The manager sees exactly the response emitted by the response arbiter.
+theorem manager_reply (v : BitVec 1) (tag : BitVec 4) (data : BitVec 128) (err : BitVec 1) :
+    replyHW v tag data err = (v,tag,data,err) := rfl
+
+private theorem bit_roundtrip (x : Bool) : (BitVec.ofBool x).getLsbD 0 = x := by
+  cases x <;> rfl
+
+private theorem invert (x : Bool) : (x ^^ true) = !x := by cases x <;> rfl
+
+-- Evaluate the five typed views of the actual wrapper in dependency order.
+-- The initial b0 and i0 records feed only cones independent of later drives.
+def launch (x : Registers) (d : Drive) (rst : Bool) : Cycle :=
+  let i0 := { d.external with clock := true, reset := rst }
+  let (brst, valid, address, wmask, tag, mv, mt, md, me) :=
+    responseHW (.ofBool rst) (.ofBool d.valid) d.address d.wmask d.tag
+      (.ofBool (Memory.io_resp_valid x.q i0)) (Memory.io_resp_tag x.q i0)
+      (Memory.io_resp_data x.q i0) (.ofBool (Memory.io_resp_error x.q i0))
+  let b0 : Responses.Inputs := {
+    clock := true, reset := brst.getLsbD 0, ready := false,
+    mem_valid := false, rdata := 0, error := false,
+    valid := valid.getLsbD 0, address, wmask, tag,
+    mem_resp_valid := mv.getLsbD 0, mem_resp_tag := mt,
+    mem_resp_data := md, mem_resp_error := me.getLsbD 0 }
+  let pause := BitVec.ofBool (Responses.pause x.r b0)
+  let (reset, enable, addr, mask, fill, returning, memReady, data, memError,
+      deviceData, deviceError, writeData) :=
+    cacheHW (.ofBool rst) (.ofBool d.valid) d.address d.wmask d.wdata pause
+      (.ofBool (Responses.refill_valid x.r b0)) (Responses.refill_address x.r b0)
+      (.ofBool (Memory.io_ready x.q i0)) (Memory.io_resp_data x.q i0)
+      d.deviceData d.deviceError
+  let c : Cache.Inputs := {
+    reset, valid := enable, addr, mask, fill, returning, memReady, data, memError,
+    deviceData, deviceError, writeData, bootData := d.rom }
+  let y := Cache.ports x.s c
+  let (ready, mem, err, rdata, _) :=
+    feedbackHW (.ofBool (decide (y.ready = 1))) (.ofBool (decide (y.memValid = 1)))
+      (.ofBool (decide (y.error = 1))) y.rdata pause
+  let b := { b0 with
+    ready := ready.getLsbD 0, mem_valid := mem.getLsbD 0,
+    error := err.getLsbD 0, rdata }
+  let (mrst, cmd, io_address, io_wmask, io_wdata, io_tag, take) :=
+    masterHW (.ofBool rst) (.ofBool (decide (y.memValid = 1))) d.address d.wmask d.wdata
+      d.tag (.ofBool (Responses.mem_resp_ready x.r b))
+  let i := { i0 with
+    reset := mrst.getLsbD 0, io_valid := cmd.getLsbD 0,
+    io_address, io_wmask, io_wdata, io_tag, io_resp_ready := take.getLsbD 0 }
+  ⟨c,b,i⟩
+
+theorem manager_ready (r m e : BitVec 1) (d : BitVec 128) (p : BitVec 1) :
+    let (b, _, _, _, a) := feedbackHW r m e d p
+    a = b := by rfl
 
 -- Definitional equality checks that no unused placeholder in the first
 -- pass can affect the composed circuit, including under reset.
 theorem connected (x : Registers) (d : Drive) (rst : Bool) :
     let y := launch x d rst
     Cache.Link x.s y.c x.r y.b x.q y.i := by
+  simp only [launch, responseHW, cacheHW, feedbackHW, masterHW, bit_roundtrip, invert]
   constructor <;> rfl
 
 theorem pins (x : Registers) (d : Drive) (rst : Bool) :
@@ -50,7 +100,8 @@ theorem pins (x : Registers) (d : Drive) (rst : Bool) :
       io_valid := y.b.mem_valid, io_address := d.address, io_tag := d.tag,
       io_wdata := d.wdata, io_wmask := d.wmask,
       io_resp_ready := Responses.mem_resp_ready x.r y.b } := by
-  exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
+  simp only [launch, responseHW, cacheHW, feedbackHW, masterHW, bit_roundtrip, invert]
+  repeat' first | constructor | rfl
 
 def edge (x : Registers) (y : Cycle) : Registers :=
   ⟨Cache.step x.s y.c, Cache.commit x.m y.c, Responses.step x.r y.b, Memory.step x.q y.i⟩

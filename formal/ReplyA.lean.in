@@ -55,7 +55,7 @@ theorem waiting (p : Hazard.HState) (u : Hazard.HInputs) (rst : u.reset = 0) :
     (p.state = 2 → q.req_addr = p.req_addr ∧
       (q.state = 2 ∨ (u.io_mem_grant_valid = 1 ∧
         (u.io_mem_grant_bits_opcode = 5 → u.io_mem_grant_bits_size = 6 → p.r_counter = 1)))) := by
-  dsimp only [Hazard.hStep]
+  dsimp only [Hazard.hStep, Hazard.hStepHW]
   slot_decide
 
 end NativeSystem.ReplyPath

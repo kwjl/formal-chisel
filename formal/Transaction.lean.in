@@ -1,5 +1,5 @@
 namespace FabricRTL
-@definitions@
+@logic@
 set_option maxHeartbeats 4000000
 set_option maxRecDepth 4096
 

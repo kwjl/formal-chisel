@@ -19,6 +19,7 @@
 #include "circt/Dialect/Verif/VerifDialect.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
 #include "observe.h"
+#include "slice_pipeline.h"
 #include <cstdlib>
 #include <stdexcept>
 
@@ -778,7 +779,10 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
     populateMooreToCorePipeline(pm);
     LlhdToCorePipelineOptions llhd;
     llhd.detectMemories = !opt.arrayRegisters;
-    populateLlhdToCorePipeline(pm, llhd);
+    if (opt.slice)
+      lowerSlices(pm, llhd.detectMemories);
+    else
+      populateLlhdToCorePipeline(pm, llhd);
     if (failed(pm.run(*mod)))
       fail("cannot lower SystemVerilog");
   }

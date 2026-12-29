@@ -108,21 +108,19 @@ verify-sail: verify-rvfi
 	$(FC) elaborate build/generators/rvfi.fcgen --spec examples/products/mixed.yaml
 	python3 tests/sail_refinement.py
 
-.PHONY: verify-private-cache
-verify-private-cache: hybrid-tools
+# All mutation suites use their own temporary workspaces and read the
+# same freshly verified product. Use make -j to run independent checks.
+PRIVATE_TESTS := wiring replay hazard refill data permission probe tag reply reply_manager load
+PRIVATE_CHECKS := $(addprefix verify-private-,$(PRIVATE_TESTS))
+.PHONY: verify-private-cache private-cache-product $(PRIVATE_CHECKS)
+verify-private-cache: $(PRIVATE_CHECKS)
+
+private-cache-product: hybrid-tools
 	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --output build/generators/chipyard.fcgen
 	$(FC) elaborate build/generators/chipyard.fcgen --spec examples/products/boom64.yaml
-	python3 tests/wiring_proof.py
-	python3 tests/replay_proof.py
-	python3 tests/hazard_proof.py
-	python3 tests/refill_proof.py
-	python3 tests/data_proof.py
-	python3 tests/permission_proof.py
-	python3 tests/probe_proof.py
-	python3 tests/tag_proof.py
-	python3 tests/reply_proof.py
-	python3 tests/reply_manager_proof.py
-	python3 tests/load_proof.py
+
+$(PRIVATE_CHECKS): verify-private-%: private-cache-product
+	python3 tests/$*_proof.py
 
 .PHONY: verify-fabric-proofs
 verify-fabric-proofs: direct-tools native-tools
