@@ -131,6 +131,7 @@ class VerificationTest(unittest.TestCase):
     def test_boom_load_graph_required(self):
         required = {
             "RVFI.lean",
+            "BufferGraph.lean",
             "ReplyManager.lean",
             "Match.lean",
             "TagLoad.lean",
@@ -179,6 +180,54 @@ class VerificationTest(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "Changed cache proof"),
         ):
             system.verified_build(self.out, "mixed", 2, {}, check)
+
+    def test_module_limit(self):
+        with patch.object(system.os, "cpu_count", return_value=4):
+            for value, expected in (("1", 1), ("3", 3), ("9", 4)):
+                with patch.dict(system.os.environ, FC_LEAN_JOBS=value):
+                    self.assertEqual(system.lean_workers(), expected)
+        for value in ("", "0", "10", "-1", "auto"):
+            with patch.dict(system.os.environ, FC_LEAN_JOBS=value), self.assertRaisesRegex(ValueError, "FC_LEAN_JOBS"):
+                system.lean_workers()
+
+    def test_cache_dependencies_can_advance_during_translation(self):
+        # Deliver a consumer before its import. A single Lean worker must
+        # still be able to finish both before the last translator returns.
+        finished = Event()
+        calls = []
+
+        def check(out, name, code, *, module=False):
+            if name in ("Buffers.lean", "BufferGraph.lean"):
+                calls.append(name)
+                if name == "BufferGraph.lean":
+                    finished.set()
+            self.lean(out, name, code)
+
+        def cache(src, *, extracted):
+            result = {k: k for k in system.cache_proofs(["rocket", "boom"])}
+            result["BufferGraph.lean"] = "import Buffers"
+            for name in ("BufferGraph.lean", "Buffers.lean"):
+                extracted(name, result[name])
+            self.assertTrue(finished.wait(5), "dependent proof stalled behind extraction")
+            return result
+
+        with patch("fabric_proof.cache_certificates", cache), patch.dict(system.os.environ, FC_LEAN_JOBS="1"):
+            system.verified_build(self.out, "mixed", 2, {}, check)
+        self.assertEqual(calls, ["Buffers.lean", "BufferGraph.lean"])
+
+    def test_reject_unlisted_or_duplicate_translations(self):
+        for extra in ("Permission.lean", "Unexpected.lean"):
+            def cache(src, *, extracted):
+                extracted("Permission.lean", "first")
+                extracted(extra, "second")
+                return {}
+
+            with (
+                self.subTest(extra=extra),
+                patch("fabric_proof.cache_certificates", cache),
+                self.assertRaisesRegex(ValueError, "Unexpected or duplicate"),
+            ):
+                system.verified_build(self.out, "mixed", 2, {}, self.lean)
 
     def test_failing_obligation(self):
         def reject(out, name, code, *, module=False):

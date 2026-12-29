@@ -1,4 +1,4 @@
-"""Compose the emitted CPU datapaths and bounded RVFI witnesses with LeanRV64D."""
+"""Check decoded retirement sequences and emitted CPU datapaths against LeanRV64D."""
 
 import hashlib
 import json
@@ -68,9 +68,14 @@ def main():
         "import Refinement",
         "import LoadPort",
         "import Addresses",
+        "import Sequence",
+        "open SailBridge.Sequence",
         "set_option maxRecDepth 8192",
         "set_option maxHeartbeats 4000000",
     ]
+    for name, words, _ in workloads():
+        image = ", ".join(f"0x{word}" for word in words)
+        lines.append(f"def program{name} : Image := [{image}]")
     for core in ("boom", "rocket"):
         observations = OUT / "regression" / core
         alu = core.title() + "ALU"
@@ -87,6 +92,10 @@ def main():
             PRODUCT, alu, binding, "io_dw ? out :", "io_dw ? (out ^ 64'h1) :"
         )
         modules.extend([path, observations / f"Sim{alu}.lean"])
+        lines.append(
+            f"theorem {alu}_correct : Correct {alu}.alu := "
+            f"⟨{alu}.add_ok, {alu}.sub_ok, {alu}.xor_ok, {alu}.or_ok, {alu}.and_ok⟩"
+        )
         for name, _, count in workloads():
             source = (observations / f"{name}.lean").read_text()
             if not source.startswith(contract + "\nnamespace RVFI.Certificate\n"):
@@ -101,10 +110,36 @@ def main():
             lines.append(
                 f"def {label}_address := SailBridge.address_at _ _ {label}_addresses"
             )
+            lines.extend(
+                [
+                    f"theorem {label}_refines : Refines {alu}.alu program{name} {ns}.rtl {ns}.sail :=",
+                    f"  refine {alu}_correct {ns}.checked (by decide) (by decide)",
+                    f"#print axioms {label}_refines",
+                ]
+            )
             for lemma in ("load_value", "load_step", "store_step"):
                 lines.append(
                     f"def {label}_{lemma} := @SailBridge.{lemma} _ _ {ns}.checked"
                 )
+    # Even when the two recorded traces are corrupted identically and
+    # still pass Agreement, the independent semantics must reject them.
+    for trace, index, fields in (
+        ("BoomCold", 7, "value := 12"),  # ADD should be 13
+        ("RocketLoads", 5, "wdata := 0"),  # SD ignored its source
+        ("RocketLoads", 6, "rdata := 0, value := 0"),  # stale LD
+        ("BoomWrap", 9, "pc := 0x80000018"),  # ignored taken BNE
+    ):
+        changed = f"bad{trace}{index}"
+        lines.extend(
+            [
+                f"def {changed} := RVFI.{trace}.rtl.modify {index} fun e => {{ e with {fields} }}",
+                f"example : RVFI.Agreement {changed} {changed} := ⟨rfl, by decide, by decide⟩",
+                f"example : checks reset {changed} = false := by decide",
+            ]
+        )
+    lines.append(
+        "example : fetched (programCold.set 0 0) RVFI.RocketCold.rtl = false := by decide"
+    )
     for source in product_sources:
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         if digest != manifest["sha256"][source.name]:
@@ -122,11 +157,12 @@ def main():
             SAIL / "Refinement.lean",
             SAIL / "LoadPort.lean",
             SAIL / "Addresses.lean",
+            SAIL / "Sequence.lean",
         ]
     )
     subprocess.run([SAIL / "setup.sh", "--lean", check, *modules], check=True)
     print(
-        "PASS emitted ALUs, BOOM load port, retirement ranks and trace witnesses against LeanRV64D"
+        "PASS emitted ALUs, BOOM load port, retirement ranks and sequence refinement against LeanRV64D"
     )
 
 

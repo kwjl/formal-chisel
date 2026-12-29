@@ -15,6 +15,10 @@
 #include "mlir/Parser/Parser.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Support/Timing.h"
+#include "circt/Dialect/LLHD/LLHDOps.h"
+#include "circt/Dialect/Verif/VerifDialect.h"
+#include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
+#include "observe.h"
 #include <cstdlib>
 #include <stdexcept>
 
@@ -28,7 +32,17 @@ namespace {
   throw std::runtime_error(msg.str());
 }
 
+unsigned packed(unsigned bits, uint64_t depth) {
+  if (!bits || !depth || depth > (1u << 24) / bits)
+    fail("invalid or oversized packed vector");
+  return bits * depth;
+}
+
 unsigned width(Type type) {
+  if (auto t = dyn_cast<hw::ArrayType>(type))
+    return packed(width(t.getElementType()), t.getNumElements());
+  if (auto t = dyn_cast<seq::FirMemType>(type))
+    return packed(t.getWidth(), t.getDepth());
   auto t = dyn_cast<IntegerType>(type);
   if (!t || !t.isSignless() || !t.getWidth())
     fail("expected a nonempty signless integer");
@@ -37,6 +51,10 @@ unsigned width(Type type) {
 
 struct Options {
   bool mlir = false;
+  bool observe = false;
+  bool watchRow = false;
+  std::optional<StringRef> select;
+  std::vector<string> parameters;
   bool transition = false;
   std::optional<StringRef> inputs, outputs, state;
   StringRef top, name, path = "-";
@@ -52,6 +70,14 @@ struct Options {
       auto key = next();
       if (key == "--mlir")
         mlir = true;
+      else if (key == "--watch-row")
+        watchRow = true;
+      else if (key == "--select-ports")
+        select = next();
+      else if (key == "--parameter")
+        parameters.push_back(next().str());
+      else if (key == "--observe")
+        observe = true;
       else if (key == "--transition")
         transition = true;
       else if (key == "--inputs")
@@ -68,7 +94,7 @@ struct Options {
     if (n < argc)
       path = next();
     if (n != argc || top.empty() || (state && !transition))
-      fail("usage: circt-lean [--mlir] [--transition] [--inputs a:8,b:8] "
+      fail("usage: circt-lean [--mlir] [--observe] [--watch-row] [--transition] [--inputs a:8,b:8] "
            "[--outputs y:8] [--state q:8] Top leanName [file]");
     if (name.empty() || !llvm::isAlpha(name.front()) ||
         !llvm::all_of(name, [](char ch) { return llvm::isAlnum(ch) || ch == '_'; }))
@@ -121,21 +147,250 @@ class Translation {
   llvm::DenseSet<Value> pending;
   llvm::DenseMap<Value, Register> regs;
   SmallVector<Port> inputs, outputs, state;
+  llvm::DenseMap<Value, seq::FirMemWriteOp> writes;
+  llvm::DenseMap<StringRef, hw::HWModuleOp> modules;
+  llvm::DenseSet<StringRef> active;
+  SmallVector<OwningOpRef<hw::HWModuleOp>> clones;
+  llvm::DenseMap<Value, Value> wires;
+  SmallVector<Operation *> graph;
   Value clk;
+  string path;
+  Block projection;
+  llvm::DenseSet<Operation *> projected;
+  struct Lane {
+    unsigned low;
+    Value enable, data;
+  };
+  struct Row {
+    Value data, index, address;
+    SmallVector<Lane> lanes;
+  } row;
+  llvm::DenseMap<Value, Value> otherRows;
+  llvm::DenseSet<Value> used;
+
+
+  // Instance ports are edges, not function calls. In particular a child's
+  // registered output may legally feed its own input through the parent.
+  Value source(Value v) const {
+    for (unsigned depth = 0; auto w = wires.lookup(v); ++depth) {
+      if (depth >= 1024)
+        fail("cyclic or excessively deep port connection");
+      v = w;
+    }
+    return v;
+  }
+
+  // Split array drivers are valid only if their assigned slices partition
+  // the entire word and they preserve all other bits at the same address.
+  void watch(llhd::SignalOp signal) {
+    Value probe;
+    SmallVector<seq::FirRegOp> drivers;
+    if (row.data || !clk || signal.getInit())
+      fail("expected one uninitialized split RAM");
+    projected.insert(signal);
+    for (auto *user : signal.getResult().getUsers()) {
+      projected.insert(user);
+      if (auto rd = dyn_cast<llhd::ProbeOp>(user)) {
+        if (probe)
+          fail("expected a single shared array probe");
+        probe = rd.getResult();
+      } else if (auto wr = dyn_cast<llhd::AssignOp>(user)) {
+        auto r = wr.getValue().getDefiningOp<seq::FirRegOp>();
+        if (!r || wr.getEnable() || r.getPreset() || r.getReset() ||
+            source(r.getClk()) != clk)
+          fail("expected direct synchronous split RAM drivers");
+        drivers.push_back(r);
+      } else {
+        fail("unsupported RAM driver or probe");
+      }
+    }
+    if (!probe || drivers.empty() || !isa<hw::ArrayType>(probe.getType()))
+      fail("expected a split array memory");
+    auto t = cast<hw::ArrayType>(probe.getType());
+    unsigned bits = width(t.getElementType());
+    if (!llvm::isPowerOf2_64(t.getNumElements()) || t.getNumElements() < 2)
+      fail("expected a power-of-two RAM depth");
+    for (auto r : drivers) {
+      auto mux = r.getNext().getDefiningOp<comb::MuxOp>();
+      if (!mux || mux.getFalseValue() != r.getData())
+        fail("expected RAM hold mux");
+      auto write = mux.getTrueValue().getDefiningOp<hw::ArrayInjectOp>();
+      if (!write || write.getInput() != probe ||
+          (row.address && write.getIndex() != row.address))
+        fail("unexpected RAM update or write address");
+      row.address = write.getIndex();
+      auto concat = write.getElement().getDefiningOp<comb::ConcatOp>();
+      if (!concat)
+        fail("expected a partial memory write");
+      projected.insert(r);
+      projected.insert(mux);
+      projected.insert(write);
+      projected.insert(concat);
+      unsigned pos = bits;
+      bool changed = false;
+      for (Value part : concat->getOperands()) {
+        pos -= width(part.getType());
+        auto ex = part.getDefiningOp<comb::ExtractOp>();
+        auto old = ex ? ex->getOperand(0).getDefiningOp<hw::ArrayGetOp>() : nullptr;
+        if (old && old->getOperand(0) == probe && old->getOperand(1) == row.address &&
+            ex.getLowBit() == pos) {
+          projected.insert(ex);
+          continue;
+        }
+        if (changed)
+          fail("expected one replaced memory slice per driver");
+        row.lanes.push_back({pos, mux.getCond(), part});
+        changed = true;
+      }
+      if (!changed)
+        fail("missing replacement memory slice");
+    }
+    llvm::sort(row.lanes, [](Lane a, Lane b) { return a.low < b.low; });
+    unsigned offset = 0;
+    for (auto lane : row.lanes) {
+      if (lane.low != offset)
+        fail("overlapping or missing memory slices");
+      offset += width(lane.data.getType());
+    }
+    if (offset != bits)
+      fail("incomplete memory slice coverage");
+
+    auto loc = signal.getLoc();
+    row.data = projection.addArgument(t.getElementType(), loc);
+    row.index = projection.addArgument(row.address.getType(), loc);
+    inputs.push_back({"watchIndex", row.index});
+    addRegister(signal.getName().value_or("ram"), row.data, clk, {});
+    // Each off-row read may independently return arbitrary data.
+    for (auto &op : *signal->getBlock()) {
+      if (!isa<hw::ArrayGetOp>(op) || op.getOperand(0) != probe)
+        continue;
+      auto v = op.getResult(0);
+      if (llvm::all_of(v.getUsers(), [&](Operation *u) { return projected.contains(u); })) {
+        projected.insert(&op);
+        continue;
+      }
+      auto arg = projection.addArgument(t.getElementType(), loc);
+      auto label = StringAttr::get(signal.getContext(), "otherRow" + to_string(otherRows.size()));
+      inputs.push_back({label.getValue(), arg});
+      otherRows[v] = arg;
+    }
+    for (auto *user : probe.getUsers())
+      if (!projected.contains(user) && !isa<hw::ArrayGetOp>(user))
+        fail("unexpected array observation");
+  }
+
+  void expand(hw::HWModuleOp mod) {
+    if (!active.insert(mod.getSymName()).second || active.size() > 128)
+      fail("recursive or excessively deep instance hierarchy");
+    if (!mod.getParameters().empty())
+      fail("expected a specialized hardware module");
+    auto *block = mod.getBodyBlock();
+    if (opt.watchRow)
+      for (auto signal : block->getOps<llhd::SignalOp>())
+        watch(signal);
+    llvm::DenseSet<StringRef> names;
+    for (auto &op : *block) {
+      if (projected.contains(&op))
+        continue;
+      if (auto inst = dyn_cast<hw::InstanceOp>(op)) {
+        auto decl = modules.lookup(inst.getModuleName());
+        if (!decl || !inst.getParameters().empty())
+          fail("missing or unspecialized hardware child");
+        auto name = inst.getInstanceName();
+        if (name.empty() || !names.insert(name).second)
+          fail("empty or duplicate instance name");
+        if (clones.size() >= 65536)
+          fail("excessive instance count");
+        auto copy = cast<hw::HWModuleOp>(decl->clone());
+        clones.emplace_back(copy);
+        auto *body = copy.getBodyBlock();
+        auto end = dyn_cast<hw::OutputOp>(body->getTerminator());
+        if (!end || body->getNumArguments() != inst.getNumOperands() ||
+            end.getNumOperands() != inst.getNumResults())
+          fail("invalid hardware child interface");
+        for (auto [arg, input] : llvm::zip(body->getArguments(), inst.getOperands()))
+          wires[arg] = input;
+        for (auto [result, output] : llvm::zip(inst.getResults(), end.getOperands()))
+          wires[result] = output;
+        auto n = path.size();
+        path += name.str() + ".";
+        expand(copy);
+        path.resize(n);
+      } else {
+        collect(op);
+      }
+    }
+    active.erase(mod.getSymName());
+  }
+
   string body;
   size_t serial = 0;
 
   void addRegister(StringRef name, Value q, Value clock, Register reg) {
-    if (!opt.transition || !clk || clk != clock)
+    if (!opt.transition || !clk || clk != source(clock))
       fail("state requires --transition and one direct positive-edge clock");
     if (bool(reg.reset) != bool(reg.resetValue))
       fail("incomplete register reset");
-    state.push_back({name, q});
+    auto label = StringAttr::get(q.getContext(), path + name.str());
+    state.push_back({label.getValue(), q});
     regs[q] = reg;
   }
 
   void collect(Operation &op) {
-    if (auto r = dyn_cast<seq::FirRegOp>(op)) {
+    // Assertion monitors in synthesized RTL have no outputs. Only permit
+    // local control flow, waits and predicates. Never assume the assertion,
+    // discard a drive, or mistake an unlowered logic process for a monitor.
+    auto kind = op.getName().getStringRef();
+    if (kind == "llhd.process" && !op.getNumResults()) {
+      bool assertion = false;
+      op.walk([&](Operation *nested) {
+        if (nested == &op) return;
+        auto name = nested->getName();
+        auto k = name.getStringRef();
+        if (k == "verif.assert")
+          assertion = true;
+        else if (k != "llhd.wait" && k != "cf.br" && k != "cf.cond_br" &&
+                 k != "hw.constant" && name.getDialectNamespace() != "comb")
+          fail("unsupported process effect " + k);
+      });
+      if (!assertion)
+        fail("expected assertion-only process");
+      return;
+    }
+    if (kind == "seq.from_clock") {
+      for (auto *user : op.getResult(0).getUsers()) {
+        auto *parent = user->getParentOp();
+        if (!parent || parent->getName().getStringRef() != "llhd.process")
+          fail("data use of clock");
+      }
+      return;
+    }
+    graph.push_back(&op);
+    if (auto mem = dyn_cast<seq::FirMemOp>(op)) {
+      Value q = mem.getMemory();
+      auto info = mem.getMemory().getType();
+      if (!opt.transition || !clk || mem.getInit() || mem.getReadLatency() != 0 ||
+          mem.getWriteLatency() != 1 || mem.getRuw() == seq::RUW::New ||
+          !llvm::isPowerOf2_64(info.getDepth()) ||
+          info.getDepth() < 2)
+        fail("expected uninitialized power-of-two memory with latency 0/1");
+      for (auto *user : q.getUsers()) {
+        if (auto rd = dyn_cast<seq::FirMemReadOp>(user)) {
+          if (rd.getEnable() || source(rd.getClk()) != clk)
+            fail("expected a direct, always-enabled memory read");
+        } else if (auto wr = dyn_cast<seq::FirMemWriteOp>(user)) {
+          if (wr.getMask() || source(wr.getClk()) != clk ||
+              !writes.try_emplace(q, wr).second)
+            fail("expected a single unmasked memory write port");
+        } else {
+          fail("unsupported memory port");
+        }
+      }
+      addRegister(mem.getName().value_or("mem"), q, clk, {});
+    } else if (isa<seq::FirMemReadOp, seq::FirMemWriteOp>(op)) {
+      if (!op.getOperand(0).getDefiningOp<seq::FirMemOp>())
+        fail("expected a local FIRRTL memory");
+    } else if (auto r = dyn_cast<seq::FirRegOp>(op)) {
       if (r.getIsAsync() || r.getPreset())
         fail("asynchronous reset or preset");
       addRegister(r.getName(), r.getData(), r.getClk(),
@@ -152,7 +407,7 @@ class Translation {
                   {r.getInput(), r.getReset(), r.getResetValue(), r.getClockEnable()});
     } else if (!isa<hw::OutputOp>(op) &&
                (op.getNumResults() != 1 || op.getNumRegions() ||
-                (!isa<hw::ConstantOp, hw::BitcastOp, hw::ArrayGetOp>(op) &&
+                (!isa<hw::ConstantOp, hw::BitcastOp, hw::ArrayGetOp, hw::ArrayInjectOp>(op) &&
                  op.getName().getDialectNamespace() != "comb"))) {
       fail("unsupported operation " + op.getName().getStringRef());
     }
@@ -161,6 +416,8 @@ class Translation {
   // Keep single-bit logic as Bool internally. Every port and state element
   // remains a BitVec, including width-one arithmetic with wraparound.
   string read(Value v, bool asBit = false) {
+    v = source(v);
+    used.insert(v);
     auto it = refs.find(v);
     if (it == refs.end())
       fail("unbound hardware value");
@@ -173,39 +430,58 @@ class Translation {
                  : "(BitVec.ofBool " + ref.text + ")";
   }
 
+  // CIRCT packed arrays put index 0 in the least-significant bits.
+  // Require total indexing. Compute larger offsets as bit vectors wide
+  // enough for the maximum shift, never modulo the address width.
+  string access(Value store, Value index, unsigned bits, Value update = {}) {
+    unsigned w = width(index.getType());
+    unsigned total = width(store.getType());
+    if (w >= 31 || !bits || total % bits || total / bits != (1u << w))
+      fail("expected a power-of-two packed array with a full-width index");
+    string word = to_string(bits);
+    if (w <= 3) {
+      string table;
+      for (unsigned i = 0; i < (1u << w); ++i) {
+        string elem = "BitVec.extractLsb' " + to_string(bits * i) + " " +
+                      word + " " + read(store);
+        string test = "(" + read(index) + " == BitVec.ofNat " +
+                      to_string(w) + " " + to_string(i) + ")";
+        if (update)
+          table = "(bif " + test + " then " + read(update) + " else " + elem +
+                  ")" + (i ? " ++ " + table : "");
+        else if (i == 0)
+          table = elem;
+        else
+          table = "bif " + test + " then " + elem + " else (" + table + ")";
+      }
+      return table;
+    }
+    string size = to_string(total);
+    string offset = "((BitVec.setWidth " + to_string(llvm::Log2_32_Ceil(total)) +
+                    " " + read(index) + ") * " + word + ")";
+    if (!update)
+      return "BitVec.extractLsb' 0 " + word + " (" + read(store) +
+             " >>> " + offset + ")";
+    string mask = "((BitVec.setWidth " + size + " (BitVec.allOnes " + word +
+                  ")) <<< " + offset + ")";
+    return "(" + read(store) + " &&& ~~~" + mask + ") ||| ((BitVec.setWidth " +
+           size + " " + read(update) + ") <<< " + offset + ")";
+  }
+
   Term lower(Operation *op) {
     auto a = op->getOperands();
     Type type = op->getResult(0).getType();
-    // Packed vectors use CIRCT's index-zero-at-the-LSB convention. Restrict
-    // dynamic indices to a complete domain. No out-of-bounds default can
-    // silently turn an undefined value into a concrete one.
+    unsigned bits = width(type);
     if (isa<hw::BitcastOp>(op)) {
-      for (auto t : {type, a[0].getType()}) {
-        if (auto array = dyn_cast<hw::ArrayType>(t))
-          t = array.getElementType();
-        width(t);
-      }
+      if (bits != width(a[0].getType()))
+        fail("packed bitcast width mismatch");
       return {read(a[0])};
     }
-    unsigned bits = width(type);
-    if (isa<hw::ArrayGetOp>(op)) {
-      auto array = cast<hw::ArrayType>(a[0].getType());
-      unsigned w = width(a[1].getType());
-      if (w > 6 || array.getNumElements() != (1u << w))
-        fail("expected a power-of-two packed array with at most 64 elements");
-      string table;
-      for (unsigned i = 0; i < array.getNumElements(); ++i) {
-        string elem = "BitVec.extractLsb' " + to_string(bits * i) + " " +
-                      to_string(bits) + " " + read(a[0]);
-        if (i == 0)
-          table = elem;
-        else
-          table = "bif (" + read(a[1]) + " == BitVec.ofNat " +
-                  to_string(w) + " " + to_string(i) + ") then " + elem +
-                  " else (" + table + ")";
-      }
-      return {table};
-    }
+    if (isa<hw::ArrayGetOp, seq::FirMemReadOp>(op))
+      return {access(a[0], a[1], bits)};
+    if (auto w = dyn_cast<hw::ArrayInjectOp>(op))
+      return {access(w.getInput(), w.getIndex(), width(w.getElement().getType()),
+                     w.getElement())};
     if (auto c = dyn_cast<hw::ConstantOp>(op)) {
       auto n = c.getValue();
       if (bits == 1)
@@ -266,6 +542,7 @@ class Translation {
   // A graph region permits forward references. Registers form the only
   // legal cycle cuts. A second visit to a pending combinational value fails.
   void emit(Value v) {
+    v = source(v);
     if (refs.contains(v))
       return;
     if (!pending.insert(v).second || pending.size() > 1024)
@@ -273,9 +550,20 @@ class Translation {
     auto *op = v.getDefiningOp();
     if (!op)
       fail("unbound operand or data use of clock");
-    for (auto arg : op->getOperands())
-      emit(arg);
-    Term result = lower(op);
+    Term result;
+    if (auto fresh = otherRows.lookup(v)) {
+      Value addr = op->getOperand(1);
+      emit(addr);
+      result.text = "bif " + read(addr) + " == " + read(row.index) +
+                    " then " + read(row.data) + " else " + read(fresh);
+    } else {
+      if (projected.contains(op))
+        fail("split RAM internal signal escaped projection");
+      for (auto arg : op->getOperands())
+        if (!isa<seq::FirMemReadOp>(op) || !isa<seq::ClockType>(arg.getType()))
+          emit(arg);
+      result = lower(op);
+    }
     if (v.hasOneUse() && result.text.size() < 240)
       result.text = "(" + result.text + ")";
     else {
@@ -289,6 +577,28 @@ class Translation {
   }
 
   string next(Value q) {
+    if (q == row.data) {
+      string value;
+      for (auto lane : row.lanes) {
+        if (!value.empty())
+          value = " ++ " + value;
+        value = "(bif (" + read(row.address) + " == " + read(row.index) +
+                ") && " + read(lane.enable, true) + " then " + read(lane.data) +
+                " else BitVec.extractLsb' " + to_string(lane.low) + " " +
+                to_string(width(lane.data.getType())) + " " + read(q) + ")" + value;
+      }
+      return "(" + value + ")";
+    }
+    if (isa<seq::FirMemType>(q.getType())) {
+      auto wr = writes.lookup(q);
+      if (!wr)
+        return read(q);
+      auto value = access(q, wr.getAddress(), width(wr.getData().getType()), wr.getData());
+      if (wr.getEnable())
+        value = "bif " + read(wr.getEnable(), true) + " then (" + value +
+                ") else " + read(q);
+      return "(" + value + ")";
+    }
     const auto r = regs.lookup(q);
     auto n = read(r.next);
     if (r.enable)
@@ -302,7 +612,15 @@ class Translation {
 public:
   explicit Translation(const Options &opt) : opt(opt) {}
 
-  string run(hw::HWModuleOp module) {
+  string run(ModuleOp design) {
+    for (auto &op : design.getBody()->getOperations()) {
+      auto module = dyn_cast<hw::HWModuleOp>(op);
+      if (!module || !modules.try_emplace(module.getSymName(), module).second)
+        fail("expected closed HW modules");
+    }
+    auto module = modules.lookup(opt.top);
+    if (!module)
+      fail("unexpected top module");
     auto type = module.getModuleType();
     auto *block = module.getBodyBlock();
     auto end = dyn_cast<hw::OutputOp>(block->getTerminator());
@@ -323,8 +641,9 @@ public:
     }
     for (unsigned i = 0; i < type.getNumOutputs(); ++i)
       outputs.push_back({type.getOutputName(i), end.getOperand(i)});
-    for (auto &op : *block)
-      collect(op);
+    expand(module);
+    if (opt.watchRow && !row.data)
+      fail("no split RAM to watch");
     if (outputs.empty() && state.empty())
       fail("module has no results");
     order(inputs, opt.inputs);
@@ -337,15 +656,14 @@ public:
       unsigned i = 0;
       for (auto p : ports) {
         auto id = string(1, prefix) + to_string(i++);
-        auto w = width(p.value.getType());
-        header += "(" + id + " : BitVec " + to_string(w) + ") ";
+
         refs.try_emplace(p.value, Term{id});
       }
     };
     bind(inputs, 'i');
     bind(state, 'q');
-    for (auto &op : *block)
-      for (auto v : op.getResults())
+    for (auto *op : graph)
+      for (auto v : op->getResults())
         emit(v);
 
     auto append = [&](Value v, const string &text) {
@@ -360,6 +678,13 @@ public:
       append(p.value, read(p.value));
     for (auto p : state)
       append(p.value, next(p.value));
+    for (auto ports : {ArrayRef<Port>(inputs), ArrayRef<Port>(state)})
+      for (auto p : ports) {
+        auto id = refs.lookup(p.value).text;
+        if (!used.contains(p.value))
+          id = "_" + id;
+        header += "(" + id + " : BitVec " + to_string(width(p.value.getType())) + ") ";
+      }
     return "def " + opt.name.str() + " " + header + ": " + result + " :=\n" +
            body + "  (" + values + ")\n";
   }
@@ -373,9 +698,13 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
   mlir::func::registerInlinerExtension(registry);
   MLIRContext ctx(registry, MLIRContext::Threading::DISABLED);
   ctx.loadDialect<hw::HWDialect, seq::SeqDialect, comb::CombDialect>();
+  if (opt.mlir)
+    ctx.loadDialect<llhd::LLHDDialect, verif::VerifDialect, cf::ControlFlowDialect>();
   SourceMgrDiagnosticHandler diag(sources, &ctx, diagnostics);
   OwningOpRef<ModuleOp> mod;
   if (opt.mlir) {
+    if (!opt.parameters.empty())
+      fail("parameters require SystemVerilog");
     mod = parseSourceFile<ModuleOp>(sources, &ctx);
     if (!mod)
       fail("cannot parse hardware MLIR");
@@ -388,6 +717,7 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
     opts.mode = ImportVerilogOptions::Mode::OnlyImport;
     opts.singleUnit = true;
     opts.defines = {"SYNTHESIS"};
+    opts.paramOverrides = opt.parameters;
     opts.topModules = {opt.top.str()};
     opts.allowUseBeforeDeclare = false;
     opts.ignoreUnknownModules = false;
@@ -401,12 +731,11 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
     if (failed(pm.run(*mod)))
       fail("cannot lower SystemVerilog");
   }
-  if (!llvm::hasSingleElement(mod->getBody()->getOperations()))
-    fail("expected one closed HW module");
-  auto top = dyn_cast<hw::HWModuleOp>(mod->getBody()->front());
-  if (!top || top.getSymName() != opt.top)
-    fail("unexpected top module");
-  return Translation(opt).run(top);
+  if (opt.observe)
+    observeMemory(*mod, opt.top);
+  if (opt.select)
+    selectPorts(*mod, opt.top, *opt.select);
+  return Translation(opt).run(*mod);
 }
 } // namespace
 

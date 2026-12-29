@@ -88,8 +88,8 @@ the small change in total process time.
 
 ## Translating CIRCT modules to Lean
 
-[`circt-lean`](circt-lean.cpp) accepts a closed hardware module with flat
-integer ports. For SystemVerilog it invokes Slang with `SYNTHESIS` defined,
+[`circt-lean`](circt-lean.cpp) accepts a closed hardware hierarchy with
+integer and packed array ports. For SystemVerilog it invokes Slang with `SYNTHESIS` defined,
 selects the requested top, then runs the Moore and LLHD conversion pipelines.
 For verified hardware MLIR it can start directly at the HW graph. Both paths
 traverse typed SSA values in memory and produce a Lean 4 definition. The
@@ -103,10 +103,17 @@ make direct-tools
   RVFIOrder retireStep formal/RVFIOrder.sv
 .tools/cold/circt-lean --inputs io_dw:1,io_fn:5,io_in2:64,io_in1:64 \
   --outputs io_out:64 RocketALU alu build/products/boom64/BoomTile.sv
+.tools/cold/circt-lean --transition TLBuffer_a32d128s4k4z4c bufferStep \
+  build/products/boom64/BoomTile.sv
+.tools/cold/circt-lean --transition --watch-row L1MetadataArray tagStep \
+  build/products/boom64/BoomTile.sv
 python3 tests/comb_lean.py
+python3 tests/permission_proof.py build/products/boom64
 ```
 
-Use `--mlir` for a single `hw.module` in an MLIR module. Omitting the
+Use `--mlir` for a graph of specialized `hw.module` definitions in an MLIR
+module. For SystemVerilog, repeat `--parameter NAME=VALUE` to override
+top-level parameters during elaboration. Omitting the
 filename reads standard input. Each optional interface list fixes both
 the complete name/width contract and the order of the corresponding
 arguments or results. Without those lists the order comes from the
@@ -120,16 +127,61 @@ proofs so an RTL port change cannot silently reorder the function.
   The translator handles `seq.firreg`, `seq.compreg` and `seq.compreg.ce`
   with synchronous reset. All right-hand sides read the same old state.
   A proof supplies the reset history or quantifies over initial state.
+* Each `hw.instance` gets independent state. For example,
+  `nodeOut_a_q.ram_ext.mem` is the A queue storage inside a TLBuffer.
+  Port aliases connect typed SSA results to operands. A child register
+  cuts feedback through its parent. Uncut combinational cycles, unresolved
+  children, parameterized HW instances and recursion are rejected.
 * The combinational subset includes constants, extracts, concatenation,
   replication, comparisons, bitwise operations, muxes, addition, subtraction,
-  multiplication and shifts. Packed lookup handles a bitcast to an array
-  with a power-of-two length up to 64 and a full-width index. The element
-  at index zero occupies the least significant bits.
-* The translation rejects unhandled operations, residual hierarchy,
-  memories, asynchronous resets, presets, multiple clocks and uncut
-  combinational cycles. It assumes two-state behavior. It does not check
-  four-state simulation semantics or establish equivalence of the trusted
-  Slang/CIRCT import itself.
+  multiplication and shifts. Packed arrays support bitcast, indexed reads
+  and element replacement on a power-of-two domain. CIRCT index zero
+  occupies the least significant bits. For ascending SV arrays the lowering
+  reverses the source index. This reversal is visible in the Lean function.
+* `seq.firmem` with combinational always-enabled reads and a single
+  unmasked one-cycle write is packed into one `BitVec (depth * width)`.
+  The pre-edge state supplies all reads. Explicit write-first mode is rejected. The write, when enabled,
+  replaces precisely the addressed word at the edge. Array-valued
+  `seq.firreg` also handles masked writes expressed as
+  `hw.array_inject` and muxes. A memory initialization file or a port
+  with unsupported read or write behavior fails translation.
+* Isolated assertion-only LLHD processes have no effect on data or state.
+  The translator checks for local control flow, predicates, assertions
+  and waits only. It neither assumes nor proves their assertions. Other
+  processes, asynchronous resets, presets, and multiple active clocks
+  are rejected. These models assume two-state behavior and trust
+  Slang/CIRCT import, including its resolution of unknown bits.
+
+### Explicit observations
+
+For a large RAM split across independent synchronous write blocks,
+`--transition --watch-row` tracks one arbitrary row. This is an explicit
+abstraction of the source's disjoint slice writes. The translator checks
+a common clock, shared LLHD probe, identical array index, hold feedback,
+and exact preservation of all bits outside each replaced slice. Sorted
+slices must partition the word without overlap. This rule does not
+generalize to arbitrary multi-driver signals. The transition takes a
+`watchIndex` input in CIRCT index order and a word of state with the
+memory's hierarchical name. Every live read returns that state if its
+address matches. Each other read gets a fresh unconstrained input
+`otherRow0`, `otherRow1`, and so on. Keep the index fixed when chaining
+transitions for the same row.
+
+[BOOM's metadata proof](../../formal/Permission.lean.in) uses this
+observation for all eight ways and every possible watched index. The
+[boundary adapter](../chipyard/permission_proof.py) checks parent pins and
+connects the emitted write arbiter and metadata array. The native
+translator follows the RAM instance and its drivers. `tag_readback`
+quantifies over unrelated read values and shows when the registered
+response returns exactly the watched word. `metadata_step` checks the
+next row, arbitration and reset behavior.
+
+[Additional typed observations](observe.h) include `--observe` for the
+shared cache's RAM, lookup, and validity bitmap. It exposes the read
+and write indices, write enable and data, and next watched validity bit.
+`--select-ports a,b` accepts only constant outputs and uniform broadcasts
+in the selected list. Other hardware is outside that observation.
+Use complete explicit interfaces at each boundary.
 
 The [Python wrapper](../chipyard/comb_proof.py) loads the same native code
 through `circt-lean.so` and falls back to the command when only the executable
@@ -138,5 +190,7 @@ reuses a previous translation. The shared library avoids loading the SDK
 afresh for each cone. [Isolated measurements](../../benchmarks/sail-translation.json)
 compare both paths with the earlier printed-MLIR importer. The older
 core-specific projections still select signals and construct individual
-proof obligations. Closed modules such as the ALU and retirement counter
-can go directly through this translator without a projection.
+proof obligations. The ALUs, retirement counter, AXI response merger,
+complete TileLink buffers, crossbar and A/C scheduler enter directly as
+whole modules. The [merger proof](../../formal/Responses.lean.in) checks
+all next state, including an arbitrary row of its 448-bit sector table.

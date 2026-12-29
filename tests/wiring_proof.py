@@ -72,6 +72,7 @@ def check(product, folder):
     for name, extract in [
         ("Wiring", wiring_proof.certificate),
         ("Buffers", buffers_proof.certificate),
+        ("BufferGraph", buffers_proof.graph),
         ("Xbar", buffers_proof.crossbar),
         ("Grants", buffers_proof.grants),
     ]:
@@ -104,18 +105,6 @@ def check(product, folder):
             "assign ready = platform_ready && !pause;",
             "assign ready = platform_ready && pause;",
         ),
-        (
-            tile,
-            buffers_proof.certificate,
-            "Memory[W0_addr] <= W0_data;",
-            "Memory[~W0_addr] <= W0_data;",
-        ),
-        (
-            tile,
-            buffers_proof.certificate,
-            ".W0_addr (enq_ptr_value)",
-            ".W0_addr (deq_ptr_value)",
-        ),
     ]:
         change(path, before, after)
         try:
@@ -140,14 +129,23 @@ def check(product, folder):
         ".auto_buffer_out_e_ready(auto_buffer_out_a_ready[0])",
     )
     reject(folder, "BadTile", wiring_proof.certificate(folder), "type mismatch")
-    change(
-        tile,
-        "io_deq_bits_data = _ram_ext_R0_data[128:1]",
-        "io_deq_bits_data = _ram_ext_R0_data[127:0]",
-    )
-    reject(folder, "BadPack", buffers_proof.certificate(folder), "counterexample")
-    change(tile, "io_deq_valid = ~empty;", "io_deq_valid = empty;", True)
-    reject(folder, "BadQueue", buffers_proof.certificate(folder), "unsolved goals")
+    for name, before, after in [
+        ("BadRam", "Memory[W0_addr] <= W0_data;", "Memory[~W0_addr] <= W0_data;"),
+        ("BadWrite", ".W0_addr (enq_ptr_value)", ".W0_addr (deq_ptr_value)"),
+        (
+            "BadPack",
+            "io_deq_bits_data = _ram_ext_R0_data[128:1]",
+            "io_deq_bits_data = _ram_ext_R0_data[127:0]",
+        ),
+        ("BadQueue", "io_deq_valid = ~empty;", "io_deq_valid = empty;"),
+        (
+            "BadChannel",
+            ".io_deq_ready        (auto_out_a_ready)",
+            ".io_deq_ready        (auto_out_c_ready)",
+        ),
+    ]:
+        change(tile, before, after, name == "BadQueue")
+        reject(folder, name, buffers_proof.graph(folder), "counterexample")
     change(
         tile,
         "auto_anon_out_d_bits_source == 4'h8",
@@ -161,7 +159,7 @@ def check(product, folder):
     fabric.write_text(sv.replace(before, before.replace("= 0", "= 1")))
     reject(folder, "BadGrant", buffers_proof.grants(folder), "decide")
     print(
-        "PASS BOOM wrapper, buffer, grant and crossbar proofs and thirteen RTL mutations"
+        "PASS BOOM wrapper, buffer, grant and crossbar proofs and fourteen RTL mutations"
     )
 
 

@@ -1,9 +1,7 @@
-"""Translate NativeMemory and NativeResponses to two-state Lean transition systems.
+"""Check NativeMemory's restricted SV and NativeResponses' complete CIRCT transition.
 
-This intentionally small SystemVerilog reader accepts the unsigned combinational
-expressions, unpacked RAMs, priority encoder and single posedge process used by
-these two primitives. It consumes the complete modules. Unsupported syntax,
-implicit truncation, extra processes and mismatched indices fail closed.
+The queue model still uses the unsigned expression and clocked statement reader
+below. The response merger is a hardware graph with a separate specification.
 """
 
 import json
@@ -18,39 +16,22 @@ PRECEDENCE = {"||": 1, "&&": 2, "|": 3, "&": 4, "==": 5, "!=": 5, "+": 6, "-": 6
 # Every input and output must match the generated wrapper. Store port
 # widths here because the RTL interpreter also supports internal variables.
 PORTS = {
-    "NativeMemory": {
-        "input": {
-            1: "clock reset io_valid io_resp_ready io_aw_ready io_w_ready io_b_valid io_ar_ready io_r_valid io_r_bits_last",
-            2: "io_b_bits_resp io_r_bits_resp",
-            4: "io_tag io_b_bits_id io_r_bits_id",
-            16: "io_wmask",
-            32: "io_address",
-            64: "io_r_bits_data",
-            128: "io_wdata",
-        },
-        "output": {
-            1: "io_ready io_resp_valid io_resp_error fault io_aw_valid io_w_valid io_w_bits_last io_b_ready io_ar_valid io_r_ready",
-            4: "io_resp_tag io_aw_bits_id io_ar_bits_id",
-            8: "io_w_bits_strb",
-            32: "io_ar_bits_addr io_aw_bits_addr",
-            64: "io_w_bits_data",
-            128: "io_resp_data",
-        },
+    "input": {
+        1: "clock reset io_valid io_resp_ready io_aw_ready io_w_ready io_b_valid io_ar_ready io_r_valid io_r_bits_last",
+        2: "io_b_bits_resp io_r_bits_resp",
+        4: "io_tag io_b_bits_id io_r_bits_id",
+        16: "io_wmask",
+        32: "io_address",
+        64: "io_r_bits_data",
+        128: "io_wdata",
     },
-    "NativeResponses": {
-        "input": {
-            1: "clock reset valid ready error mem_valid mem_resp_valid mem_resp_error",
-            4: "tag mem_resp_tag",
-            16: "wmask",
-            32: "address",
-            128: "rdata mem_resp_data",
-        },
-        "output": {
-            1: "mem_resp_ready refill_valid pause resp_valid resp_error",
-            4: "resp_tag",
-            32: "refill_address",
-            128: "resp_data",
-        },
+    "output": {
+        1: "io_ready io_resp_valid io_resp_error fault io_aw_valid io_w_valid io_w_bits_last io_b_ready io_ar_valid io_r_ready",
+        4: "io_resp_tag io_aw_bits_id io_ar_bits_id",
+        8: "io_w_bits_strb",
+        32: "io_ar_bits_addr io_aw_bits_addr",
+        64: "io_w_bits_data",
+        128: "io_resp_data",
     },
 }
 
@@ -69,22 +50,18 @@ def literal(number, width):
 
 
 class RTL:
-    def __init__(self, sv, module, depth):
+    def __init__(self, sv, depth):
         self.tokens = [t for t in TOKENS.findall(sv) if not t.isspace() and not t.startswith("//")][::-1]
         self.ptr = depth.bit_length() - 1
         self.depth = depth
         self.values = {"DEPTH": depth, "PTR": self.ptr}
         self.nets, self.wires, self.updates = {}, {}, {}
-        self.take("module " + module)
-        if module == "NativeMemory":
-            # The top overrides the parameter. The generated certificate uses
-            # the linked instance depth, independently checked in native_system.
-            self.take("# ( parameter integer DEPTH =")
-            int(self.pop())
-            self.take(")")
+        self.take("module NativeMemory # ( parameter integer DEPTH =")
+        int(self.pop())  # The linked instance overrides the default.
+        self.take(")")
         ports = {
             name: (direction, width)
-            for direction, groups in PORTS[module].items()
+            for direction, groups in PORTS.items()
             for width, names in groups.items()
             for name in names.split()
         }
@@ -102,9 +79,8 @@ class RTL:
         self.take(") ;")
         if ports:
             raise ValueError(f"AXI proof missing ports {sorted(ports)}")
-        if module == "NativeMemory":
-            self.take("localparam integer PTR = $ clog2 ( DEPTH ) ;")
-            self.encoder()
+        self.take("localparam integer PTR = $ clog2 ( DEPTH ) ;")
+        self.encoder()
         while self.tokens and self.tokens[-1] != "always":
             if self.eat("assign"):
                 self.assign(self.pop())
@@ -397,9 +373,12 @@ def certificate(out):
     if depth not in (4, 8, 16):
         raise ValueError("Unsupported AXI memory proof depth")
     template = (FORMAL / "AXI.lean.in").read_text()
-    for name in ("NativeMemory", "NativeResponses"):
-        rtl = RTL((out / (name + ".sv")).read_text(), name, depth)
-        template = template.replace("@" + name + "@", rtl.lean())
+    from fabric_proof import module_proof
+
+    memory = RTL((out / "NativeMemory.sv").read_text(), depth)
+    merger = json.loads((FORMAL / "modules.json").read_text())["Responses"]
+    template = template.replace("@NativeMemory@", memory.lean())
+    template = template.replace("@NativeResponses@", module_proof(out, "Responses", merger))
     return (
         template.replace("@depth@", str(depth))
         .replace("@ptr@", str(depth.bit_length() - 1))

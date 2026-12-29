@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RTL = ROOT / "cold/chipyard"
 sys.path.insert(0, str(RTL))
 
-from scheduler_proof import certificate
+from fabric_proof import ingress_obligation as certificate
 
 
 def check(out, clients, rtl, failure=None):
@@ -56,8 +56,8 @@ def test(out):
     for before, after, failure in (
         ("favor_a <= is_c;", "favor_a <= 0;", "progress_step"),
         ("favor_a <= is_c;", "favor_a <= 1;", "progress_step"),
-        ("a_priority <= ~(aw | (aw - 1'b1));", "a_priority <= '1;", "progress_step"),
-        ("c_priority <= ~(cw | (cw - 1'b1));", "c_priority <= '1;", "progress_step"),
+        ("a_priority <= ~(aw | (aw - 1'b1));", "a_priority <= '0;", "progress_step"),
+        ("c_priority <= ~(cw | (cw - 1'b1));", "c_priority <= '0;", "progress_step"),
         ("a_pool & -a_pool", "a_pool", "exact_selection"),
         ("favor_a <= 0;", "favor_a <= c_priority[0];", "initialized"),
     ):

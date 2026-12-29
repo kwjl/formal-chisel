@@ -40,6 +40,45 @@ REG = """module {
 """
 
 
+HIER = """module Stage(input clk, input [7:0] d, output logic [7:0] q, output [7:0] inv);
+  always_ff @(posedge clk) q <= d;
+  assign inv = ~q;
+endmodule
+module Pair(input clk, input [7:0] d, output [7:0] a, b);
+  wire [7:0] x, y;
+  Stage left(clk, d + b, x, a);
+  Stage right(clk, x, b, y);
+endmodule
+"""
+SPLIT = """module Split(input clk, input [1:0] a,r, input [7:0] d, input [1:0] m, output [7:0] y);
+  logic [7:0] planes [3:0];
+  always @(posedge clk) if (m[0]) planes[a][3:0] <= d[3:0];
+  always @(posedge clk) if (m[1]) planes[a][7:4] <= d[7:4];
+  assign y = planes[r];
+endmodule
+"""
+BROADCAST = """module Fanout #(parameter integer N = 2, parameter [N-1:0] mask = '0)
+  (input bit gate, output wire [N-1:0][1:0] lanes, output wire active);
+  for (genvar k=0; k<N; k++) assign lanes[k] = mask[k] ? 2'd1 : 2'd2;
+  assign active = gate;
+endmodule
+"""
+MEMORY = """hw.module @Ram(in %clk: !seq.clock, in %a: i1, in %d: i8, in %en: i1, out q: i8) {
+  %ram = seq.firmem 0, 1, undefined, undefined : <2 x 8, mask 1>
+  %q = seq.firmem.read_port %ram[%a], clock %clk : <2 x 8, mask 1>
+  seq.firmem.write_port %ram[%a] = %d, clock %clk enable %en : <2 x 8, mask 1>
+  hw.output %q : i8
+}
+"""
+PACKED = """hw.module @Packed(in %v: i128, in %idx: i4, in %d: i8, out out: i128) {
+  %x = hw.bitcast %v : (i128) -> !hw.array<16xi8>
+  %y = hw.array_inject %x[%idx], %d : !hw.array<16xi8>, i4
+  %z = hw.bitcast %y : (!hw.array<16xi8>) -> i128
+  hw.output %z : i128
+}
+"""
+
+
 def reject(reason, *args, **kwargs):
     try:
         hw.extract(*args, **kwargs)
@@ -59,11 +98,37 @@ def tests():
     table = (TABLE, "Table", {"packed": 32, "n": 2}, {"lane": 8}, "tableHW")
     reg = (REG, "Sync", {"en": 1, "d": 8, "rst": 1}, {"y": 8}, "regHW")
 
+    pair = (HIER, "Pair", {"d": 8}, {"a": 8, "b": 8}, "pairStep")
+    mem = (MEMORY, "Ram", {"a": 1, "d": 8, "en": 1}, {"q": 8}, "ramStep")
+    packed = (PACKED, "Packed", {"v": 128, "idx": 4, "d": 8}, {"out": 128}, "packedHW")
+
+    split = (
+        SPLIT,
+        "Split",
+        {"a": 2, "r": 2, "d": 8, "m": 2, "watchIndex": 2, "otherRow0": 8},
+        {"y": 8},
+        "splitStep",
+    )
+
+    def broadcast():
+        return hw.extract(BROADCAST, "Fanout", {}, {"lanes": 6}, "fanoutHW",
+                          constants=True, parameters={"N": 3, "mask": "3'h7"})
+
+    reject("not constant", BROADCAST, "Fanout", {}, {"active": 1}, "bad", constants=True)
+    reject("uniform constant", BROADCAST, "Fanout", {}, {"lanes": 4}, "bad",
+           constants=True, parameters={"mask": "2'h1"})
+    reject("invalid constant output", BROADCAST, "Fanout", {}, {"missing": 1}, "bad", constants=True)
+
     def graph(_):
         return (
-            hw.extract(*edge, state=state)
+            broadcast()
+            + hw.extract(*edge, state=state)
             + hw.extract(*table, mlir=True)
             + hw.extract(*reg, state={"q": 8}, mlir=True)
+            + hw.extract(*pair, state={"right.q": 8, "left.q": 8})
+            + hw.extract(*mem, state={"ram": 16}, mlir=True)
+            + hw.extract(*packed, mlir=True)
+            + hw.extract(*split, state={"planes": 8}, watch_row=True)
         )
 
     # Exercise the CLI even when the shared library was provisioned.
@@ -71,6 +136,21 @@ def tests():
         reference = graph(0)
     with ThreadPoolExecutor(max_workers=4) as pool:
         assert all(source == reference for source in pool.map(graph, range(12)))
+    reject("interface", *pair, state={"right.q": 8, "missing.q": 8})
+    reject("no split RAM", *edge, state=state, watch_row=True)
+    reject(
+        "overlapping",
+        SPLIT.replace("planes[a][7:4]", "planes[a][3:0]"),
+        *split[1:],
+        state={"planes": 8},
+        watch_row=True,
+    )
+    reject("latency", MEMORY.replace("0, 1,", "1, 1,"), *mem[1:], state={"ram": 16}, mlir=True)
+    reject("latency", MEMORY.replace("undefined, undefined", "new, undefined"),
+           *mem[1:], state={"ram": 16}, mlir=True)
+    write = next(line for line in MEMORY.splitlines() if "write_port" in line)
+    reject("single unmasked", MEMORY.replace(write, write + "\n" + write),
+           *mem[1:], state={"ram": 16}, mlir=True)
     reject("--transition", *edge)
     reject("interface", *edge, state={"history": 7, "sum": 8})
     reject("interface", EDGE, "Edge", ins, {"sum": 8}, "edge", state=state)
@@ -126,6 +206,33 @@ def tests():
         "import Std\n"
         + reference
         + """
+example : fanoutHW = 21#6 := by decide
+
+example (d right left : BitVec 8) :
+    pairStep d right left = (~~~left, right, left, d + right) := by
+  simp only [pairStep, Prod.mk.injEq]
+  bv_decide
+
+example (a en : BitVec 1) (d hi lo : BitVec 8) :
+    ramStep a d en (hi ++ lo) =
+      (if a = 1 then hi else lo,
+       if en = 0 then hi ++ lo else if a = 1 then d ++ lo else hi ++ d) := by
+  simp only [ramStep, Prod.mk.injEq]
+  bv_decide
+
+example (a r watch m : BitVec 2) (d other old : BitVec 8) :
+    splitStep a r d m watch other old =
+      (if r = watch then old else other,
+       (if a = watch ∧ m.getLsbD 1 then d.extractLsb' 4 4 else old.extractLsb' 4 4) ++
+       (if a = watch ∧ m.getLsbD 0 then d.extractLsb' 0 4 else old.extractLsb' 0 4)) := by
+  simp only [splitStep, Prod.mk.injEq]
+  bv_decide
+
+example (v : BitVec 128) (i : BitVec 4) (d : BitVec 8) :
+    (packedHW v i d >>> (i ++ 0#3)).setWidth 8 = d := by
+  unfold packedHW
+  bv_decide
+
 example (rst en : BitVec 1) (d h s : BitVec 8) :
     edge rst en d h s = (s,h,s,if rst = 1 then 0 else if en = 1 then s+d else s) := by
   simp only [edge, Prod.mk.injEq, true_and]
@@ -153,5 +260,5 @@ example (rst en : BitVec 1) (d q : BitVec 8) :
 if __name__ == "__main__":
     tests()
     print(
-        "PASS native CIRCT-to-Lean HW graph, packed lookup and synchronous transitions"
+        "PASS native CIRCT-to-Lean HW graph, hierarchy, packed arrays, memory and transitions"
     )

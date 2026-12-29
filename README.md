@@ -96,20 +96,34 @@ for two-hart RTL handoffs.
 
 Run `make verify-sail` for the [BOOM and Rocket ISA checks](formal/Sail.md).
 One compiled generator produces the two simulation tiles and a mixed SoC.
-The test compares single-hart retirement events against RISC-V Sail and
-checks integer ALU and memory lemmas against the generated Lean model.
-`make verify-rvfi` runs the bounded comparison with the native simulator
-and project Lean alone. [CIRCT-to-Lean](cold/direct/README.md) translates
-the ALUs, retirement counter and BOOM forwarding selector directly.
-Several cache and interconnect proofs still use Python to select RTL logic.
+Lean checks six single-hart traces with 390 retirements, an independent
+program replay and [conditional refinement of the instruction sequence](cold/sail/README.md).
+Full-core refinement for arbitrary programs remains open.
+`make verify-rvfi` runs the native Sail comparison and project Lean checks.
+[CIRCT-to-Lean](cold/direct/README.md) now translates both ALUs, the
+retirement counter, BOOM forwarding, the shared cache, the AXI response
+merger, TileLink buffers and crossbar, metadata memory and the A/C arbiter. The
+[proof boundary](formal/Fabric.md#direct-hardware-translation) lists
+remaining Python projections.
 
-On 64 Large BOOM v4 harts, [three matched cold pairs](benchmarks/generators-sail.json)
-with 65 Lean sources measured **16.074 s native and 44.675 s Scala
-Chisel (2.78×)**. The median with an existing generator was **15.673 s**.
-The 100× target would require 0.447 s.
-Run `make bench-generators` to reproduce. Both frontends use the same
-native fabric, direct CIRCT backend and fresh product proofs. The separate
-Sail simulations and model checks are outside these timers.
+### Cold builds on 64 Large BOOM v4 harts
+
+[Three matched pairs](benchmarks/generators-efficiency.json) include
+generator compilation, lowering, linking, 66 Lean sources and publication.
+This measurement predates the full AXI response transition in `Memory.lean`.
+Each row compares medians per verified product. Higher ratios are better.
+
+| Metric | JVM-free | Scala Chisel | Scala / native | Goal |
+| --- | ---: | ---: | ---: | ---: |
+| Wall time | 17.512 s | 44.736 s | 2.55× | 100× |
+| CPU time | 150.61 s | 252.70 s | 1.68× | 10× |
+| Peak summed RSS | 4.785 GiB | 4.716 GiB | 0.985× | 10× |
+
+All nine product digests matched. Archive reuse took **16.740 s**.
+None of the three targets was met. Run `make bench-generators` to
+[reproduce the comparison](cold/chipyard/GENERATORS.md#measuring-cold-compilation-and-generator-reuse).
+Both paths share the native fabric and direct CIRCT backend. Sail
+simulation and model checks run separately.
 
 ## Chipyard CPUs and integrated systems
 

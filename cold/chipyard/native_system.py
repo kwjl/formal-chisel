@@ -6,8 +6,9 @@ import re
 import shutil
 import subprocess
 import tempfile
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from queue import SimpleQueue
 
 import cpu_adapters as cpu
 from native_tree import write_tree
@@ -304,25 +305,33 @@ def coherent(out, bus, boundaries, assets=HERE):
     return rtl + manager(bus)
 
 
-def manager(bus):
+def manager_parameters(bus):
+    """The wrapper and typed manager observations must use identical overrides."""
     # Probe the client's D-cache range. Its base is zero for Rocket,
     # BOOM and Shuttle. Vexii uses a separate range for uncached traffic.
     ports = bus["edges"][:-1]
+    params = {"N": len(ports)}
     if any(e.get("protocol") == "tlc" for e in ports):
         # Nibbles are indexed by negotiated crossbar slot, not by hart ID.
         packed = sum(e.get("probeSource", 0) << (4 * e["sinkPort"]) for e in ports)
-        extra = f", .PROBE_SOURCES({4 * len(ports)}'h{packed:x})"
+        params["PROBE_SOURCES"] = f"{4 * len(ports)}'h{packed:x}"
     else:
         bases = {edge.get("probeSource", 0) for edge in ports}
         if len(bases) != 1:
             raise ValueError("Inconsistent probe bases")
         base = bases.pop()
-        extra = f", .PROBE_SOURCE(4'd{base})" if base else ""
+        if base:
+            params["PROBE_SOURCE"] = f"4'd{base}"
     if "transactions" in bus:
         wt = sum(1 << e["sinkPort"] for e in ports if e.get("protocol") == "axi4wt")
-        extra += f", .DEPTH({bus['transactions']}), .WT({len(ports)}'h{wt:x})"
-        return f"  NativeFabric #(.N({len(ports)}){extra}) manager (.*);\n"
-    return f"  NativeCoherence #(.N({len(bus['tiles'])}){extra}) manager (.*);\n"
+        params.update(DEPTH=bus["transactions"], WT=f"{len(ports)}'h{wt:x}")
+    return params
+
+
+def manager(bus):
+    name = "NativeFabric" if "transactions" in bus else "NativeCoherence"
+    overrides = ", ".join(f".{key}({v})" for key, v in manager_parameters(bus).items())
+    return f"  {name} #({overrides}) manager (.*);\n"
 
 
 def wrapper(out, bus, boundaries, axi, assets=HERE):
@@ -520,6 +529,7 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, produ
             bus = negotiate(out, tiles, limits, product=product)
         if (boundaries or (product and product.adapters)) and (assets / "NativeFabric.sv").exists():
             bus["transactions"] = product.transactions if product else 8
+            bus["cacheLines"] = product.lines if product else 1024
             (out / "fabric.json").write_text(json.dumps(bus, indent=2) + "\n")
         axi = platform(work, out, bus, product=product)
         for lowering in lowerings:
@@ -729,7 +739,7 @@ CACHE_PROOFS = {"Cache.lean", "CacheLink.lean", "CacheLive.lean", "Wiring.lean",
 
 BOOM_PROOFS = {"RVFI.lean", "BoomALU.lean", "Permission.lean", "Probe.lean", "ProbeBase.lean", "ProbeUnit.lean",
                "Grants.lean", "Replay.lean", "Data.lean", "Eviction.lean",
-               "Writeback.lean", "Private.lean", "Buffers.lean", "Xbar.lean",
+               "Writeback.lean", "Private.lean", "Buffers.lean", "BufferGraph.lean", "Xbar.lean",
                "HazardBits.lean", "Hazard.lean", "Flights.lean", "Transit.lean", "ProbeClock.lean", "Global.lean",
                "Refill.lean", "Visibility.lean", "TagBits.lean", "Tag.lean", "TagLoad.lean",
                "Snoop.lean", "Collector.lean", "Match.lean", "Load.lean", "LoadMiss.lean", "Reply.lean",
@@ -780,13 +790,23 @@ def _cache_inputs(out):
     return {"fabric.json": fabric} | {name: (out / name).read_bytes() for name in names}
 
 
+def lean_workers():
+    """Bound concurrent Lean modules independently of host CPU detection."""
+    value = os.getenv("FC_LEAN_JOBS", "9")
+    if not re.fullmatch("[1-9]", value):
+        raise ValueError("FC_LEAN_JOBS must be an integer from 1 through 9")
+    return min(int(value), os.cpu_count() or 1)
+
+
 def _prove_fabric(inputs, lean, platform=None):
     from fabric_proof import cache_certificates, certificates
 
-    # All roots start immediately. Each imported module is checked exactly
-    # once in this empty directory. A late platform joins the same graph.
-    workers = 10
-    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=workers) as pool:
+    # Keep the Lean workers bounded. Extraction runs independently so a
+    # newly finished import can unlock its successors even during a large
+    # tile import. Only this thread mutates the dependency graph.
+    workers = lean_workers()
+    with (tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=workers) as pool,
+          ThreadPoolExecutor(max_workers=1) as translator):
         folder = Path(tmp)
         for name, data in inputs.items():
             (folder / name).write_bytes(data)
@@ -795,54 +815,61 @@ def _prove_fabric(inputs, lean, platform=None):
         if proofs.keys() != required:
             raise ValueError("Missing fabric proof obligations")
         todo, done, jobs = set(proofs), set(), {}
+        events = SimpleQueue()
+        cache_job = None
+        expected = cache_proofs(json.loads(inputs["fabric.json"])["tiles"])
         if platform is not None:
-            jobs[platform] = None
-        # Start long roots and the heads of dependent chains first, including
-        # the private-cache work that arrives after tile lowering.
-        first = {"RVFI.lean", "Replay.lean", "Permission.lean", "ProbeBase.lean", "Cache.lean",
-                 "Memory.lean", "Slot.lean", "Network.lean", "HazardBits.lean",
-                 "Data.lean", "Buffers.lean", "GrantOrder.lean", "Snoop.lean", "Refill.lean",
-                 "Collector.lean", "Match.lean", "Load.lean", "LoadMiss.lean",
-                 "Selection.lean", "AXILive.lean", "Routing.lean"}
+            platform.add_done_callback(events.put)
 
-        def ready(code):
-            return all(dep == "Std" or dep + ".lean" in done for dep in re.findall(r"^import (\w+)", code, re.M))
+        # Network -> GrantOrder -> Collector -> Match -> Global is a long
+        # serial path. Give its predecessors precedence over independent
+        # leaves as soon as all their imports have been checked.
+        order = """Match Collector GrantOrder Network Routing Selection AXILive
+                   Slot Memory Ports Transaction Fabric Directory Ingress Progress
+                   Composition Transfer Permission Replay HazardBits ProbeBase
+                   LoadMiss Load Snoop Buffers RVFI Cache Data Refill""".split()
+        priority = {name + ".lean": i for i, name in enumerate(order)}
 
         def extracted(name, code):
-            # Start the long private proofs while the wrapper and other
-            # cones are still being extracted. Only this thread edits jobs.
-            if name in first and ready(code):
-                if name in proofs:
-                    raise ValueError(f"Duplicate Lean module {name}")
-                proofs[name] = code
-                jobs[pool.submit(lean, folder, name, code, module=True)] = name
+            events.put((name, code))
 
-        while todo or jobs:
-            for name in sorted(todo, key=lambda k: (k not in first, k)):
-                # Do not enqueue a backlog of leaves ahead of a newly
-                # unblocked import chain. The platform uses its own thread.
-                if len(jobs) - int(platform in jobs) >= workers:
+        while todo or jobs or platform is not None or cache_job is not None:
+            for name in sorted(todo, key=lambda k: (priority.get(k, len(order)), k)):
+                if len(jobs) >= workers:
                     break
-                if ready(proofs[name]):
-                    jobs[pool.submit(lean, folder, name, proofs[name], module=True)] = name
+                deps = re.findall(r"^import (\w+)", proofs[name], re.M)
+                if all(dep == "Std" or dep + ".lean" in done for dep in deps):
+                    job = pool.submit(lean, folder, name, proofs[name], module=True)
+                    jobs[job] = name
+                    job.add_done_callback(events.put)
                     todo.remove(name)
-            if not jobs:
+            if not jobs and platform is None and cache_job is None:
                 raise ValueError(f"Unresolved Lean imports in {sorted(todo)}")
-            for job in wait(jobs, return_when=FIRST_COMPLETED).done:
-                name = jobs.pop(job)
-                result = job.result()
-                if job is platform:
-                    for key, data in result.items():
-                        (folder / key).write_bytes(data)
-                    cache = cache_certificates(folder, extracted=extracted)
-                    if cache.keys() != cache_proofs(json.loads(inputs["fabric.json"])["tiles"]):
-                        raise ValueError("Missing cache proof obligations")
-                    if any(cache[k] != proofs[k] for k in cache.keys() & proofs.keys()):
-                        raise ValueError("Changed cache proof during extraction")
-                    todo.update(cache.keys() - proofs.keys())
-                    proofs.update(cache)
-                else:
-                    done.add(name)
+            event = events.get()
+            if isinstance(event, tuple):
+                key, code = event
+                if key not in expected or key in proofs:
+                    raise ValueError(f"Unexpected or duplicate Lean module {key}")
+                proofs[key] = code
+                todo.add(key)
+            elif event is platform:
+                for key, data in platform.result().items():
+                    (folder / key).write_bytes(data)
+                platform = None
+                cache_job = translator.submit(cache_certificates, folder, extracted=extracted)
+                cache_job.add_done_callback(events.put)
+            elif event is cache_job:
+                cache = cache_job.result()
+                if cache.keys() != expected:
+                    raise ValueError("Missing cache proof obligations")
+                if any(cache[k] != proofs[k] for k in cache.keys() & proofs.keys()):
+                    raise ValueError("Changed cache proof during extraction")
+                todo.update(cache.keys() - proofs.keys())
+                proofs.update(cache)
+                cache_job = None
+            else:
+                event.result()
+                done.add(jobs.pop(event))
         return {name: (folder / name).read_bytes() for name in proofs}
 
 

@@ -12,6 +12,28 @@ scoped macro "tag_decide" : tactic =>
 
 -- CONES
 
+-- CIRCT indexes the ascending SV array in reverse packed order. The old
+-- read address and enable affect only the response, independently of the
+-- next state and handshakes. Quantify over them in the readback theorem.
+def metadataHW (mv : BitVec 1) (mi : BitVec 6) (mw : BitVec 8) (mc : BitVec 2)
+    (mt : BitVec 20) (pv : BitVec 1) (pi : BitVec 6) (pw : BitVec 8)
+    (pc : BitVec 2) (pt : BitVec 20) (old : BitVec 176) (row : BitVec 6)
+    (reset rd : BitVec 1) (idx : BitVec 6) (cnt : BitVec 7) :=
+  let (a,b,c,_,n,q,e,w,v) :=
+    tagPort mv mi mw mc mt pv pi pw pc pt reset rd idx (63 - row) 0 cnt 0 0 0 old
+  (n,a,b,c,e &&& ~~~w,q,v)
+
+theorem tag_readback (mv : BitVec 1) (mi : BitVec 6) (mw : BitVec 8) (mc : BitVec 2)
+    (mt : BitVec 20) (pv : BitVec 1) (pi : BitVec 6) (pw : BitVec 8)
+    (pc : BitVec 2) (pt : BitVec 20) (old other : BitVec 176) (row addr : BitVec 6)
+    (reset rd en mode : BitVec 1) (idx : BitVec 6) (cnt : BitVec 7) :
+    let (a,b,c,r,n,q,e,w,v) :=
+      tagPort mv mi mw mc mt pv pi pw pc pt reset rd idx (63 - row) other cnt addr en mode old
+    (n,a,b,c,e &&& ~~~w,q,v) = metadataHW mv mi mw mc mt pv pi pw pc pt old row reset rd idx cnt ∧
+    (addr = row → en = 1 → mode = 0 → r = old) := by
+  dsimp only [metadataHW, tagPort]
+  exact ⟨rfl, by tag_decide⟩
+
 structure Write where
   valid : BitVec 1
   idx : BitVec 6
@@ -65,7 +87,7 @@ theorem metadata_step (m p : Write) (old : BitVec 176) (row ridx : BitVec 6)
         if row = m.idx ∧ selected m.way k then m.coh ++ m.tag else cell old k
        else if p.valid = 1 ∧ row = p.idx ∧ selected p.way k then p.coh ++ p.tag
        else cell old k) := by
-  unfold step metadataHW cell selected
+  unfold step metadataHW tagPort cell selected
   tag_decide
 
 /-- Any trace through the reset sweep. The first row contents are arbitrary,

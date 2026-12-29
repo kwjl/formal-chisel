@@ -14,7 +14,8 @@ import time
 from pathlib import Path
 
 from build import lean, publish
-from native_system import BOOM_PROOFS, CACHE_PROOFS, FABRIC_PROOFS, ROOT, verified_build
+from build_usage import measure, summarize
+from native_system import BOOM_PROOFS, CACHE_PROOFS, FABRIC_PROOFS, ROOT, lean_workers, verified_build
 
 sys.path.insert(0, str(ROOT / "cold"))
 import prepare
@@ -77,9 +78,8 @@ def sample(out, mode, archive=None):
     command = [sys.executable, Path(__file__).resolve(), "--worker", mode, "--out", out]
     if archive:
         command.extend(["--archive", archive])
-    start = time.perf_counter()
-    subprocess.run(command, env=env, cwd=ROOT, check=True)
-    elapsed = time.perf_counter() - start
+    usage = measure(command, env=env, cwd=ROOT)
+    elapsed = usage["wall_seconds"]
     if (out / "forbidden").exists():
         raise RuntimeError("JVM or firtool launch on native path")
     if archive and mode == "native":
@@ -89,8 +89,9 @@ def sample(out, mode, archive=None):
         else:
             shutil.copyfile(out / "cold.fcgen", archive)
     digest = system_digest(out / "result")
-    print(f"{mode} {elapsed:.3f} s", flush=True)
-    return elapsed, digest, json.loads((out / "phases.json").read_text())
+    print(f"{mode} {elapsed:.3f} s, {usage['cpu_seconds']:.3f} CPU-s, "
+          f"{usage['peak_rss_bytes'] / 2**20:.1f} MiB peak RSS", flush=True)
+    return elapsed, digest, json.loads((out / "phases.json").read_text()), usage
 
 
 def system_digest(result):
@@ -144,20 +145,24 @@ def compare(args, archive):
     if archive:
         times["reuse"] = []
     phases = {k: [] for k in times}
+    usage = {k: [] for k in times}
     digests = set()
     for run in range(args.runs):
         # Keep the two cold builds adjacent, alternating first position.
         order = ["scala", "native"] if run % 2 else ["native", "scala"]
         for mode in order + (["reuse"] if archive else []):
             with tempfile.TemporaryDirectory(dir=args.out.parent.absolute()) as tmp:
-                wall, digest, measurements = sample(Path(tmp), mode, archive)
+                wall, digest, measurements, resources = sample(Path(tmp), mode, archive)
                 phases[mode].append(measurements)
+                usage[mode].append(resources)
                 times[mode].append(wall)
                 digests.add(digest)
                 if len(digests) != 1:
                     raise RuntimeError("Mismatched systems. Refusing to report a speedup.")
         medians = {k: statistics.median(v) for k, v in times.items()}
         report = {"design": "64 Large BOOM v4 tiles on the native platform", "sha256": digest,
+                  "resources": dict(summarize(usage), lean_module_workers=lean_workers(),
+                                    lean_num_threads=os.getenv("LEAN_NUM_THREADS")),
                   "seconds": times, "median_seconds": medians,
                   "speedup": medians["scala"] / medians["native"],
                   "target_seconds_100x": medians["scala"] / 100,
@@ -174,7 +179,7 @@ def compare(args, archive):
                        "All include linked import, fresh platform and RTL Lean checks and publication. "
                        "Installed compilers excluded."),
             )
-        print(json.dumps(report), flush=True)
+        print(json.dumps(report["resources"]["goals"]), flush=True)
         args.out.write_text(json.dumps(report, indent=2) + "\n")
 
 

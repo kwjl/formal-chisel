@@ -1,0 +1,1164 @@
+{
+  "scope": "Exploratory 64-hart native verified_build benchmark on Apple M4 Pro before adding the whole AXI response transition to Memory.lean. Includes linked import and 66 Lean modules. Excludes source preparation, generator compilation and publication. No Scala or artifact digest comparison. Each time window is start and finish in seconds since worker instrumentation began, rounded to 10 ms. Process group usage as in build_usage.py.",
+  "schedulers": {
+    "previous_10": "Ten Lean module workers with blocking extraction.",
+    "queued_9": "Nine Lean module workers with asynchronous translation and prioritization by dependency."
+  },
+  "medians": {
+    "previous_10": {
+      "wall_seconds": 22.72212437500275,
+      "cpu_seconds": 155.046605,
+      "peak_rss_bytes": 5534212096.0,
+      "rss_byte_seconds": 54303185835.60152
+    },
+    "queued_9": {
+      "wall_seconds": 21.100578687503003,
+      "cpu_seconds": 152.709393,
+      "peak_rss_bytes": 5157961728.0,
+      "rss_byte_seconds": 53406178127.26879
+    }
+  },
+  "runs": [
+    {
+      "scheduler": "queued_9",
+      "resources": {
+        "wall_seconds": 19.944893250009045,
+        "user_seconds": 132.840686,
+        "system_seconds": 11.154704,
+        "cpu_seconds": 143.99539000000001,
+        "mean_cores": 7.219662105733994,
+        "peak_rss_bytes": 5174689792,
+        "rss_bytes_at_peak_by_executable": {
+          "lean": 3187376128,
+          "check-sv": 567508992,
+          "Python": 571342848,
+          "exiting": 848461824
+        },
+        "rss_byte_seconds": 50167390305.88541,
+        "samples": 816,
+        "peak_footprint_bytes": 2213536360
+      },
+      "time_windows_seconds": {
+        "Monitor.lean": [
+          0.12,
+          1.07
+        ],
+        "Slot.lean": [
+          0.12,
+          1.62
+        ],
+        "Ingress.lean": [
+          0.12,
+          1.81
+        ],
+        "Atomic.lean": [
+          0.12,
+          2.36
+        ],
+        "Ports.lean": [
+          0.12,
+          3.06
+        ],
+        "RVFI.lean": [
+          2.79,
+          3.59
+        ],
+        "Directory.lean": [
+          0.12,
+          3.62
+        ],
+        "Memory.lean": [
+          0.12,
+          3.85
+        ],
+        "Progress.lean": [
+          1.62,
+          4.26
+        ],
+        "Fabric.lean": [
+          1.62,
+          4.26
+        ],
+        "Platform.lean": [
+          2.76,
+          4.27
+        ],
+        "Cache.lean": [
+          2.93,
+          4.28
+        ],
+        "Transaction.lean": [
+          1.62,
+          4.33
+        ],
+        "Transfer.lean": [
+          1.62,
+          4.46
+        ],
+        "Selection.lean": [
+          3.06,
+          4.62
+        ],
+        "Composition.lean": [
+          4.33,
+          4.9
+        ],
+        "Routing.lean": [
+          4.26,
+          4.91
+        ],
+        "AXILive.lean": [
+          3.85,
+          5.61
+        ],
+        "ProbeBase.lean": [
+          4.29,
+          6.29
+        ],
+        "Xbar.lean": [
+          4.91,
+          6.29
+        ],
+        "Buffers.lean": [
+          4.47,
+          6.45
+        ],
+        "Data.lean": [
+          4.62,
+          6.47
+        ],
+        "CacheLink.lean": [
+          6.29,
+          7.08
+        ],
+        "BoomALU.lean": [
+          4.91,
+          8.1
+        ],
+        "Replay.lean": [
+          3.59,
+          8.18
+        ],
+        "HazardBits.lean": [
+          3.62,
+          8.19
+        ],
+        "Snoop.lean": [
+          6.29,
+          8.3
+        ],
+        "CacheLive.lean": [
+          8.1,
+          8.37
+        ],
+        "Load.lean": [
+          6.47,
+          8.37
+        ],
+        "Grants.lean": [
+          8.18,
+          8.69
+        ],
+        "Permission.lean": [
+          4.26,
+          9.07
+        ],
+        "Transit.lean": [
+          9.07,
+          9.29
+        ],
+        "ProbeUnit.lean": [
+          8.3,
+          9.39
+        ],
+        "ReplyRoute.lean": [
+          9.29,
+          9.95
+        ],
+        "Refill.lean": [
+          7.09,
+          10.01
+        ],
+        "Probe.lean": [
+          8.19,
+          10.03
+        ],
+        "ReplyA.lean": [
+          8.37,
+          10.09
+        ],
+        "ReplyBits.lean": [
+          8.7,
+          10.28
+        ],
+        "LoadLSU.lean": [
+          8.37,
+          10.37
+        ],
+        "Wiring.lean": [
+          10.03,
+          10.52
+        ],
+        "Private.lean": [
+          9.39,
+          10.55
+        ],
+        "Flights.lean": [
+          10.55,
+          11.01
+        ],
+        "Hazard.lean": [
+          10.55,
+          11.27
+        ],
+        "Writeback.lean": [
+          10.09,
+          11.63
+        ],
+        "TagBits.lean": [
+          9.95,
+          11.68
+        ],
+        "BufferGraph.lean": [
+          6.45,
+          11.87
+        ],
+        "TagLoad.lean": [
+          11.68,
+          12.04
+        ],
+        "Eviction.lean": [
+          11.63,
+          12.16
+        ],
+        "LoadMiss.lean": [
+          10.01,
+          13.15
+        ],
+        "Network.lean": [
+          5.61,
+          14.01
+        ],
+        "Isolation.lean": [
+          14.01,
+          14.5
+        ],
+        "Live.lean": [
+          14.01,
+          14.57
+        ],
+        "ProbeClock.lean": [
+          14.01,
+          14.8
+        ],
+        "Coherence.lean": [
+          14.57,
+          15.17
+        ],
+        "GrantOrder.lean": [
+          14.01,
+          15.21
+        ],
+        "Visibility.lean": [
+          15.18,
+          15.41
+        ],
+        "Tag.lean": [
+          14.8,
+          15.43
+        ],
+        "Latest.lean": [
+          15.41,
+          15.98
+        ],
+        "ReplyOrder.lean": [
+          15.21,
+          16.03
+        ],
+        "ReplyManager.lean": [
+          15.21,
+          16.18
+        ],
+        "CoreLoad.lean": [
+          15.98,
+          16.22
+        ],
+        "Collector.lean": [
+          15.21,
+          16.42
+        ],
+        "Reply.lean": [
+          16.18,
+          17.13
+        ],
+        "Match.lean": [
+          16.42,
+          18.53
+        ],
+        "Global.lean": [
+          18.53,
+          18.87
+        ],
+        "LoadGrant.lean": [
+          18.87,
+          19.86
+        ]
+      }
+    },
+    {
+      "scheduler": "previous_10",
+      "resources": {
+        "wall_seconds": 21.681932874998893,
+        "user_seconds": 136.763597,
+        "system_seconds": 11.347056,
+        "cpu_seconds": 148.110653,
+        "mean_cores": 6.831063164612236,
+        "peak_rss_bytes": 5598199808,
+        "rss_bytes_at_peak_by_executable": {
+          "lean": 4443848704,
+          "check-sv": 558039040,
+          "Python": 596312064
+        },
+        "rss_byte_seconds": 50678524151.722595,
+        "samples": 888,
+        "peak_footprint_bytes": 2375402736
+      },
+      "time_windows_seconds": {
+        "Monitor.lean": [
+          0.11,
+          0.98
+        ],
+        "Slot.lean": [
+          0.11,
+          1.53
+        ],
+        "Ingress.lean": [
+          0.11,
+          1.68
+        ],
+        "Atomic.lean": [
+          0.11,
+          2.17
+        ],
+        "Ports.lean": [
+          0.11,
+          2.92
+        ],
+        "RVFI.lean": [
+          2.46,
+          3.21
+        ],
+        "Directory.lean": [
+          0.11,
+          3.39
+        ],
+        "Cache.lean": [
+          2.55,
+          3.73
+        ],
+        "Transfer.lean": [
+          1.53,
+          3.78
+        ],
+        "Memory.lean": [
+          0.11,
+          3.78
+        ],
+        "Platform.lean": [
+          2.44,
+          3.91
+        ],
+        "Fabric.lean": [
+          1.53,
+          4.01
+        ],
+        "Progress.lean": [
+          1.53,
+          4.04
+        ],
+        "Transaction.lean": [
+          1.53,
+          4.06
+        ],
+        "Data.lean": [
+          2.6,
+          4.48
+        ],
+        "Buffers.lean": [
+          2.92,
+          4.74
+        ],
+        "ProbeBase.lean": [
+          3.73,
+          5.27
+        ],
+        "Routing.lean": [
+          5.01,
+          5.61
+        ],
+        "Selection.lean": [
+          5.01,
+          6.28
+        ],
+        "AXILive.lean": [
+          5.01,
+          6.78
+        ],
+        "CacheLink.lean": [
+          6.28,
+          7.22
+        ],
+        "Load.lean": [
+          5.01,
+          7.25
+        ],
+        "Replay.lean": [
+          3.21,
+          7.46
+        ],
+        "CacheLive.lean": [
+          7.22,
+          7.48
+        ],
+        "Snoop.lean": [
+          5.27,
+          7.58
+        ],
+        "HazardBits.lean": [
+          3.39,
+          7.63
+        ],
+        "Composition.lean": [
+          7.25,
+          7.74
+        ],
+        "Grants.lean": [
+          7.46,
+          8.02
+        ],
+        "Refill.lean": [
+          5.01,
+          8.24
+        ],
+        "Permission.lean": [
+          3.78,
+          8.32
+        ],
+        "BoomALU.lean": [
+          5.01,
+          8.43
+        ],
+        "Transit.lean": [
+          8.32,
+          8.61
+        ],
+        "ProbeUnit.lean": [
+          7.63,
+          8.85
+        ],
+        "Wiring.lean": [
+          8.44,
+          8.96
+        ],
+        "ReplyRoute.lean": [
+          8.62,
+          9.39
+        ],
+        "ReplyA.lean": [
+          7.74,
+          9.68
+        ],
+        "LoadLSU.lean": [
+          7.48,
+          9.71
+        ],
+        "Probe.lean": [
+          7.58,
+          9.73
+        ],
+        "ReplyBits.lean": [
+          8.03,
+          9.98
+        ],
+        "Private.lean": [
+          8.85,
+          10.28
+        ],
+        "Flights.lean": [
+          10.28,
+          10.85
+        ],
+        "Xbar.lean": [
+          9.68,
+          10.98
+        ],
+        "Hazard.lean": [
+          10.28,
+          11.12
+        ],
+        "TagBits.lean": [
+          8.96,
+          11.14
+        ],
+        "Writeback.lean": [
+          9.39,
+          11.33
+        ],
+        "TagLoad.lean": [
+          11.14,
+          11.55
+        ],
+        "BufferGraph.lean": [
+          5.61,
+          11.89
+        ],
+        "Eviction.lean": [
+          11.33,
+          11.9
+        ],
+        "LoadMiss.lean": [
+          8.24,
+          12.15
+        ],
+        "Network.lean": [
+          6.78,
+          15.48
+        ],
+        "Isolation.lean": [
+          15.48,
+          15.97
+        ],
+        "Live.lean": [
+          15.48,
+          16.04
+        ],
+        "ProbeClock.lean": [
+          15.48,
+          16.24
+        ],
+        "Coherence.lean": [
+          16.04,
+          16.64
+        ],
+        "GrantOrder.lean": [
+          15.48,
+          16.65
+        ],
+        "Tag.lean": [
+          16.24,
+          16.87
+        ],
+        "Visibility.lean": [
+          16.64,
+          16.89
+        ],
+        "Latest.lean": [
+          16.89,
+          17.45
+        ],
+        "ReplyOrder.lean": [
+          16.65,
+          17.49
+        ],
+        "ReplyManager.lean": [
+          16.65,
+          17.63
+        ],
+        "CoreLoad.lean": [
+          17.45,
+          17.68
+        ],
+        "Collector.lean": [
+          16.65,
+          17.86
+        ],
+        "Reply.lean": [
+          17.63,
+          18.58
+        ],
+        "Match.lean": [
+          17.86,
+          19.96
+        ],
+        "Global.lean": [
+          19.96,
+          20.36
+        ],
+        "LoadGrant.lean": [
+          20.36,
+          21.6
+        ]
+      }
+    },
+    {
+      "scheduler": "previous_10",
+      "resources": {
+        "wall_seconds": 23.762315875006607,
+        "user_seconds": 149.396968,
+        "system_seconds": 12.585589,
+        "cpu_seconds": 161.98255699999999,
+        "mean_cores": 6.816783256819447,
+        "peak_rss_bytes": 5470224384,
+        "rss_bytes_at_peak_by_executable": {
+          "lean": 4335681536,
+          "check-sv": 558465024,
+          "Python": 576077824
+        },
+        "rss_byte_seconds": 57927847519.48044,
+        "samples": 963,
+        "peak_footprint_bytes": 2257421504
+      },
+      "time_windows_seconds": {
+        "Monitor.lean": [
+          0.12,
+          1.08
+        ],
+        "Slot.lean": [
+          0.12,
+          1.89
+        ],
+        "Ingress.lean": [
+          0.12,
+          1.95
+        ],
+        "Atomic.lean": [
+          0.12,
+          2.63
+        ],
+        "Ports.lean": [
+          0.12,
+          3.33
+        ],
+        "Directory.lean": [
+          0.12,
+          3.79
+        ],
+        "RVFI.lean": [
+          3.06,
+          3.84
+        ],
+        "Memory.lean": [
+          0.12,
+          3.93
+        ],
+        "Transfer.lean": [
+          1.89,
+          4.51
+        ],
+        "Cache.lean": [
+          3.22,
+          4.52
+        ],
+        "Fabric.lean": [
+          1.89,
+          4.62
+        ],
+        "Transaction.lean": [
+          1.89,
+          4.69
+        ],
+        "Platform.lean": [
+          3.04,
+          4.76
+        ],
+        "Progress.lean": [
+          1.89,
+          4.76
+        ],
+        "Data.lean": [
+          3.29,
+          5.39
+        ],
+        "Buffers.lean": [
+          3.43,
+          5.59
+        ],
+        "ProbeBase.lean": [
+          3.97,
+          5.8
+        ],
+        "Routing.lean": [
+          5.97,
+          6.75
+        ],
+        "Selection.lean": [
+          5.97,
+          7.57
+        ],
+        "AXILive.lean": [
+          5.97,
+          8.03
+        ],
+        "Load.lean": [
+          5.97,
+          8.68
+        ],
+        "CacheLink.lean": [
+          7.58,
+          8.7
+        ],
+        "HazardBits.lean": [
+          3.84,
+          8.74
+        ],
+        "Replay.lean": [
+          3.79,
+          8.84
+        ],
+        "Snoop.lean": [
+          5.97,
+          9.06
+        ],
+        "CacheLive.lean": [
+          8.7,
+          9.09
+        ],
+        "Composition.lean": [
+          8.68,
+          9.39
+        ],
+        "Grants.lean": [
+          8.84,
+          9.63
+        ],
+        "Permission.lean": [
+          4.51,
+          9.89
+        ],
+        "Refill.lean": [
+          5.97,
+          10.2
+        ],
+        "Transit.lean": [
+          9.9,
+          10.29
+        ],
+        "BoomALU.lean": [
+          5.97,
+          10.43
+        ],
+        "ProbeUnit.lean": [
+          9.09,
+          10.67
+        ],
+        "Wiring.lean": [
+          10.43,
+          11.1
+        ],
+        "ReplyRoute.lean": [
+          10.3,
+          11.26
+        ],
+        "LoadLSU.lean": [
+          8.74,
+          11.39
+        ],
+        "ReplyA.lean": [
+          9.39,
+          11.77
+        ],
+        "Probe.lean": [
+          9.07,
+          11.82
+        ],
+        "ReplyBits.lean": [
+          9.63,
+          11.92
+        ],
+        "Private.lean": [
+          10.68,
+          12.29
+        ],
+        "Xbar.lean": [
+          11.39,
+          12.84
+        ],
+        "Flights.lean": [
+          12.3,
+          12.85
+        ],
+        "Hazard.lean": [
+          12.3,
+          13.13
+        ],
+        "Writeback.lean": [
+          11.26,
+          13.33
+        ],
+        "TagBits.lean": [
+          11.11,
+          13.36
+        ],
+        "TagLoad.lean": [
+          13.36,
+          13.79
+        ],
+        "Eviction.lean": [
+          13.33,
+          13.96
+        ],
+        "BufferGraph.lean": [
+          6.75,
+          14.1
+        ],
+        "LoadMiss.lean": [
+          10.2,
+          14.47
+        ],
+        "Network.lean": [
+          8.03,
+          17.68
+        ],
+        "Isolation.lean": [
+          17.68,
+          18.2
+        ],
+        "Live.lean": [
+          17.68,
+          18.26
+        ],
+        "ProbeClock.lean": [
+          17.68,
+          18.48
+        ],
+        "Coherence.lean": [
+          18.26,
+          18.86
+        ],
+        "GrantOrder.lean": [
+          17.68,
+          18.89
+        ],
+        "Visibility.lean": [
+          18.86,
+          19.09
+        ],
+        "Tag.lean": [
+          18.48,
+          19.12
+        ],
+        "Latest.lean": [
+          19.09,
+          19.67
+        ],
+        "ReplyOrder.lean": [
+          18.9,
+          19.73
+        ],
+        "ReplyManager.lean": [
+          18.9,
+          19.88
+        ],
+        "CoreLoad.lean": [
+          19.67,
+          19.95
+        ],
+        "Collector.lean": [
+          18.9,
+          20.16
+        ],
+        "Reply.lean": [
+          19.88,
+          20.9
+        ],
+        "Match.lean": [
+          20.16,
+          22.26
+        ],
+        "Global.lean": [
+          22.26,
+          22.61
+        ],
+        "LoadGrant.lean": [
+          22.61,
+          23.68
+        ]
+      }
+    },
+    {
+      "scheduler": "queued_9",
+      "resources": {
+        "wall_seconds": 22.25626412499696,
+        "user_seconds": 149.486894,
+        "system_seconds": 11.936502,
+        "cpu_seconds": 161.423396,
+        "mean_cores": 7.252942142194407,
+        "peak_rss_bytes": 5141233664,
+        "rss_bytes_at_peak_by_executable": {
+          "lean": 3958243328,
+          "check-sv": 574554112,
+          "Python": 608436224
+        },
+        "rss_byte_seconds": 56644965948.652176,
+        "samples": 906,
+        "peak_footprint_bytes": 2195022752
+      },
+      "time_windows_seconds": {
+        "Monitor.lean": [
+          0.13,
+          1.27
+        ],
+        "Slot.lean": [
+          0.12,
+          1.8
+        ],
+        "Ingress.lean": [
+          0.12,
+          2.01
+        ],
+        "Atomic.lean": [
+          0.12,
+          2.32
+        ],
+        "Ports.lean": [
+          0.12,
+          3.05
+        ],
+        "RVFI.lean": [
+          3.02,
+          3.61
+        ],
+        "Directory.lean": [
+          0.12,
+          3.66
+        ],
+        "Fabric.lean": [
+          1.8,
+          3.85
+        ],
+        "Memory.lean": [
+          0.12,
+          4.11
+        ],
+        "Transfer.lean": [
+          1.8,
+          4.21
+        ],
+        "Progress.lean": [
+          1.8,
+          4.26
+        ],
+        "Transaction.lean": [
+          1.8,
+          4.48
+        ],
+        "Routing.lean": [
+          3.85,
+          4.5
+        ],
+        "Cache.lean": [
+          3.16,
+          4.61
+        ],
+        "Selection.lean": [
+          3.05,
+          4.76
+        ],
+        "Platform.lean": [
+          3.0,
+          4.81
+        ],
+        "Composition.lean": [
+          4.48,
+          5.04
+        ],
+        "AXILive.lean": [
+          4.11,
+          6.29
+        ],
+        "Data.lean": [
+          4.61,
+          6.64
+        ],
+        "ProbeBase.lean": [
+          4.26,
+          6.74
+        ],
+        "Xbar.lean": [
+          5.05,
+          6.83
+        ],
+        "Buffers.lean": [
+          4.5,
+          7.17
+        ],
+        "BoomALU.lean": [
+          4.76,
+          8.59
+        ],
+        "Load.lean": [
+          6.65,
+          8.9
+        ],
+        "Replay.lean": [
+          3.61,
+          8.97
+        ],
+        "HazardBits.lean": [
+          3.66,
+          9.03
+        ],
+        "Snoop.lean": [
+          6.74,
+          9.19
+        ],
+        "Grants.lean": [
+          8.97,
+          9.53
+        ],
+        "CacheLink.lean": [
+          8.59,
+          9.58
+        ],
+        "CacheLive.lean": [
+          9.58,
+          9.91
+        ],
+        "Permission.lean": [
+          4.21,
+          9.92
+        ],
+        "Transit.lean": [
+          9.92,
+          10.26
+        ],
+        "Refill.lean": [
+          6.83,
+          10.28
+        ],
+        "ProbeUnit.lean": [
+          9.19,
+          10.47
+        ],
+        "ReplyRoute.lean": [
+          10.26,
+          11.11
+        ],
+        "LoadLSU.lean": [
+          8.91,
+          11.36
+        ],
+        "Probe.lean": [
+          9.03,
+          11.44
+        ],
+        "ReplyA.lean": [
+          9.53,
+          11.58
+        ],
+        "ReplyBits.lean": [
+          9.91,
+          11.91
+        ],
+        "Wiring.lean": [
+          11.36,
+          11.96
+        ],
+        "Private.lean": [
+          10.47,
+          11.97
+        ],
+        "Flights.lean": [
+          11.97,
+          12.56
+        ],
+        "Hazard.lean": [
+          11.97,
+          12.87
+        ],
+        "TagBits.lean": [
+          11.11,
+          13.35
+        ],
+        "Writeback.lean": [
+          11.44,
+          13.35
+        ],
+        "TagLoad.lean": [
+          13.35,
+          13.77
+        ],
+        "BufferGraph.lean": [
+          7.17,
+          13.83
+        ],
+        "Eviction.lean": [
+          13.35,
+          13.98
+        ],
+        "LoadMiss.lean": [
+          10.28,
+          14.33
+        ],
+        "Network.lean": [
+          6.29,
+          16.05
+        ],
+        "Isolation.lean": [
+          16.06,
+          16.56
+        ],
+        "Live.lean": [
+          16.06,
+          16.63
+        ],
+        "ProbeClock.lean": [
+          16.06,
+          16.9
+        ],
+        "Coherence.lean": [
+          16.63,
+          17.29
+        ],
+        "GrantOrder.lean": [
+          16.06,
+          17.31
+        ],
+        "Visibility.lean": [
+          17.29,
+          17.54
+        ],
+        "Tag.lean": [
+          16.9,
+          17.57
+        ],
+        "Latest.lean": [
+          17.54,
+          18.12
+        ],
+        "ReplyOrder.lean": [
+          17.31,
+          18.19
+        ],
+        "ReplyManager.lean": [
+          17.31,
+          18.3
+        ],
+        "CoreLoad.lean": [
+          18.12,
+          18.38
+        ],
+        "Collector.lean": [
+          17.31,
+          18.57
+        ],
+        "Reply.lean": [
+          18.3,
+          19.28
+        ],
+        "Match.lean": [
+          18.58,
+          20.69
+        ],
+        "Global.lean": [
+          20.69,
+          21.08
+        ],
+        "LoadGrant.lean": [
+          21.08,
+          22.17
+        ]
+      }
+    }
+  ]
+}

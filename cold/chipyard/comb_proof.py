@@ -39,6 +39,10 @@ def extract(
     *,
     state: dict[str, int] | None = None,
     mlir: bool = False,
+    watch_row: bool = False,
+    observe: bool = False,
+    parameters: dict[str, int | str] | None = None,
+    constants: bool = False,
 ) -> str:
     """Bind exact ports by name, in the argument order expected by the proof.
 
@@ -49,6 +53,14 @@ def extract(
     cmd = [TRANSLATOR, "--inputs", _contract(inputs), "--outputs", _contract(outputs)]
     if state is not None:
         cmd.extend(["--transition", "--state", _contract(state)])
+    for key, value in (parameters or {}).items():
+        cmd.extend(["--parameter", f"{key}={value}"])
+    if constants:
+        cmd.extend(["--select-ports", ",".join(outputs)])
+    if observe:
+        cmd.append("--observe")
+    if watch_row:
+        cmd.append("--watch-row")
     if mlir:
         cmd.append("--mlir")
     cmd.extend([top, name, "-"])

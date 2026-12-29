@@ -1,0 +1,46 @@
+import Buffers
+
+noncomputable section
+namespace NativeSystem.Buffers
+set_option maxRecDepth 4096
+set_option maxHeartbeats 3500000
+
+-- Slang lowers Memory[0:1] to a descending packed memory, with logical
+-- address zero in the high half. Reads observe both words before writes.
+def packed (w : Nat) (enq deq full : BitVec 1) (mem : BitVec (w+w))
+    (rst valid ready : BitVec 1) (data : BitVec w) :=
+  let (e,d,f,a,b,ra,wa,we) := fifoHW enq deq full rst valid ready
+  let hi := mem.extractLsb' w w
+  let lo := mem.extractLsb' 0 w
+  let next := if we = 0 then mem else if wa = 0 then data ++ lo else hi ++ data
+  (e,d,f,next,a,b,if ra = 0 then hi else lo)
+
+-- Relate the two physical RAM words and pointer bits to the polymorphic
+-- FIFO transition used by the transport proofs, for every payload width.
+private theorem halves {w : Nat} (x y : BitVec w) :
+    (x ++ y).extractLsb' w w = x ∧ (x ++ y).extractLsb' 0 w = y := by
+  constructor
+  · simp [BitVec.extractLsb'_append_eq_of_le (Nat.le_refl w)]
+  · ext i h
+    simp [BitVec.getElem_extractLsb', BitVec.getLsbD_append, BitVec.getLsbD_eq_getElem, h]
+
+theorem packed_edge {w : Nat} (q : Queue (BitVec w)) (rst valid ready : Bool)
+    (data : BitVec w) :
+    let y := edge q rst valid ready data
+    packed w (BitVec.ofBool q.enq) (BitVec.ofBool q.deq) (BitVec.ofBool q.full)
+      (q.ram false ++ q.ram true) (BitVec.ofBool rst) (BitVec.ofBool valid)
+      (BitVec.ofBool ready) data =
+    (BitVec.ofBool y.next.enq, BitVec.ofBool y.next.deq, BitVec.ofBool y.next.full,
+     y.next.ram false ++ y.next.ram true, BitVec.ofBool y.accept, BitVec.ofBool y.valid, y.data) := by
+  unfold packed edge
+  generalize fifoHW _ _ _ _ _ _ = ctrl
+  obtain ⟨e,d,f,a,b,ra,wa,we⟩ := ctrl
+  have one (v : BitVec 1) : BitVec.ofBool (bit v) = v := by unfold bit; bv_decide
+  simp only [one, (halves _ _).1, (halves _ _).2, Prod.mk.injEq, true_and]
+  have both (v : BitVec 1) : v = 0 ∨ v = 1 := by bv_decide
+  rcases both ra with h|h <;> rcases both wa with x|x <;> rcases both we with y|y <;>
+    simp [h,x,y,bit]
+
+@logic@
+
+end NativeSystem.Buffers

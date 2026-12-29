@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +18,8 @@ def main():
         work = Path(temp)
         for name in (
             "Makefile",
+            "LICENSE",
+            "NOTICE",
             "examples/RocketBoundary.scala",
             "Cargo.toml",
             "Cargo.lock",
@@ -25,14 +28,15 @@ def main():
         ):
             (work / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, work / name)
-        for name in ("src", "formal", "cold/native", "cold/direct", "cold/boom", "cold/meta"):
+        for name in ("src", "formal", "cold/native", "cold/direct", "cold/boom", "cold/meta",
+                     "cold/boom-licenses", "third_party/licenses"):
             shutil.copytree(ROOT / name, work / name)
         (work / "cold/chipyard").mkdir()
-        for name in ("build.py", "sources.py", "generator.py", "cpu_adapters.py", "native_tree.py", "native_system.py", "Fabric.scala",
+        for name in ("build.py", "licensing.py", "sources.py", "generator.py", "cpu_adapters.py", "native_tree.py", "native_system.py", "Fabric.scala",
                      "comb_proof.py", "fabric_proof.py", "atomic_proof.py", "axi_proof.py", "directory_proof.py",
                      "replay_proof.py", "hazard_proof.py", "refill_proof.py", "data_proof.py", "buffers_proof.py", "permission_proof.py", "probe_proof.py", "wiring_proof.py",
                      "load_proof.py", "reply_proof.py", "reply_manager_proof.py", "tag_proof.py",
-                     "bridge_proof.py", "cache_proof.py", "port_proof.py", "scheduler_proof.py",
+                     "bridge_proof.py", "port_proof.py",
                      "ibex.py", "WordIbex.sv", "NativeWordTL.sv", "TLCIbex.sv", "system.lock", "vexii_sources.py",
                      "CoherentCVA6.sv", "NativeMemory.sv", "NativeResponses.sv", "NativeFabric.sv",
                      "cva6.py", "AxiCVA6.sv", "NativeAXI4TL.sv",
@@ -62,6 +66,7 @@ def main():
         from ibex import IBEX
         from ibex import WRAPPER as IBEX_WRAPPER
         from native_system import FABRIC_PROOFS, cache_proofs
+        import licensing
         from shuttle import PIN
         from sources import CACHE, source
         from vexii_sources import SPINAL, VEXII, WRAPPER
@@ -203,8 +208,16 @@ def main():
             if expected != {p.name for p in out_dir.glob("*.lean")}:
                 raise SystemExit(f"Unexpected detached proof set for {name}")
         detached = work / "detached/boom64"
+        # The detached package also carries the notices of its unused
+        # adapter presets. Check both bundles against their own inputs.
+        standalone = licensing.bundle(["boom"], extra=licensing.supplied())
+        with zipfile.ZipFile(package) as archive:
+            packaged = archive.read(licensing.BUNDLE)
+        if (system / licensing.BUNDLE).read_bytes() != standalone:
+            raise SystemExit("Wrong standalone BOOM notices")
         for item in json.loads((system / "manifest.json").read_text())["sha256"]:
-            if (system / item).read_bytes() != (detached / item).read_bytes():
+            expected_bytes = packaged if item == licensing.BUNDLE else (system / item).read_bytes()
+            if expected_bytes != (detached / item).read_bytes():
                 raise SystemExit(f"Detached generator changed BOOM-64 {item}")
         if external:
             smp = work / "detached/cva6-smp"
@@ -229,7 +242,8 @@ def main():
             cwd=ROOT,
             check=True,
         )
-    print("PASS: rebuilt native tools and compiled both clusters, BOOM-64, BOOM v3, Shuttle, Shuttle3 and Vexii without a JVM")
+    extras = ", Shuttle, Shuttle3 and CVA6" if external else ""
+    print(f"PASS: rebuilt native tools and compiled both clusters, BOOM-64, BOOM v3 and Vexii{extras} without a JVM")
 
 
 if __name__ == "__main__":

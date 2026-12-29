@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CHIPYARD = ROOT / "cold/chipyard"
 sys.path.insert(0, str(CHIPYARD))
 
-from cache_proof import certificate
+from fabric_proof import cache_obligation as certificate
 from native_system import TOOLS, contents
 
 
@@ -51,7 +51,7 @@ def generate(out, rows, ram_bits, device=False):
     )
     subprocess.run([TOOLS / "direct", events, "fast"], cwd=out, check=True)
     (out / "fabric.json").write_text(
-        json.dumps({"regions": [{"base": 1 << 31, "mask": (1 << ram_bits) - 1}]})
+        json.dumps({"cacheLines": rows, "regions": [{"base": 1 << 31, "mask": (1 << ram_bits) - 1}]})
     )
     return contents(out)
 
@@ -112,12 +112,20 @@ def test(folder):
         if original.count(before) != 1:
             raise AssertionError(f"stale cache mutation {before!r}")
         check(out, original.replace(before, after), theorem)
+    # A consistent but incorrect pair of RAM and bitmap read addresses
+    # must fail the hardware-to-specification index lemma independently.
+    shifted = original.replace(".R0_addr (io_address[13:4])", ".R0_addr (io_address[14:5])")
+    shifted = shifted.replace("present >> _GEN_4", "present >> {1014'h0, io_address[14:5]}")
+    check(out, shifted, "read_index")
     for before, after in (
         ("Memory[W0_addr] <=", "Memory[R0_addr] <="),
         ("present >> _GEN_4", "present << _GEN_4"),
         ("endmodule", "always @(posedge clock) present <= 0; endmodule"),
     ):
-        mutant = original.replace(before, after)
+        head, sep, tail = original.rpartition(before)
+        if not sep:
+            raise AssertionError(f"stale cache wiring mutation {before!r}")
+        mutant = head + after + tail
         (out / "NativePlatform.sv").write_text(mutant)
         try:
             certificate(out)
@@ -130,5 +138,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         test(Path(tmp))
     print(
-        "PASS NativePlatform cache RTL, 16/1024/4096 rows, optional MMIO, six semantic mutations"
+        "PASS NativePlatform cache RTL, 16/1024/4096 rows, optional MMIO, seven semantic mutations"
     )

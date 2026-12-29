@@ -17,24 +17,12 @@ def translate(sv, n):
     sv = re.sub(r"//[^\n]*", "", sv)
     constants = f"localparam integer N = {n}, H = {h};\n"
 
-    # Derive the relation between the winning A mask and encoded source.
-    select = one(r"^  (function automatic \[H-1:0\] select_hart\(.*?^  endfunction)", sv)
-    winners = "\n".join(wire(sv, k) for k in ("cw", "aw", "src", "is_c", "take"))
-    outputs = {"win": n, "release_win": n, "hart": h, **bits("accept_a")}
-    arb = cone(
-        "winnersHW",
-        {"a_pool": n, "c_pool": n, "reset": 1, "favor_a": 1},
-        outputs,
-        constants
-        + select
-        + "\n"
-        + winners
-        + """
-assign win = aw;
-assign release_win = cw;
-assign hart = src;
-assign accept_a = take && !is_c;
-""",
+    from comb_proof import extract
+
+    arb = extract(
+        sv, "NativeWinners", {"a_pool": n, "c_pool": n, "reset": 1, "favor_a": 1},
+        {"aw": n, "cw": n, "src": h, "take": 1, "is_c": 1},
+        "winnerPins", parameters={"N": n},
     )
 
     # Share the actual array index expression between the row read, the

@@ -43,4 +43,6 @@ Plain AXI4 receives no probes. Use `axi4wt` only for a supplier-approved
 write-through interface implementing snoops and atomics. Verify stale
 refill suppression, peer stores, AMOs and LR/SC before claiming SMP support.
 
+When comparing builds, keep raw timing and process data within the approved workspace. Track cold wall time (100×), total CPU seconds (10×) and peak aggregate RSS (10×) against the same Scala workload. Separate archive reuse. If a matched reference is unavailable, give absolute measurements only. The public BOOM comparison does not establish private core performance.
+
 For generated products, distinguish Lean 4 interface, address, identifier and cache checks from CPU behavior or ISA equivalence. Give only the approved summary. If the job fails, keep the raw log private, diagnose locally within scope or reproduce with a synthetic example. Keep earlier successful products separate from a failed batch. Follow the workspace's retention rules.

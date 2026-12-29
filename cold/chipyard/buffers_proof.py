@@ -1,12 +1,17 @@
-"""Project BOOM's private coherent channel buffers and client crossbar."""
+"""Bind complete CIRCT transitions for both TLBuffers and the BOOM crossbar."""
 
+import json
 import re
 
-from fabric_proof import FORMAL, bits, cone, equation, next_state, one
+from comb_proof import extract
+from fabric_proof import FORMAL, module_proof, one
 from wiring_proof import require
 
 SUFFIX = "a32d128s{}k4z4c"
-XBAR = "TLXbar_MasterXbar_BoomTile_i2_o1_" + SUFFIX.format(4)
+
+
+def xbar_contract():
+    return json.loads((FORMAL / "modules.json").read_text())["Xbar"]
 
 
 def module(sv, name):
@@ -38,80 +43,106 @@ def instance(sv, name, scope, inst):
     return nets
 
 
-def control(block):
-    regs = bits("enq_ptr_value deq_ptr_value maybe_full")
-    gates, seq = block.split("always", 1)
-    seq = re.sub(r"always @\(posedge clock\)", "", "always" + seq)
-    pin = lambda k: one(r"\." + k + r"\s*\((.*?)\)", block)
-    require(
-        pin("R0_clk") == pin("W0_clk") == "clock" and pin("R0_en") == "1'h1",
-        "ram clock",
-    )
-    body = gates[gates.index("wire ") :] + next_state(seq.split("ram_2x")[0], regs)
-    fields = {
-        "enq": equation(block, "io_enq_ready"),
-        "deq": equation(block, "io_deq_valid"),
-        "ra": pin("R0_addr"),
-        "wa": pin("W0_addr"),
-        "we": pin("W0_en"),
-    }
-    body += "\n".join(f"assign {k} = {v};" for k, v in fields.items())
-    return (
-        " ".join(body.split()),
-        regs | bits("reset io_enq_valid io_deq_ready"),
-        {"n_" + k: 1 for k in regs} | dict.fromkeys(fields, 1),
-    )
+# Architectural interfaces, independent of module port order. The narrower
+# DCache side omits unused fields and the instruction side has no B/C/E.
+def fields(ch, w):
+    if ch == "e":
+        return {"sink": 4}
+    result = {"opcode": 3, "param": 3 if ch in "ac" else 2, "size": 4, "source": w}
+    if ch == "d":
+        result |= {"sink": 4, "denied": 1}
+    else:
+        result["address"] = 32
+        if ch in "ab":
+            result["mask"] = 16
+    return result | {"data": 128, "corrupt": 1}
 
 
-def payload(sv, name, label):
-    header, body = module(sv, name)
-    width = int(one(r"^  ram_2x(\d+) ram_ext", body))
-    ram_header, ram = module(sv, "ram_2x" + str(width))
-    require(
-        ports(ram_header, "input")
-        == bits("R0_addr R0_en R0_clk W0_addr W0_en W0_clk") | {"W0_data": width}
-        and ports(ram_header, "output") == {"R0_data": width},
-        "RAM pins",
-    )
-    require(
-        " ".join(ram.split())
-        == f"var logic [{width - 1}:0] Memory[0:1]; always @(posedge W0_clk) begin "
-        f"if (W0_en) Memory[W0_addr] <= W0_data; end assign R0_data = R0_en ? Memory[R0_addr] : {width}'bx;",
-        "RAM transition",
-    )
-    write = one(r"\.W0_data\s*\(([^)]+)\)", body)
-    read = one(r"\.R0_data\s*\((\w+)\)", body)
-    enq = {
-        k: v for k, v in ports(header, "input").items() if k.startswith("io_enq_bits_")
-    }
-    deq = {
-        k: v for k, v in ports(header, "output").items() if k.startswith("io_deq_bits_")
-    }
-    require(
-        sum(deq.values()) == width
-        and len(re.findall(r"\bassign\b", body)) == 2 + len(deq) - int(read in deq),
-        "payload drivers",
-    )
-    logic = f"wire [{width - 1}:0] {read} = {write};\n"
-    actual = [k if k == read else equation(body, k) for k in deq]
-    wanted = [k.replace("_deq_", "_enq_") for k in deq]
-    require(set(wanted) - set(enq) <= {"io_enq_bits_corrupt"}, "queue field")
-    logic += "assign result = {" + ", ".join(actual) + "};"
-    code = "set_option linter.unusedVariables false in\n" + cone(
-        label, enq, {"result": width}, logic
-    )
-    args = [f"i{i}" for i in range(len(enq))]
-    expr = " ++ ".join(args[list(enq).index(k)] if k in enq else "0#1" for k in wanted)
-    params = " ".join(f"({a} : BitVec {w})" for a, w in zip(args, enq.values()))
-    code += f"theorem {label}_roundtrip {params} : {label} {' '.join(args)} = {expr} := by\n  unfold {label}\n  bv_decide\n"
-    return code, control(body[body.index("var logic") :])
+def queue_fields(ch, w):
+    enq, deq = fields(ch, w), fields(ch, w)
+    if w == 3:
+        if ch in "ac":
+            del enq["corrupt"]
+        if ch == "d":
+            del deq["denied"], deq["corrupt"]
+        if ch == "b":
+            del deq["opcode"], deq["mask"], deq["data"], deq["corrupt"]
+    return enq, deq
 
 
-def buffers(sv):
+def interface(prefix, bits, incoming, ins, outs):
+    receive, send = (ins, outs) if incoming else (outs, ins)
+    receive[prefix + "valid"] = 1
+    send[prefix + "ready"] = 1
+    for k, width in bits.items():
+        receive[prefix + "bits_" + k] = width
+
+
+def contracts(w):
+    ins, outs, state = {"reset": 1}, {}, {}
+    for ch in "abcde":
+        enq, deq = queue_fields(ch, w)
+        side = "in" if ch in "ace" else "out"
+        other = "out" if side == "in" else "in"
+        interface(f"auto_{side}_{ch}_", enq, True, ins, outs)
+        interface(f"auto_{other}_{ch}_", deq, False, ins, outs)
+        node = ("nodeOut_" if ch in "ace" else "nodeIn_") + ch + "_q."
+        state |= {
+            node + reg: 1 for reg in ("enq_ptr_value", "deq_ptr_value", "maybe_full")
+        }
+        state[node + "ram_ext.mem"] = 2 * sum(deq.values())
+    return ins, outs, state
+
+
+def refinement(sv, w):
+    # One call covers the wrapper, all five FIFOs, and all RAMs. A module
+    # that changes its ports, state topology or widths fails the contract.
+    ins, outs, state = contracts(w)
+    label = f"buffer{w}"
+    text = extract(sv, "TLBuffer_" + SUFFIX.format(w), ins, outs, label, state=state)
+    args = ins | state
+    results = outs | state
+    argv = {k: f"i{i}" for i, k in enumerate(args)}
+    res = {k: f"y{i}" for i, k in enumerate(results)}
+    params = " ".join(f"({argv[k]} : BitVec {v})" for k, v in args.items())
+    call = label + " " + " ".join(argv.values())
+    rules = []
+    for ch in "abcde":
+        enq, deq = queue_fields(ch, w)
+        side = "in" if ch in "ace" else "out"
+        other = "out" if side == "in" else "in"
+        src, dst = f"auto_{side}_{ch}_", f"auto_{other}_{ch}_"
+        node = ("nodeOut_" if ch in "ace" else "nodeIn_") + ch + "_q."
+        before = [argv[k] for k in state if k.startswith(node)]
+        after = [res[k] for k in state if k.startswith(node)]
+        # Compare all observed bits against their semantic fields, allowing
+        # only the tied-low corrupt bits and the explicitly unused fields.
+        payload = " ++ ".join(
+            argv[src + "bits_" + k] if k in enq else "0#1" for k in deq
+        )
+        out = " ++ ".join(res[dst + "bits_" + k] for k in deq)
+        q = " ".join(before)
+        x = " ".join([argv["reset"], argv[src + "valid"], argv[dst + "ready"]])
+        y = ", ".join([*after, res[src + "ready"], res[dst + "valid"], out])
+        rules.append(f"({y}) = packed {sum(deq.values())} {q} {x} ({payload})")
+    binds = ", ".join(res.values())
+    goals = " ∧\n    ".join(rules)
+    return f"""noncomputable {text}
+theorem {label}_step {params} :
+    let ({binds}) := {call}
+    {goals} := by
+  simp only [{label}, packed, fifoHW, Prod.mk.injEq]
+  bv_decide (config := {{timeout := 60}}) -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+"""
+
+
+def links(sv):
+    # The outer tile also contains the processor and caches. Check its
+    # structural pin identities separately, outside the translated graphs.
     _, top = module(sv, "BoomTile")
-    xb = instance(sv, XBAR, top, "tlMasterXbar")
+    xb = instance(sv, xbar_contract()["top"], top, "tlMasterXbar")
     dc = instance(sv, "BoomNonBlockingDCache", top, "dcache")
-    logic, drivers = [], []
+    drivers = []
     actual, expected = [], []
     nets = {}
 
@@ -121,9 +152,9 @@ def buffers(sv):
 
     for w, inst in [(4, "buffer"), (3, "buffer_1")]:
         name = "TLBuffer_" + SUFFIX.format(w)
-        _, body = module(sv, name)
         pins = instance(sv, name, top, inst)
-        require("assign " not in body and body.count("Queue2_") == 5, "TLBuffer")
+        ins, outs, _ = contracts(w)
+        require(set(pins) == (set(ins) | set(outs)) - {"reset"}, name)
         for p, value in pins.items():
             _, side, key = p.split("_", 2)
             if w == 4:
@@ -140,178 +171,39 @@ def buffers(sv):
                 )
             join(value, other)
             drivers.append(value)
-        wrapped = []
-        for ch in "abcde":
-            q = (
-                "Queue2_TLBundle"
-                + ch.upper()
-                + "_"
-                + SUFFIX.format(4 if ch == "e" else w)
-            )
-            outward = ch in "ace"
-            node = ("nodeOut_" if outward else "nodeIn_") + ch + "_q"
-            for p, net in instance(sv, q, body, node).items():
-                _, flow, key = p.split("_", 2)
-                side = "in" if (flow == "enq") == outward else "out"
-                want = f"auto_{side}_{ch}_{key}"
-                wrapped.append(want)
-                join(net, want)
-            if w == 3 and ch == "e":
-                continue
-            text, projection = payload(sv, q, "queue" + str(w) + ch.upper())
-            if not logic:
-                ctrl = projection
-                body0, ins, outs = ctrl
-                logic.append(cone("fifoHW", ins, outs, body0))
-            require(projection == ctrl, "queue controls differ")
-            logic.append(text)
-        require(sorted(wrapped) == sorted(pins), "TLBuffer coverage")
+
     require(len(set(drivers)) == len(drivers), "aliased channel nets")
-    logic.append(
-        f"def links : List Nat := {actual}\ntheorem buffer_routes : links = {expected} := rfl\n"
-    )
-    return "\n".join(logic)
+    return f"def links : List Nat := {actual}\ntheorem buffer_routes : links = {expected} := rfl\n"
 
 
 def certificate(out):
-    # The coherent modules precede the DCache, while the structural links
-    # are in the final BoomTile module. Avoid scanning CPU arithmetic cones.
     raw = (out / "BoomTile.sv").read_text()
-    sv = (
-        raw[: raw.index("module BoomWritebackUnit(")]
-        + raw[raw.index("module BoomNonBlockingDCache(") :]
+    sv = raw[: raw.index("module BoomWritebackUnit(")]
+    tile = re.sub(
+        r"//[^\n]*", "", sv + raw[raw.index("module BoomNonBlockingDCache(") :]
     )
-    sv = re.sub(r"//[^\n]*", "", sv)
-    return (FORMAL / "Buffers.lean.in").read_text().replace("@logic@", buffers(sv))
+    return (FORMAL / "Buffers.lean.in").read_text().replace("@logic@", links(tile))
+
+
+def graph(out):
+    # Feed both complete wrappers and their transitive dependencies
+    # unchanged to CIRCT, with the emitted memory modules included.
+    sv = (out / "BoomTile.sv").read_text().split("module BoomWritebackUnit(", 1)[0]
+    logic = "\n".join(refinement(sv, w) for w in (4, 3))
+    return (FORMAL / "BufferGraph.lean.in").read_text().replace("@logic@", logic)
 
 
 def crossbar(out):
-    raw = (out / "BoomTile.sv").read_text()
-    header, body = module(
-        re.sub(r"//[^\n]*", "", raw[: raw.index("module IntXbar")]), XBAR
-    )
-    ins, outs = ports(header, "input"), ports(header, "output")
-    ins.pop("clock")
-    regs = {"beatsLeft": 8, "readys_mask": 2, "state_0": 1, "state_1": 1}
-    # There are two diagnostic-only processes followed by all four writers.
-    gates = re.sub(r"`ifndef SYNTHESIS.*?`endif", "", body, flags=re.DOTALL)
-    blocks = re.findall(
-        r"^  always @\(posedge clock\) (begin\n.*?^  end)",
-        gates,
-        re.DOTALL | re.MULTILINE,
-    )
-    require(
-        len(blocks) == 5 and "<=" not in blocks[0] and "assert(" in blocks[0],
-        "A arbiter",
-    )
-    for block in blocks:
-        gates = gates.replace("always @(posedge clock) " + block, "")
-    gates = re.sub(
-        r"^  var logic\s+(?:\[\d+:0\]\s+)?\w+;", "", gates, flags=re.MULTILINE
-    )
-    require(
-        "always" not in gates and gates.count("assign ") == len(outs),
-        "crossbar drivers",
-    )
-    logic = gates + next_state("\n".join(blocks[1:]), regs)
-    args = regs | ins
-    outputs = {"n_" + k: v for k, v in regs.items()} | outs
-    code = cone("xbarHW", args, outputs, logic)
-    # The expected equations are expressed independently in Lean. All
-    # actual output fields come from one import, including A burst state.
-    keys = {k: f"i{i}" for i, k in enumerate(args)} | {
-        k: f"y{i}" for i, k in enumerate(outputs)
-    }
-    bus, dc, ic = "auto_anon_out_", "auto_anon_in_0_", "auto_anon_in_1_"
-
-    def sig(key):
-        return keys[key]
-
-    def pin(prefix):
-        return lambda k: sig(prefix + k)
-
-    b, d, f = pin(bus), pin(dc), pin(ic)
-    params = " ".join(f"({sig(k)} : BitVec {w})" for k, w in args.items())
-    bindings = ", ".join(map(sig, outputs))
-    actuals = " ".join(map(sig, args))
-    code += f"""
-def locked (left : BitVec 8) (d i : BitVec 1) := left ≠ 0 → d ≠ i
-
-theorem route {params} (lock : locked i0 i2 i3) :
-    let ({bindings}) := xbarHW {actuals}
-    locked y0 y2 y3 ∧
-    ({sig("reset")} = 1 → y0 = 0 ∧ y1 = 3) ∧
-    ({b("a_valid")} = 1 ∧ {b("a_ready")} = 1 ↔
-      ({d("a_valid")} = 1 ∧ {d("a_ready")} = 1) ∨ ({f("a_valid")} = 1 ∧ {f("a_ready")} = 1)) ∧
-    ({d("a_valid")} = 1 ∧ {d("a_ready")} = 1 → ¬ ({f("a_valid")} = 1 ∧ {f("a_ready")} = 1)) ∧
-"""
-    rules = []
-    for k in outs:
-        ch = k.split("_")[-1]
-        if k.startswith(bus + "a_bits_"):
-            key = k[len(bus) :]
-            for client in (d, f):
-                expected = client(key)
-                if key.endswith("_source"):
-                    expected = ("0#1" if client is d else "4#3") + " ++ " + expected
-                rules.append(
-                    f"({client('a_valid')} = 1 ∧ {client('a_ready')} = 1 → {sig(k)} = {expected})"
-                )
-        elif k in [bus + "a_valid", dc + "a_ready", ic + "a_ready"]:
-            continue
-        elif k in [bus + "b_ready", bus + "d_ready"]:
-            channel = k[len(bus)]
-            source = b(channel + "_bits_source")
-            instr = (
-                f" else if {source} = 8 then {f('d_ready')}" if channel == "d" else ""
-            )
-            rules.append(
-                f"{sig(k)} = (if {source} < 8 then {d(channel + '_ready')}{instr} else 0)"
-            )
-        elif k.startswith((dc, ic)):
-            key = k[len(dc) :]
-            expected = b(key)
-            if key.endswith("_source"):
-                expected += ".extractLsb' 0 3"
-            if ch == "valid":
-                cond = "<" if k.startswith(dc) else "="
-                expected = (
-                    f"(if {b(key[0] + '_bits_source')} {cond} 8 then {expected} else 0)"
-                )
-            rules.append(f"{sig(k)} = {expected}")
-        else:
-            key = k[len(bus) :]
-            expected = d(key)
-            if key.endswith("_source"):
-                expected = "0#1 ++ " + expected
-            rules.append(f"{sig(k)} = {expected}")
-    code += (
-        "    "
-        + " ∧\n    ".join(rules)
-        + " := by\n  unfold locked at lock\n  unfold locked xbarHW\n  bv_decide\n"
-    )
-    return (
-        "import Std\nnamespace NativeSystem.Xbar\nset_option maxRecDepth 4096\n"
-        "set_option maxHeartbeats 2000000\nset_option linter.unusedVariables false in\n"
-        + code
-        + "end NativeSystem.Xbar\n"
-    )
+    return module_proof(out, "Xbar", xbar_contract())
 
 
 def grants(out):
-    # Project one arbitrary client of the replicated manager constants.
-    sv = (out / "NativeFabric.sv").read_text()
-    inputs = {
-        "grant": equation(sv, "auto_buffer_out_d_bits_param[h]"),
-        "probe": one(
-            r"\{N\{([^{}]+)\}\}", equation(sv, "auto_buffer_out_b_bits_param")
-        ),
-        "size": one(r"\{N\{([^{}]+)\}\}", equation(sv, "auto_buffer_out_b_bits_size")),
-    }
-    logic = cone(
-        "capHW",
-        {},
-        {"grant": 2, "probe": 2, "size": 4},
-        "\n".join(f"assign {pin} = {rhs};" for pin, rhs in inputs.items()),
-    )
-    return (FORMAL / "Grants.lean.in").read_text().replace("@logic@", logic)
+    from native_system import manager_parameters
+
+    bus = json.loads((out / "fabric.json").read_text())
+    n = len(bus["tiles"])
+    overrides = manager_parameters(bus)
+    params = dict(n=n, params=2 * n, sizes=4 * n, **overrides)
+    binding = json.loads((FORMAL / "modules.json").read_text())["Grants"]
+    binding["parameters"] = {k: k for k in overrides}
+    return module_proof(out, "Grants", binding, params=params)

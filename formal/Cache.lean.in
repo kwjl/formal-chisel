@@ -54,6 +54,15 @@ def evaluate (i : Inputs) (r : BitVec 1) (x : Line) (j : Index) (v : BitVec 1) :
   ⟨p.1, p.2.1, p.2.2.1, p.2.2.2.1, p.2.2.2.2.1, p.2.2.2.2.2.1,
     p.2.2.2.2.2.2.1, p.2.2.2.2.2.2.2.1⟩
 
+-- The native observation checks that RAM and bitmap read the same row.
+-- Prove the actual read pin equals the sector selected by the address.
+theorem read_index (i : Inputs) (r : BitVec 1) (x : Line) (j : Index) (v : BitVec 1) :
+    let p := cacheHW i.reset i.valid i.addr i.mask i.memReady i.memError i.data i.fill
+      i.returning i.deviceData i.deviceError i.bootData r x j v
+    p.2.2.2.2.2.2.2.2.2 = index i.addr := by
+  unfold cacheHW index
+  bv_decide
+
 def atRow (s : State) (i : Inputs) (j : Index) : Outputs :=
   evaluate i (s.present (index i.addr)) (s.line (index i.addr)) j (s.present j)
 

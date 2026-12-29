@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -60,14 +61,18 @@ def check_fabric_proofs(product):
                           ("LoadGrant", "every"), ("Latest", "load"), ("Latest", "remote_load"),
                           ("Refill", "captured"), ("Refill", "committed"),
                           ("Permission", "metadata_step"), ("Probe", "dirty_barrier"),
-                          ("Buffers", "fifo"), ("Xbar", "route"), ("Private", "invalidate"),
+                          ("Memory", "response_step"), ("Cache", "read_index"), ("Permission", "tag_readback"),
+                          ("Network", "Router.source_pin"), ("Ingress", "pins"), ("Grants", "broadcast"),
+                          ("BufferGraph", "packed_edge"), ("BufferGraph", "buffer3_step"),
+                          ("BufferGraph", "buffer4_step"), ("Buffers", "fifo"), ("Xbar", "route"), ("Private", "invalidate"),
                           ("Data", "writeback"), ("Eviction", "release_data"),
                           ("Eviction", "dirty_response"), ("Eviction", "dirty_revoke"),
                           ("Grants", "replay_safe"), ("Replay", "authority"),
                           ("Probe", "wired_dirty"), ("Private", "revoke_history"),
                           ("Private", "miss_until_install"), ("Buffers", "two_buffers")):
         if name + ".lean" in expected:
-            assert f"theorem {theorem} " in (product / (name + ".lean")).read_text()
+            source = (product / (name + ".lean")).read_text()
+            assert re.search(rf"^theorem {re.escape(theorem)}\s", source, re.M), (name, theorem)
     for name in manifest["lean"]:
         assert hashlib.sha256((product / name).read_bytes()).hexdigest() == manifest["sha256"][name]
     composition = (product / "Composition.lean").read_text()

@@ -2,13 +2,50 @@
 
 A system using `NativeFabric` starts with **25 checked Lean sources**.
 One covers the platform, 18 cover the manager and memory path, and six
-cover the shared cache and its connections. Large BOOM v4 adds 38 for
+cover the shared cache and its connections. Large BOOM v4 adds 39 for
 the private DCache and TileLink path, plus the shared retirement contract
-and a [whole-module ALU proof](Sail.md), giving **65 for BOOM-64**.
+and a [whole-module ALU proof](Sail.md), giving **66 for BOOM-64**.
 Big Rocket adds its own ALU proof. Each family contributes once. Linking
 `NativeAXI4TL.sv` adds `Bridge.lean` independently. Lean checks two-state
 projections of the configured RTL. These include safety through stalls
 and conditional progress under the client and memory contracts below.
+
+## Direct hardware translation
+
+The [module contracts](modules.json) select the linked SystemVerilog file,
+module, parameter values, ports, registers and Lean template. The
+[translator](../cold/direct/README.md) imports SystemVerilog through
+Slang into CIRCT and walks typed operations and child instances. It
+rejects unsupported dependencies. The following checks use that path.
+
+* [Ingress](Ingress.lean.in) models the instantiated `NativeIngress`
+  hierarchy and its three priority registers. `Router.source_pin` connects
+  the selected index to the same `NativeWinners` logic used for the
+  [directory](Directory.lean.in). The manager wiring digest includes
+  the parent instance. [Grant parameters](Grants.lean.in) come from the
+  configured manager output buses. Every lane must be the same constant.
+* [Cache](Cache.lean.in) checks the actual line and valid-bit updates
+  for an arbitrary watched row. `read_index` connects the physical
+  lookup address to the negotiated geometry. Boot ROM data is arbitrary.
+* [Responses](Responses.lean.in) translates the entire local-hit and AXI
+  reply merger, including its 16-entry sector table. `response_step`
+  proves that the functional interface used in `tagged_refill` and
+  `collision` agrees with the typed hardware on all eight outputs, all
+  scalar state and each arbitrary next-state table row.
+* [BufferGraph](BufferGraph.lean.in) compares both emitted TLBuffer
+  hierarchies against the abstract FIFO step on all five channels,
+  including all ten memories. [Xbar](Xbar.lean.in) translates the
+  complete tile crossbar. The surrounding tile pin identities are
+  separate structural checks.
+* [Permission](Permission.lean.in) uses the emitted metadata array
+  and the three arbiters. `tag_readback` relates the clocked result to
+  the selected row. Unobserved rows remain unconstrained.
+
+Python still assembles checks and projects other logic, including the AXI
+queues, manager contexts, private data paths and outer wiring. The
+[extraction boundary](#assumptions-and-limits) lists these dependencies.
+The Lean proofs concern the resulting functions. There is no independent
+proof of Slang, CIRCT or the translator itself.
 
 ## Global ownership across concurrent Large BOOM v4 harts
 
@@ -233,16 +270,18 @@ handoff to the architectural memory order remains open.
 ## Generate and replay
 
 With native tools and public archives provisioned, run from the repo root.
-The target compiles a generator once and elaborates five product specs.
-The two-hart CVA6 example includes the optional AXI bridge.
+The target compiles the generator, emits BOOM-64 and tests the private cache.
 
 ```sh
-make protocol-products
 make verify-private-cache
-cat build/products/cva6_smp/fabric.json
+cat build/products/boom64/fabric.json
 cat build/products/boom64/Global.lean
 cat build/products/boom64/LoadGrant.lean
 ```
+
+For the optional AXI bridge, first configure the
+[external CVA6 inputs](../LICENSING.md). Then `make protocol-products`
+uses one archive for five products, including the two-hart CVA6 example.
 
 To recheck the published proofs, start at the repo root with Lean 4.19.0
 on PATH. The script compares the expected modules and source hashes with
@@ -263,7 +302,7 @@ tiles = json.loads(Path("fabric.json").read_text())["tiles"]
 if "rocket" in tiles:
     modules.append("RocketALU")
 if "boom" in tiles:
-    modules.extend("""RVFI BoomALU Buffers Xbar Permission Data Replay ProbeBase ProbeUnit
+    modules.extend("""RVFI BoomALU Buffers BufferGraph Xbar Permission Data Replay ProbeBase ProbeUnit
                       Probe Writeback Private Eviction Grants HazardBits Hazard
                       Flights Transit Refill ProbeClock Visibility TagBits Tag Load
                       TagLoad LoadMiss LoadLSU Snoop Collector Match ReplyBits
@@ -286,7 +325,9 @@ with tempfile.TemporaryDirectory() as work:
         )
     if "Global" in modules:
         audit = Path(work) / "Audit.lean"
-        names = ["Global.coherence", "Global.exclusive_install", "Global.competing",
+        names = ["AXI.Responses.response_step", "Cache.read_index", "Ingress.pins", "FabricRTL.Router.source_pin",
+                 "Buffers.packed_edge", "Buffers.buffer3_step", "Buffers.buffer4_step",
+                 "Grants.broadcast", "Permission.tag_readback", "Global.coherence", "Global.exclusive_install", "Global.competing",
                  "Global.Links.latest", "Global.Links.recalled", "FabricRTL.GrantOrder.crossing",
                  "Hazard.revoke", "Visibility.handoff", "Refill.committed",
                  "ProbeMatch.Path.sampled", "ReplyPath.Manager.source",
@@ -294,14 +335,14 @@ with tempfile.TemporaryDirectory() as work:
                  "Tag.Clock.hit", "TagLoad.history", "LoadMiss.DeviceTrace.uncached",
                  "LoadLSU.clocked", "LoadLSU.to_core", "Latest.load", "Latest.remote_load",
                  "CoreLoad.every", "LoadGrant.drain", "LoadGrant.every"]
-        audit.write_text("import LoadGrant\nimport BoomALU\n"
+        audit.write_text("import LoadGrant\nimport BoomALU\nimport BufferGraph\n"
                          "#print axioms BoomALU.scalar\n#print axioms RVFI.load_result\n" +
                          "".join(f"#print axioms NativeSystem.{n}\n" for n in names))
         subprocess.run(["lean", audit], env=dict(os.environ, LEAN_PATH=work), check=True)
 PYTHON
 ```
 
-On BOOM-64 these 26 declarations report only `propext`,
+On BOOM-64 these 35 declarations report only `propext`,
 `Classical.choice`, `Quot.sound` and `Lean.ofReduceBool`. The last one
 reflects the native certificate checks used by `bv_decide`. The audit
 reports axioms. The theorem parameters, including the explicit `Links`
@@ -317,7 +358,7 @@ See [generator usage](../cold/chipyard/GENERATORS.md) and the
 | [BoomALU and RocketALU](IntegerALU.lean.in), [RVFI](RVFI.lean) | Scalar integer ALU functions, retirement order and load extension. The [Sail regression](Sail.md) supplies concrete retirement observations. |
 | [Platform](../cold/chipyard/native_system.py) | Checks negotiated hart IDs, address and source ranges, cache geometry, transaction capacity, tag widths and snoop routes against the linked system. |
 | [Wiring](Wiring.lean.in) | Constructs the reset and subsequent cache, response and AXI transitions from the named connections. `connected` proves `Cache.Link` by reduction. `tile_routes` checks the BOOM instances against their negotiated slots. |
-| [Buffers](Buffers.lean.in), [Xbar](../cold/chipyard/buffers_proof.py) | Payload packing and FIFO conservation for the emitted TLBuffers, order across two buffers with a transparent intermediate map, source selection, A arbitration and burst lock, B/C/D/E routing. |
+| [Buffers](Buffers.lean.in), [BufferGraph](BufferGraph.lean.in), [Xbar](Xbar.lean.in) | Payload packing and FIFO conservation for the emitted TLBuffers, order across two buffers with a transparent intermediate map, source selection, A arbitration and burst lock, B/C/D/E routing. |
 | [Permission](Permission.lean.in), [Private](Private.lean.in) | Four MSHR writers, 64-set reset sweep, eight-way masked tag updates, probe capture and invalidation, ordinary lookup and access gating. |
 | [ProbeBase, ProbeUnit, Probe, Writeback](Probe.lean.in) | The resolved combinational connections, state machines, C arbitration, dirty response count and provenance of each buffered sector. |
 | [Data](Data.lean.in), [Eviction](Eviction.lean.in) | Eight 256-row banks of 128 bits, aligned store merge, forwarding, refill priority and writeback data from SRAM through C handshakes to invalidation. |
@@ -362,7 +403,7 @@ failed writes or faulty devices.
    on every build. The product contains source certificates and hashes.
 2. [Manager extraction](../cold/chipyard/fabric_proof.py) projects a slot,
    a snoop bit, a reservation and a result sector. It preserves old-state
-   reads and last-assignment priority. The [ingress](../cold/chipyard/scheduler_proof.py),
+   reads and last-assignment priority. The
    [port](../cold/chipyard/port_proof.py), [directory](../cold/chipyard/directory_proof.py),
    [atomic](../cold/chipyard/atomic_proof.py) and optional
    [bridge](../cold/chipyard/bridge_proof.py) extractors use the actual
@@ -372,13 +413,14 @@ failed writes or faulty devices.
    It accepts complete modules for both ALUs and the clocked BOOM
    `ForwardingAgeLogic`. The `LoadLSU.clocked` theorem relates both
    current outputs and the next result to arbitrary previous registers.
-3. [Cache extraction](../cold/chipyard/cache_proof.py) checks the emitted
+3. [Typed memory translation](../cold/direct/observe.h) checks the emitted
    SRAM wrapper, asynchronous lookup and clocked writers. It projects one
    arbitrary column of the packed valid bits, retains the write index and
    data, and shares old state when lookup and watched rows alias. ROM and
    device data remain inputs. The [AXI reader](../cold/chipyard/axi_proof.py)
-   directly parses the restricted clocked RTL of `NativeMemory.sv` and
-   `NativeResponses.sv`, including indexed arrays and ordered assignments.
+   directly parses the restricted clocked RTL of `NativeMemory.sv`,
+   including indexed arrays and ordered assignments. The response merger
+   is bound independently through the generic translator.
 4. [Wrapper extraction](../cold/chipyard/wiring_proof.py) resolves the
    named instances, the manager wildcard, clock and reset, pause gate,
    response mux, 23 AXI pins and 42 TL-C pins per BOOM instance. Unsupported
@@ -497,6 +539,12 @@ The [wiring regression](../tests/wiring_proof.py) requires Lean to reject
 well-typed changes including a swapped memory response, shifted payload,
 wrong source partition and changed grant permission. It separately checks
 rejection of unsupported RTL by the extractor.
+
+The [cache regression](../tests/cache_proof.py) also shifts the RAM
+address and bitmap lookup together. The two indices agree with each other
+but violate the reference index, so Lean must reject `read_index`.
+The [AXI regression](../tests/axi_proof_rtl.py) changes the refill tag
+and error gate on the RTL side of `response_step`.
 
 The [probe](../tests/probe_proof.py) regression corrupts the captured B
 address and shortens the C burst counter. [Tag mutations](../tests/tag_proof.py)

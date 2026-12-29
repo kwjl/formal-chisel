@@ -1,0 +1,111 @@
+import Std
+namespace NativeSystem.Xbar
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2000000
+@logic@
+
+def locked (left : BitVec 8) (d i : BitVec 1) := left ≠ 0 → d ≠ i
+
+-- A successful A transfer names exactly one port. The arbiter preserves
+-- its burst lock, and source ranges select the returning B and D paths.
+theorem route
+    (beatsLeft : BitVec 8) (readys_mask : BitVec 2) (holdDC : BitVec 1) (holdIC : BitVec 1)
+    (reset : BitVec 1) (bus_a_ready : BitVec 1) (bus_b_valid : BitVec 1) (bus_b_opcode : BitVec 3)
+    (bus_b_param : BitVec 2) (bus_b_size : BitVec 4) (bus_b_source : BitVec 4)
+    (bus_b_address : BitVec 32) (bus_b_mask : BitVec 16) (bus_b_data : BitVec 128)
+    (bus_b_corrupt : BitVec 1) (bus_c_ready : BitVec 1) (bus_d_valid : BitVec 1)
+    (bus_d_opcode : BitVec 3) (bus_d_param : BitVec 2) (bus_d_size : BitVec 4)
+    (bus_d_source : BitVec 4) (bus_d_sink : BitVec 4) (bus_d_denied : BitVec 1)
+    (bus_d_data : BitVec 128) (bus_d_corrupt : BitVec 1) (bus_e_ready : BitVec 1)
+    (dc_a_valid : BitVec 1) (dc_a_opcode : BitVec 3) (dc_a_param : BitVec 3) (dc_a_size : BitVec 4)
+    (dc_a_source : BitVec 3) (dc_a_address : BitVec 32) (dc_a_mask : BitVec 16)
+    (dc_a_data : BitVec 128) (dc_a_corrupt : BitVec 1) (dc_b_ready : BitVec 1)
+    (dc_c_valid : BitVec 1) (dc_c_opcode : BitVec 3) (dc_c_param : BitVec 3) (dc_c_size : BitVec 4)
+    (dc_c_source : BitVec 3) (dc_c_address : BitVec 32) (dc_c_data : BitVec 128)
+    (dc_c_corrupt : BitVec 1) (dc_d_ready : BitVec 1) (dc_e_valid : BitVec 1) (dc_e_sink : BitVec 4)
+    (ic_a_valid : BitVec 1) (ic_a_opcode : BitVec 3) (ic_a_param : BitVec 3) (ic_a_size : BitVec 4)
+    (ic_a_source : BitVec 1) (ic_a_address : BitVec 32) (ic_a_mask : BitVec 16)
+    (ic_a_data : BitVec 128) (ic_a_corrupt : BitVec 1) (ic_d_ready : BitVec 1)
+    (lock : locked beatsLeft holdDC holdIC) :
+    let (bus_a_valid, bus_a_opcode, bus_a_param, bus_a_size, bus_a_source, bus_a_address, bus_a_mask,
+         bus_a_data, bus_a_corrupt, bus_b_ready, bus_c_valid, bus_c_opcode, bus_c_param,
+         bus_c_size, bus_c_source, bus_c_address, bus_c_data, bus_c_corrupt, bus_d_ready,
+         bus_e_valid, bus_e_sink, dc_a_ready, dc_b_valid, dc_b_opcode, dc_b_param, dc_b_size,
+         dc_b_source, dc_b_address, dc_b_mask, dc_b_data, dc_b_corrupt, dc_c_ready, dc_d_valid,
+         dc_d_opcode, dc_d_param, dc_d_size, dc_d_source, dc_d_sink, dc_d_denied, dc_d_data,
+         dc_d_corrupt, dc_e_ready, ic_a_ready, ic_d_valid, ic_d_opcode, ic_d_param, ic_d_size,
+         ic_d_sink, ic_d_denied, ic_d_data, ic_d_corrupt, n_beatsLeft, n_readys_mask, n_holdDC,
+         n_holdIC) :=
+      xbarHW reset bus_a_ready bus_b_valid bus_b_opcode bus_b_param bus_b_size bus_b_source bus_b_address
+      bus_b_mask bus_b_data bus_b_corrupt bus_c_ready bus_d_valid bus_d_opcode bus_d_param
+      bus_d_size bus_d_source bus_d_sink bus_d_denied bus_d_data bus_d_corrupt bus_e_ready
+      dc_a_valid dc_a_opcode dc_a_param dc_a_size dc_a_source dc_a_address dc_a_mask dc_a_data
+      dc_a_corrupt dc_b_ready dc_c_valid dc_c_opcode dc_c_param dc_c_size dc_c_source
+      dc_c_address dc_c_data dc_c_corrupt dc_d_ready dc_e_valid dc_e_sink ic_a_valid
+      ic_a_opcode ic_a_param ic_a_size ic_a_source ic_a_address ic_a_mask ic_a_data
+      ic_a_corrupt ic_d_ready beatsLeft readys_mask holdDC holdIC
+    locked n_beatsLeft n_holdDC n_holdIC ∧
+    (reset = 1 → n_beatsLeft = 0 ∧ n_readys_mask = 3) ∧
+    (bus_a_valid = 1 ∧ bus_a_ready = 1 ↔
+      (dc_a_valid = 1 ∧ dc_a_ready = 1) ∨ (ic_a_valid = 1 ∧ ic_a_ready = 1)) ∧
+    (dc_a_valid = 1 ∧ dc_a_ready = 1 → ¬ (ic_a_valid = 1 ∧ ic_a_ready = 1)) ∧
+    (dc_a_valid = 1 ∧ dc_a_ready = 1 → bus_a_opcode = dc_a_opcode) ∧
+    (ic_a_valid = 1 ∧ ic_a_ready = 1 → bus_a_opcode = ic_a_opcode) ∧
+    (dc_a_valid = 1 ∧ dc_a_ready = 1 → bus_a_param = dc_a_param) ∧
+    (ic_a_valid = 1 ∧ ic_a_ready = 1 → bus_a_param = ic_a_param) ∧
+    (dc_a_valid = 1 ∧ dc_a_ready = 1 → bus_a_size = dc_a_size) ∧
+    (ic_a_valid = 1 ∧ ic_a_ready = 1 → bus_a_size = ic_a_size) ∧
+    (dc_a_valid = 1 ∧ dc_a_ready = 1 → bus_a_source = 0#1 ++ dc_a_source) ∧
+    (ic_a_valid = 1 ∧ ic_a_ready = 1 → bus_a_source = 4#3 ++ ic_a_source) ∧
+    (dc_a_valid = 1 ∧ dc_a_ready = 1 → bus_a_address = dc_a_address) ∧
+    (ic_a_valid = 1 ∧ ic_a_ready = 1 → bus_a_address = ic_a_address) ∧
+    (dc_a_valid = 1 ∧ dc_a_ready = 1 → bus_a_mask = dc_a_mask) ∧
+    (ic_a_valid = 1 ∧ ic_a_ready = 1 → bus_a_mask = ic_a_mask) ∧
+    (dc_a_valid = 1 ∧ dc_a_ready = 1 → bus_a_data = dc_a_data) ∧
+    (ic_a_valid = 1 ∧ ic_a_ready = 1 → bus_a_data = ic_a_data) ∧
+    (dc_a_valid = 1 ∧ dc_a_ready = 1 → bus_a_corrupt = dc_a_corrupt) ∧
+    (ic_a_valid = 1 ∧ ic_a_ready = 1 → bus_a_corrupt = ic_a_corrupt) ∧
+    bus_b_ready = (if bus_b_source < 8 then dc_b_ready else 0) ∧
+    bus_c_valid = dc_c_valid ∧
+    bus_c_opcode = dc_c_opcode ∧
+    bus_c_param = dc_c_param ∧
+    bus_c_size = dc_c_size ∧
+    bus_c_source = 0#1 ++ dc_c_source ∧
+    bus_c_address = dc_c_address ∧
+    bus_c_data = dc_c_data ∧
+    bus_c_corrupt = dc_c_corrupt ∧
+    bus_d_ready = (if bus_d_source < 8 then dc_d_ready else if bus_d_source = 8 then ic_d_ready else 0) ∧
+    bus_e_valid = dc_e_valid ∧
+    bus_e_sink = dc_e_sink ∧
+    dc_b_valid = (if bus_b_source < 8 then bus_b_valid else 0) ∧
+    dc_b_opcode = bus_b_opcode ∧
+    dc_b_param = bus_b_param ∧
+    dc_b_size = bus_b_size ∧
+    dc_b_source = bus_b_source.extractLsb' 0 3 ∧
+    dc_b_address = bus_b_address ∧
+    dc_b_mask = bus_b_mask ∧
+    dc_b_data = bus_b_data ∧
+    dc_b_corrupt = bus_b_corrupt ∧
+    dc_c_ready = bus_c_ready ∧
+    dc_d_valid = (if bus_d_source < 8 then bus_d_valid else 0) ∧
+    dc_d_opcode = bus_d_opcode ∧
+    dc_d_param = bus_d_param ∧
+    dc_d_size = bus_d_size ∧
+    dc_d_source = bus_d_source.extractLsb' 0 3 ∧
+    dc_d_sink = bus_d_sink ∧
+    dc_d_denied = bus_d_denied ∧
+    dc_d_data = bus_d_data ∧
+    dc_d_corrupt = bus_d_corrupt ∧
+    dc_e_ready = bus_e_ready ∧
+    ic_d_valid = (if bus_d_source = 8 then bus_d_valid else 0) ∧
+    ic_d_opcode = bus_d_opcode ∧
+    ic_d_param = bus_d_param ∧
+    ic_d_size = bus_d_size ∧
+    ic_d_sink = bus_d_sink ∧
+    ic_d_denied = bus_d_denied ∧
+    ic_d_data = bus_d_data ∧
+    ic_d_corrupt = bus_d_corrupt := by
+  unfold locked at lock
+  unfold locked xbarHW
+  bv_decide
+end NativeSystem.Xbar

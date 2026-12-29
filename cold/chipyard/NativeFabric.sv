@@ -89,14 +89,6 @@ module NativeFabric #(
         if (mask[k]) select_slot = W'(k);
     end
   endfunction
-  function automatic [H-1:0] select_hart(input [N-1:0] mask);
-    integer k;
-    begin
-      select_hart = '0;
-      for (k=0; k<N; k=k+1)
-        if (mask[k]) select_hart = H'(k);
-    end
-  endfunction
   function automatic [W-1:0] rotate(input [DEPTH-1:0] mask, input [W-1:0] start);
     reg [DEPTH-1:0] upper;
     begin
@@ -155,21 +147,14 @@ module NativeFabric #(
   wire [DEPTH-1:0] free_slots, issuable;
   wire [N-1:0] a_eligible, c_eligible;
   wire [DEPTH-1:0] c_collect [0:N-1], a_collect [0:N-1];
-  reg [N-1:0] a_priority, c_priority;
-  wire [N-1:0] a_pref = a_eligible & a_priority;
-  wire [N-1:0] c_pref = c_eligible & c_priority;
-  wire [N-1:0] a_pool = |a_pref ? a_pref : a_eligible;
-  wire [N-1:0] c_pool = |c_pref ? c_pref : c_eligible;
-  // Alternate traffic classes when both are eligible. A still cannot
-  // consume the final C credit. Reset gives a pending writeback first turn.
-  reg favor_a;
-  wire [N-1:0] cw = favor_a && (|a_pool) ? '0 : c_pool & -c_pool;
-  wire [N-1:0] aw = (|cw) ? '0 : a_pool & -a_pool;
-  wire [H-1:0] src = select_hart(aw | cw);
-  wire is_c = |cw;
-  wire take = !reset && |(aw | cw);
-  assign auto_buffer_out_a_ready = reset ? '0 : aw;
-  assign auto_buffer_out_c_ready = reset ? '0 : cw;
+  wire [N-1:0] aw, cw;
+  wire [H-1:0] src;
+  wire is_c, take;
+  NativeIngress #(.N(N)) ingress (
+    .clock(clock), .reset(reset), .a_eligible(a_eligible), .c_eligible(c_eligible),
+    .aw(aw), .cw(cw), .src(src), .is_c(is_c), .take(take),
+    .a_ready(auto_buffer_out_a_ready), .c_ready(auto_buffer_out_c_ready)
+  );
 
   wire [2:0] op = is_c ? auto_buffer_out_c_bits_opcode[src] : auto_buffer_out_a_bits_opcode[src];
   wire [3:0] sz = is_c ? auto_buffer_out_c_bits_size[src] : auto_buffer_out_a_bits_size[src];
@@ -347,9 +332,6 @@ module NativeFabric #(
       cursor <= 0;
       known <= 0;
       allocated <= 0;
-      favor_a <= 0;
-      a_priority <= '1;
-      c_priority <= '1;
     end else begin
       if (valid) begin
         chosen <= m;
@@ -357,9 +339,6 @@ module NativeFabric #(
         if (ready) cursor <= m + 1'b1;
       end
       if (take) begin
-        favor_a <= is_c;
-        if (is_c) c_priority <= ~(cw | (cw - 1'b1));
-        else a_priority <= ~(aw | (aw - 1'b1));
         if (c_ack && !matching_probe) fabric_fault <= 1;
         if (is_c && (corrupt || !op[2])) fabric_fault <= 1;
       end
@@ -536,4 +515,68 @@ module NativeFabric #(
     end
   endgenerate
 
+endmodule
+
+// Standalone proof boundaries shared by the manager and CIRCT verification.
+module NativeWinners #(
+  parameter integer N = 1,
+  localparam integer H = N == 1 ? 1 : $clog2(N)
+) (
+  input wire [N-1:0] a_pool, c_pool,
+  input wire reset, favor_a,
+  output wire [N-1:0] aw, cw,
+  output wire [H-1:0] src,
+  output wire is_c, take
+);
+  function automatic [H-1:0] select_hart(input [N-1:0] mask);
+    integer k;
+    begin
+      select_hart = '0;
+      for (k=0; k<N; k=k+1)
+        if (mask[k]) select_hart = H'(k);
+    end
+  endfunction
+  assign cw = favor_a && (|a_pool) ? '0 : c_pool & -c_pool;
+  assign aw = (|cw) ? '0 : a_pool & -a_pool;
+  assign src = select_hart(aw | cw);
+  assign is_c = |cw;
+  assign take = !reset && |(aw | cw);
+endmodule
+
+module NativeIngress #(
+  parameter integer N = 1,
+  localparam integer H = N == 1 ? 1 : $clog2(N)
+) (
+  input wire clock, reset,
+  input wire [N-1:0] a_eligible, c_eligible,
+  output wire [N-1:0] aw, cw, a_ready, c_ready,
+  output wire [H-1:0] src,
+  output wire is_c, take
+);
+  reg [N-1:0] a_priority, c_priority;
+  wire [N-1:0] a_pref = a_eligible & a_priority;
+  wire [N-1:0] c_pref = c_eligible & c_priority;
+  wire [N-1:0] a_pool = |a_pref ? a_pref : a_eligible;
+  wire [N-1:0] c_pool = |c_pref ? c_pref : c_eligible;
+  // Alternate traffic classes when both are eligible. A still cannot
+  // consume the final C credit. Reset gives a pending writeback first turn.
+  reg favor_a;
+  NativeWinners #(.N(N)) choose (
+    .reset(reset), .favor_a(favor_a), .a_pool(a_pool), .c_pool(c_pool),
+    .aw(aw), .cw(cw), .src(src), .is_c(is_c), .take(take)
+  );
+  assign a_ready = reset ? '0 : aw;
+  assign c_ready = reset ? '0 : cw;
+
+  always @(posedge clock) begin
+    if (reset) begin
+      favor_a <= 0;
+      a_priority <= '1;
+      c_priority <= '1;
+    end else if (take) begin
+      favor_a <= is_c;
+      if (is_c) c_priority <= ~(cw | (cw - 1'b1));
+      else a_priority <= ~(aw | (aw - 1'b1));
+    end
+  end
 endmodule

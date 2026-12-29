@@ -9,10 +9,17 @@ set_option maxHeartbeats 1000000
 
 @logic@
 
+-- Require the complete output buses at the negotiated client count.
+theorem broadcast : capBus =
+    (BitVec.replicate @n@ (0#2), BitVec.replicate @n@ (2#2), BitVec.replicate @n@ (6#4)) := by
+  decide
+
+def capHW := (capBus.1.extractLsb' 0 2, capBus.2.1.extractLsb' 0 2, capBus.2.2.extractLsb' 0 4)
+
 theorem caps : capHW = (0#2,2#2,6#4) := by decide
 
 -- The param column of each queue is independent of all other fields
--- (queue4D_roundtrip, queue3D_roundtrip). Arbitration and D source
+-- (buffer4_step and buffer3_step). Arbitration and D source
 -- selection may withhold any beat. They cannot change its param.
 abbrev Lane := Queue (BitVec 2)
 def Zeroes (q : Lane) := ∀ v ∈ items q, v = 0

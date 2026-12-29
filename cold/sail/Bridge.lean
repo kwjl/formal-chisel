@@ -147,7 +147,7 @@ def write (e : RVFI.Event) :=
   vmem_write (base e) (sign_extend (m := 64) (storeImm e)) (width e.size)
     (payload e.wdata e.size) (.Store .Data) false false false
 
-private theorem store_ok (imm : BitVec 12) (src src2 : regidx) (s : BitVec 2)
+theorem store_ok (imm : BitVec 12) (src src2 : regidx) (s : BitVec 2)
     (v d : BitVec 64) (pre mid post : State) (success : Bool)
     (readReg : rX_bits src2 pre = .ok v mid)
     (bytes : payload v s = payload d s)

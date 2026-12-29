@@ -10,7 +10,8 @@ combinational. No claim is made about data RAM or replay correctness.
 import re
 from pathlib import Path
 
-from fabric_proof import FORMAL, cone, equation, one
+from comb_proof import extract
+from fabric_proof import FORMAL, cone, one
 
 FIELDS = {
     "valid": 1,
@@ -69,13 +70,13 @@ def arbiter(sv, parent, sources, name, sink, ready):
             },
         )
         check(arb, {f"io_in_{i}_" + k: v for k, v in connected.items()})
-    return module(sv, kind), {
+    return kind, {
         k: w for i in range(n) for k, w in signals(f"io_in_{i}_").items()
     }
 
 
 def mshr_arb(sv):
-    body, inputs = arbiter(
+    kind, inputs = arbiter(
         sv,
         module(sv, "BoomMSHRFile"),
         [("BoomMSHR", f"mshrs_{i}") for i in range(4)],
@@ -84,16 +85,17 @@ def mshr_arb(sv):
         "io_meta_write_ready",
     )
     outputs = {f"io_in_{i}_ready": 1 for i in range(4)}
-    return cone(
-        "selectHW",
+    return extract(
+        sv,
+        kind,
         {**inputs, "io_out_ready": 1},
         {**outputs, **signals("io_out_")},
-        body,
+        "selectHW",
     )
 
 
-def metadata(sv, dc, meta):
-    arb, inputs = arbiter(
+def metadata(sv, dc):
+    kind, inputs = arbiter(
         sv,
         dc,
         [("BoomMSHRFile", "mshrs"), ("BoomProbeUnit", "prober")],
@@ -118,80 +120,48 @@ def metadata(sv, dc, meta):
             },
         },
     )
-    ram = pins(meta, "tag_array_64x176", "tag_array_ext")
-    check(ram, {"RW0_clk": "clock", "RW0_rdata": "_tag_array_ext_RW0_rdata"})
-    body = [
-        "wire io_write_ready = "
-        + equation(meta, "io_write_ready")
-        + "; wire io_out_ready = io_write_ready;"
+    # Bind the real arbiter and metadata hierarchy. The only extra RTL is
+    # the parent cut at the already-checked instance connections. The RAM,
+    # its eight writers and all control registers go through CIRCT intact.
+    check(mp, {
+        "io_write_valid": "_meta_0_io_write_ready & _metaWriteArb_io_out_valid",
+        **{"io_write_" + k: "_metaWriteArb_io_out_" + k for k in FIELDS if k != "valid"},
+    })
+    inputs.update(reset=1, io_read_valid=1, io_read_bits_idx=6)
+    outputs = {"io_in_0_ready": 1, "io_in_1_ready": 1, "io_read_ready": 1, "resp": 176}
+    ports = ["input clock"] + [
+        f"{direction} wire [{width-1}:0] {k}"
+        for direction, fields in (("input", inputs), ("output", outputs))
+        for k, width in fields.items()
     ]
-    body += [f"wire [{w - 1}:0] io_out_{k};" for k, w in FIELDS.items()]
-    body.append(arb)
-    for k, w in FIELDS.items():
-        rhs = mp["io_write_" + k].replace("_meta_0_", "").replace("_metaWriteArb_", "")
-        body.append(f"wire [{w - 1}:0] io_write_{k} = {rhs};")
-    if meta.count("always") != 1:
-        raise ValueError("unexpected metadata state")
-    decl, clocked = meta.split("always @(posedge clock)")
-    decl = one(r"(.*)var logic\s+\[6:0\]\s+rst_cnt;(.+)", decl)
-    body.extend(decl)
-    update = clocked.split("tag_array_64x176")[0].replace("rst_cnt <=", "countD =")
-    body.append("always_comb begin countD = rst_cnt; " + update + " end")
-    body.append("assign io_read_ready = " + equation(meta, "io_read_ready") + ";")
-    for k, w in {"addr": 6, "en": 1, "wmode": 1, "wdata": 176, "wmask": 8}.items():
-        body.append(f"wire [{w - 1}:0] RW0_{k} = {ram['RW0_' + k]};")
-
-    # Reject any extra memory process, read bypass, or overlapping slice.
-    mem = module(sv, "tag_array_64x176")
-    header, *writers = mem.split("always @(posedge RW0_clk)")
-
-    def compact(s):
-        return re.sub(r"\s+", "", s)
-
-    if (
-        len(writers) != 9
-        or compact(header + writers[0])
-        != compact("""
-       var logic [175:0] Memory[0:63]; var logic [5:0] _RW0_raddr_d0;
-       var logic _RW0_ren_d0; var logic _RW0_rmode_d0;
-       begin _RW0_raddr_d0 <= RW0_addr; _RW0_ren_d0 <= RW0_en; _RW0_rmode_d0 <= RW0_wmode; end""")
-    ):
-        raise ValueError("unknown synchronous tag memory")
-    read = "assign RW0_rdata = _RW0_ren_d0 & ~_RW0_rmode_d0 ? Memory[_RW0_raddr_d0] : 176'bx;"
-    if not mem.endswith(read):
-        raise ValueError("unknown tag memory read")
-    writers[-1] = writers[-1][: -len(read)]
-    body.append("assign readAddr = RW0_addr; assign readValid = RW0_en & ~RW0_wmode;")
-    for i, writer in enumerate(writers[1:]):
-        m = re.fullmatch(
-            r"\s*begin\s+if\s*\(([^;]+)\)\s*Memory\[RW0_addr\]"
-            r"\[32'h([A-F0-9]+) \+: 22\] <= (RW0_wdata\[\d+:\d+\]);\s*end\s*",
-            writer,
-        )
-        if not m or int(m[2], 16) != i * 22:
-            raise ValueError(f"unsupported tag memory write {i}")
-        # Assign the disjoint slices in parallel. Serializing eight partial
-        # updates into one 176-bit temporary expands the bit-blaster DAG.
-        lane = f"[{22 * i} +: 22]"
-        body.append(
-            f"wire [21:0] next_{i} = row == RW0_addr && ({m[1]}) ? {m[3]} : old{lane};"
-        )
-    body.append(
-        "assign updated = {" + ",".join(f"next_{i}" for i in reversed(range(8))) + "};"
+    wires = ["wire io_out_ready;"] + [
+        f"wire [{w-1}:0] io_out_{k};" for k, w in FIELDS.items()
+    ]
+    args = [
+        ".clock(clock)", ".reset(reset)", ".io_write_ready(io_out_ready)",
+        ".io_read_valid(io_read_valid)", ".io_read_bits_idx(io_read_bits_idx)",
+        ".io_read_ready(io_read_ready)", ".io_write_valid(io_out_ready & io_out_valid)",
+        *(f".io_write_{k}(io_out_{k})" for k in FIELDS if k != "valid"),
+        *(f".io_resp_{i}_tag(resp[{22*i} +: 20])" for i in range(8)),
+        *(f".io_resp_{i}_coh_state(resp[{22*i+20} +: 2])" for i in range(8)),
+    ]
+    top = "MetaBoundary"
+    wrapper = (
+        f"module {top}({','.join(ports)}); " + " ".join(wires) +
+        f" {kind} arb(.*); L1MetadataArray meta({','.join(args)}); endmodule"
     )
-    inputs.update(
-        old=176, row=6, reset=1, io_read_valid=1, io_read_bits_idx=6, rst_cnt=7
+    inputs.update(watchIndex=6, otherRow0=176)
+    return extract(
+        sv + "\n" + wrapper, top, inputs, outputs, "tagPort",
+        state={
+            "meta.rst_cnt": 7,
+            "meta.tag_array_ext._RW0_raddr_d0": 6,
+            "meta.tag_array_ext._RW0_ren_d0": 1,
+            "meta.tag_array_ext._RW0_rmode_d0": 1,
+            "meta.tag_array_ext.Memory": 176,
+        },
+        watch_row=True,
     )
-    outputs = {
-        "countD": 7,
-        "io_in_0_ready": 1,
-        "io_in_1_ready": 1,
-        "io_read_ready": 1,
-        "readValid": 1,
-        "readAddr": 6,
-        "updated": 176,
-    }
-    return cone("metadataHW", inputs, outputs, "\n".join(body))
 
 
 def logic(sv, inputs, body):
@@ -334,7 +304,7 @@ def read_arb(sv, dc):
         for suffix, width in (("valid", 1), ("bits_req_0_idx", 6)):
             body.append(f"wire [{width - 1}:0] {stem}{suffix} = {arb[stem + suffix]};")
         body.append("wire " + stem + "ready;")
-    body.append(module(sv, kind))
+    body.append(f"{kind} arb(.*);")
     for i in range(5):
         body.append(f"wire _metaReadArb_io_in_{i}_ready = io_in_{i}_ready;")
     body.append(
@@ -350,24 +320,28 @@ def read_arb(sv, dc):
             + ";",
         )
     )
-    return cone(
-        "readHW",
-        inputs,
-        {
-            "probeReady": 1,
-            "lsuReady": 1,
-            "io_out_valid": 1,
-            "io_out_bits_req_0_idx": 6,
-            "kindD": 3,
-            "addrD": 40,
-        },
-        "\n".join(body),
-    )
+    outputs = {
+        "probeReady": 1,
+        "lsuReady": 1,
+        "io_out_valid": 1,
+        "io_out_bits_req_0_idx": 6,
+        "kindD": 3,
+        "addrD": 40,
+    }
+    ports = [
+        f"{direction} wire [{width-1}:0] {k}"
+        for direction, fields in (("input", inputs), ("output", outputs))
+        for k, width in fields.items()
+    ]
+    top = "ReadBoundary"
+    wrapper = f"module {top}({','.join(ports)});\n" + "\n".join(body) + "\nendmodule"
+    return extract(sv + "\n" + wrapper, top, inputs, outputs, "readHW")
 
 
-def lookup(dc, meta):
+def lookup(dc):
+    # The packing of these response pins is checked by tag_readback.
     inputs = {
-        "_tag_array_ext_RW0_rdata": 176,
+        "response": 176,
         "s1_req_0_addr": 40,
         "s1_type": 3,
         "s1_replay_way_en": 8,
@@ -378,8 +352,9 @@ def lookup(dc, meta):
     for i in range(8):
         for field, width in (("tag", 20), ("coh_state", 2)):
             name = f"io_resp_{i}_{field}"
+            lo = 22 * i + (20 if field == "coh_state" else 0)
             body.append(
-                f"wire [{width - 1}:0] _meta_0_{name} = {equation(meta, name)};"
+                f"wire [{width - 1}:0] _meta_0_{name} = response[{lo} +: {width}];"
             )
         key = "s2_hit_state_REG" + (f"_{i}" if i else "") + "_state"
         body.append(f"wire [1:0] {key} = {reg(dc, key)};")
@@ -432,17 +407,17 @@ def gates(dc):
 def certificate(out: Path) -> str:
     """Generate the standalone theorem file from this product's BOOM v4 tile."""
     sv = (out / "BoomTile.sv").read_text()
-    dc, meta, ms = (
+    dc, ms = (
         module(sv, name)
-        for name in ("BoomNonBlockingDCache", "L1MetadataArray", "BoomMSHR")
+        for name in ("BoomNonBlockingDCache", "BoomMSHR")
     )
     defs = [
         mshr_arb(sv),
-        metadata(sv, dc, meta),
+        metadata(sv, dc),
         install(ms),
         grant(ms),
         read_arb(sv, dc),
-        lookup(dc, meta),
+        lookup(dc),
         gates(dc),
     ]
     return (

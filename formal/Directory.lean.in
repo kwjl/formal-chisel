@@ -1,6 +1,10 @@
 namespace Directory
 @cones@
 
+def winnersHW (a c : BitVec @n@) (reset turn : BitVec 1) :=
+  let (aw,cw,src,take,isC) := winnerPins a c reset turn
+  (aw,cw,src,take &&& ~~~isC)
+
 -- State is the projection at a single arbitrary row, together with the
 -- global allocated vector. All inputs to other addresses remain arbitrary.
 structure State where
@@ -36,7 +40,7 @@ theorem accepted_onehot (a c : BitVec @n@) (turn : BitVec 1) :
       one (chooseHW a c 0#1 turn).2.1 ≠ 0#@n@) ∧
     ((winnersHW a c 0 turn).2.1 ≠ 0 →
       (winnersHW a c 0 turn).2.1 = one (chooseHW a c 0 turn).2.1) := by
-  unfold chooseHW winnersHW one
+  unfold chooseHW winnersHW winnerPins one
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 def step (row : BitVec 6) (s : State) (p : Grant) : State :=

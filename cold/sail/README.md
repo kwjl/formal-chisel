@@ -75,13 +75,77 @@ requires a successful read of the corresponding bytes.
 
 [Addresses](Addresses.lean) independently checks that effective addresses
 in each trace follow from prior base register writes and the instruction
-immediate. The memory action theorems assume a Sail state. They do not
-prove that consecutive states correspond to the observed register history.
+immediate. It requires that every base has a prior write or is x0.
 
-These conditional steps do not independently prove address translation,
-decode, precise exceptions, operand selection, load queue identity or
-the origin of each returned byte across harts. A complete implementation
-proof still has to discharge those obligations over RTL executions.
+## Bounded ISA refinement
+
+[Sequence.lean](Sequence.lean) proves `SailBridge.Sequence.refine` by
+induction over retirement lists. [The regression](../../tests/sail_refinement.py)
+instantiates it for each CPU and workload in
+`build/rvfi/GeneratedCheck.lean`. Run `make verify-sail` to regenerate
+everything. With the mixed product and RVFI regression artifacts present,
+`python3 tests/sail_refinement.py` reruns just the composition and mutation
+checks. Run `cold/sail/setup.sh --lean cold/sail/Sequence.lean` for the
+general theorem alone.
+
+| Workload | Retirements per core, including boot | What it exercises |
+| --- | ---: | --- |
+| Loads | 16 | Signed and unsigned loads, partial overwrite, dependent arithmetic |
+| Cold | 13 | Initial zero data, all five binary ALU operations |
+| Wrap | 166 | Forty store/load iterations, taken and untaken BNE, reused queue slots |
+
+For example, `BoomWrap_refines` has type
+`Refines BoomALU.alu programWrap RVFI.BoomWrap.rtl RVFI.BoomWrap.sail`.
+Each such theorem combines three different checks.
+
+1. The emitted ordered RVFI list equals the native Sail observation list.
+   Lean checks the length separately and checks every instruction against
+   the three-word boot ROM and the independent program image indexed by PC.
+2. Lean's `decide` checks a deterministic architectural replay, starting
+   at PC `0x10000` with zero integer registers and a zero data doubleword
+   at `0x80002000`. From just the instruction and current state, `predict`
+   computes register values, branches and memory effects. `matchesEffect`
+   checks all observed fields except order, which the shared contract checks.
+   `advance` applies the checked register and byte writes, preserving
+   unaffected bytes. The next retirement must have the predicted PC.
+   These finite checks require no hypotheses about Sail platform behavior.
+3. Given the platform conditions below, every accepted step runs the
+   corresponding generated Sail `execute_*` action successfully. It produces
+   exactly the state of a Sail register commit of the observed result after
+   the platform action. The same state is reached when the emitted core ALU
+   replaces the arithmetic in ADD, SUB, XOR, OR, AND and ADDI. Other
+   operations use the generated Sail action on both sides. `commit_eq`,
+   `read_eq` and `advance_registers` connect every index, including x0, to
+   Sail's concrete register map and propagate all 32 register values across
+   steps. Register operands are derived from that invariant.
+
+The local decoder also handles SLLI, AUIPC, BNE, JALR with destination x0,
+the terminal JAL x0,0, and naturally aligned integer loads and stores
+within that doubleword. Arithmetic and load destinations must be nonzero.
+Unsupported encodings or out-of-window accesses fail the replay. The
+negative tests change both observation lists identically. A wrong ADD,
+incorrect SD data, a stale LD consistent with its recorded register value,
+and an incorrect branch successor still pass list agreement. Lean proves
+each fails the independent replay. A changed program word fails fetch.
+
+### Platform conditions and remaining proof obligations
+
+The instruction-action theorem quantifies over any starting Sail state
+with matching zero registers and any inter-instruction fetch function
+satisfying `Ready`. `Control` requires the architectural PC and link PC
+to be set correctly and the landing-pad update to be inert. `Platform`
+requires successful generated virtual reads of the independently computed
+bytes, successful writes of the computed payload, and successful
+`jump_to` on predicted targets. Those platform operations and the fetch
+transition must preserve integer registers. The theorem carries the same
+Sail state between instructions through that fetch function. It does
+not construct a full platform instance satisfying these assumptions.
+
+The proof starts at decoded instruction bodies. Full Sail fetch/decode,
+precise exceptions, RTL decode and operand selection, virtual translation,
+the RVFI observation wiring and cross-hart freshness remain separate
+obligations. These six bounded executions do not establish behavior on
+arbitrary programs or a whole-core simulation invariant over RTL cycles.
 See [the fabric proof boundaries](../../formal/Fabric.md#assumptions-and-limits).
 
 The bridge prints its axiom dependencies on every run. The generic ALU
@@ -91,7 +155,10 @@ and store steps also mention `plat_term_write`,
 `sys_enable_experimental_extensions`, and respectively
 `load_reservation` or `match_reservation`. These come from the model's
 external platform declarations. Instantiating the generic ALU theorems
-with RTL lemmas additionally depends on the tactics used for those lemmas.
+with RTL lemmas additionally uses the printed native `bv_decide` axioms
+of the corresponding ALU certificate. The general sequence theorem
+carries both sets of platform declarations. The trace replay uses kernel
+reduction without a native decision axiom.
 
 ## Composing a generated proof
 

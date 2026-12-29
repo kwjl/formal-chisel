@@ -100,8 +100,7 @@ def test(out):
             "write_lanes",
             "cursors",
             "rings_step",
-            "tagged_refill",
-            "return_to_fabric",
+            "response_step",
         ],
     )
 

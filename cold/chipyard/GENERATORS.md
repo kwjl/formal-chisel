@@ -358,10 +358,10 @@ Lean runs with warnings treated as errors. Both checks must succeed.
 | Import, simulation and differential tests | Link and type consistency, behavior exercised by the tests, and exact output agreement at the selected reference boundary |
 
 A shared nonblocking product contains 25 Lean sources. Instantiating Large
-BOOM v4 adds 38 private-cache sources, `RVFI.lean` and `BoomALU.lean`
+BOOM v4 adds 39 private-cache sources, `RVFI.lean` and `BoomALU.lean`
 once per design. Big Rocket adds `RocketALU.lean`. A linked CPU AXI
-bridge adds `Bridge.lean`. BOOM-64 therefore checks 65 modules and
-`protocols64` checks 67. Independent checks begin during tile elaboration.
+bridge adds `Bridge.lean`. BOOM-64 therefore checks 66 modules and
+`protocols64` checks 68. Independent checks begin during tile elaboration.
 Once CIRCT emits the configured platform, wrapper and tile, the driver
 extracts the wiring and cache logic in parallel. It runs the proof graph
 in an empty module directory on every build, including generator reuse.
@@ -412,6 +412,9 @@ memory remain separate tasks.
 
 ## Reproduce the checks
 
+The default public checks include BOOM and Rocket. For commands that use
+CVA6 or Shuttle, configure the [external core inputs](../../LICENSING.md).
+
 | Command | Coverage |
 | --- | --- |
 | `make verify-generators` | Deterministic and relocatable IR, corruption and typo rejection, parameter changes, mixed CDE, custom fabric, peripheral relocation, invalid specs and preservation of the last good product. Requires Icarus. |
@@ -422,13 +425,13 @@ memory remain separate tasks.
 | `make verify-protocol-adapters` | Queued AXI4 bridge, multi-line fabric, interleaved RAM responses, typed CPU links, negative proof tests and private runner tests with public fixtures. |
 | `make boot-protocol-adapters` | Verilator 5 tests for CVA6 snoops, contended AMOs, LR/SC and dirty line handoff to Ibex and CVA6. |
 | `make boot-generators` | Public CLI tests plus Verilator 5 boot from AXI, peripheral reset, word and byte writes, readback and MSIP. Set `VERILATOR` if needed. |
-| `make check-jvm-free` | Offline compiler rebuild with Java, Scala and firtool launch blocked. Removes the source trees and platform files in an isolated copy, then uses the archive for eight specs and compares BOOM-64 outputs. |
+| `make check-jvm-free` | Offline compiler rebuild with Java, Scala and firtool launch blocked. Removes the source trees and platform files in an isolated copy, then uses the archive for multiple specs and compares BOOM-64 outputs. |
 | `make verify-meta` | Chisel, CDE and Diplomacy evaluator tests and scoped Lean proofs. |
 | `make verify-direct` | Optimized versus release lowering, invalid inputs and the Scala reference. Requires Scala tools. |
-| `make check-chipyard-native-systems` | All 16 existing native systems through HW import plus coherence and boot regressions. |
+| `make check-chipyard-native-systems` | Native systems through HW import plus coherence and boot regressions. The default public matrix includes 13 configurations. |
 | `make verify-rvfi` | Build one archive, simulate single-hart BOOM and Rocket products, compare actual retirements with Sail and replay each trace in Lean. |
 | `make verify-sail` | Also build a mixed system, prove the simulation and product ALUs agree, and compose with [generated Sail semantics](../../formal/Sail.md). |
-| `make bench-generators` | Matched cold and reuse measurements. The Scala comparison needs the reference JDK and dependencies. |
+| `make bench-generators` | Matched time, CPU and memory measurements for cold builds and reuse. The Scala comparison needs the reference JDK and dependencies. |
 
 The offline test assumes the Rust crates, SDKs and pinned source archives
 are already available locally. The optional Scala tests and baseline use
@@ -439,22 +442,38 @@ their own JVM. Run `make scala-tools` to provision the reference.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The
-[65-module benchmark](../../benchmarks/generators-sail.json)
-on an Apple M4 Pro measured **2.78× cold**. All nine outputs agreed on
+[66-module benchmark](../../benchmarks/generators-efficiency.json)
+on an Apple M4 Pro measured **2.55× cold**. All nine outputs agreed on
 the complete comparison digest. Times are wall seconds.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 16.102 | 44.675 | 15.401 |
-| 2 | 16.074 | 45.261 | 16.009 |
-| 3 | 15.990 | 44.097 | 15.673 |
-| Median | **16.074** | **44.675** | **15.673** |
+| 1 | 17.516 | 47.026 | 16.740 |
+| 2 | 15.725 | 43.691 | 18.057 |
+| 3 | 17.512 | 44.736 | 15.432 |
+| Median | **17.512** | **44.736** | **16.740** |
+
+| Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
+| --- | ---: | ---: | ---: | ---: |
+| CPU seconds | 150.61 | 252.70 | 151.42 | 1.68× |
+| Mean busy cores | 8.65 | 5.63 | 9.05 | — |
+| Peak RSS in GiB | 4.785 | 4.716 | 4.898 | 0.985× |
+| Peak macOS footprint in GiB | 2.084 | 3.724 | 2.138 | 1.79× |
+| RSS integral in GiB·s | 50.10 | 89.17 | 49.24 | 1.78× |
+
+At these Scala medians, the three native budgets are **0.447 s**
+wall, **25.27 CPU seconds** and **0.472 GiB** peak RSS.
+None passed. The native path ran more cores concurrently and used fewer
+total CPU seconds. Processes identified as Lean accounted for
+67–77% of summed RSS at the six cold peaks.
+The shared verification workload dominates peak resident memory.
+Removing JVM startup alone cannot deliver the memory target.
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.184 s. Extraction took 0.072 s. The median product step took
-  15.739 s. These medians are independent and exclude worker startup.
+  step took 0.172 s. Extraction took 0.061 s. The median product step took
+  16.912 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -472,13 +491,67 @@ simulation and synthesis are outside the timers. Fresh processes and
 generated outputs define cold here. The operating system's file cache
 is left intact. The results live in `build/chipyard/bench-generators.json`.
 
-The [previous load verification run](../../benchmarks/generators-loads.json)
-took 16.846 s native and 44.833 s Scala with 63 Lean sources. This run
-adds the BOOM integer ALU and RVFI contract, checks a complete registered
-priority selector and moves tag-dependent response lemmas into `TagLoad`.
-The MSHR and forwarding proofs can now start independently of permission
-checking. AXI liveness, selection and routing receive priority so that
-grant ordering can run earlier. The two runs cover different obligations.
+This measurement used the verification and benchmark changes on base
+`773912c` in an isolated tree with nine Lean module workers. It predates
+the full AXI response transition in `Memory.lean` and the solver timeout
+increases. The later notice bundle in `f6a272c` changes the archive
+digest. Attribution files are outside the RTL and proof comparison digest.
+
+### CPU and memory accounting
+
+For every new matched comparison, report the ratio of the cold Scala
+median to the cold JVM-free median in three dimensions. The goals are
+**100× shorter wall time**, **10× fewer CPU seconds per verified product**
+and **10× lower peak aggregate resident memory**. The
+[resource sampler](build_usage.py) records each run and computes the limit
+and pass status for each goal under `resources.goals`. Keep the results
+separate. A lower CPU percentage alone can mean the same work took longer.
+
+* Each worker starts a fresh process group. `wait4` sums user and kernel
+  CPU time for the worker and its waited descendants, including short
+  processes. CPU seconds divided by wall seconds gives mean busy cores.
+* Every 20 ms the parent samples the whole group using libproc on macOS
+  or procfs on Linux. The highest simultaneous sum of resident bytes is
+  peak RSS. The report includes the executable breakdown at that instant.
+  Shared mappings can count multiple times, and peaks between samples can
+  be missed. On macOS the report also records the peak summed physical
+  footprint, which uses different kernel accounting.
+* The sampled RSS integral in byte-seconds captures the cost of holding
+  memory for the duration of the build. The benchmark parent, sampler and
+  unrelated processes are outside the totals. The driver rejects missing
+  measurements, failed workers and products with different contents.
+
+The [previous measurement](../../benchmarks/generators-sail.json) covered
+65 Lean sources and took 16.074 s native and 44.675 s Scala. It predates
+the hierarchical buffer proof and group resource measurements.
+
+### Controlling verification memory
+
+[Four scheduling runs](../../benchmarks/lean-scheduling.json) measured
+the native tile build, linked import and 66 Lean modules before adding
+the full AXI response transition. The new nine-worker scheduler ran first
+and last. The original ten-worker scheduler ran in between. Median peak
+RSS fell from 5.15 to 4.80 GiB, wall time from 22.72 to 21.10 s and CPU
+time from 155.05 to 152.71 s. With two runs per scheduler, the ranges
+for elapsed time and CPU time overlap. These measurements exclude
+generator compilation and publication.
+
+`FC_LEAN_JOBS` caps the number of fabric and cache modules checked
+concurrently. Valid values are 1 through 9. The default is the smaller
+of nine and the host CPU count. The platform check can run in parallel.
+Lowering the limit leaves all Lean sources and dependency checks in place.
+For a memory-constrained machine, run the same limit for both frontends.
+
+```sh
+FC_LEAN_JOBS=3 LEAN_NUM_THREADS=1 make bench-generators
+```
+
+The report records the effective module limit and the `LEAN_NUM_THREADS`
+setting. Compare total CPU seconds, peak RSS and wall time together when
+changing either limit. More concurrent Lean processes can increase peak
+RSS through shared mappings and increase contention for the SAT solver.
+
+### Earlier experiments and build scheduling
 
 [Four isolated translator comparisons](../../benchmarks/sail-translation.json)
 held the earlier set of 62 non-platform sources fixed. Median time for
@@ -488,9 +561,12 @@ started separately for each call. All proof sources matched byte for byte.
 The `make verify-sail` simulations, external ISA model build and separate
 Lean 4.29 checks are outside the cold timers on both sides.
 
-The driver starts long proofs as their RTL projections arrive and limits
-queued work so newly available dependencies can run ahead of unrelated
-leaves. Independent interpreters extract BOOM logic on Python versions
+The verification scheduler consumes translation and proof completions
+independently, with up to nine simultaneous Lean jobs plus the platform
+check. This allows the path through `Network`, `GrantOrder`, `Collector`
+and `Match` to advance while the other cache modules are being translated.
+`Router.pool_gates` proves the input mux identity before comparing encoder
+outputs by definitional equality. Independent interpreters extract BOOM logic on Python versions
 that provide `InterpreterPoolExecutor`. Other versions use a thread pool.
 Each product starts with an empty Lean module directory. Checked imports
 are shared only inside the build.

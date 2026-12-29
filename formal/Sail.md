@@ -5,7 +5,9 @@ the RISC-V Sail simulator and check selected instruction semantics against
 the generated Lean RV64D model. The central distinction is the quantifier.
 The retirement check covers the instructions that ran. The ALU equations
 hold for all operands. The memory lemmas quantify over successful Sail
-memory actions, with explicit hypotheses.
+memory actions, with explicit hypotheses. The [sequence proof](../cold/sail/Sequence.lean)
+connects the observed steps through all 32 Sail integer registers. Its
+instantiations cover 390 retirements across six single-hart runs.
 
 ## Reproduce the checks
 
@@ -120,8 +122,9 @@ corrupting the first retirement-lane increment.
    in memory. [The module registry](modules.json) fixes complete input,
    output and register interfaces. Order matters for positional bindings.
    Both ALUs, the retirement counter and BOOM's registered forwarding
-   selector enter as whole modules. The shared Python wrapper calls the
-   same native graph translator for the remaining projected logic.
+   selector enter as whole modules. The same translator also checks
+   [cache and interconnect hierarchies](Fabric.md#direct-hardware-translation).
+   Some other proofs still use Python to select and connect smaller graphs.
 2. [IntegerALU](IntegerALU.lean.in) proves the full-width scalar ALU
    equations. [Exports](../cold/sail/Exports.lean) compares every output
    for arbitrary inputs across the Icarus and mixed-system lowerings.
@@ -151,10 +154,23 @@ corrupting the first retirement-lane increment.
    effective address from the latest preceding write to the base register
    and the sign-extended immediate. Each observed address also has to
    equal the native simulator's address. This check uses the register
-   history in the trace. The individual Sail action lemmas quantify over
-   arbitrary states and do not link those states to that register history
-   or establish state continuity across instructions.
-5. Project Lean 4.19 checks the published product and standalone traces.
+   history in the trace.
+5. [Sequence.refine](../cold/sail/Sequence.lean) uses an independent
+   program image indexed by PC and a deterministic instruction replay.
+   It starts at the boot ROM with zero registers and one zero data
+   doubleword. It checks the computed successor, effects and bytes,
+   including branches and stores. A second argument relates each step
+   to the generated Sail action and preserves the register relation for
+   the next step. ADD, SUB, XOR, OR, AND and ADDI use the emitted ALU
+   correctness lemmas. Other supported actions use Sail on both sides.
+   The induction applies to any witness satisfying the checks. It assumes
+   the [platform conditions](../cold/sail/README.md#platform-conditions-and-remaining-proof-obligations)
+   for inter-instruction fetch, PC control, virtual memory and jumps.
+   There is no theorem that the whole RTL always emits such witnesses.
+   The generated checks include wrong arithmetic, store bytes, load data,
+   a branch successor and an instruction image mutation. Agreement of
+   two equally corrupted event lists cannot discharge these checks.
+6. Project Lean 4.19 checks the published product and standalone traces.
    [The isolated model build](../cold/sail/setup.sh) recompiles shared
    sources under Lean 4.29. No compiled module crosses toolchains. Native
    Sail 0.17.1 and the generated RV64D library are independently pinned.
@@ -171,11 +187,12 @@ latest-data correctness and liveness remain open. See the separate
 
 ## Extending coverage
 
-For another flat module, declare exact port widths, register names and a
+For another supported hardware module, declare exact port widths, register names and a
 Lean property template. Bind its emitted filename and any mixed-system
 rename. Include the proof in the required manifest set and exercise a
-semantic mutation. The translator rejects hierarchy, memories and
-unsupported clocks. For a new CPU, supply a tap that correlates actual
+semantic mutation. The translator follows static instances and
+supports [restricted array and memory operations](../cold/direct/README.md).
+Unsupported operations or clock patterns fail translation. For a new CPU, supply a tap that correlates actual
 retirement, writeback and memory identities. Reuse the trace checker and
 add a negative test that changes the RTL while preserving the observer.
 For a new instruction class, extend the tap, parser and Lean field

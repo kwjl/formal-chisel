@@ -1,0 +1,110 @@
+-- Functional interface used by the response history proofs. The
+-- response_step theorem below connects it to every physical transition.
+structure Inputs where
+  clock : Bool
+  reset : Bool
+  valid : Bool
+  ready : Bool
+  error : Bool
+  mem_valid : Bool
+  address : BitVec 32
+  wmask : BitVec 16
+  rdata : BitVec 128
+  tag : BitVec 4
+  mem_resp_valid : Bool
+  mem_resp_tag : BitVec 4
+  mem_resp_error : Bool
+  mem_resp_data : BitVec 128
+
+structure State where
+  local_valid : Bool
+  local_error : Bool
+  local_tag : BitVec 4
+  local_data : BitVec 128
+  sector : BitVec 4 → BitVec 28
+  reading : BitVec 16
+
+def pause (s : State) (i : Inputs) : Bool :=
+  (s.local_valid && i.mem_resp_valid)
+
+def mem_resp_ready (s : State) (i : Inputs) : Bool :=
+  ((!i.reset) && (!s.local_valid))
+
+def resp_valid (s : State) (i : Inputs) : Bool :=
+  ((!i.reset) && (s.local_valid || i.mem_resp_valid))
+
+def resp_error (s : State) (i : Inputs) : Bool :=
+  (if s.local_valid then s.local_error else i.mem_resp_error)
+
+def resp_tag (s : State) (i : Inputs) : BitVec 4 :=
+  (if s.local_valid then s.local_tag else i.mem_resp_tag)
+
+def resp_data (s : State) (i : Inputs) : BitVec 128 :=
+  (if s.local_valid then s.local_data else i.mem_resp_data)
+
+def refill_valid (s : State) (i : Inputs) : Bool :=
+  (((i.mem_resp_valid && (mem_resp_ready s i)) && (!i.mem_resp_error)) && (testBit s.reading i.mem_resp_tag))
+
+def refill_address (s : State) (i : Inputs) : BitVec 32 :=
+  ((s.sector i.mem_resp_tag) ++ 0#4)
+
+def step (s : State) (i : Inputs) : State where
+  local_valid := (if (!i.reset) then ((i.valid && i.ready) && (!i.mem_valid)) else (if i.reset then false else s.local_valid))
+  local_error := (if (!i.reset) && (i.valid && i.ready) && (!i.mem_valid) then i.error else s.local_error)
+  local_tag := (if (!i.reset) && (i.valid && i.ready) && (!i.mem_valid) then i.tag else s.local_tag)
+  local_data := (if (!i.reset) && (i.valid && i.ready) && (!i.mem_valid) then i.rdata else s.local_data)
+  sector := (putMem s.sector ((!i.reset) && (i.valid && i.ready) && i.mem_valid) i.tag (i.address.extractLsb' 4 28))
+  reading := (putBit s.reading ((!i.reset) && (i.valid && i.ready) && i.mem_valid) i.tag (!(i.wmask != 0#16)))
+
+theorem step_local_valid (s : State) (i : Inputs) :
+    (step s i).local_valid = (if (!i.reset) then ((i.valid && i.ready) && (!i.mem_valid)) else (if i.reset then false else s.local_valid)) := rfl
+
+theorem step_local_error (s : State) (i : Inputs) :
+    (step s i).local_error = (if (!i.reset) && (i.valid && i.ready) && (!i.mem_valid) then i.error else s.local_error) := rfl
+
+theorem step_local_tag (s : State) (i : Inputs) :
+    (step s i).local_tag = (if (!i.reset) && (i.valid && i.ready) && (!i.mem_valid) then i.tag else s.local_tag) := rfl
+
+theorem step_local_data (s : State) (i : Inputs) :
+    (step s i).local_data = (if (!i.reset) && (i.valid && i.ready) && (!i.mem_valid) then i.rdata else s.local_data) := rfl
+
+theorem step_sector (s : State) (i : Inputs) :
+    (step s i).sector = (putMem s.sector ((!i.reset) && (i.valid && i.ready) && i.mem_valid) i.tag (i.address.extractLsb' 4 28)) := rfl
+
+theorem step_reading (s : State) (i : Inputs) :
+    (step s i).reading = (putBit s.reading ((!i.reset) && (i.valid && i.ready) && i.mem_valid) i.tag (!(i.wmask != 0#16))) := rfl
+
+noncomputable section
+set_option maxHeartbeats 4000000
+set_option maxRecDepth 4096
+
+@logic@
+
+-- This is the logical row view of a packed, ascending SV array.
+def unpackSectors (rows : BitVec 448) (tag : BitVec 4) : BitVec 28 :=
+  (rows >>> ((15#4 - tag).setWidth 9 * 28)).extractLsb' 0 28
+
+-- Every response pin and every next-state bit agree with the transition
+-- used by tagged_refill and collision, for arbitrary pre-edge RAM contents.
+theorem response_step (i : Inputs) (v e : Bool) (t : BitVec 4)
+    (d : BitVec 128) (rows : BitVec 448) (rd : BitVec 16) (row : BitVec 4) :
+    let s : State := ⟨v,e,t,d,unpackSectors rows,rd⟩
+    let (mr,rv,ra,p,valid,err,tag,data,v',e',t',d',rows',rd') :=
+      responseHW (BitVec.ofBool i.reset) (BitVec.ofBool i.valid)
+        (BitVec.ofBool i.ready) (BitVec.ofBool i.error) (BitVec.ofBool i.mem_valid)
+        i.address i.wmask i.rdata i.tag (BitVec.ofBool i.mem_resp_valid)
+        i.mem_resp_tag (BitVec.ofBool i.mem_resp_error) i.mem_resp_data
+        (BitVec.ofBool v) (BitVec.ofBool e) t d rows rd
+    let z := step s i
+    mr = BitVec.ofBool (mem_resp_ready s i) ∧
+    rv = BitVec.ofBool (refill_valid s i) ∧ ra = refill_address s i ∧
+    p = BitVec.ofBool (pause s i) ∧ valid = BitVec.ofBool (resp_valid s i) ∧
+    err = BitVec.ofBool (resp_error s i) ∧ tag = resp_tag s i ∧ data = resp_data s i ∧
+    v' = BitVec.ofBool z.local_valid ∧ e' = BitVec.ofBool z.local_error ∧
+    t' = z.local_tag ∧ d' = z.local_data ∧ rd' = z.reading ∧
+    unpackSectors rows' row = z.sector row := by
+  dsimp only [responseHW, step, mem_resp_ready, refill_valid, refill_address,
+    pause, resp_valid, resp_error, resp_tag, resp_data, testBit, putBit, putMem, unpackSectors]
+  bv_decide (config := {timeout := 60}) -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+
+end

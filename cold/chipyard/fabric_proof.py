@@ -371,6 +371,8 @@ def wiring_digest(sv):
     Refuse to apply the extraction to a different wiring skeleton. Exclude
     the transitions, arbiter guards, ALU and directory checked semantically.
     """
+    # Pin the parent instance wiring. The child modules are translated whole.
+    sv = sv.split("\nmodule NativeWinners #(", 1)[0]
     fragments = [
         process(sv, "contexts"),
         process(sv, "monitors"),
@@ -393,8 +395,6 @@ def wiring_digest(sv):
         )
     ]
     for name in (
-        "auto_buffer_out_a_ready",
-        "auto_buffer_out_c_ready",
         "valid",
         "free_slots[t]",
         "issuable[t]",
@@ -414,20 +414,10 @@ def wiring_digest(sv):
         "address",
     ):
         fragments.append(one(r"^ +(assign " + re.escape(name) + r"\s*=\s*[^;]+;)", sv))
-    from scheduler_proof import priority
 
-    fragments.extend(priority(sv))
     fragments.extend(
         wire(sv, name)
         for name in (
-            "a_pref",
-            "c_pref",
-            "a_pool",
-            "c_pool",
-            "cw",
-            "aw",
-            "is_c",
-            "take",
             "m",
             "continuation",
             "entry",
@@ -466,7 +456,6 @@ def certificates(out):
     import bridge_proof
     import directory_proof
     import port_proof
-    import scheduler_proof
 
     def proof(code):
         return "import Std\nnamespace NativeSystem\n" + code + "\nend NativeSystem\n"
@@ -478,7 +467,7 @@ def certificates(out):
     sv = re.sub(r"//[^\n]*", "", (out / "NativeFabric.sv").read_text())
     if (
         wiring_digest(sv)
-        != "705daf645fa3f4c953f712b79d6d1e63284db458a3a98dec07c50fd565039cf1"
+        != "62893f7517c58488a230e3222b854f6eb615ce89f04ff974cd12ba697844ec81"
     ):
         raise ValueError("Unsupported NativeFabric wiring or indexed projection")
     bus = json.loads((out / "fabric.json").read_text())
@@ -518,7 +507,7 @@ def certificates(out):
         jobs["Ports.lean"] = pool.submit(port_proof.certificate, out)
         directory = pool.submit(directory_proof.certificate, out)
         atomic = pool.submit(atomic_proof.certificate, out)
-        jobs["Ingress.lean"] = pool.submit(scheduler_proof.certificate, out)
+        jobs["Ingress.lean"] = pool.submit(ingress_obligation, out)
         proofs.update(
             {
                 "Slot.lean": manager("Slot", transitions(sv)),
@@ -538,25 +527,60 @@ def certificates(out):
     return proofs
 
 
-def module_proof(out, name, binding, mixed=False):
-    """Translate the *entire* named hardware module. Never edit its RTL."""
+def module_proof(out, name, binding, mixed=False, *, params=None):
+    """Bind a complete source module and check the observed typed interface."""
+    params = params or {}
+
+    def widths(ports):
+        return {pin: params[w] if isinstance(w, str) else w for pin, w in ports.items()}
+
     top = binding.get("mixed_top", binding["top"]) if mixed else binding["top"]
-    logic = extract((out / binding["file"]).read_text(), top, binding["inputs"],
-                    binding["outputs"], "dut", state=binding.get("state"))
-    return ((FORMAL / binding["template"]).read_text()
-            .replace("@namespace@", name).replace("@result@", binding.get("result", ""))
+    logic = extract(
+        (out / binding["file"]).read_text(), top, widths(binding["inputs"]),
+        widths(binding["outputs"]), binding.get("function", "dut"),
+        state=widths(binding["state"]) if "state" in binding else None,
+        observe=binding.get("observe", False), constants=binding.get("constants", False),
+        parameters=widths(binding.get("parameters", {})),
+    )
+    template = (FORMAL / binding["template"]).read_text()
+    for key, value in params.items():
+        template = template.replace(f"@{key}@", str(value))
+    return (template.replace("@namespace@", name).replace("@result@", binding.get("result", ""))
             .replace("@logic@", logic))
+
+
+def ingress_obligation(out):
+    n = len(json.loads((out / "fabric.json").read_text())["tiles"])
+    params = dict(n=n, h=max(1, (n - 1).bit_length()), width=n + 2)
+    return module_proof(out, "Ingress", json.loads((FORMAL / "modules.json").read_text())["Ingress"],
+                        params=params)
+
+
+def cache_obligation(out):
+    """Obtain only the negotiated geometry here. CIRCT validates the hardware."""
+    bus = json.loads((out / "fabric.json").read_text())
+    rows = bus["cacheLines"]
+    ram = bus["regions"][0]
+    base, mask = ram["base"], ram["mask"]
+    if type(rows) is not int or not 16 <= rows <= 4096 or rows & (rows - 1):
+        raise ValueError("invalid cache geometry")
+    if not (type(base) is int and type(mask) is int and 0 <= base <= 0xFFFFFFFF
+            and 0 < mask < 0xFFFFFFFF and not (base & mask or mask & (mask + 1))):
+        raise ValueError("invalid RAM geometry")
+    w = rows.bit_length() - 1
+    params = dict(width=w, tag=28 - w, bits=156 - w, mask=mask, base=base)
+    return module_proof(out, "Cache", json.loads((FORMAL / "modules.json").read_text())["Cache"],
+                        params=params)
 
 
 def cache_certificates(out, *, extracted=None):
     """Report independent cones as they finish, from one snapshot of the linked RTL."""
-    import cache_proof
     import wiring_proof
 
     bus = json.loads((out / "fabric.json").read_text())
     n = len(bus["tiles"])
     depth = bus["transactions"]
-    jobs = {"Cache.lean": cache_proof.certificate, "Wiring.lean": wiring_proof.certificate}
+    jobs = {"Cache.lean": cache_obligation, "Wiring.lean": wiring_proof.certificate}
     if "boom" in bus["tiles"]:
         import buffers_proof
         import data_proof
@@ -579,7 +603,7 @@ def cache_certificates(out, *, extracted=None):
             "LoadMiss.lean": load_proof.miss,
             "LoadLSU.lean": load_proof.lsu,
             "Buffers.lean": buffers_proof.certificate,
-            "Xbar.lean": buffers_proof.crossbar,
+            "BufferGraph.lean": buffers_proof.graph,
             "Grants.lean": buffers_proof.grants,
         })
     # Parsing the shared BOOM tile is CPU-bound. Independent interpreters

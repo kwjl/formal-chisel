@@ -2,6 +2,21 @@ import Std
 
 namespace NativeSystem.Buffers
 set_option maxRecDepth 4096
+set_option maxHeartbeats 3500000
+
+-- Abstract queue interface used by the parametric FIFO theorems below.
+-- Each buffer_step theorem compares the complete CIRCT transition to this
+-- interface for arbitrary old state, including reset and stalled cycles.
+def fifoHW (enq deq full rst valid ready : BitVec 1) :=
+  let accept := if enq = deq ∧ full = 1 then 0#1 else 1#1
+  let send := if enq = deq ∧ full = 0 then 0#1 else 1#1
+  let push := accept &&& valid
+  let pop := send &&& ready
+  (if rst = 1 then 0 else enq ^^^ push,
+   if rst = 1 then 0 else deq ^^^ pop,
+   if rst = 1 then 0 else if push = pop then full else push,
+   accept, send, deq, enq, push)
+
 @logic@
 
 structure Queue (α : Type) where

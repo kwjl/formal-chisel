@@ -84,11 +84,26 @@ def Router.aPool (r : Router) := Router.pool r.bids.a r.arb.a
 def Router.cPool (r : Router) := Router.pool r.bids.c r.arb.c
 def Router.choice (r : Router) := Directory.chooseHW r.aPool r.cPool 0 r.arb.turn
 
+-- Relate the two pool muxes once, before comparing the 64-way
+-- priority encoders. Definitional equality can then close the entire
+-- source path without asking the SAT solver to rediscover that sharing.
+private theorem Router.pool_gates (b p : Ingress.Mask) :
+    pool b p = ((BitVec.replicate @n@ (BitVec.ofBool ((b &&& p) == 0))) ||| p) &&& b := by
+  unfold pool Ingress.Mask
+  bv_decide
+
+theorem Router.source_pin (r : Router) :
+    let (_,_,_,_,_,_,src,_,_,_) := Ingress.arbHW r.bids.a r.bids.c 0 r.arb.a r.arb.c r.arb.turn
+    r.choice.2.1 = src := by
+  unfold choice aPool cPool
+  rewrite [pool_gates, pool_gates]
+  rfl
+
 theorem Router.winning (r : Router) :
     r.choice.1 = r.winner.a ∧ (r.choice.2.2 = 1 ↔ r.valid = 1 ∧ r.release = 0) ∧
     r.winner.c = (Directory.winnersHW r.aPool r.cPool 0 r.arb.turn).2.1 := by
   unfold choice aPool cPool pool winner valid release
-  unfold Directory.chooseHW Directory.winnersHW Ingress.win Ingress.pick Ingress.arbHW
+  unfold Directory.chooseHW Directory.winnersHW Directory.winnerPins Ingress.win Ingress.pick Ingress.arbHW
   unfold Ingress.Mask
   bv_decide
 
