@@ -1,0 +1,117 @@
+{
+  "description": "Large BOOM v4 tile, isolated direct backend, fast --timing --separate-always, six alternating pairs on Apple M4 Pro. Only reserved builds pre-size SSA and field maps. The same event stream was replayed here for isolation. Cold system comparisons regenerate events.",
+  "units": "wall, user and sys in seconds, mlir_ms and passes_ms in milliseconds",
+  "files": 220,
+  "sha256_sorted_names_and_contents": "737a04251d4d9b7ac471384da6dc30411219134ef28afb1656c4b87cb498b082",
+  "input_sha256": "36af161236ef45b87c68005b40b405695a7248aa5d6796de8b1f5e15f81ac57b",
+  "runs": [
+    {
+      "reserved": true,
+      "mlir_ms": 133.9795,
+      "passes_ms": 1430.494,
+      "shared_modules": 209,
+      "wall": 1.75474,
+      "user": 5.0021,
+      "sys": 0.3873
+    },
+    {
+      "reserved": false,
+      "mlir_ms": 124.3785,
+      "passes_ms": 1420.311,
+      "shared_modules": 209,
+      "wall": 1.74709,
+      "user": 5.1733,
+      "sys": 0.3823
+    },
+    {
+      "reserved": false,
+      "mlir_ms": 143.1563,
+      "passes_ms": 1461.96,
+      "shared_modules": 209,
+      "wall": 1.68882,
+      "user": 5.2947,
+      "sys": 0.3739
+    },
+    {
+      "reserved": true,
+      "mlir_ms": 135.1892,
+      "passes_ms": 1400.685,
+      "shared_modules": 209,
+      "wall": 1.61483,
+      "user": 5.0482,
+      "sys": 0.3511
+    },
+    {
+      "reserved": true,
+      "mlir_ms": 135.4737,
+      "passes_ms": 1401.7,
+      "shared_modules": 209,
+      "wall": 1.61616,
+      "user": 5.096,
+      "sys": 0.3364
+    },
+    {
+      "reserved": false,
+      "mlir_ms": 127.052,
+      "passes_ms": 1401.305,
+      "shared_modules": 209,
+      "wall": 1.60528,
+      "user": 5.0542,
+      "sys": 0.3429
+    },
+    {
+      "reserved": false,
+      "mlir_ms": 138.4837,
+      "passes_ms": 1471.318,
+      "shared_modules": 209,
+      "wall": 1.69251,
+      "user": 5.2601,
+      "sys": 0.3855
+    },
+    {
+      "reserved": true,
+      "mlir_ms": 143.3408,
+      "passes_ms": 1415.154,
+      "shared_modules": 209,
+      "wall": 1.64116,
+      "user": 5.2275,
+      "sys": 0.3667
+    },
+    {
+      "reserved": true,
+      "mlir_ms": 142.466,
+      "passes_ms": 1482.93,
+      "shared_modules": 209,
+      "wall": 1.70753,
+      "user": 5.4422,
+      "sys": 0.4059
+    },
+    {
+      "reserved": false,
+      "mlir_ms": 138.8564,
+      "passes_ms": 1446.184,
+      "shared_modules": 209,
+      "wall": 1.66792,
+      "user": 5.2702,
+      "sys": 0.385
+    },
+    {
+      "reserved": false,
+      "mlir_ms": 142.217,
+      "passes_ms": 1518.902,
+      "shared_modules": 209,
+      "wall": 1.74675,
+      "user": 5.4661,
+      "sys": 0.4103
+    },
+    {
+      "reserved": true,
+      "mlir_ms": 155.4403,
+      "passes_ms": 1530.76,
+      "shared_modules": 209,
+      "wall": 1.77794,
+      "user": 5.5704,
+      "sys": 0.4358
+    }
+  ]
+}

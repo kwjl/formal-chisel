@@ -1,0 +1,25 @@
+{
+  "description": "Large BOOM v4 64-hart cache_certificates extraction only, time.perf_counter, alternating pairs, 6 workers, verified source hashes. Does not include Lean or system build.",
+  "modules": 44,
+  "seconds": {
+    "threads": [
+      1.8139479999954347,
+      1.8522820830112323,
+      1.8495420410035877,
+      1.8535140419990057
+    ],
+    "interpreters": [
+      1.1805220419919351,
+      1.1732055839966051,
+      1.1768022909964202,
+      1.1836471669957973
+    ]
+  },
+  "median": {
+    "threads": 1.85091206200741,
+    "interpreters": 1.1786621664941777
+  },
+  "python": "3.15.2",
+  "host": "Apple M4 Pro",
+  "order": "threads first in pairs 1 and 3, interpreters first in pairs 2 and 4"
+}

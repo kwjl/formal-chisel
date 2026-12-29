@@ -77,23 +77,27 @@ Each new shared product includes [Lean 4 proofs extracted from the fabric RTL](f
 They follow Get and AcquireBlock beats from A through the generated shared
 cache to D. They check owner handoff, same-line exclusion, AMO sequencing,
 LR/SC history and progress through the TileLink-C and AXI4 schedulers.
-Lean now derives the shared cache and AXI connections from the generated
+Lean derives the shared cache and AXI connections from the generated
 wrapper. For Large BOOM v4, [Global.coherence](formal/Global.lean.in)
 proves at most one effective owner of a line across concurrent caches,
-including competing metadata writes and in-flight grants. This requires
-matching transaction identities and tag samples across the projected
-controllers. [Visibility](formal/Visibility.lean.in) follows a successful
-dirty sector handoff between private SRAMs. A complete netlist proof
-and latest data for every CPU load remain open. Liveness requires fair
-clients and RAM, and the RTL extractors remain trusted.
+including competing metadata writes and in-flight grants.
+Lean now [matches transactions and synchronous tag samples](formal/Fabric.md#how-transaction-identity-and-tag-timing-are-checked)
+through the projected controllers. [LoadGrant.every](formal/LoadGrant.lean.in)
+traces integer and floating-point LSU writebacks to fast cache data, an
+MSHR or device response, or store forwarding. [Latest](formal/Latest.lean.in)
+identifies the last physical write and extends a successful dirty
+handoff to a same-address load while the line remains resident.
+These checks rely on the documented pin, burst and queue conditions.
+A complete netlist proof and architectural latest data for every retired
+load remain open. Liveness requires fair clients and RAM.
 Run `make verify-private-cache` and `make verify-fabric-proofs` for the
 proofs and mutation tests, or `python3 tests/chipyard_coherence.py --boom`
 for two-hart RTL handoffs.
 
-On 64 Large BOOM v4 harts, [three matched cold pairs](benchmarks/generators-global.json)
-with all 45 Lean sources measured **12.113 s native and 40.197 s Scala
-Chisel (3.32×)**. Reusing the first compiled generator took **12.081 s**
-median. The 100× target would require 0.402 s.
+On 64 Large BOOM v4 harts, [three matched cold pairs](benchmarks/generators-loads.json)
+with all 63 Lean sources measured **16.846 s native and 44.833 s Scala
+Chisel (2.66×)**. Reusing the first compiled generator took **16.340 s**
+median. The 100× target would require 0.448 s.
 Run `make bench-generators` to reproduce. The two frontends use the same
 native fabric, direct CIRCT backend and Lean checks.
 

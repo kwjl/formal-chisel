@@ -350,15 +350,17 @@ Lean runs with warnings treated as errors. Both checks must succeed.
 | [Fabric modules](../../formal/Fabric.md) | Extracted register transitions, line exclusion and directory coverage, grant acknowledgements, AMO data and sequencing, LR/SC history, AXI ID ownership, burst assembly, write lanes, scheduler progress and coherent reads from A through D |
 | [Wiring](../../formal/Wiring.lean.in) | Named connections from the manager through the shared cache, response mux and AXI path, plus the negotiated BOOM tile routes |
 | [Large BOOM v4 DCache](../../formal/Global.lean.in) | Single effective owner, competing installations, in-flight grants, probe interlocks, replay permissions and TLBuffer ordering |
+| [BOOM tile transactions](../../formal/Reply.lean.in) | A issue through manager slot and D completion, E sink reuse, B/C recall and synchronous tag sampling |
+| [BOOM load writeback](../../formal/LoadGrant.lean.in) | Fast hits and replays, MSHR and device responses, store forwarding, integer and floating-point selection, and last sector write |
 | [Dirty sector transfers](../../formal/Visibility.lean.in) | Old SRAM read through C, shared memory and D to the selected refill write, given matching transfers and commit |
 | Attached module | ABI names and directions checked by the driver, port-width proof appended to the system certificate |
 | CPU adapters | Linked Moore interface widths and directions, bridge slots, probe sources, AXI queue and ID geometry, byte lanes, reset handoffs and per-hart PLIC routing |
 | Import, simulation and differential tests | Link and type consistency, behavior exercised by the tests, and exact output agreement at the selected reference boundary |
 
 A shared nonblocking product contains 25 Lean sources. Instantiating Large
-BOOM v4 adds 20 private-cache sources once per design. A linked CPU AXI
-bridge adds `Bridge.lean`. BOOM-64 therefore checks 45 modules and
-`protocols64` checks 46. Independent checks begin during tile elaboration.
+BOOM v4 adds 38 private-cache sources once per design. A linked CPU AXI
+bridge adds `Bridge.lean`. BOOM-64 therefore checks 63 modules and
+`protocols64` checks 64. Independent checks begin during tile elaboration.
 Once CIRCT emits the configured platform, wrapper and tile, the driver
 extracts the wiring and cache logic in parallel. It runs the proof graph
 in an empty module directory on every build, including generator reuse.
@@ -372,11 +374,15 @@ participating clients and RAM. The parser, RTL projection and linking remain
 trusted. For BOOM v4, `Global.coherence` proves that two harts claiming
 the same line at one cycle must be the same hart. The interlock proof
 rules out competing installations during the matched probe window.
-Ownership safety is independent of progress. It requires matching
-transactions and lookup samples at the private cache boundaries.
-Refinement from every generated wire to those conditions, latest data
-for arbitrary load histories, ISA equivalence and equivalence to arbitrary
-Scala code remain open.
+Ownership safety is independent of progress. Lean follows the actual
+MSHR, prober, SRAM and queue equations to match transfers and samples.
+For a load, start at [LoadGrant.every](../../formal/LoadGrant.lean.in)
+and follow [the data proof](../../formal/Fabric.md#what-a-boom-load-returns).
+The same-address result requires a residency interval and aligned read.
+The proof still has pin, traffic, burst and forwarding conditions. It
+does not establish architectural latest data for every retired load,
+complete netlist refinement, ISA equivalence or equivalence to arbitrary
+Scala code.
 
 ### 5. Consume the product
 
@@ -410,7 +416,7 @@ memory remain separate tasks.
 | `make verify-generators` | Deterministic and relocatable IR, corruption and typo rejection, parameter changes, mixed CDE, custom fabric, peripheral relocation, invalid specs and preservation of the last good product. Requires Icarus. |
 | `make protocol-products` | One archive with three public CPU presets and five products up to 64 harts. |
 | `make verify-fabric-proofs` | Lean transition proofs and rejection of semantic RTL mutations, unsupported wiring and mismatched proof inputs. |
-| `make verify-private-cache` | Rebuild BOOM-64, check global ownership, grant order, buffers, crossbar, replay, metadata, probe and refill paths, and reject mutated RTL. |
+| `make verify-private-cache` | Rebuild BOOM-64, check ownership, transaction matching, tag timing, load writeback, refill and bypass history, and reject mutated RTL. |
 | `python3 tests/chipyard_coherence.py --boom` | Simulate two Large BOOM v4 harts with a dirty handoff and eight alternating writes to aliasing lines. Requires Icarus. |
 | `make verify-protocol-adapters` | Queued AXI4 bridge, multi-line fabric, interleaved RAM responses, typed CPU links, negative proof tests and private runner tests with public fixtures. |
 | `make boot-protocol-adapters` | Verilator 5 tests for CVA6 snoops, contended AMOs, LR/SC and dirty line handoff to Ibex and CVA6. |
@@ -430,22 +436,22 @@ their own JVM. Run `make scala-tools` to provision the reference.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The
-[global ownership benchmark](../../benchmarks/generators-global.json)
-on an Apple M4 Pro measured **3.32× cold**. All nine outputs agreed on
+[load verification benchmark](../../benchmarks/generators-loads.json)
+on an Apple M4 Pro measured **2.66× cold**. All nine outputs agreed on
 the complete comparison digest. Times are wall seconds.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 12.113 | 40.199 | 11.414 |
-| 2 | 12.733 | 39.589 | 12.186 |
-| 3 | 12.078 | 40.197 | 12.081 |
-| Median | **12.113** | **40.197** | **12.081** |
+| 1 | 17.323 | 44.833 | 16.340 |
+| 2 | 16.074 | 43.784 | 16.909 |
+| 3 | 16.846 | 47.050 | 15.607 |
+| Median | **16.846** | **44.833** | **16.340** |
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.186 s. Extraction took 0.062 s. The median product step took
-  11.783 s. These medians are independent and exclude worker startup.
+  step took 0.194 s. Extraction took 0.060 s. The median product step took
+  16.535 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -463,32 +469,34 @@ simulation and synthesis are outside the timers. Fresh processes and
 generated outputs define cold here. The operating system's file cache
 is left intact. The results live in `build/chipyard/bench-generators.json`.
 
-The [prior private cache benchmark](../../benchmarks/generators-private.json)
-took 10.671 s native and 40.588 s Scala with 36 Lean sources.
-The current run checks nine more modules including grant serialization,
-MSHR interlocks, the global ownership invariant and refill data.
-The coverage changed, so comparing these runs cannot isolate a
-compiler speedup.
+The [prior ownership run](../../benchmarks/generators-global.json) took
+12.113 s native and 40.197 s Scala with 45 Lean sources. This comparison
+adds 18 modules. Both flows check the same 63 sources and the same RTL
+in the new comparison. The expanded native build takes longer than the
+prior one. Differences between runs cannot isolate a compiler speedup.
 
-The build starts long Lean proofs as individual RTL projections arrive.
-It shares checked imports within one build. One-bit combinational control
-uses Lean Bool until a bit-vector boundary, and proof-only MSHR functions
-skip executable code generation. Lean still checks their definitions and
-proofs. The [linked CIRCT importer](../direct/check-sv.cpp) uses a
-single-threaded MLIR context for its single compilation unit. The full
-Moore type and verification checks run alongside Lean. Run
-`make verify-direct` for optimized and release lowering checks against Scala.
+The driver starts long proofs as their RTL projections arrive and limits
+queued work so newly available dependencies can run ahead of unrelated
+leaves. Independent interpreters extract BOOM logic on Python versions
+that provide `InterpreterPoolExecutor`. Other versions use a thread pool.
+Each product starts with an empty Lean module directory. Checked imports
+are shared only inside the build.
 
-The [isolated measurements](../../benchmarks/global-stages.json) show
-where the changes saved time. With the same 35 proof modules ready at
-startup, median Replay time fell from 7.09 to 5.50 s and Permission from
-6.02 to 4.79 s. Those checks overlap. The median time for the whole
-35-module graph changed little, from 9.434 to 9.348 s across three pairs.
-Eight pairs of full linked imports measured 1.279 to 1.256 s median wall
-time and 1.226 to 1.132 s median user CPU time. These experiments exclude
-the new global proofs and cannot predict the full cold build time.
+[Four isolated extraction pairs](../../benchmarks/load-extraction.json)
+reduced median wall time for `cache_certificates` from **1.851 s to
+1.179 s**. Both executors used six workers on the same emitted BOOM-64
+product. Every one of the 44 resulting source hashes matched the product
+manifest. This timing excludes compiling the Lean sources.
 
-At this Scala median a 100× build would need **0.402 s**.
+The [direct MLIR builder](../direct/ir.h) now reserves space for values
+and subfields from the encoded module size. In [six isolated alternating
+pairs](../../benchmarks/load-circt.json) the median direct backend time
+changed from 1.691 s to 1.674 s. All 220 emitted files agreed. The
+timing ranges overlap. This experiment replays the same tile events
+to isolate the backend. The cold measurements above always regenerate
+the events and include the linked Moore import alongside Lean.
+
+At this Scala median a 100× build would need **0.448 s**.
 The native product phase alone exceeds that budget. Even after excluding
 source extraction and generator compilation, elaboration, CIRCT, linked
 import, Lean and publication would have to fit in that time. The

@@ -2,8 +2,8 @@
 
 A system using `NativeFabric` publishes **25 checked Lean sources**.
 One covers the platform, 18 cover the manager and memory path, and six
-cover the shared cache and its connections. Large BOOM v4 adds 20 for
-the private DCache and TileLink path, giving **45 for BOOM-64**. Linking
+cover the shared cache and its connections. Large BOOM v4 adds 38 for
+the private DCache and TileLink path, giving **63 for BOOM-64**. Linking
 `NativeAXI4TL.sv` adds `Bridge.lean` independently. Lean checks two-state
 projections of the configured RTL. These include safety through stalls
 and conditional progress under the client and memory contracts below.
@@ -152,6 +152,82 @@ selected refill through arbitration against other lanes and the S3 store.
 The statement is conditional on the matching transfers and commit. It
 does not infer them from ownership or guarantee a refill will occur.
 
+## How transaction identity and tag timing are checked
+
+[Global.Links](Global.lean.in) contains a line alignment condition and three
+clock and wire relations. Earlier versions required a matched reply and
+successful tag sample at these boundaries. The new proofs reconstruct
+them over arbitrary finite prefixes of a reset-started execution.
+
+* **B and C.** [Snoop.step](Snoop.lean.in) clocks the prober, writeback
+  unit and C arbiter together. One accepted B creates one pending answer.
+  A dirty probe transfers that obligation to the writeback unit. Only its
+  first C beat discharges it. A voluntary eviction cannot pay for a probe.
+  [Collector.first](Collector.lean.in) checks the manager's collecting
+  slot, owner and remaining beats so a continuation cannot be counted
+  twice. [ProbeMatch.Path.sampled](Match.lean.in) follows the pending
+  header and the reply through two FIFOs each way, including retries and
+  stalls. It locates a successful lookup of that line with the requested
+  cap, strictly between acquisition and accepted recall. This argument
+  uses no per-probe identifier.
+* **A, D and E.** [Manager.source](ReplyManager.lean.in) follows the
+  actual source register from a fresh admission through slot selection.
+  [Path.request](Reply.lean.in) identifies the earlier MSHR issue,
+  its line and the period in which the lane stays allocated.
+  [ReplyRoute](ReplyRoute.lean.in) proves FIFO order and nonduplication.
+  The proof attaches the enqueue cycle to a packet to distinguish equal
+  payloads, without changing the RTL. It reconciles per-source counts with
+  the receiver counter. [Path.matching](Reply.lean.in) uses the captured
+  sink, E arbitration and uniqueness of a final D to exclude stale
+  acknowledgements after slot reuse. The manager burst condition and
+  remaining port assumptions are listed below.
+* **Synchronous tag RAM.** [Tag.Clock](Tag.lean.in) checks arbitration,
+  enable, address, LSU kill, metadata writes and the two pipeline edges.
+  Its `hit` theorem recovers the earlier usable tag behind a promotion.
+  Its `sample` theorem follows a successful probe back to the RAM read
+  and proves the absence of a conflicting update during the sample.
+  [TagLoad](TagLoad.lean.in) connects the fast port to this RAM's ready
+  and returned row. A normal response uses the matching valid ways.
+  A replay uses the MSHR mask.
+
+## What a BOOM load returns
+
+Start with [LoadGrant.every](LoadGrant.lean.in) for the connected
+projection or [CoreLoad.every](CoreLoad.lean.in) for the local pipeline.
+Every asserted integer or floating-point LSU writeback in the projection
+has one of three origins. The theorem observes integer data after the
+register edge and floating-point data on the combinational path. It
+does not require a hit, predict a winning port or bound the execution
+length. A fired writeback can still be speculative.
+
+| Origin | What Lean establishes |
+| --- | --- |
+| Fast DCache, including replay | The accepted request carries the returned load queue index. For aligned reads the value equals the byte, halfword, word or doubleword selected and extended from the actual way mux and bypass path. The mux equation covers arbitrary masks. A one-hot selection permits a single latest-writer statement. |
+| Long-latency DCache | The fast port was idle and the slow port ready. The queue entry traces back through stalls and branch kills to one of four MSHR drains or MMIO. The data and load queue index travel together. A device read traces back through request acceptance, source 5 Get and D capture. The device determines the returned data. |
+| Store forwarding | The chosen slot is eligible and at least as young as every matching slot under the 24-entry age masks, even if a younger match lacks data. The aligned result decodes the chosen store's replicated data. |
+
+[LoadGrant.drain](LoadGrant.lean.in) shows that a draining lane completed
+a matched acquisition and retained its line. `last` tracks each of the
+four line-buffer sectors from an arbitrary reset image. Each covered
+sector has a real most recent D write. `origin` identifies the corresponding
+manager result mux, source, sink and both FIFO transfers, without
+supplying the line-buffer contents as a completed burst.
+
+[Latest.Newest](Latest.lean.in) separates the history into a prefix,
+a write and a suffix with no later matching write. If no write occurred,
+it names the initial value. `Latest.load` covers arbitrary physical SRAM
+writes, S3 priority over refill, the chosen 64-bit half and the three
+time-ordered store bypasses. `after_fill` strengthens the conclusion to
+the latest **same-address** store during a residency interval. Its
+`resident` predicate requires that the addressed store and the selected
+physical cell coincide, and that no refill replaces the watched cell.
+`remote_load` composes this result with [Visibility.handoff](Visibility.lean.in)
+for a successful dirty transfer, ordered refill and subsequent hit.
+
+These are local last-writer and transaction results. A single retirement
+trace relating every queue entry, replacement, partial store and remote
+handoff to the architectural memory order remains open.
+
 ## Generate and replay
 
 With native tools and public archives provisioned, run from the repo root.
@@ -163,6 +239,7 @@ make protocol-products
 make verify-private-cache
 cat build/products/cva6_smp/fabric.json
 cat build/products/boom64/Global.lean
+cat build/products/boom64/LoadGrant.lean
 ```
 
 To recheck the published proofs, start at the repo root with Lean 4.19.0
@@ -183,7 +260,10 @@ modules = """Platform Slot Directory Monitor Atomic Memory Fabric Transaction
 if "boom" in json.loads(Path("fabric.json").read_text())["tiles"]:
     modules.extend("""Buffers Xbar Permission Data Replay ProbeBase ProbeUnit
                       Probe Writeback Private Eviction Grants HazardBits Hazard
-                      Flights Transit Refill ProbeClock Global Visibility""".split())
+                      Flights Transit Refill ProbeClock Visibility TagBits Tag Load
+                      TagLoad LoadMiss LoadLSU Snoop Collector Match ReplyBits
+                      ReplyRoute ReplyOrder ReplyA ReplyManager Reply Global
+                      Latest CoreLoad LoadGrant""".split())
 if "NativeAXI4TL.sv" in Path("filelist.f").read_text().splitlines():
     modules.append("Bridge")
 files = [name + ".lean" for name in modules]
@@ -203,14 +283,19 @@ with tempfile.TemporaryDirectory() as work:
         audit = Path(work) / "Audit.lean"
         names = ["Global.coherence", "Global.exclusive_install", "Global.competing",
                  "Global.Links.latest", "Global.Links.recalled", "FabricRTL.GrantOrder.crossing",
-                 "Hazard.revoke", "Visibility.handoff", "Refill.committed"]
-        audit.write_text("import Global\nimport Visibility\n" +
+                 "Hazard.revoke", "Visibility.handoff", "Refill.committed",
+                 "ProbeMatch.Path.sampled", "ReplyPath.Manager.source",
+                 "ReplyPath.Path.request", "ReplyPath.Path.matching", "Tag.Clock.sample",
+                 "Tag.Clock.hit", "TagLoad.history", "LoadMiss.DeviceTrace.uncached",
+                 "LoadLSU.to_core", "Latest.load", "Latest.remote_load",
+                 "CoreLoad.every", "LoadGrant.drain", "LoadGrant.every"]
+        audit.write_text("import LoadGrant\n" +
                          "".join(f"#print axioms NativeSystem.{n}\n" for n in names))
         subprocess.run(["lean", audit], env=dict(os.environ, LEAN_PATH=work), check=True)
 PYTHON
 ```
 
-On BOOM-64 these nine declarations report only `propext`,
+On BOOM-64 these 23 declarations report only `propext`,
 `Classical.choice`, `Quot.sound` and `Lean.ofReduceBool`. The last one
 reflects the native certificate checks used by `bv_decide`. The audit
 reports axioms. The theorem parameters, including the explicit `Links`
@@ -232,6 +317,11 @@ See [generator usage](../cold/chipyard/GENERATORS.md) and the
 | [Replay](Replay.lean.in), [Grants](Grants.lean.in) | Reset induction over queue occupancy and MSHR permission changes, manager B and D constants, and authority to replay a store. |
 | [GrantOrder](GrantOrder.lean.in), [Transit](Transit.lean.in) | Grant serialization and recall across changing owners, B/D/E handshakes and transfer origins across two FIFO stages. |
 | [Flights](Flights.lean.in), [HazardBits and Hazard](Hazard.lean.in), [ProbeClock](ProbeClock.lean.in) | Origins of installations, refill and hit-promotion phases, blocked writers, successful probe windows and LSU suppression. |
+| [Snoop](Snoop.lean.in), [Collector](Collector.lean.in), [Match](Match.lean.in) | B/C obligation, burst counting, slot selection and successful probe lookup before recall. |
+| [ReplyA](ReplyA.lean.in), [ReplyManager](ReplyManager.lean.in), [ReplyBits](ReplyBits.lean.in), [ReplyRoute](ReplyRoute.lean.in), [ReplyOrder](ReplyOrder.lean.in), [Reply](Reply.lean.in) | A issue and slot capture, D ordering, MSHR retention and unique E acknowledgement. |
+| [TagBits and Tag](Tag.lean.in), [TagLoad](TagLoad.lean.in) | Synchronous RAM sampling, tag history, S1/S2 timing and ordinary versus replay way selection. |
+| [Load](Load.lean.in), [LoadMiss](LoadMiss.lean.in), [LoadLSU](LoadLSU.lean.in) | Hit data, MSHR and MMIO response queue, store forwarding and both result ports. |
+| [Latest](Latest.lean.in), [CoreLoad](CoreLoad.lean.in), [LoadGrant](LoadGrant.lean.in) | Last-writer witnesses, dirty handoff to fast load, and writeback through the refill RAM and manager D path. |
 | [Global](Global.lean.in) | Single effective owner over arbitrary concurrent histories satisfying the transaction links. Includes in-flight grants, the post-recall interval and competing installations. |
 | [Refill](Refill.lean.in), [Visibility](Visibility.lean.in) | Ordered D burst assembly and dirty-sector equality from an old SRAM read to a matching new SRAM write. |
 | [Ingress](Ingress.lean.in), [Routing](Routing.lean.in) | The A/C turn bit and per-channel priority masks select one eligible client. `served` proves a continuously eligible bit wins even under contention. `entry` and `shared` derive slot admission and pairwise constraints from the winner, free and collecting masks and conflict reductions. |
@@ -294,7 +384,11 @@ failed writes or faulty devices.
    [probe](../cold/chipyard/probe_proof.py),
    [interlock](../cold/chipyard/hazard_proof.py),
    [refill](../cold/chipyard/refill_proof.py),
-   [RAM](../cold/chipyard/data_proof.py) and
+   [RAM](../cold/chipyard/data_proof.py),
+   [manager source](../cold/chipyard/reply_manager_proof.py),
+   [tile transactions](../cold/chipyard/reply_proof.py),
+   [tag](../cold/chipyard/tag_proof.py),
+   [load](../cold/chipyard/load_proof.py) and
    [replay](../cold/chipyard/replay_proof.py) extractors specialize the
    BOOM v4 module definitions once for all harts sharing the tile. They
    check replicated pin maps, SRAM shapes and writer priority before
@@ -318,23 +412,32 @@ failed writes or faulty devices.
   driver to this relation remains open.
 * **Private ownership.** [Cache](ProbeClock.lean.in) relates the private
   clock and signal projections after reset and the tag sweep.
-  [Links](Global.lean.in) requires the transaction identities at the cuts
-  between the manager, buffers and private controllers. D must match the
-  acquisition and MSHR lane, E must answer the corresponding D from that
-  lane, and a probe reply must match a buffered B and a successful toN
-  lookup of the right line. The lookup uses the tag row observed at S2.
-  A promoted hit needs the preceding S1 tag sample. Timing through the
-  FIFOs and the exclusion of competing installations are proved. Deriving
-  every matching and sampling condition from a single execution of the
-  generated netlist remains open.
+  The proof assumes a common execution satisfying the stated pin,
+  clock and reset relations. These include two initially idle pipeline
+  cycles, agreement of the MSHR views, correct D crossbar forwarding and
+  the A/C pin connections. Low-source fresh A requests are legal,
+  noncorrupt cacheable AcquireBlocks, and low-source fresh C admissions
+  are ProbeAckData. The fourth manager D transfer to a lane must mark a
+  burst end. The selected manager slot supplies the packet's observed
+  base and end flag. FIFO conservation, request retention, sink reuse
+  and lookup timing are proved within these relations. A single
+  machine-checked interpretation of all SystemVerilog drivers remains open.
 * **Private data.** The standalone dirty-probe lemma uses a one-hot dirty
   hit, a completed metadata handshake and a window without a matching
   installation. The global ownership proof derives this exclusion for
   the linked probe window. Sector visibility needs successful transfers,
   a reader held in SNOOP through dirty acceptance, the memory contract
   and the matching receive and commit events. The inner D path drops
-  denied and corrupt indications. Latest data for every CPU load, every
-  replay and every installation across arbitrary histories remains open.
+  denied and corrupt indications.
+* **Load scope.** The value claims use aligned read commands and, for
+  same-address hits, one selected way and the residency relation above.
+  The D sector write and completed acquisition are proved for the same
+  lane. Relating each RPQ entry to that acquired line and each manager
+  beat number to the requested offset still requires a common history.
+  Store data, address matches, age, coverage, valid and kill inputs
+  must represent the same instructions across the forwarding pipeline.
+  The proof does not derive the creation and lifetime of all these
+  inputs, architectural retirement, or compliance with RVWMO.
 * **Client progress.** On a reset-free suffix, held B, invalidation and D
   transfers eventually see ready, waiting grants receive E, and pending
   probe replies or collection beats eventually present a persistent
@@ -385,6 +488,15 @@ The [wiring regression](../tests/wiring_proof.py) requires Lean to reject
 well-typed changes including a swapped memory response, shifted payload,
 wrong source partition and changed grant permission. It separately checks
 rejection of unsupported RTL by the extractor.
+
+The [probe](../tests/probe_proof.py) regression corrupts the captured B
+address and shortens the C burst counter. [Tag mutations](../tests/tag_proof.py)
+exercise RAM sampling and the LSU kill input.
+[Manager](../tests/reply_manager_proof.py) and [tile](../tests/reply_proof.py)
+tests corrupt A, D and E transaction selection, source and sink logic.
+[Load mutations](../tests/load_proof.py) cover fast and slow responses,
+queue selection, MMIO and the LSU. The build also rejects a missing
+load obligation before publishing any proof.
 
 Run `make verify-fabric-proofs` for translation, mutation, scheduling and
 digest checks. [Ingress mutations](../tests/scheduler_proof.py) include
