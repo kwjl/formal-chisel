@@ -51,9 +51,9 @@ theorem step (p : PState) (pi : PInputs) (w : WState) (wi : WInputs)
       bit (transfer c ci ∧ charge c.beatsLeft o.auto_out_c_bits_opcode) =
     bit (pending p) + bit (owed w) + bit (b p pi) := by
   dsimp only [valid, well, locked, received, Probe.pending] at ok
-  dsimp only [connected, cOut, pOut, wOut] at pins
+  dsimp only [connected, cOut, cOutHW, pOut, pOutHW, wOut, wOutHW] at pins
   dsimp only [valid, well, locked, received, Probe.pending, transfer, dec, bit, charge,
-    pending, owed, b, cOut, pOut, wOut, pStep, wStep, cStep]
+    pending, owed, b, cOut, cOutHW, pOut, pOutHW, wOut, wOutHW, pStep, pStepHW, wStep, wStepHW, cStep, cStepHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem track (p : PState) (pi : PInputs) (rst : pi.reset = 0) :
@@ -62,7 +62,7 @@ theorem track (p : PState) (pi : PInputs) (rst : pi.reset = 0) :
       n.req_param = pi.io_req_bits_param ∧ n.req_size = pi.io_req_bits_size) ∧
     (waiting p → ¬looked p pi → waiting n ∧ same n p) ∧
     (waiting p → ¬b p pi) := by
-  dsimp only [b, waiting, same, looked, pStep, pOut]
+  dsimp only [b, waiting, same, looked, pStep, pStepHW, pOut, pOutHW]
   bv_decide -structures -fixedInt -enums
 
 abbrev Beat := BitVec 3 × BitVec 4
@@ -97,7 +97,7 @@ theorem pushed (s : PState) (i : PInputs) (rst : i.reset = 0)
     pre (pStep s i) = pre s ++ input s i := by
   have rule := track s i rst
   have idle : ¬waiting s → ¬b s i → ¬waiting (pStep s i) := by
-    dsimp only [waiting,b,pOut,pStep]
+    dsimp only [waiting,b,pOut, pOutHW,pStep, pStepHW]
     bv_decide -structures -fixedInt -enums
   unfold pre input pulse
   by_cases wait : waiting s

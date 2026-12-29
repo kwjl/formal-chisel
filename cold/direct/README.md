@@ -122,7 +122,7 @@ proofs so an RTL port change cannot silently reorder the function.
 
 * Arguments are the non-clock inputs followed by the current register
   values. Results are current outputs followed by next register values.
-  Every port is a `BitVec`. Internal one-bit logic may use `Bool`.
+  By default each port is a `BitVec`. Internal one-bit logic may use `Bool`.
 * `--transition` models one active edge on a single direct clock.
   The translator handles `seq.firreg`, `seq.compreg` and `seq.compreg.ce`
   with synchronous reset. All right-hand sides read the same old state.
@@ -151,6 +151,66 @@ proofs so an RTL port change cannot silently reorder the function.
   processes, asynchronous resets, presets, and multiple active clocks
   are rejected. These models assume two-state behavior and trust
   Slang/CIRCT import, including its resolution of unknown bits.
+
+### Indexed arrays and AXI refinement
+
+Use the following commands to inspect the entire AXI memory controller
+and check the registered proofs from the repository root.
+
+```sh
+.tools/cold/circt-lean --parameter DEPTH=8 --transition \
+  --array-registers --indexed-arrays NativeMemory memoryHW \
+  cold/chipyard/NativeMemory.sv
+python3 tests/axi_proof_rtl.py
+python3 tests/axi_live.py
+```
+
+The command prints a Lean function in CIRCT order. The product uses
+the [Memory binding](../../formal/modules.json) to impose a fixed order
+and check each input, output and state width. Use these two independent
+options for designs that store several arrays.
+
+* `--array-registers` disables CIRCT memory detection during SystemVerilog
+  lowering. Array registers retain their names and appear as
+  `seq.firreg` over `hw.array`. This matters when several memories would
+  otherwise acquire the same generic name. The option has no effect
+  on an already lowered MLIR graph.
+* `--indexed-arrays` translates an array of 2ⁿ words of width w to
+  `BitVec n → BitVec w`. A read applies the function. An update returns a
+  function selecting the new word at the written index and the old word
+  elsewhere. The translator accepts array reads, replacements and muxes,
+  and rejects unsupported whole-array operations such as bitcasts in
+  this mode. The interface contract still specifies total bit width.
+  Ordinary scalar buses and packed bitmaps remain bit vectors.
+
+The [AXI helper](../chipyard/axi_proof.py) supplies the negotiated depth
+and specializes the Lean templates. It never tokenizes SystemVerilog or
+constructs update expressions. Two modules make the proof obligations
+explicit.
+
+1. [Memory.lean](../../formal/Memory.lean.in) describes allocation,
+   ring order, channel handshakes and completion in Lean. The product
+   combines it with the [safety proofs](../../formal/AXI.lean.in)
+   and the [response merger](../../formal/Responses.lean.in). This
+   specification also feeds [AXILive](../../formal/AXILive.lean.in).
+2. [MemoryRTL.lean](../../formal/MemoryRTL.lean.in) imports Memory and
+   binds the actual `NativeMemory` transition. The theorem `memory_step`
+   compares all 18 outputs and all 24 state elements for every input
+   and pre-edge state. Its universally quantified row checks each of the
+   eight arrays, including queued IDs and both halves of read data.
+   `reverse_id` checks the reversal between ascending SystemVerilog indices
+   and CIRCT packed order. Lean proves Boolean identities that simplify
+   branch enables before checking the remaining bit-vector equations.
+
+A verified product requires both checks. The proof trusts the parameter
+and port binding, two-state Slang/CIRCT lowering, native graph translation
+and Lean toolchain, including the native bit-vector certificate checker.
+It considers one positive clock edge at a time. It imposes no fairness
+hypothesis on `memory_step`. Eventual service separately assumes responsive
+AXI channels and replies as specified in `AXILive`. Run the tests above
+to check depths 4, 8 and 16. The liveness test also pairs a deliberately
+faulty scheduler with matching faulty Lean semantics. They still agree
+on one step and satisfy the safety tests, while the progress proofs fail.
 
 ### Explicit observations
 
@@ -190,7 +250,88 @@ reuses a previous translation. The shared library avoids loading the SDK
 afresh for each cone. [Isolated measurements](../../benchmarks/sail-translation.json)
 compare both paths with the earlier printed-MLIR importer. The older
 core-specific projections still select signals and construct individual
-proof obligations. The ALUs, retirement counter, AXI response merger,
-complete TileLink buffers, crossbar and A/C scheduler enter directly as
-whole modules. The [merger proof](../../formal/Responses.lean.in) checks
+proof obligations. The ALUs, retirement counter, AXI memory controller
+and response merger, complete TileLink buffers, crossbar and A/C scheduler
+enter directly as whole modules. The [merger proof](../../formal/Responses.lean.in) checks
 all next state, including an arbitrary row of its 448-bit sector table.
+
+### Typed slices and batched views
+
+Use `--slice` to trace selected outputs back through a lowered design.
+For example, the following command derives the D-channel admission logic
+at the BOOM MSHR file and checks which signal drives two reset pins.
+Run it from the repository root with a generated BOOM tile.
+
+```sh
+.tools/cold/circt-lean --slice \
+  --inputs auto_out_d_valid:1,auto_out_d_bits_source:3 \
+  --outputs mshrs.io_mem_grant_valid:1,mshrs.io_mem_grant_bits_source:3 \
+  --view links reset:1 prober.reset:1,wb.reset:1 \
+  BoomNonBlockingDCache fileGate build/products/boom64/BoomTile.sv
+```
+
+Each `path:width` names a port, register or preserved `sv.namehint`.
+Dots traverse instance names. An output ending in `.next` denotes the
+next value of a synchronous register, including reset and hold behavior.
+Input order determines the Lean arguments. Output order determines the
+returned tuple. The generated `fileGate` takes a valid bit and a
+three-bit source. The separate `links` function maps one reset to a pair.
+
+An input is an explicit cut. Its value becomes unconstrained in this
+view. For example, putting a child input in `--inputs` assumes its value,
+while putting it in `--outputs` follows the actual parent driver. The
+[translator](slice.h) rejects mismatched widths, aliased input cuts,
+undeclared register or primary-input dependencies, unsupported live
+operations and derived or inconsistent clocks on traversed instances.
+A slice proves no property of logic outside the traced outputs. Use a
+separate wiring proof to relate cuts to upstream drivers.
+
+Repeat `--view NAME INPUTS OUTPUTS` for independent cuts of the same
+top. Each view gets its own graph from a single lowering of the original
+source. Reusing a function name across replicas requires identical Lean
+definitions or extraction fails. In [modules.json](../../formal/modules.json),
+set `"slice": true` inside a view and supply ordered `inputs` and `outputs`
+maps. The optional `repeat` expands `{i}` in paths from zero through
+`repeat - 1`. The Refill views check every MSHR and the Data views
+check every data bank. A verification-only SystemVerilog `harness`
+can expose an internal wire that lowering would otherwise discard.
+[ReplayObserve.sv](../../formal/ReplayObserve.sv) demonstrates this
+for the replay decisions. Observed wires require one unconditional driver.
+
+The [proof driver](../chipyard/fabric_proof.py) batches views of the
+same source snapshot, parent module, parameters and lowering options.
+For example, probe, refill, data, replay and A/D/E routing share one
+lowering of `BoomNonBlockingDCache`. It also shares `MSHRProbe` when
+checking sink capture and replay. The individual Lean templates still
+receive their own declarations in contract order. A missing template
+binding, duplicate pin after expansion or unequal replica stops the
+build. The [translation regression](../../tests/comb_lean.py) compares
+independent and batched output and exercises the CLI and shared library.
+The [transaction regression](../../tests/reply_proof.py) checks the
+corresponding product files against separate imports.
+
+The [buffer proofs](../../formal/BufferGraph.lean.in) decompose each
+FIFO step into six control bits and read and write lemmas polymorphic
+in the payload width. This avoids repeating a large SAT problem for
+each channel width. The Lean checker still verifies the translated
+buffer hierarchies with all of their payload bits. Proof compilation
+uses narrower imports where possible and a fresh temporary directory
+for each product.
+
+The [tag harness](../../formal/TagObserve.sv) uses these observations as
+input cuts. When a hierarchical observation creates an LLHD net port,
+the translator follows it to the underlying wire and binds every probe
+of that wire in its instance to the same Lean input. Other wires remain
+distinct even if their current drivers happen to be identical. Multiple
+drivers, conditional assignments and unsupported uses fail extraction.
+
+The `TagBits` views in [modules.json](../../formal/modules.json) lower the
+complete LSU and DCache modules separately. [Lean](../../formal/Tag.lean.in)
+feeds all 27 LSU qualifier registers and the four DCache validity and
+micro-op registers from their next-state expressions into the next cycle.
+The 76 comparison and speculation bits can take any values. Separate
+obligations check the internal ready and valid identities and all four
+MSHR tag-match inputs. [The outer binding](../chipyard/tag_proof.py)
+still checks the named clock, reset, request and kill nets structurally
+on BoomTile. These slices cover that interface and its selected logic.
+They leave the unobserved comparator drivers outside the proof.

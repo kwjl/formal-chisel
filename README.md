@@ -96,38 +96,38 @@ for two-hart RTL handoffs.
 
 Run `make verify-sail` for the [BOOM and Rocket ISA checks](formal/Sail.md).
 One compiled generator produces the two simulation tiles and a mixed SoC.
-Lean checks six single-hart traces with 390 retirements, an independent
-program replay and [conditional refinement of the instruction sequence](cold/sail/README.md).
-Full-core refinement for arbitrary programs remains open.
+Lean checks six single-hart traces with 390 retirements. It uses the
+generated Sail decoder and execution functions for 28 distinct instruction
+words. An [arbitrary-length loop proof](cold/sail/PacketLoop.lean)
+uses both emitted ALUs, with idle cycles, sparse retirement lanes and
+64-bit order wraparound. Full-core refinement still
+requires each pipeline to satisfy the [retirement and memory contracts](formal/Sail.md).
 `make verify-rvfi` runs the native Sail comparison and project Lean checks.
-[CIRCT-to-Lean](cold/direct/README.md) now translates both ALUs, the
-retirement counter, BOOM forwarding, shared cache, AXI response merger,
-TileLink buffers and crossbar, metadata memory and the A/C arbiter. The
-[proof boundary](formal/Fabric.md#direct-hardware-translation) lists
-remaining Python projections.
+[CIRCT-to-Lean](cold/direct/README.md) translates the ALUs, retirement
+counter, forwarding, shared cache, AXI queues and response merger,
+directory, LR/SC monitor, AMO datapath, and selected TileLink and BOOM
+cache logic. The [proof guide](formal/Fabric.md#direct-hardware-translation)
+identifies the remaining Python projections and wiring assumptions.
 
 ### Cold builds on 64 Large BOOM v4 harts
 
-[Three matched pairs](benchmarks/generators-efficiency.json) include
-generator compilation, lowering, linking, 66 Lean sources and publication.
+[Three matched pairs](benchmarks/generators-circt-lean.json) include
+generator compilation, lowering, linking, 67 Lean sources and publication.
 Each row compares medians per verified product. Higher ratios are better.
 
 | Metric | JVM-free | Scala Chisel | Scala / native | Goal |
 | --- | ---: | ---: | ---: | ---: |
-| Wall time | 16.462 s | 44.956 s | 2.73× | 100× |
-| CPU time | 149.69 s | 254.69 s | 1.70× | 10× |
-| Peak summed RSS | 4.927 GiB | 4.733 GiB | 0.961× | 10× |
+| Wall time | 22.227 s | 49.782 s | 2.24× | 100× |
+| CPU time | 164.93 s | 268.58 s | 1.63× | 10× |
+| Peak summed RSS | 4.677 GiB | 4.144 GiB | 0.886× | 10× |
 
-All nine product digests matched. Archive reuse took **16.821 s**.
+All nine product digests matched. Archive reuse took **21.179 s**.
 None of the three targets was met. Run `make bench-generators` to
-[reproduce the comparison](cold/chipyard/GENERATORS.md#measuring-cold-compilation-and-generator-reuse).
-Both paths share the native fabric and direct CIRCT backend. Sail
-simulation and model checks run separately.
-
-In a [three-worker trial](cold/chipyard/GENERATORS.md#trials-with-three-workers),
-the same native product used 2.79 GiB peak RSS and 123.11 CPU seconds,
-with a wall time of 30.86 s. Use `FC_LEAN_JOBS=3 LEAN_NUM_THREADS=1`
-when memory is the tighter constraint.
+[repeat the comparison](cold/chipyard/GENERATORS.md#measuring-cold-compilation-and-generator-reuse).
+Both paths use the native fabric and direct CIRCT backend. The timing
+excludes tool installation, simulation and the separate Sail regression.
+The [worker limits](cold/chipyard/GENERATORS.md#controlling-verification-memory)
+can reduce memory consumption at a cost in build time.
 
 ## Chipyard CPUs and integrated systems
 

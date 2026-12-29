@@ -1,4 +1,4 @@
-import Std
+import Std.Tactic.BVDecide
 namespace NativeSystem.Xbar
 set_option maxRecDepth 4096
 set_option maxHeartbeats 2000000

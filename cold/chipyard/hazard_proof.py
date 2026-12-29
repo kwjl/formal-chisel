@@ -1,9 +1,59 @@
 """BOOM v4 probe interlock and four-way MSHR admission from emitted RTL."""
 
+import re
+
 from fabric_proof import FORMAL, cone, equation
-from permission_proof import check, logic, module, pins, reg
-from probe_proof import emit
-from replay_proof import writers
+from permission_proof import check, logic, module, pins, reg, writers
+
+
+def _struct(name, fields):
+    return f"\nstructure {name} where\n" + "".join(
+        f"  {k} : BitVec {w}\n" for k, w in fields.items()
+    )
+
+
+def _emit(stem, regs, inputs, outputs, body):
+    allout = {"n_" + k: w for k, w in regs.items()} | outputs
+    # Specialize the extractor's tuple to state and output records. The
+    # HW/comb grammar emits comma-free scalar expressions. Stop if that
+    # contract changes. Avoid reducing O(n²) nested Prod.snd projections
+    # in each proof, and slice away SSA nodes outside each result's cone.
+    source = cone(stem.lower() + "HW", regs | inputs, allout, body)
+    _, *bindings, result = source.splitlines()
+    fields = result.removeprefix("  (").removesuffix(")").split(", ")
+    if (
+        len(fields) != len(allout)
+        or not result.startswith("  (")
+        or not result.endswith(")")
+    ):
+        raise ValueError("unexpected private HW output tuple")
+    args = ["s." + k for k in regs] + ["i." + k for k in inputs]
+    logic = (
+        _struct(stem + "State", regs)
+        + _struct(stem + "Inputs", inputs)
+        + _struct(stem + "Outputs", outputs)
+    )
+    for name, values, kind in (
+        ("Step", fields[: len(regs)], "State"),
+        ("Out", fields[len(regs) :], "Outputs"),
+    ):
+        used = set(re.findall(r"\bv\d+\b", " ".join(values)))
+        live = []
+        for b in reversed(bindings):
+            m = re.fullmatch(r"  let (v\d+) := (.+)", b)
+            if not m:
+                raise ValueError("unexpected private HW expression")
+            if m[1] in used:
+                live.append(b)
+                used.update(re.findall(r"\bv\d+\b", m[2]))
+        expr = "\n".join(reversed(live)) + "\n  ⟨" + ", ".join(values) + "⟩\n"
+        expr = re.sub(r"\bi(\d+)\b", lambda m: args[int(m[1])], expr)
+        pin = "i" if "i." in expr else "_i"
+        logic += (
+            f"\ndef {stem.lower() + name} (s : {stem}State) ({pin} : {stem}Inputs) : {stem}{kind} :=\n"
+            + expr
+        )
+    return logic
 
 
 def controller(ms):
@@ -60,7 +110,7 @@ def controller(ms):
         outputs, ["idx_valid", "idx_bits", "probe_rdy", "meta_write_valid"], strict=True
     ):
         body += f"assign {name} = {equation(ms, 'io_' + pin)};\n"
-    return emit("H", regs, inputs, outputs, logic(ms, regs | inputs, body))
+    return _emit("H", regs, inputs, outputs, logic(ms, regs | inputs, body))
 
 
 def routes(mf, dc):

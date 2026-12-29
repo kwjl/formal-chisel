@@ -1,8 +1,201 @@
-import Std
+import Std.Tactic.BVDecide
 namespace NativeSystem.Replay
 set_option maxRecDepth 4096
 set_option maxHeartbeats 3000000
 @logic@
+
+-- The observation harness preserves three private MSHR wires. Its inputs
+-- are cut at the DUT ports before their upstream drivers. All sequential
+-- expressions and handshakes come from the typed hardware graph.
+structure MState where
+  state : BitVec 5
+  req_uop_mem_cmd : BitVec 5
+  new_coh_state : BitVec 2
+  finish_to_prefetch : BitVec 1
+
+structure MInputs where
+  reset : BitVec 1
+  io_prober_state_valid : BitVec 1
+  io_prober_state_bits : BitVec 40
+  req_addr : BitVec 40
+  io_req_addr : BitVec 40
+  io_req_uop_mem_cmd : BitVec 5
+  io_req_tag_match : BitVec 1
+  io_req_old_meta_coh_state : BitVec 2
+  io_req_pri_val : BitVec 1
+  io_req_sec_val : BitVec 1
+  io_req_is_probe : BitVec 1
+  io_clear_prefetch : BitVec 1
+  io_mem_grant_valid : BitVec 1
+  io_mem_grant_bits_opcode : BitVec 3
+  io_mem_grant_bits_size : BitVec 4
+  io_mem_grant_bits_param : BitVec 2
+  r_counter : BitVec 8
+  io_mem_acquire_ready : BitVec 1
+  _rpq_io_enq_ready : BitVec 1
+  _rpq_io_deq_bits_uop_mem_cmd : BitVec 5
+  _rpq_io_deq_valid : BitVec 1
+  _rpq_io_empty : BitVec 1
+  io_replay_ready : BitVec 1
+  io_resp_ready : BitVec 1
+  grant_had_data : BitVec 1
+  commit_line : BitVec 1
+  io_meta_read_ready : BitVec 1
+  io_meta_resp_valid : BitVec 1
+  io_meta_resp_bits_coh_state : BitVec 2
+  io_meta_write_ready : BitVec 1
+  io_wb_req_ready : BitVec 1
+  io_wb_resp : BitVec 1
+  io_refill_ready : BitVec 1
+  refill_ctr : BitVec 2
+  io_mem_finish_ready : BitVec 1
+  grantack_valid : BitVec 1
+
+structure MOutputs where
+  enq : BitVec 1
+  deq : BitVec 1
+  done : BitVec 1
+  secondary : BitVec 1
+  hit : BitVec 1
+  store : BitVec 1
+  n_req_addr : BitVec 40
+  finish : BitVec 1
+
+
+noncomputable def mStep (s : MState) (i : MInputs) : MState :=
+  let (a,b,c,d) := mStateHW s.state s.req_uop_mem_cmd s.new_coh_state s.finish_to_prefetch i.reset i.io_prober_state_valid
+    i.io_prober_state_bits i.req_addr i.io_req_addr i.io_req_uop_mem_cmd i.io_req_tag_match
+    i.io_req_old_meta_coh_state i.io_req_pri_val i.io_req_sec_val i.io_req_is_probe i.io_clear_prefetch
+    i.io_mem_grant_valid i.io_mem_grant_bits_opcode i.io_mem_grant_bits_size i.io_mem_grant_bits_param
+    i.r_counter i.io_mem_acquire_ready i._rpq_io_enq_ready i._rpq_io_deq_bits_uop_mem_cmd
+    i._rpq_io_deq_valid i._rpq_io_empty i.io_replay_ready i.io_resp_ready i.grant_had_data i.commit_line
+    i.io_meta_read_ready i.io_meta_resp_valid i.io_meta_resp_bits_coh_state i.io_meta_write_ready
+    i.io_wb_req_ready i.io_wb_resp i.io_refill_ready i.refill_ctr i.io_mem_finish_ready i.grantack_valid
+  ⟨a,b,c,d⟩
+
+noncomputable def mOut (s : MState) (i : MInputs) : MOutputs :=
+  let (a,b,c,d,e,f,g,h) := mPortHW s.state s.req_uop_mem_cmd s.new_coh_state s.finish_to_prefetch i.reset i.io_prober_state_valid
+    i.io_prober_state_bits i.req_addr i.io_req_addr i.io_req_uop_mem_cmd i.io_req_tag_match
+    i.io_req_old_meta_coh_state i.io_req_pri_val i.io_req_sec_val i.io_req_is_probe i.io_clear_prefetch
+    i.io_mem_grant_valid i.io_mem_grant_bits_opcode i.io_mem_grant_bits_size i.io_mem_grant_bits_param
+    i.r_counter i.io_mem_acquire_ready i._rpq_io_enq_ready i._rpq_io_deq_bits_uop_mem_cmd
+    i._rpq_io_deq_valid i._rpq_io_empty i.io_replay_ready i.io_resp_ready i.grant_had_data i.commit_line
+    i.io_meta_read_ready i.io_meta_resp_valid i.io_meta_resp_bits_coh_state i.io_meta_write_ready
+    i.io_wb_req_ready i.io_wb_resp i.io_refill_ready i.refill_ctr i.io_mem_finish_ready i.grantack_valid
+  ⟨a,b,c,d,e,f,g,h⟩
+
+structure SState where
+  out_valid : BitVec 1
+  out_uop_mem_cmd : BitVec 5
+
+structure SInputs where
+  reset : BitVec 1
+  io_deq_ready : BitVec 1
+  _main_io_deq_valid : BitVec 1
+  _main_io_empty : BitVec 1
+  _main_io_deq_bits_uop_mem_cmd : BitVec 5
+  io_brupdate_b1_mispredict_mask : BitVec 16
+  _main_io_deq_bits_uop_br_mask : BitVec 16
+  out_uop_br_mask : BitVec 16
+  io_flush : BitVec 1
+  _main_io_deq_bits_uop_uses_ldq : BitVec 1
+  out_uop_uses_ldq : BitVec 1
+
+structure SOutputs where
+  pull : BitVec 1
+  valid : BitVec 1
+  empty : BitVec 1
+  cmd : BitVec 5
+
+
+def sStep (s : SState) (i : SInputs) : SState :=
+  let y := skidHW s.out_valid s.out_uop_mem_cmd i.reset i.io_deq_ready i._main_io_deq_valid i._main_io_empty
+    i._main_io_deq_bits_uop_mem_cmd i.io_brupdate_b1_mispredict_mask i._main_io_deq_bits_uop_br_mask
+    i.out_uop_br_mask i.io_flush i._main_io_deq_bits_uop_uses_ldq i.out_uop_uses_ldq
+  ⟨y.1,y.2.1⟩
+
+def sOut (s : SState) (i : SInputs) : SOutputs :=
+  let y := (skidHW s.out_valid s.out_uop_mem_cmd i.reset i.io_deq_ready i._main_io_deq_valid i._main_io_empty
+    i._main_io_deq_bits_uop_mem_cmd i.io_brupdate_b1_mispredict_mask i._main_io_deq_bits_uop_br_mask
+    i.out_uop_br_mask i.io_flush i._main_io_deq_bits_uop_uses_ldq i.out_uop_uses_ldq).2.2
+  ⟨y.1,y.2.1,y.2.2.1,y.2.2.2⟩
+
+structure QState where
+  enq_ptr_value : BitVec 4
+  deq_ptr_value : BitVec 4
+  maybe_full : BitVec 1
+  watched : BitVec 5
+
+structure QInputs where
+  reset : BitVec 1
+  io_enq_valid : BitVec 1
+  io_enq_bits_uop_mem_cmd : BitVec 5
+  io_deq_ready : BitVec 1
+  io_brupdate_b1_mispredict_mask : BitVec 16
+  io_enq_bits_uop_br_mask : BitVec 16
+  io_flush : BitVec 1
+  io_enq_bits_uop_uses_ldq : BitVec 1
+  valids : BitVec 16
+  k : BitVec 4
+
+structure QOutputs where
+  ready : BitVec 1
+  valid : BitVec 1
+  empty : BitVec 1
+
+
+def updateCmd (s : QState) (i : QInputs) (k : BitVec 4) (old : BitVec 5) :=
+  if s.enq_ptr_value = k ∧ (s.enq_ptr_value ≠ s.deq_ptr_value ∨ s.maybe_full = 0) ∧
+    i.io_enq_valid = 1 ∧ i.io_brupdate_b1_mispredict_mask &&& i.io_enq_bits_uop_br_mask = 0 ∧
+    (i.io_flush = 0 ∨ i.io_enq_bits_uop_uses_ldq = 0)
+  then i.io_enq_bits_uop_mem_cmd else old
+
+def qStep (s : QState) (i : QInputs) : QState :=
+  let y := queueHW s.enq_ptr_value s.deq_ptr_value s.maybe_full i.reset i.io_enq_valid i.io_enq_bits_uop_mem_cmd
+    i.io_deq_ready i.io_brupdate_b1_mispredict_mask i.io_enq_bits_uop_br_mask i.io_flush
+    i.io_enq_bits_uop_uses_ldq i.valids
+  ⟨y.1,y.2.1,y.2.2.1,updateCmd s i i.k s.watched⟩
+
+def qOut (s : QState) (i : QInputs) : QOutputs :=
+  let y := (queueHW s.enq_ptr_value s.deq_ptr_value s.maybe_full i.reset i.io_enq_valid i.io_enq_bits_uop_mem_cmd
+    i.io_deq_ready i.io_brupdate_b1_mispredict_mask i.io_enq_bits_uop_br_mask i.io_flush
+    i.io_enq_bits_uop_uses_ldq i.valids).2.2.2
+  ⟨y.1,y.2.1,y.2.2⟩
+
+-- Prove the watched-word update simultaneously for all fifteen physical
+-- entries. The unused mux selector 15 wraps to word 0 in this RTL.
+theorem replayTable (s : QState) (i : QInputs) (words : BitVec 4 → BitVec 5) :
+    let head := if s.deq_ptr_value = 0 then words 0 else if s.deq_ptr_value = 1 then words 1 else if s.deq_ptr_value
+    = 2 then words 2 else if s.deq_ptr_value = 3 then words 3 else if s.deq_ptr_value = 4 then words 4
+    else if s.deq_ptr_value = 5 then words 5 else if s.deq_ptr_value = 6 then words 6 else if
+    s.deq_ptr_value = 7 then words 7 else if s.deq_ptr_value = 8 then words 8 else if s.deq_ptr_value =
+    9 then words 9 else if s.deq_ptr_value = 10 then words 10 else if s.deq_ptr_value = 11 then words 11
+    else if s.deq_ptr_value = 12 then words 12 else if s.deq_ptr_value = 13 then words 13 else if
+    s.deq_ptr_value = 14 then words 14 else words 0
+    tableHW s.enq_ptr_value s.deq_ptr_value s.maybe_full i.io_enq_valid i.io_enq_bits_uop_mem_cmd
+    i.io_brupdate_b1_mispredict_mask i.io_enq_bits_uop_br_mask i.io_flush i.io_enq_bits_uop_uses_ldq
+    (words 0) (words 1) (words 2) (words 3) (words 4) (words 5) (words 6) (words 7) (words 8) (words 9)
+    (words 10) (words 11) (words 12) (words 13) (words 14) =
+    (head, updateCmd s i 0 (words 0), updateCmd s i 1 (words 1), updateCmd s i 2 (words 2), updateCmd s i 3
+    (words 3), updateCmd s i 4 (words 4), updateCmd s i 5 (words 5), updateCmd s i 6 (words 6),
+    updateCmd s i 7 (words 7), updateCmd s i 8 (words 8), updateCmd s i 9 (words 9), updateCmd s i 10
+    (words 10), updateCmd s i 11 (words 11), updateCmd s i 12 (words 12), updateCmd s i 13 (words 13),
+    updateCmd s i 14 (words 14)) := by
+  simp only [tableHW, updateCmd, Prod.mk.injEq]
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+
+theorem replayLinks (rst ready valid : BitVec 1) (cmd : BitVec 5) :
+    linkHW rst cmd ready = (rst,rst,cmd,ready) ∧
+    pushHW valid cmd = (valid,cmd) := by constructor <;> rfl
+
+theorem sourceSelect (v : BitVec 1) (src op : BitVec 3) (param : BitVec 2) (sz : BitVec 4) :
+    fileGate v src = ((if src = 4 then 0 else v),src) ∧
+    sourceHW v src op param sz =
+      (0,(if src = 0 then v else 0),op,param,sz,1,(if src = 1 then v else 0),op,param,sz,
+       2,(if src = 2 then v else 0),op,param,sz,3,(if src = 3 then v else 0),op,param,sz) := by
+  simp only [fileGate, sourceHW, Prod.mk.injEq]
+  bv_decide
+
 
 def writes (cmd : BitVec 5) : Bool :=
   cmd == 1 || cmd == 17 || cmd == 7 || cmd == 4 || (8 ≤ cmd && cmd ≤ 15)
@@ -53,7 +246,7 @@ theorem control (s : MState) (i : MInputs) :
     (i.reset = 1 → (mStep s i).state = 0) ∧
     (safe s i → i.reset = 0 → (i.io_mem_grant_valid = 1 → i.io_mem_grant_bits_param = 0) →
       obligations s i) := by
-  dsimp only [obligations, movement, localHit, active, safe, owner, quiet, intent, writes, mStep, mOut]
+  dsimp only [obligations, movement, localHit, active, safe, owner, quiet, intent, writes, mStep, mOut, mStateHW, mPortHW]
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 -- The circular queue contains 15 entries, plus the output register.
@@ -91,11 +284,11 @@ theorem watch (m : MState) (i : MInputs) (s : SState) (a : SInputs)
     tracked (qStep q b) b.k n.req_uop_mem_cmd ∧
     (quiet n → (qStep q b).enq_ptr_value = (qStep q b).deq_ptr_value ∧ (qStep q b).maybe_full = 0) ∧
     (b.k = q.deq_ptr_value → a._main_io_deq_valid = 1 → writes q.watched → intent m.req_uop_mem_cmd) := by
-  dsimp only [joined, qOut, sOut] at w
+  dsimp only [joined, qOut, sOut, queueHW, skidHW] at w
   unfold quiet at idle ⊢
   dsimp only [tracked, live, intent, writes] at t
   dsimp only [intent, writes] at carry push
-  dsimp only [tracked, live, intent, writes, qStep]
+  dsimp only [tracked, live, intent, writes, qStep, queueHW, updateCmd]
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 theorem skid (m : MState) (i : MInputs) (s : SState) (a : SInputs)
@@ -105,11 +298,11 @@ theorem skid (m : MState) (i : MInputs) (s : SState) (a : SInputs)
     (head : a._main_io_deq_valid = 1 → writes a._main_io_deq_bits_uop_mem_cmd → intent m.req_uop_mem_cmd)
     (idle : quiet n → i._rpq_io_empty = 1 ∧ ¬ ((mOut m i).enq = 1 ∧ i._rpq_io_enq_ready = 1)) :
     pipe (sStep s a) n.req_uop_mem_cmd ∧ (quiet n → (sStep s a).out_valid = 0) := by
-  dsimp only [joined, qOut, sOut] at w
+  dsimp only [joined, qOut, sOut, queueHW, skidHW] at w
   unfold quiet at idle ⊢
   dsimp only [pipe, intent, writes] at p
   dsimp only [intent, writes] at carry head
-  dsimp only [pipe, intent, writes, sStep]
+  dsimp only [pipe, intent, writes, sStep, skidHW]
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 structure Cycle where
@@ -138,7 +331,7 @@ theorem current (x : Cycle) (ok : invariant x) (w : wired x) : safe x.m x.i := b
   obtain ⟨o, p, _, e⟩ := ok
   have j := w.1 0
   generalize x.q 0 = q at j e
-  dsimp only [joined, sOut, qOut] at j
+  dsimp only [joined, sOut, qOut, skidHW, queueHW] at j
   unfold pipe intent writes at p
   unfold quiet at e
   unfold safe quiet intent writes
@@ -167,13 +360,13 @@ theorem initialized (x y : Cycle) (w : wired x) (d : advance x y) (rst : x.i.res
   have main := (control x.m x.i).1 rst
   have empty : (sStep x.s x.a).out_valid = 0 := by
     have j := (w.1 0).2.2.2.2.2.2.2.2.2.2.1
-    dsimp only [sStep]
+    dsimp only [sStep, skidHW]
     bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
   have ptr : ∀ k, (y.q k).enq_ptr_value = 0 ∧ (y.q k).deq_ptr_value = 0 ∧ (y.q k).maybe_full = 0 := by
     intro k
     have j := (w.1 k).2.2.2.2.2.2.2.2.2.2.2
     rw [d.2.2 k]
-    dsimp only [qStep]
+    dsimp only [qStep, queueHW]
     bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
   unfold invariant
   rw [d.1,d.2.1]

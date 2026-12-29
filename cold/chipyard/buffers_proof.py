@@ -103,7 +103,12 @@ def refinement(sv, w):
     args = ins | state
     results = outs | state
     argv = {k: f"i{i}" for i, k in enumerate(args)}
-    res = {k: f"y{i}" for i, k in enumerate(results)}
+    # Traverse the same right-nested product with shared projections.
+    # A tuple pattern makes Lean compile a separate 60-argument matcher.
+    res = {
+        k: f"ys{i}.1" if i + 1 < len(results) else f"ys{i}"
+        for i, k in enumerate(results)
+    }
     params = " ".join(f"({argv[k]} : BitVec {v})" for k, v in args.items())
     call = label + " " + " ".join(argv.values())
     rules = []
@@ -125,14 +130,22 @@ def refinement(sv, w):
         x = " ".join([argv["reset"], argv[src + "valid"], argv[dst + "ready"]])
         y = ", ".join([*after, res[src + "ready"], res[dst + "valid"], out])
         rules.append(f"({y}) = packed {sum(deq.values())} {q} {x} ({payload})")
-    binds = ", ".join(res.values())
+    binds = "\n    ".join(
+        f"let ys{i + 1} := ys{i}.2" for i in range(len(results) - 1)
+    )
     goals = " ∧\n    ".join(rules)
     return f"""noncomputable {text}
 theorem {label}_step {params} :
-    let ({binds}) := {call}
+    let ys0 := {call}
+    {binds}
     {goals} := by
-  simp only [{label}, packed, fifoHW, Prod.mk.injEq]
-  bv_decide (config := {{timeout := 60}}) -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+  simp only [{label}, packed, ctrl, writeWord, Bool.cond_true,
+    show BitVec.ofBool false = 0#1 from rfl, Prod.mk.injEq, eq_self, true_and, and_true]
+  -- Match append widths up to definitional equality (e.g. 3 + 4 and 7).
+  simp (config := {{index := false}}) (disch := decide) only [readWord,
+    bitSlice, joinSlices, Nat.reduceAdd, BitVec.extractLsb'_eq_self, eq_self, true_and, and_true]
+  -- Retain concrete counterexamples for a mismatched circuit.
+  all_goals bv_decide (config := {{timeout := 60}}) -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 """
 
 

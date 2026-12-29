@@ -68,7 +68,7 @@ def main():
         "import Refinement",
         "import LoadPort",
         "import Addresses",
-        "import Sequence",
+        "import PacketChecks",
         "open SailBridge.Sequence",
         "set_option maxRecDepth 8192",
         "set_option maxHeartbeats 4000000",
@@ -76,6 +76,11 @@ def main():
     for name, words, _ in workloads():
         image = ", ".join(f"0x{word}" for word in words)
         lines.append(f"def program{name} : Image := [{image}]")
+        # The kernel runs ext_decode and execute for each static word.
+        # No decode, ISA model or instruction table is implemented here.
+        lines.append(
+            f"theorem decoded{name} : DecodedImage program{name} := by sail_image program{name}"
+        )
     for core in ("boom", "rocket"):
         observations = OUT / "regression" / core
         alu = core.title() + "ALU"
@@ -96,6 +101,9 @@ def main():
             f"theorem {alu}_correct : Correct {alu}.alu := "
             f"⟨{alu}.add_ok, {alu}.sub_ok, {alu}.xor_ok, {alu}.or_ok, {alu}.and_ok⟩"
         )
+        lines.append(
+            f"def {alu}_loop := @Loop.arbitrary_length {alu}.alu {alu}_correct"
+        )
         for name, _, count in workloads():
             source = (observations / f"{name}.lean").read_text()
             if not source.startswith(contract + "\nnamespace RVFI.Certificate\n"):
@@ -112,9 +120,11 @@ def main():
             )
             lines.extend(
                 [
-                    f"theorem {label}_refines : Refines {alu}.alu program{name} {ns}.rtl {ns}.sail :=",
-                    f"  refine {alu}_correct {ns}.checked (by decide) (by decide)",
-                    f"#print axioms {label}_refines",
+                    f"theorem {label}_refines : ProgramRefines {alu}.alu program{name} {ns}.rtl {ns}.sail :=",
+                    f"  program_refines {alu}_correct decoded{name} {ns}.checked (by decide) (by decide)",
+                    f"def {label}_boot := execute_trace {alu}_correct decoded{name}",
+                    f"  ({ns}.rtl.take 4) reset (setupState reset) reset_ok",
+                    "  (by decide) (by decide) (pure_ready (by decide) _ _)",
                 ]
             )
             for lemma in ("load_value", "load_step", "store_step"):
@@ -145,6 +155,8 @@ def main():
         if digest != manifest["sha256"][source.name]:
             raise ValueError(f"stale product input {source}")
     lines += [
+        "#print axioms BoomLoads_refines",
+        "#print axioms RocketLoads_refines",
         "#print axioms BoomLoads_load_value",
         "#print axioms BoomLoads_load_step",
         "#print axioms RocketLoads_store_step",
@@ -158,11 +170,19 @@ def main():
             SAIL / "LoadPort.lean",
             SAIL / "Addresses.lean",
             SAIL / "Sequence.lean",
+            SAIL / "Decode.lean",
+            SAIL / "MachineState.lean",
+            SAIL / "Execution.lean",
+            SAIL / "Stuttering.lean",
+            SAIL / "Lanes.lean",
+            SAIL / "PacketLoop.lean",
+            SAIL / "PacketChecks.lean",
+            SAIL / "Regression.lean",
         ]
     )
     subprocess.run([SAIL / "setup.sh", "--lean", check, *modules], check=True)
     print(
-        "PASS emitted ALUs, BOOM load port, retirement ranks and sequence refinement against LeanRV64D"
+        "PASS emitted ALUs, load port, sparse retirement ranks, Sail decoding, sequence and loop refinement"
     )
 
 

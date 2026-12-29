@@ -71,7 +71,10 @@ def test(out):
     inputs["NativeFabric.sv"] = (RTL / "NativeFabric.sv").read_bytes()
     if set(_prove_fabric(inputs, lean)) != FABRIC_PROOFS:
         raise AssertionError("incomplete manager proof")
-    reject(out, "Fabric.lean", [("&& !(|c_conflict)", "|| (|c_conflict)")], "preserve")
+    reject(out, "", [(".out_grant(grant)", ".out_grant(store)")], None)
+    reject(out, "Monitor.lean", [("PARTIAL=1, BLOCK=6", "PARTIAL=1, BLOCK=5")],
+           "decision_fields")
+    reject(out, "Fabric.lean", [("&& !c_busy", "|| c_busy")], "preserve")
     reject(out, "Fabric.lean", [("!(|probes_q)", "(|probes_q)")], "rules")
     reject(
         out,
@@ -88,7 +91,7 @@ def test(out):
     reject(
         out,
         "Monitor.lean",
-        [("reserved_size[src] == sz", "reserved_size[src] != sz")],
+        [("reserved_size == sz", "reserved_size != sz")],
         "pass_iff",
     )
     reject(
@@ -105,7 +108,7 @@ def test(out):
     reject(
         out,
         "Monitor.lean",
-        [("!resp_error && atomic_op[r] == LR", "resp_error && atomic_op[r] == LR")],
+        [("!resp_error && resp_op == LR", "resp_error && resp_op == LR")],
         "next",
     )
     reject(

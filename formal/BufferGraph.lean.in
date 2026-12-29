@@ -7,12 +7,15 @@ set_option maxHeartbeats 3500000
 
 -- Slang lowers Memory[0:1] to a descending packed memory, with logical
 -- address zero in the high half. Reads observe both words before writes.
+private def write (w : Nat) (we wa : BitVec 1) (data hi lo : BitVec w) (mem : BitVec (w+w)) :=
+  if we = 0 then mem else if wa = 0 then data ++ lo else hi ++ data
+
 def packed (w : Nat) (enq deq full : BitVec 1) (mem : BitVec (w+w))
     (rst valid ready : BitVec 1) (data : BitVec w) :=
   let (e,d,f,a,b,ra,wa,we) := fifoHW enq deq full rst valid ready
   let hi := mem.extractLsb' w w
   let lo := mem.extractLsb' 0 w
-  let next := if we = 0 then mem else if wa = 0 then data ++ lo else hi ++ data
+  let next := write w we wa data hi lo mem
   (e,d,f,next,a,b,if ra = 0 then hi else lo)
 
 -- Relate the two physical RAM words and pointer bits to the polymorphic
@@ -32,14 +35,65 @@ theorem packed_edge {w : Nat} (q : Queue (BitVec w)) (rst valid ready : Bool)
       (BitVec.ofBool ready) data =
     (BitVec.ofBool y.next.enq, BitVec.ofBool y.next.deq, BitVec.ofBool y.next.full,
      y.next.ram false ++ y.next.ram true, BitVec.ofBool y.accept, BitVec.ofBool y.valid, y.data) := by
-  unfold packed edge
+  unfold packed write edge
   generalize fifoHW _ _ _ _ _ _ = ctrl
   obtain ⟨e,d,f,a,b,ra,wa,we⟩ := ctrl
-  have one (v : BitVec 1) : BitVec.ofBool (bit v) = v := by unfold bit; bv_decide
+  have one (v : BitVec 1) : BitVec.ofBool (bit v) = v := by
+    rcases BitVec.eq_zero_or_eq_one v with rfl|rfl <;> rfl
   simp only [one, (halves _ _).1, (halves _ _).2, Prod.mk.injEq, true_and]
-  have both (v : BitVec 1) : v = 0 ∨ v = 1 := by bv_decide
+  have both (v : BitVec 1) : v = 0 ∨ v = 1 := BitVec.eq_zero_or_eq_one v
   rcases both ra with h|h <;> rcases both wa with x|x <;> rcases both we with y|y <;>
     simp [h,x,y,bit]
+
+-- Prove the six-input control equations once. The bit-level decision
+-- procedure never needs to expand any payload or RAM words.
+private theorem ctrl (e d f r v t : BitVec 1) :
+    fifoHW e d f r v t =
+    (let a := ((e == d) && f.getLsbD 0) ^^ true
+     let b := ((e == d) && (f.getLsbD 0 ^^ true)) ^^ true
+     let p := a && v.getLsbD 0
+     let q := t.getLsbD 0 && b
+     let s := r.getLsbD 0
+     let diff := BitVec.ofBool p != BitVec.ofBool q
+     (BitVec.ofBool (bif s || p then p && (s ^^ true) && (e + BitVec.ofBool true).getLsbD 0 else e.getLsbD 0),
+      BitVec.ofBool (bif s || q then q && (s ^^ true) && (d + BitVec.ofBool true).getLsbD 0 else d.getLsbD 0),
+      BitVec.ofBool (bif s || diff then (s ^^ true) && diff && p else f.getLsbD 0),
+      BitVec.ofBool a, BitVec.ofBool b, d, e, BitVec.ofBool p)) := by
+  simp only [fifoHW, Prod.mk.injEq]
+  bv_decide
+
+-- Slang maps logical address d to physical index 1 - d. Both multiplexers
+-- work on entire words, for any width and contents, including stalled cycles.
+private theorem readWord {w : Nat} (d : BitVec 1) (hi lo : BitVec w) :
+    (if d = 0 then hi else lo) =
+    (bif (BitVec.ofBool true - d == BitVec.ofNat 1 1) then hi else lo) := by
+  have h : d = 0 ∨ d = 1 := BitVec.eq_zero_or_eq_one d
+  rcases h with rfl|rfl <;> rfl
+
+private theorem writeWord {w : Nat} (e : BitVec 1) (p : Bool)
+    (hi lo x : BitVec w) (m : BitVec (w+w)) :
+    write w (BitVec.ofBool p) e x hi lo m =
+    (bif p then
+       ((bif (BitVec.ofBool true - e == BitVec.ofNat 1 1) then x else hi) ++
+        (bif (BitVec.ofBool true - e == BitVec.ofNat 1 0) then x else lo))
+     else m) := by
+  have h : e = 0 ∨ e = 1 := BitVec.eq_zero_or_eq_one e
+  rcases h with rfl|rfl <;> cases p <;> rfl
+
+-- Join only adjacent fields of the *same* RAM read. A gap, overlap, or
+-- wrong source stays visible as a residual proof obligation.
+private theorem bitSlice {w : Nat} (x : BitVec w) (i : Nat) :
+    BitVec.ofBool (x.getLsbD i) = x.extractLsb' i 1 := by
+  ext j h
+  have : j = 0 := by omega
+  subst j
+  simp [BitVec.getElem_extractLsb']
+
+private theorem joinSlices {w i j l k : Nat} {x : BitVec w} (h : i = j + k) :
+    x.extractLsb' i l ++ x.extractLsb' j k = x.extractLsb' j (l + k) := by
+  rw [BitVec.extractLsb'_append_extractLsb'_eq_extractLsb' h]
+  ext u hu
+  simp [BitVec.getElem_extractLsb']
 
 @logic@
 

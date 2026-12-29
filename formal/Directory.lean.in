@@ -1,5 +1,5 @@
 namespace Directory
-@cones@
+@logic@
 
 def winnersHW (a c : BitVec @n@) (reset turn : BitVec 1) :=
   let (aw,cw,src,take,isC) := winnerPins a c reset turn
@@ -43,9 +43,17 @@ theorem accepted_onehot (a c : BitVec @n@) (turn : BitVec 1) :
   unfold chooseHW winnersHW winnerPins one
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
+def indexHW (addr : BitVec 32) := addr.extractLsb' 6 6
+
+def lookupHW (addr : BitVec 32) (k : BitVec 1) (t : BitVec 20)
+    (o : BitVec @h@) (all : BitVec @n@) :=
+  bif (k == 1 && t == tag addr) then one o else all
+
 def step (row : BitVec 6) (s : State) (p : Grant) : State :=
-  let v := updateHW row p.addr p.mask p.src p.fresh p.grant p.invalid s.known s.tag s.owner s.allocated
-  ⟨v.1, v.2.1, v.2.2.1, v.2.2.2⟩
+  let write := (p.fresh == 1) && (p.grant == 1) && (p.invalid == 0)
+  let hit := write && (row == indexHW p.addr)
+  ⟨bif hit then 1 else s.known, bif hit then tag p.addr else s.tag,
+   bif hit then p.src else s.owner, bif write then s.allocated ||| p.mask else s.allocated⟩
 
 theorem step_correct (row : BitVec 6) (s : State) (p : Grant) :
     let t := step row s p
@@ -53,7 +61,7 @@ theorem step_correct (row : BitVec 6) (s : State) (p : Grant) :
       (row = indexHW p.addr → t.known = 1#1 ∧ t.tag = tag p.addr ∧ t.owner = p.src) ∧
       (row ≠ indexHW p.addr → t.known = s.known ∧ t.tag = s.tag ∧ t.owner = s.owner)) ∧
     (¬installs p → t.known = s.known ∧ t.tag = s.tag ∧ t.owner = s.owner ∧ t.allocated = s.allocated) := by
-  simp only [step, updateHW, indexHW, tag, installs]
+  simp only [step, indexHW, tag, installs]
   bv_decide
 
 def tracks (a : BitVec 32) (h : BitVec @h@) (s : State) : Prop :=
@@ -123,5 +131,28 @@ theorem includes_owner {a : BitVec 32} {h : BitVec @h@} {s : State}
   refine ⟨idx, nz, ?_⟩
   unfold targets lookupHW one tag at *
   bv_decide
+
+
+-- Tie the row-level step used by SinceGrant to the entire clocked RAM.
+-- Lookup uses old tags on a simultaneous install, including a collision.
+def observeRow (row : BitVec 6) (valid : BitVec 64) (mask : BitVec @n@)
+    (tags : BitVec 6 → BitVec 20) (owners : BitVec 6 → BitVec @h@) : State :=
+  ⟨(valid >>> row).extractLsb' 0 1, tags row, owners row, mask⟩
+
+private theorem atRow {α β : Type} (x y : α → β) (c : Bool) (i : α) :
+    (bif c then x else y) i = (bif c then x i else y i) := by
+  cases c <;> rfl
+
+theorem directory_step (row : BitVec 6) (p : Grant) (reset : BitVec 1)
+    (valid : BitVec 64) (mask : BitVec @n@)
+    (tags : BitVec 6 → BitVec 20) (owners : BitVec 6 → BitVec @h@) :
+    let hw := directoryHW reset p.addr p.mask p.src p.fresh p.grant p.invalid valid mask tags owners
+    let old := observeRow row valid mask tags owners
+    let next := observeRow row hw.2.1 hw.2.2.1 hw.2.2.2.1 hw.2.2.2.2
+    hw.1 = targets p.addr (observeRow (indexHW p.addr) valid mask tags owners) ∧
+      (reset = 1 → next = ⟨0, old.tag, old.owner, 0⟩) ∧
+      (reset = 0 → next = step row old p) := by
+  simp only [directoryHW, observeRow, targets, lookupHW, step, indexHW, tag, one, atRow, State.mk.injEq]
+  bv_decide (config := {timeout := 60}) -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 end Directory

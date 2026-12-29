@@ -14,16 +14,24 @@ RTL = ROOT / "cold/chipyard"
 sys.path.insert(0, str(RTL))
 
 import axi_proof
-import directory_proof
+import fabric_proof
 
 
-def check(out, module, failures=()):
-    code = f"import Std\nnamespace NativeSystem\n{module.certificate(out)}\nend NativeSystem\n"
-    file = out / "ProductTest.lean"
+def native(code):
+    return f"import Std.Tactic.BVDecide\nnamespace NativeSystem\n{code}\nend NativeSystem\n"
+
+
+def check(out, name, code, failures=(), *, emit=False):
+    file = out / f"{name}.lean"
     file.write_text(code)
     local = ROOT / ".tools/lean/bin/lean"
+    lean = os.getenv("LEAN") or (str(local) if local.is_file() else "lean")
+    args = [lean, "-DwarningAsError=true", f"--root={out}"]
+    if emit:
+        args.extend(["-o", out / f"{name}.olean"])
     proc = subprocess.run(
-        [os.getenv("LEAN") or (str(local) if local.is_file() else "lean"), "-DwarningAsError=true", file],
+        [*args, file],
+        env=dict(os.environ, LEAN_PATH=str(out)),
         capture_output=True,
         text=True,
         check=False,
@@ -31,12 +39,13 @@ def check(out, module, failures=()):
     )
     diagnostics = proc.stdout + proc.stderr
     rejected = set()
-    for pos, error in re.findall(r"ProductTest.lean:(\d+):\d+: error: (.*)", diagnostics):
+    for pos, error in re.findall(rf"{name}\.lean:(\d+):\d+: error: (.*)", diagnostics):
         if not any(x in error for x in ("counterexample", "unsolved goals", "type mismatch", "tactic")):
             continue
-        rejected.add(
-            re.findall(r"^theorem (\w+)", "\n".join(code.splitlines()[: int(pos)]), re.MULTILINE)[-1]
-        )
+        prefix = "\n".join(code.splitlines()[: int(pos)])
+        found = re.findall(r"^(?:private )?theorem (\w+)", prefix, re.MULTILINE)
+        if found:
+            rejected.add(found[-1])
     if proc.returncode != int(bool(failures)) or not set(failures) <= rejected:
         raise AssertionError(f"expected rejections {failures}, got {rejected}\n{diagnostics}")
 
@@ -56,8 +65,9 @@ def test(out):
         mutate(out, name, [])
     for depth, n in ((4, 1), (8, 64), (16, 3)):
         (out / "fabric.json").write_text(json.dumps({"tiles": ["boom"] * n, "transactions": depth}))
-        check(out, axi_proof)
-        check(out, directory_proof)
+        check(out, "Memory", native(axi_proof.certificate(out)), emit=True)
+        check(out, "MemoryRTL", axi_proof.refinement(out))
+        check(out, "Directory", native(fabric_proof.directory_obligation(out)))
 
     # Each mutant is legal SystemVerilog and reaches the Lean kernel.
     mutate(
@@ -69,19 +79,25 @@ def test(out):
             ("a_pool & -a_pool", "a_pool | -a_pool"),
         ],
     )
-    check(out, directory_proof, ["step_correct", "includes_owner", "accepted_onehot"])
-    mutate(
-        out,
-        "NativeMemory",
-        [
-            ("available = ~live", "available = live"),
-            ("io_resp_tag = tag[ret]", "io_resp_tag = tag[r]"),
-            ("low_data[r] <= io_r_bits_data", "low_data[b] <= io_r_bits_data"),
-            ("second ? mask[w][15:8]", "second ? mask[w][7:0]"),
-            ("writes[write_tail[PTR-1:0]] <= slot", "writes[read_tail[PTR-1:0]] <= slot"),
-            ("if (second) begin", "if (!second) begin"),
-        ],
+    check(
+        out, "Directory", native(fabric_proof.directory_obligation(out)),
+        ["directory_step", "accepted_onehot"],
     )
+
+    # Unlike a batch mutation, each fault must independently change the
+    # transition at some pin or state bit. Keep the checked spec unchanged.
+    for edit in (
+        ("available = ~live", "available = live"),
+        ("io_resp_tag = tag[ret]", "io_resp_tag = tag[r]"),
+        ("low_data[r] <= io_r_bits_data", "low_data[b] <= io_r_bits_data"),
+        ("second ? mask[w][15:8]", "second ? mask[w][7:0]"),
+        ("writes[write_tail[PTR-1:0]] <= slot", "writes[read_tail[PTR-1:0]] <= slot"),
+        ("if (second) begin", "if (!second) begin"),
+    ):
+        mutate(out, "NativeMemory", [edit])
+        check(out, "MemoryRTL", axi_proof.refinement(out), ["memory_step"])
+
+    mutate(out, "NativeMemory", [])
     mutate(
         out,
         "NativeResponses",
@@ -90,25 +106,13 @@ def test(out):
             ("!mem_resp_error && reading", "mem_resp_error && reading"),
         ],
     )
-    check(
-        out,
-        axi_proof,
-        [
-            "fresh",
-            "delivered",
-            "data_step",
-            "write_lanes",
-            "cursors",
-            "rings_step",
-            "response_step",
-        ],
-    )
+    check(out, "Memory", native(axi_proof.certificate(out)), ["response_step"])
 
     mutate(out, "NativeMemory", [("endmodule", "always @(posedge clock) live <= 0;\nendmodule")])
     try:
-        axi_proof.certificate(out)
+        axi_proof.refinement(out)
     except ValueError as err:
-        if "expected endmodule" not in str(err):
+        if "unsupported operation llhd.sig" not in str(err):
             raise
     else:
         raise AssertionError("accepted unmodeled second register writer")

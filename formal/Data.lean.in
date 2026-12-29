@@ -1,10 +1,10 @@
-import Std
+import Std.Tactic.BVDecide
 
 namespace NativeSystem.Data
 set_option maxHeartbeats 2500000
 set_option maxRecDepth 4096
 
--- CONES
+@logic@
 
 abbrev Way := BitVec 3
 abbrev Row := BitVec 8
@@ -21,8 +21,42 @@ structure Writes where
   fillAddr : BitVec 12
   fillData : Beat
 
+-- The physical SRAM is lowered to a function over all 256 stored rows.
+-- The packed descending index reverses the SV declaration Memory[0:255].
+private theorem selectApply {α β : Type} (b : Bool) (f g : α → β) (x : α) :
+    (bif b then f else g) x = (bif b then f x else g x) := by cases b <;> rfl
+
+def bank (w : Writes) (k : Way) (m : Row → Beat) :=
+  let (r,a,b,c,d,e,f,g,h) := writeHW w.store w.ways w.addr w.word w.refill
+    w.fillWays w.fillAddr w.fillData
+  let enables := h ++ g ++ f ++ e ++ d ++ c ++ b ++ a
+  let we := (enables >>> (0#5 ++ k)).extractLsb' 0 1
+  let (addr,data,mask) := wordHW w.store w.ways w.addr w.word w.refill
+    w.fillWays w.fillAddr w.fillData
+  (r, (bankHW 0 0 addr we data mask 0 0 m).2.2.2)
+
 def update (w : Writes) (k : Way) (row : Row) (old : Beat) :=
-  writeHW w.store w.ways w.addr w.word w.refill w.fillWays w.fillAddr w.fillData k row old
+  let (ready, mem) := bank w k (fun _ => old)
+  (ready, mem (255#8-row))
+
+theorem rowLocal (r : Row) (en : BitVec 1) (addr : Row) (we : BitVec 1)
+    (word : Beat) (mask : BitVec 2) (q : BitVec 1) (a k : Row) (m : Row → Beat) :
+    let y := bankHW r en addr we word mask a q m
+    (q = 1 → y.1 = m (255#8-a)) ∧ y.2.1 = r ∧ y.2.2.1 = en ∧
+    y.2.2.2 (255#8-k) = (bankHW 0 0 addr we word mask 0 0 (fun _ => m (255#8-k))).2.2.2 (255#8-k) := by
+  by_cases same : k = addr
+  · subst k
+    simp only [bankHW, selectApply]
+    bv_decide
+  · have diff : (255#8-k == 255#8-addr) = false := by bv_decide
+    simp only [bankHW, selectApply, diff]
+    bv_decide
+
+theorem registerPath (word q : Beat) (ways : BitVec 8) (addr a b : BitVec 40)
+    (cmd : BitVec 5) (size : BitVec 2) (data x y : BitVec 64) (u v : BitVec 1) :
+    responseHW word q = (word,q) ∧
+    delays ways addr cmd size data u a x v b y =
+      (ways,addr,cmd,size,data,u,a,x,v,b,y) := by constructor <;> rfl
 
 def tick (m : Memory) (w : Writes) : Memory := fun k r => (update w k r (m k r)).2
 
@@ -43,7 +77,7 @@ theorem write_step (w : Writes) (k : Way) (row : Row) (old : Beat) :
     let v := update w k row old
     v.1 = ~~~w.store ∧
     v.2 = applyWrite k row old w := by
-  unfold update writeHW applyWrite selected merged
+  simp only [update, bank, writeHW, wordHW, bankHW, selectApply, applyWrite, selected, merged]
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 def byteMask (addr : BitVec 40) (size : BitVec 2) : BitVec 64 :=
@@ -56,9 +90,23 @@ def byteMask (addr : BitVec 40) (size : BitVec 2) : BitVec 64 :=
 theorem aligned_store (addr : BitVec 40) (size : BitVec 2) (cmd : BitVec 5)
     (old data : BitVec 64) (store : cmd = 1 ∨ cmd = 7 ∨ cmd = 4)
     (aligned : (addr.extractLsb' 0 3 &&& ((1#3 <<< size) - 1)) = 0) :
-    storeHW addr size cmd old data =
+    storeHW addr size cmd (0#64 ++ old) data =
       (old &&& ~~~byteMask addr size) ||| (data &&& byteMask addr size) := by
   unfold storeHW byteMask
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+
+-- Include the actual data response selector on both the writeback and
+-- S3 bypass paths. This normalization allows the later trace proof to
+-- reason about an arbitrary selected beat.
+def forwardHW (addr : BitVec 40) (d : Beat) (u : BitVec 1) (a : BitVec 40) (x : BitVec 64)
+    (v : BitVec 1) (b : BitVec 40) (y : BitVec 64) (w : BitVec 1) (c : BitVec 40) (z : BitVec 64) :=
+  (s3DataHW addr u a x v b y w c z 1 d 0 0 0 0 0 0 0).extractLsb' 0 64
+
+theorem selectedData (addr a b c : BitVec 40) (u v w : BitVec 1) (x y z : BitVec 64)
+    (ways : BitVec 8) (p q r s t e f g : Beat) :
+    (s3DataHW addr u a x v b y w c z ways p q r s t e f g).extractLsb' 0 64 =
+    forwardHW addr (muxHW ways p q r s t e f g) u a x v b y w c z := by
+  unfold forwardHW s3DataHW muxHW
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 -- Select the youngest matching store to the same 64-bit word. This is
@@ -70,7 +118,7 @@ theorem bypass (addr a b c : BitVec 40) (d : Beat) (u v w : BitVec 1)
        else if v = 1 ∧ b.extractLsb' 3 37 = addr.extractLsb' 3 37 then y
        else if w = 1 ∧ c.extractLsb' 3 37 = addr.extractLsb' 3 37 then z
        else if addr.getLsbD 3 then d.extractLsb' 64 64 else d.extractLsb' 0 64) := by
-  unfold forwardHW
+  unfold forwardHW s3DataHW
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 structure Requests where
@@ -90,18 +138,27 @@ structure Requests where
   miss : BitVec 1
   replayWays : BitVec 8
   missWays : BitVec 8
-  hits : BitVec 8
+  probeReady : BitVec 1
+  missReady : BitVec 1
+  addr : BitVec 40
+  tags : Way → BitVec 20
+  states : Way → BitVec 2
 
 def read (q : Requests) :=
-  readHW q.idx q.count q.ways q.valid q.metaReady q.replay q.replayAddr
-    q.lsu q.lane q.lsuAddr q.responding q.lsuReady q.probe q.miss q.replayWays q.missWays q.hits
+  let (ready,metaEn,enabled,addr,kind,wb) := readHW q.idx q.count q.ways q.valid q.metaReady
+    q.replay q.replayAddr q.lsu q.lane q.lsuAddr q.responding q.lsuReady
+    q.probeReady q.probe q.missReady q.miss
+  let ways := matchHW kind wb q.replayWays q.missWays q.addr
+    (q.tags 0) (q.states 0) (q.tags 1) (q.states 1) (q.tags 2) (q.states 2) (q.tags 3) (q.states 3)
+    (q.tags 4) (q.states 4) (q.tags 5) (q.states 5) (q.tags 6) (q.states 6) (q.tags 7) (q.states 7)
+  (ready &&& metaEn,enabled,addr,ways)
 
 theorem read_step (q : Requests) :
     let v := read q
     v.1 = (q.metaReady &&& ~~~q.replay) ∧
     (q.valid = 1 → v.1 = 1 → v.2.1 = 1 ∧
      v.2.2.1 = q.idx ++ q.count.extractLsb' 0 2 ∧ v.2.2.2 = q.ways) := by
-  unfold read readHW
+  unfold read readHW matchHW
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 def mux (mask : BitVec 8) (d : Way → Beat) :=

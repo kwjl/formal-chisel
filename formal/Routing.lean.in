@@ -147,7 +147,7 @@ theorem Routed.stalled (link : Routed r s p) (j : Ports.Index) (hit : (p j).stal
     ∃ k, (s k).state_q ≠ 0 ∧ (s k).eviction_q = 1 ∧ line (s k).base_q = line (s j).base_q := by
   obtain ⟨k,bit⟩ := (link.reduction j).mp hit
   refine ⟨k,?_⟩
-  unfold dependent admissionHW at bit
+  unfold dependent admissionHW conflictHW eligibleHW drainHW at bit
   unfold line
   bv_decide
 

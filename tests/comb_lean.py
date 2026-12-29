@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
 
 import comb_proof as hw
+import fabric_proof
 
 EDGE = """module Edge(input clk, en, reset, input [7:0] d, output logic [7:0] sum, history);
   always_ff @(posedge clk) begin
@@ -40,6 +41,17 @@ REG = """module {
 """
 
 
+REPLICAS = """module Rep(input [7:0] a0,b0,a1,b1,output [7:0] y0,y1);
+  assign y0 = a0+b0;
+  assign y1 = a1+b1;
+endmodule
+"""
+ARRAY = """module Row(input clock, en, input [1:0] a,r, input [7:0] d, output [7:0] q);
+  reg [7:0] cells[3:0];
+  always @(posedge clock) if (en) cells[a] <= d;
+  assign q = cells[r];
+endmodule
+"""
 HIER = """module Stage(input clk, input [7:0] d, output logic [7:0] q, output [7:0] inv);
   always_ff @(posedge clk) q <= d;
   assign inv = ~q;
@@ -89,7 +101,44 @@ def reject(reason, *args, **kwargs):
         raise AssertionError(f"unexpected translation, expected {reason}")
 
 
+def shared_lowering():
+    """Batching must preserve the ordered declarations of every client."""
+    with tempfile.TemporaryDirectory() as tmp, patch.object(fabric_proof, "FORMAL", Path(tmp)):
+        folder = Path(tmp)
+        (folder / "rep.sv").write_text(REPLICAS)
+        (folder / "proof.in").write_text("namespace @namespace@\n@logic@end @namespace@\n")
+        view = dict(top="Rep", slice=True, function="repSum", repeat=2,
+                    inputs={"a{i}": 8, "b{i}": 8}, outputs={"y{i}": 8})
+        other = dict(top="Rep", slice=True, function="right",
+                     inputs={"b1": 8, "a1": 8}, outputs={"y1": 8})
+        a = dict(file="rep.sv", template="proof.in", views=[view])
+        b = dict(a, views=[other])
+        with patch.object(fabric_proof, "extract", wraps=hw.extract) as lower:
+            result = fabric_proof.module_batch(folder, {"A": a, "B": b})
+            assert lower.call_count == 1
+        for name, binding in (("A", a), ("B", b)):
+            assert result[name] == fabric_proof.module_proof(folder, name, binding)
+        for bad, reason in (
+            (dict(view, outputs={"y0": 8}), "distinct outputs"),
+            (dict(view, inputs={"a0": 8, "a{i}": 8, "b{i}": 8}), "duplicate hardware pin"),
+        ):
+            try:
+                fabric_proof.module_proof(folder, "Bad", dict(a, views=[bad]))
+            except ValueError as exc:
+                assert reason in str(exc), exc
+            else:
+                raise AssertionError(f"expected {reason}")
+        (folder / "proof.in").write_text("theorem unrelated : True := trivial\n")
+        try:
+            fabric_proof.module_proof(folder, "Bad", a)
+        except ValueError as exc:
+            assert "RTL binding" in str(exc)
+        else:
+            raise AssertionError("accepted a template that drops the hardware")
+
+
 def tests():
+    shared_lowering()
     # Port order and the order of state elements are specified independently.
     ins = {"reset": 1, "en": 1, "d": 8}
     outs = {"sum": 8, "history": 8}
@@ -99,6 +148,14 @@ def tests():
     reg = (REG, "Sync", {"en": 1, "d": 8, "rst": 1}, {"y": 8}, "regHW")
 
     pair = (HIER, "Pair", {"d": 8}, {"a": 8, "b": 8}, "pairStep")
+    next_pair = ("Pair", {"right.q": 8, "left.q": 8, "d": 8},
+                 {"left.q.next": 8, "right.q.next": 8}, "pairHW")
+    second = HIER.replace("Pair(input clk,", "Pair(input clk, clk2,").replace(
+        "right(clk,", "right(clk2,")
+    for circuit in (second, HIER.replace("right(clk,", "right(~clk,")):
+        reject("single direct clock", circuit, *next_pair, slice=True)
+    reject("undeclared slice register", HIER, "Pair", {"d": 8}, next_pair[2],
+           "missing", slice=True)
     mem = (MEMORY, "Ram", {"a": 1, "d": 8, "en": 1}, {"q": 8}, "ramStep")
     packed = (PACKED, "Packed", {"v": 128, "idx": 4, "d": 8}, {"out": 128}, "packedHW")
 
@@ -119,13 +176,27 @@ def tests():
            constants=True, parameters={"mask": "2'h1"})
     reject("invalid constant output", BROADCAST, "Fanout", {}, {"missing": 1}, "bad", constants=True)
 
+    first = ("Rep", {"a0": 8, "b0": 8}, {"y0": 8}, "repSum")
+    peers = [("repSum", {"a1": 8, "b1": 8}, {"y1": 8})]
+    row = ("Row", {"en": 1, "a": 2, "r": 2, "d": 8}, {"q": 8}, "rowStep")
+    reject("require --slice", REPLICAS, *first, views=peers)
+    reject("unequal hardware replicas", REPLICAS.replace("a1+b1", "a1-b1"),
+           *first, slice=True, views=peers)
+    reject("undeclared slice input", REPLICAS, "Rep", {"a0": 8}, {"y0": 8},
+           "missing", slice=True)
+    reject("indexed array", *packed, mlir=True, indexed_arrays=True)
+
     def graph(_):
         return (
             broadcast()
+            + hw.extract(REPLICAS, *first, slice=True, views=peers)
+            + hw.extract(ARRAY, *row, state={"cells": 32}, array_registers=True,
+                         indexed_arrays=True)
             + hw.extract(*edge, state=state)
             + hw.extract(*table, mlir=True)
             + hw.extract(*reg, state={"q": 8}, mlir=True)
             + hw.extract(*pair, state={"right.q": 8, "left.q": 8})
+            + hw.extract(HIER, *next_pair, slice=True)
             + hw.extract(*mem, state={"ram": 16}, mlir=True)
             + hw.extract(*packed, mlir=True)
             + hw.extract(*split, state={"planes": 8}, watch_row=True)
@@ -206,12 +277,24 @@ def tests():
         "import Std\n"
         + reference
         + """
+example (a b : BitVec 8) : repSum a b = a + b := rfl
+
+example (en : BitVec 1) (a r k : BitVec 2) (d : BitVec 8) (cells : BitVec 2 → BitVec 8) :
+    (rowStep en a r d cells).1 = cells r ∧
+    (rowStep en a r d cells).2 k = (if en = 1 ∧ k = a then d else cells k) := by
+  have h : en = 0 ∨ en = 1 := by bv_decide
+  rcases h with h | h <;> simp [rowStep, h]
+
 example : fanoutHW = 21#6 := by decide
 
 example (d right left : BitVec 8) :
     pairStep d right left = (~~~left, right, left, d + right) := by
   simp only [pairStep, Prod.mk.injEq]
   bv_decide
+
+example (d right left : BitVec 8) :
+    pairHW right left d = ((pairStep d right left).2.2.2, (pairStep d right left).2.2.1) := by
+  simp only [pairHW, pairStep, Prod.mk.injEq]
 
 example (a en : BitVec 1) (d hi lo : BitVec 8) :
     ramStep a d en (hi ++ lo) =

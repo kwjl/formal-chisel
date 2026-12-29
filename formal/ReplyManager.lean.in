@@ -6,8 +6,19 @@ open FabricRTL FabricRTL.GrantOrder
 set_option maxRecDepth 4096
 set_option maxHeartbeats 3000000
 namespace ManagerRTL
-set_option linter.unusedVariables false in
 @logic@
+
+def tag (old a c : BitVec 4) (p : Pins) :=
+  managerHW p.reset p.take p.clean_reply p.chosen_entry p.continuation p.is_c a c old
+
+def saveSource (old a c : BitVec 4) (p : Pins) := (tag old a c p).2
+
+-- The output used by the D selector is the pre-edge register, even when
+-- the slot is being allocated. Reset disables sampling rather than clearing it.
+private theorem tag_output (old a c : BitVec 4) (p : Pins) :
+    (tag old a c p).1 = old ∧ (p.reset = 1 → saveSource old a c p = old) := by
+  unfold saveSource tag managerHW
+  slot_decide
 
 private def silent (s : Slot) :=
   s.eviction_q = 1 ∧ s.voluntary_q = 0 ∧ s.state_q ≠ 2 ∧ s.state_q ≠ 5 ∧ s.state_q ≠ 6
@@ -30,14 +41,15 @@ private theorem installs (r : Router) (p : Pins) (fresh : Fresh p) (a : p.is_c =
 def sendD (v : BitVec 4) (j : Id) (s : Slot) :=
   selectedDHW v (j.setWidth 4) s.response_q s.size_q s.acquire_q
 
-private theorem sample (old a c : BitVec 4) (s : Slot) (p : Pins) (run : p.reset = 0) :
-    (Fresh p → (p.is_c = 0 ∧ saveSource old a c s p = a) ∨ (p.is_c = 1 ∧ saveSource old a c s p = c)) ∧
-    (¬Fresh p → saveSource old a c s p = old) := by
-  unfold Fresh saveSource managerHW
+private theorem sample (old a c : BitVec 4) (p : Pins) (run : p.reset = 0) :
+    (Fresh p → (p.is_c = 0 ∧ saveSource old a c p = a) ∨ (p.is_c = 1 ∧ saveSource old a c p = c)) ∧
+    (¬Fresh p → saveSource old a c p = old) := by
+  unfold Fresh saveSource tag managerHW
   slot_decide
 
-private theorem emitted (v : BitVec 4) (j : Id) (s : Slot) (acq : s.acquire_q = 1) :
-    sendD v j s = (v,j.setWidth 4,s.response_q,s.size_q) := by
+-- The opcode drives the payload and corrupt selectors even for a non-grant.
+private theorem emitted (v : BitVec 4) (j : Id) (s : Slot) :
+    sendD v j s = (v,if s.acquire_q = 1 then j.setWidth 4 else 0,s.response_q,s.size_q) := by
   unfold sendD selectedDHW
   simp only [Prod.mk.injEq]
   slot_decide
@@ -50,7 +62,7 @@ structure Manager (z : Network) (h : Client) (ap : APort) (d : Pipe Packet) wher
   reg : Nat → Id → BitVec 4
   a : Nat → BitVec 4
   c : Nat → BitVec 4
-  clock : ∀ n j, reg (n+1) j = saveSource (reg n j) (a n) (c n) (z.x h n j) (z.u h n j)
+  clock : ∀ n j, reg (n+1) j = saveSource (reg n j) (a n) (c n) (z.u h n j)
   req : ∀ n j, let p := z.u h n j
     Fresh p → z.trace.src n = h → p.is_c = 0 → a n < 4 →
     p.op = 6 ∧ p.sz = 6 ∧ p.addr.getLsbD 31 = true ∧ p.atomic = 0 ∧ p.corrupt = 0 ∧
@@ -83,7 +95,7 @@ private theorem history (j : Id) (n : Nat) (busy : (z.x h n j).state_q ≠ 0)
   | succ n ih =>
     have step := held _ _ (tr.legal n) (tr.run n)
     have frameEq := frame _ _ (tr.legal n)
-    have saved := sample (x.reg n j) (x.a n) (x.c n) (z.x h n j) _ (tr.run n)
+    have saved := sample (x.reg n j) (x.a n) (x.c n) _ (tr.run n)
     rw [←tr.clock] at step frameEq
     rw [update z h] at owner
     rw [x.clock] at low ⊢
@@ -133,7 +145,7 @@ theorem source (n : Nat) (p : Packet) (push : d.p.upstream.push n (n,p)) (small 
   have busy : (z.x h n j).state_q ≠ 0 := by rcases del with eq|eq <;> simp [eq]
   rcases x.history j n busy owner small with quiet | ⟨acq,t,sent,active,op,pop⟩
   · exact absurd del (not_or.mpr quiet.2.2.2)
-  rw [emitted _ _ _ acq] at out
+  rw [emitted, if_pos acq] at out
   simp only [Prod.mk.injEq] at out
   rw [base,src]
   exact ⟨j,t,⟨sent,active,fire⟩,op,out.2.1,out.2.2.1,out.2.2.2,last,pop⟩

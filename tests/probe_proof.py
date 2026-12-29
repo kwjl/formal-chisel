@@ -116,8 +116,14 @@ def test(product):
         # counter could charge a continuation as another probe response.
         altered = tile
         for old, new in [
-            ("req_address <= io_req_bits_address;", "req_address <= ~io_req_bits_address;"),
-            ("_wb_io_release_bits_opcode[0] ? 8'h3", "_wb_io_release_bits_opcode[0] ? 8'h2"),
+            (
+                "req_address <= io_req_bits_address;",
+                "req_address <= ~io_req_bits_address;",
+            ),
+            (
+                "_wb_io_release_bits_opcode[0] ? 8'h3",
+                "_wb_io_release_bits_opcode[0] ? 8'h2",
+            ),
         ]:
             assert altered.count(old) == 1
             altered = altered.replace(old, new)
@@ -125,12 +131,12 @@ def test(product):
         prove(out, ("step", "track"), snoop=True)
         key = "(s2_tag_match_way_0)"
         src.write_text(tile.replace(key, "(8'hFF)"))
-        try:
-            certificate(out)
-        except ValueError as e:
-            assert "miswired prober.io_way_en" in str(e), e
-        else:
-            raise AssertionError("accepted disconnected probe lookup")
+        prove(out, ("sampled",))
+        # The state lookup must reach the probe through exactly the selected ways.
+        key = "(prober_io_block_state_state)"
+        assert tile.count(key) == 1
+        src.write_text(tile.replace(key, "(2'b00)"))
+        prove(out, ("sampled",))
 
 
 if __name__ == "__main__":

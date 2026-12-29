@@ -254,7 +254,7 @@ def arbitration(sv, file):
 
 
 def queue(sv, file):
-    from replay_proof import writers
+    from permission_proof import writers
 
     dc = module(sv, "BoomNonBlockingDCache")
     check(
@@ -375,7 +375,7 @@ def miss(out):
 
 def io_device(sv, file):
     """Project source 5 selection and the nonblocking MMIO response controller."""
-    from replay_proof import writers
+    from permission_proof import writers
 
     dc = module(sv, "BoomNonBlockingDCache")
     dc_pins = pins(dc, "BoomMSHRFile", "mshrs")

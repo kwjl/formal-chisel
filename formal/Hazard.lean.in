@@ -1,4 +1,4 @@
-import Std
+import Std.Tactic.BVDecide
 namespace NativeSystem.Hazard
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 4096
@@ -295,7 +295,7 @@ private theorem prober (p : PState) (i : PInputs) (active : p.state ≠ 0) :
     let o := pOut p i
     o.io_state_valid = 1 ∧ o.io_state_bits.extractLsb' 6 6 = index p.req_address ∧
     o.io_meta_write_bits_idx = index p.req_address ∧ o.io_req_ready = 0 := by
-  dsimp only [pOut,index]
+  dsimp only [pOut, pOutHW,index]
   bv_decide -structures -fixedInt -enums
 
 private theorem retained (t : Nat) (lt : t ≤ w.n+1) :

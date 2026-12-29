@@ -1,30 +1,1285 @@
 {
+  "ReplyManager": {
+    "tile": "boom",
+    "file": "NativeFabric.sv",
+    "template": "ReplyManager.lean.in",
+    "views": [
+      {
+        "top": "NativeSlotTag",
+        "function": "managerHW",
+        "inputs": {
+          "reset": 1,
+          "take": 1,
+          "clean_reply": 1,
+          "chosen_entry": 1,
+          "continuation": 1,
+          "is_c": 1,
+          "a_src": 4,
+          "c_src": 4
+        },
+        "outputs": {
+          "source": 4
+        },
+        "state": {
+          "source_q": 4
+        }
+      },
+      {
+        "top": "NativeDFields",
+        "function": "selectedDHW",
+        "inputs": {
+          "source": 4,
+          "idx": 4,
+          "response": 3,
+          "size": 4,
+          "acquire": 1
+        },
+        "outputs": {
+          "out_source": 4,
+          "out_sink": 4,
+          "out_opcode": 3,
+          "out_size": 4
+        }
+      }
+    ]
+  },
+  "ProbeBase": {
+    "file": "BoomTile.sv",
+    "template": "Probe.lean.in",
+    "views": [
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "pStepHW",
+        "inputs": {
+          "prober.state": 4,
+          "prober.req_param": 2,
+          "prober.req_size": 4,
+          "prober.req_source": 3,
+          "prober.req_address": 32,
+          "prober.way_en": 8,
+          "prober.old_coh_state": 2,
+          "prober.reset": 1,
+          "prober.io_req_valid": 1,
+          "prober.io_req_bits_param": 2,
+          "prober.io_req_bits_size": 4,
+          "prober.io_req_bits_source": 3,
+          "prober.io_req_bits_address": 32,
+          "prober.io_rep_ready": 1,
+          "prober.io_meta_read_ready": 1,
+          "prober.io_meta_write_ready": 1,
+          "prober.io_wb_req_ready": 1,
+          "prober.io_way_en": 8,
+          "prober.io_wb_rdy": 1,
+          "prober.io_mshr_rdy": 1,
+          "prober.io_block_state_state": 2,
+          "prober.io_lsu_release_ready": 1
+        },
+        "outputs": {
+          "prober.state.next": 4,
+          "prober.req_param.next": 2,
+          "prober.req_size.next": 4,
+          "prober.req_source.next": 3,
+          "prober.req_address.next": 32,
+          "prober.way_en.next": 8,
+          "prober.old_coh_state.next": 2
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "pOutHW",
+        "inputs": {
+          "prober.state": 4,
+          "prober.req_param": 2,
+          "prober.req_size": 4,
+          "prober.req_source": 3,
+          "prober.req_address": 32,
+          "prober.way_en": 8,
+          "prober.old_coh_state": 2
+        },
+        "outputs": {
+          "prober.io_req_ready": 1,
+          "prober.io_rep_valid": 1,
+          "prober.io_rep_bits_param": 3,
+          "prober.io_rep_bits_size": 4,
+          "prober.io_rep_bits_source": 3,
+          "prober.io_rep_bits_address": 32,
+          "prober.io_meta_read_valid": 1,
+          "prober.io_meta_read_bits_idx": 6,
+          "prober.io_meta_read_bits_tag": 20,
+          "prober.io_meta_write_valid": 1,
+          "prober.io_meta_write_bits_idx": 6,
+          "prober.io_meta_write_bits_way_en": 8,
+          "prober.io_meta_write_bits_data_coh_state": 2,
+          "prober.io_meta_write_bits_data_tag": 20,
+          "prober.io_wb_req_valid": 1,
+          "prober.io_wb_req_bits_tag": 20,
+          "prober.io_wb_req_bits_idx": 6,
+          "prober.io_wb_req_bits_source": 3,
+          "prober.io_wb_req_bits_param": 3,
+          "prober.io_wb_req_bits_way_en": 8,
+          "prober.io_mshr_wb_rdy": 1,
+          "prober.io_lsu_release_valid": 1,
+          "prober.io_lsu_release_bits_address": 32,
+          "prober.io_state_valid": 1,
+          "prober.io_state_bits": 40
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "wStepHW",
+        "inputs": {
+          "wb.req_tag": 20,
+          "wb.req_idx": 6,
+          "wb.req_source": 3,
+          "wb.req_param": 3,
+          "wb.req_way_en": 8,
+          "wb.req_voluntary": 1,
+          "wb.state": 3,
+          "wb.r1_data_req_fired": 1,
+          "wb.r2_data_req_fired": 1,
+          "wb.r1_data_req_cnt": 3,
+          "wb.r2_data_req_cnt": 3,
+          "wb.data_req_cnt": 3,
+          "wb.wb_buffer_0": 128,
+          "wb.wb_buffer_1": 128,
+          "wb.wb_buffer_2": 128,
+          "wb.wb_buffer_3": 128,
+          "wb.acked": 1,
+          "wb.reset": 1,
+          "wb.io_req_valid": 1,
+          "wb.io_req_bits_tag": 20,
+          "wb.io_req_bits_idx": 6,
+          "wb.io_req_bits_source": 3,
+          "wb.io_req_bits_param": 3,
+          "wb.io_req_bits_way_en": 8,
+          "wb.io_req_bits_voluntary": 1,
+          "wb.io_meta_read_ready": 1,
+          "wb.io_data_req_ready": 1,
+          "wb.io_data_resp": 128,
+          "wb.io_mem_grant": 1,
+          "wb.io_release_ready": 1,
+          "wb.io_lsu_release_ready": 1
+        },
+        "outputs": {
+          "wb.req_tag.next": 20,
+          "wb.req_idx.next": 6,
+          "wb.req_source.next": 3,
+          "wb.req_param.next": 3,
+          "wb.req_way_en.next": 8,
+          "wb.req_voluntary.next": 1,
+          "wb.state.next": 3,
+          "wb.r1_data_req_fired.next": 1,
+          "wb.r2_data_req_fired.next": 1,
+          "wb.r1_data_req_cnt.next": 3,
+          "wb.r2_data_req_cnt.next": 3,
+          "wb.data_req_cnt.next": 3,
+          "wb.wb_buffer_0.next": 128,
+          "wb.wb_buffer_1.next": 128,
+          "wb.wb_buffer_2.next": 128,
+          "wb.wb_buffer_3.next": 128,
+          "wb.acked.next": 1
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "wOutHW",
+        "inputs": {
+          "wb.req_tag": 20,
+          "wb.req_idx": 6,
+          "wb.req_source": 3,
+          "wb.req_param": 3,
+          "wb.req_way_en": 8,
+          "wb.req_voluntary": 1,
+          "wb.state": 3,
+          "wb.r1_data_req_fired": 1,
+          "wb.r2_data_req_fired": 1,
+          "wb.r1_data_req_cnt": 3,
+          "wb.r2_data_req_cnt": 3,
+          "wb.data_req_cnt": 3,
+          "wb.wb_buffer_0": 128,
+          "wb.wb_buffer_1": 128,
+          "wb.wb_buffer_2": 128,
+          "wb.wb_buffer_3": 128,
+          "wb.acked": 1
+        },
+        "outputs": {
+          "wb.io_req_ready": 1,
+          "wb.io_meta_read_valid": 1,
+          "wb.io_meta_read_bits_idx": 6,
+          "wb.io_meta_read_bits_tag": 20,
+          "wb.io_resp": 1,
+          "wb.io_idx_valid": 1,
+          "wb.io_idx_bits": 6,
+          "wb.io_data_req_valid": 1,
+          "wb.io_data_req_bits_way_en": 8,
+          "wb.io_data_req_bits_addr": 12,
+          "wb.io_release_valid": 1,
+          "wb.io_release_bits_opcode": 3,
+          "wb.io_release_bits_param": 3,
+          "wb.io_release_bits_source": 3,
+          "wb.io_release_bits_address": 32,
+          "wb.io_release_bits_data": 128,
+          "wb.io_lsu_release_valid": 1,
+          "wb.io_lsu_release_bits_address": 32
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "cStepHW",
+        "inputs": {
+          "beatsLeft": 8,
+          "state_0": 1,
+          "state_1": 1,
+          "reset": 1,
+          "auto_out_b_valid": 1,
+          "auto_out_b_bits_param": 2,
+          "auto_out_b_bits_size": 4,
+          "auto_out_b_bits_source": 3,
+          "auto_out_b_bits_address": 32,
+          "auto_out_c_ready": 1,
+          "lrsc_count": 7,
+          "mshrs.io_wb_req_valid": 1,
+          "mshrs.io_wb_req_bits_tag": 20,
+          "mshrs.io_wb_req_bits_idx": 6,
+          "mshrs.io_wb_req_bits_source": 3,
+          "mshrs.io_wb_req_bits_param": 3,
+          "mshrs.io_wb_req_bits_way_en": 8,
+          "prober.io_req_ready": 1,
+          "prober.io_rep_valid": 1,
+          "prober.io_rep_bits_param": 3,
+          "prober.io_rep_bits_size": 4,
+          "prober.io_rep_bits_source": 3,
+          "prober.io_rep_bits_address": 32,
+          "prober.io_meta_write_bits_idx": 6,
+          "prober.io_wb_req_valid": 1,
+          "prober.io_wb_req_bits_tag": 20,
+          "prober.io_wb_req_bits_idx": 6,
+          "prober.io_wb_req_bits_source": 3,
+          "prober.io_wb_req_bits_param": 3,
+          "prober.io_wb_req_bits_way_en": 8,
+          "wb.io_req_ready": 1,
+          "wb.io_idx_valid": 1,
+          "wb.io_idx_bits": 6,
+          "wb.io_release_valid": 1,
+          "wb.io_release_bits_opcode": 3,
+          "wb.io_release_bits_param": 3,
+          "wb.io_release_bits_source": 3,
+          "wb.io_release_bits_address": 32,
+          "wb.io_release_bits_data": 128
+        },
+        "outputs": {
+          "beatsLeft.next": 8,
+          "state_0.next": 1,
+          "state_1.next": 1
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "cOutHW",
+        "inputs": {
+          "beatsLeft": 8,
+          "state_0": 1,
+          "state_1": 1,
+          "reset": 1,
+          "auto_out_b_valid": 1,
+          "auto_out_b_bits_param": 2,
+          "auto_out_b_bits_size": 4,
+          "auto_out_b_bits_source": 3,
+          "auto_out_b_bits_address": 32,
+          "auto_out_c_ready": 1,
+          "lrsc_count": 7,
+          "mshrs.io_wb_req_valid": 1,
+          "mshrs.io_wb_req_bits_tag": 20,
+          "mshrs.io_wb_req_bits_idx": 6,
+          "mshrs.io_wb_req_bits_source": 3,
+          "mshrs.io_wb_req_bits_param": 3,
+          "mshrs.io_wb_req_bits_way_en": 8,
+          "prober.io_req_ready": 1,
+          "prober.io_rep_valid": 1,
+          "prober.io_rep_bits_param": 3,
+          "prober.io_rep_bits_size": 4,
+          "prober.io_rep_bits_source": 3,
+          "prober.io_rep_bits_address": 32,
+          "prober.io_meta_write_bits_idx": 6,
+          "prober.io_wb_req_valid": 1,
+          "prober.io_wb_req_bits_tag": 20,
+          "prober.io_wb_req_bits_idx": 6,
+          "prober.io_wb_req_bits_source": 3,
+          "prober.io_wb_req_bits_param": 3,
+          "prober.io_wb_req_bits_way_en": 8,
+          "wb.io_req_ready": 1,
+          "wb.io_idx_valid": 1,
+          "wb.io_idx_bits": 6,
+          "wb.io_release_valid": 1,
+          "wb.io_release_bits_opcode": 3,
+          "wb.io_release_bits_param": 3,
+          "wb.io_release_bits_source": 3,
+          "wb.io_release_bits_address": 32,
+          "wb.io_release_bits_data": 128
+        },
+        "outputs": {
+          "auto_out_b_ready": 1,
+          "auto_out_c_valid": 1,
+          "auto_out_c_bits_opcode": 3,
+          "auto_out_c_bits_param": 3,
+          "auto_out_c_bits_size": 4,
+          "auto_out_c_bits_source": 3,
+          "auto_out_c_bits_address": 32,
+          "auto_out_c_bits_data": 128,
+          "prober.io_req_valid": 1,
+          "prober.io_req_bits_param": 2,
+          "prober.io_req_bits_size": 4,
+          "prober.io_req_bits_source": 3,
+          "prober.io_req_bits_address": 32,
+          "prober.io_rep_ready": 1,
+          "prober.io_wb_req_ready": 1,
+          "prober.io_wb_rdy": 1,
+          "wb.io_req_valid": 1,
+          "wb.io_req_bits_tag": 20,
+          "wb.io_req_bits_idx": 6,
+          "wb.io_req_bits_source": 3,
+          "wb.io_req_bits_param": 3,
+          "wb.io_req_bits_way_en": 8,
+          "wb.io_req_bits_voluntary": 1,
+          "wb.io_release_ready": 1
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "probePinsHW",
+        "inputs": {
+          "reset": 1,
+          "s2_tag_match_way_0": 8,
+          "metaWriteArb.io_in_1_ready": 1,
+          "metaReadArb.io_in_1_ready": 1,
+          "mshrs.io_probe_rdy": 1,
+          "metaReadArb.io_in_2_ready": 1,
+          "dataReadArb.io_in_1_ready": 1,
+          "s2_hit_state_REG_state": 2,
+          "s2_hit_state_REG_1_state": 2,
+          "s2_hit_state_REG_2_state": 2,
+          "s2_hit_state_REG_3_state": 2,
+          "s2_hit_state_REG_4_state": 2,
+          "s2_hit_state_REG_5_state": 2,
+          "s2_hit_state_REG_6_state": 2,
+          "s2_hit_state_REG_7_state": 2
+        },
+        "outputs": {
+          "prober.reset": 1,
+          "wb.reset": 1,
+          "prober.io_way_en": 8,
+          "prober.io_meta_write_ready": 1,
+          "prober.io_meta_read_ready": 1,
+          "prober.io_mshr_rdy": 1,
+          "wb.io_meta_read_ready": 1,
+          "wb.io_data_req_ready": 1,
+          "prober.io_block_state_state": 2
+        }
+      }
+    ]
+  },
+  "Data": {
+    "tile": "boom",
+    "file": "BoomTile.sv",
+    "template": "Data.lean.in",
+    "harness": "DataObserve.sv",
+    "views": [
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "writeHW",
+        "inputs": {
+          "s3_valid": 1,
+          "s3_way": 8,
+          "s3_req_REG_addr": 40,
+          "amoalu.io_out": 64,
+          "mshrs.io_refill_valid": 1,
+          "mshrs.io_refill_bits_way_en": 8,
+          "mshrs.io_refill_bits_addr": 12,
+          "mshrs.io_refill_bits_data": 128
+        },
+        "outputs": {
+          "mshrs.io_refill_ready": 1,
+          "data.array_0_0_ext.W0_en": 1,
+          "data.array_1_0_ext.W0_en": 1,
+          "data.array_2_0_ext.W0_en": 1,
+          "data.array_3_0_ext.W0_en": 1,
+          "data.array_4_0_ext.W0_en": 1,
+          "data.array_5_0_ext.W0_en": 1,
+          "data.array_6_0_ext.W0_en": 1,
+          "data.array_7_0_ext.W0_en": 1
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "wordHW",
+        "inputs": {
+          "s3_valid": 1,
+          "s3_way": 8,
+          "s3_req_REG_addr": 40,
+          "amoalu.io_out": 64,
+          "mshrs.io_refill_valid": 1,
+          "mshrs.io_refill_bits_way_en": 8,
+          "mshrs.io_refill_bits_addr": 12,
+          "mshrs.io_refill_bits_data": 128
+        },
+        "outputs": {
+          "data.array_{i}_0_ext.W0_addr": 8,
+          "data.array_{i}_0_ext.W0_data": 128,
+          "data.array_{i}_0_ext.W0_mask": 2
+        },
+        "repeat": 8
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "responseHW",
+        "inputs": {
+          "data.array_{i}_0_ext.R0_data": 128,
+          "data.io_resp_0_{i}_REG": 128
+        },
+        "outputs": {
+          "data.io_resp_0_{i}_REG.next": 128,
+          "data.io_resp_0_{i}": 128
+        },
+        "repeat": 8
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "storeHW",
+        "inputs": {
+          "s3_req_REG_addr": 40,
+          "s3_req_REG_uop_mem_size": 2,
+          "s3_req_REG_uop_mem_cmd": 5,
+          "s3_data_word": 128,
+          "amoalu_io_rhs_REG": 64
+        },
+        "outputs": {
+          "amoalu.io_out": 64
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "muxHW",
+        "inputs": {
+          "s2_tag_match_way_0": 8,
+          "data.io_resp_0_0": 128,
+          "data.io_resp_0_1": 128,
+          "data.io_resp_0_2": 128,
+          "data.io_resp_0_3": 128,
+          "data.io_resp_0_4": 128,
+          "data.io_resp_0_5": 128,
+          "data.io_resp_0_6": 128,
+          "data.io_resp_0_7": 128
+        },
+        "outputs": {
+          "wb.io_data_resp": 128
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "s3DataHW",
+        "inputs": {
+          "s2_req_0_addr": 40,
+          "s3_valid": 1,
+          "s3_req_REG_addr": 40,
+          "amoalu.io_out": 64,
+          "s4_valid": 1,
+          "s4_req_addr": 40,
+          "s4_req_data": 64,
+          "s5_valid": 1,
+          "s5_req_addr": 40,
+          "s5_req_data": 64,
+          "s2_tag_match_way_0": 8,
+          "data.io_resp_0_0": 128,
+          "data.io_resp_0_1": 128,
+          "data.io_resp_0_2": 128,
+          "data.io_resp_0_3": 128,
+          "data.io_resp_0_4": 128,
+          "data.io_resp_0_5": 128,
+          "data.io_resp_0_6": 128,
+          "data.io_resp_0_7": 128
+        },
+        "outputs": {
+          "s3_data_word.next": 128
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "delays",
+        "inputs": {
+          "s2_tag_match_way_0": 8,
+          "s2_req_0_addr": 40,
+          "s2_req_0_uop_mem_cmd": 5,
+          "s2_req_0_uop_mem_size": 2,
+          "s2_req_0_data": 64,
+          "s3_valid": 1,
+          "s3_req_REG_addr": 40,
+          "amoalu.io_out": 64,
+          "s4_valid": 1,
+          "s4_req_addr": 40,
+          "s4_req_data": 64
+        },
+        "outputs": {
+          "s3_way.next": 8,
+          "s3_req_REG_addr.next": 40,
+          "s3_req_REG_uop_mem_cmd.next": 5,
+          "s3_req_REG_uop_mem_size.next": 2,
+          "amoalu_io_rhs_REG.next": 64,
+          "s4_valid.next": 1,
+          "s4_req_addr.next": 40,
+          "s4_req_data.next": 64,
+          "s5_valid.next": 1,
+          "s5_req_addr.next": 40,
+          "s5_req_data.next": 64
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "readHW",
+        "inputs": {
+          "wb.req_idx": 6,
+          "wb.data_req_cnt": 3,
+          "wb.req_way_en": 8,
+          "wb.io_data_req_valid_0": 1,
+          "metaReadArb.io_in_2_ready": 1,
+          "mshrs.io_replay_valid": 1,
+          "mshrs.io_replay_bits_addr": 40,
+          "io_lsu_req_valid": 1,
+          "io_lsu_req_bits_0_valid": 1,
+          "io_lsu_req_bits_0_bits_addr": 40,
+          "mshrs.io_resp_valid": 1,
+          "metaReadArb.io_in_4_ready": 1,
+          "metaReadArb.io_in_1_ready": 1,
+          "prober.io_meta_read_valid": 1,
+          "metaReadArb.io_in_3_ready": 1,
+          "mshrs.io_meta_read_valid": 1
+        },
+        "outputs": {
+          "wb.io_data_req_ready": 1,
+          "wb.io_meta_read_ready": 1,
+          "data.array_{i}_0_ext._R0_en_d0.next": 1,
+          "data.array_{i}_0_ext._R0_addr_d0.next": 8,
+          "s1_type.next": 3,
+          "s1_wb_way_en.next": 8
+        },
+        "repeat": 8
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "slice": true,
+        "function": "matchHW",
+        "inputs": {
+          "s1_type": 3,
+          "s1_wb_way_en": 8,
+          "s1_replay_way_en": 8,
+          "s1_mshr_meta_read_way_en": 8,
+          "s1_req_0_addr": 40,
+          "meta_0.io_resp_0_tag": 20,
+          "meta_0.io_resp_0_coh_state": 2,
+          "meta_0.io_resp_1_tag": 20,
+          "meta_0.io_resp_1_coh_state": 2,
+          "meta_0.io_resp_2_tag": 20,
+          "meta_0.io_resp_2_coh_state": 2,
+          "meta_0.io_resp_3_tag": 20,
+          "meta_0.io_resp_3_coh_state": 2,
+          "meta_0.io_resp_4_tag": 20,
+          "meta_0.io_resp_4_coh_state": 2,
+          "meta_0.io_resp_5_tag": 20,
+          "meta_0.io_resp_5_coh_state": 2,
+          "meta_0.io_resp_6_tag": 20,
+          "meta_0.io_resp_6_coh_state": 2,
+          "meta_0.io_resp_7_tag": 20,
+          "meta_0.io_resp_7_coh_state": 2
+        },
+        "outputs": {
+          "s2_tag_match_way_0.next": 8
+        }
+      },
+      {
+        "top": "DataBankProbe",
+        "function": "bankHW",
+        "inputs": {
+          "readAddr": 8,
+          "readEnable": 1,
+          "address": 8,
+          "valid": 1,
+          "data": 128,
+          "mask": 2
+        },
+        "outputs": {
+          "result": 128
+        },
+        "state": {
+          "bank._R0_addr_d0": 8,
+          "bank._R0_en_d0": 1,
+          "bank.Memory": 32768
+        },
+        "indexedArrays": true
+      }
+    ]
+  },
+  "Replay": {
+    "tile": "boom",
+    "file": "BoomTile.sv",
+    "harness": "ReplayObserve.sv",
+    "template": "Replay.lean.in",
+    "views": [
+      {
+        "top": "MSHRProbe",
+        "function": "mStateHW",
+        "slice": true,
+        "inputs": {
+          "dut.state": 5,
+          "dut.req_uop_mem_cmd": 5,
+          "dut.new_coh_state": 2,
+          "dut.finish_to_prefetch": 1,
+          "dut.reset": 1,
+          "dut.io_prober_state_valid": 1,
+          "dut.io_prober_state_bits": 40,
+          "dut.req_addr": 40,
+          "dut.io_req_addr": 40,
+          "dut.io_req_uop_mem_cmd": 5,
+          "dut.io_req_tag_match": 1,
+          "dut.io_req_old_meta_coh_state": 2,
+          "dut.io_req_pri_val": 1,
+          "dut.io_req_sec_val": 1,
+          "dut.io_req_is_probe": 1,
+          "dut.io_clear_prefetch": 1,
+          "dut.io_mem_grant_valid": 1,
+          "dut.io_mem_grant_bits_opcode": 3,
+          "dut.io_mem_grant_bits_size": 4,
+          "dut.io_mem_grant_bits_param": 2,
+          "dut.r_counter": 8,
+          "dut.io_mem_acquire_ready": 1,
+          "dut.rpq.io_enq_ready": 1,
+          "dut.rpq.io_deq_bits_uop_mem_cmd": 5,
+          "dut.rpq.io_deq_valid": 1,
+          "dut.rpq.io_empty": 1,
+          "dut.io_replay_ready": 1,
+          "dut.io_resp_ready": 1,
+          "dut.grant_had_data": 1,
+          "dut.commit_line": 1,
+          "dut.io_meta_read_ready": 1,
+          "dut.io_meta_resp_valid": 1,
+          "dut.io_meta_resp_bits_coh_state": 2,
+          "dut.io_meta_write_ready": 1,
+          "dut.io_wb_req_ready": 1,
+          "dut.io_wb_resp": 1,
+          "dut.io_refill_ready": 1,
+          "dut.refill_ctr": 2,
+          "dut.io_mem_finish_ready": 1,
+          "dut.grantack_valid": 1
+        },
+        "outputs": {
+          "dut.state.next": 5,
+          "dut.req_uop_mem_cmd.next": 5,
+          "dut.new_coh_state.next": 2,
+          "dut.finish_to_prefetch.next": 1
+        }
+      },
+      {
+        "top": "MSHRProbe",
+        "function": "mPortHW",
+        "slice": true,
+        "inputs": {
+          "dut.state": 5,
+          "dut.req_uop_mem_cmd": 5,
+          "dut.new_coh_state": 2,
+          "dut.finish_to_prefetch": 1,
+          "dut.reset": 1,
+          "dut.io_prober_state_valid": 1,
+          "dut.io_prober_state_bits": 40,
+          "dut.req_addr": 40,
+          "dut.io_req_addr": 40,
+          "dut.io_req_uop_mem_cmd": 5,
+          "dut.io_req_tag_match": 1,
+          "dut.io_req_old_meta_coh_state": 2,
+          "dut.io_req_pri_val": 1,
+          "dut.io_req_sec_val": 1,
+          "dut.io_req_is_probe": 1,
+          "dut.io_clear_prefetch": 1,
+          "dut.io_mem_grant_valid": 1,
+          "dut.io_mem_grant_bits_opcode": 3,
+          "dut.io_mem_grant_bits_size": 4,
+          "dut.io_mem_grant_bits_param": 2,
+          "dut.r_counter": 8,
+          "dut.io_mem_acquire_ready": 1,
+          "dut.rpq.io_enq_ready": 1,
+          "dut.rpq.io_deq_bits_uop_mem_cmd": 5,
+          "dut.rpq.io_deq_valid": 1,
+          "dut.rpq.io_empty": 1,
+          "dut.io_replay_ready": 1,
+          "dut.io_resp_ready": 1,
+          "dut.grant_had_data": 1,
+          "dut.commit_line": 1,
+          "dut.io_meta_read_ready": 1,
+          "dut.io_meta_resp_valid": 1,
+          "dut.io_meta_resp_bits_coh_state": 2,
+          "dut.io_meta_write_ready": 1,
+          "dut.io_wb_req_ready": 1,
+          "dut.io_wb_resp": 1,
+          "dut.io_refill_ready": 1,
+          "dut.refill_ctr": 2,
+          "dut.io_mem_finish_ready": 1,
+          "dut.grantack_valid": 1
+        },
+        "outputs": {
+          "dut.rpq.io_enq_valid": 1,
+          "dut.rpq.io_deq_ready": 1,
+          "done": 1,
+          "dut.io_req_sec_rdy": 1,
+          "hit": 1,
+          "store": 1,
+          "dut.req_addr.next": 40,
+          "dut.io_mem_finish_valid": 1
+        }
+      },
+      {
+        "top": "BranchKillableQueue_1",
+        "function": "skidHW",
+        "slice": true,
+        "inputs": {
+          "out_valid": 1,
+          "out_uop_mem_cmd": 5,
+          "reset": 1,
+          "io_deq_ready": 1,
+          "main.io_deq_valid": 1,
+          "main.io_empty": 1,
+          "main.io_deq_bits_uop_mem_cmd": 5,
+          "io_brupdate_b1_mispredict_mask": 16,
+          "main.io_deq_bits_uop_br_mask": 16,
+          "out_uop_br_mask": 16,
+          "io_flush": 1,
+          "main.io_deq_bits_uop_uses_ldq": 1,
+          "out_uop_uses_ldq": 1
+        },
+        "outputs": {
+          "out_valid.next": 1,
+          "out_uop_mem_cmd.next": 5,
+          "main.io_deq_ready": 1,
+          "io_deq_valid": 1,
+          "io_empty": 1,
+          "io_deq_bits_uop_mem_cmd": 5
+        }
+      },
+      {
+        "top": "BranchKillableQueue",
+        "function": "queueHW",
+        "slice": true,
+        "inputs": {
+          "enq_ptr_value": 4,
+          "deq_ptr_value": 4,
+          "maybe_full": 1,
+          "reset": 1,
+          "io_enq_valid": 1,
+          "io_enq_bits_uop_mem_cmd": 5,
+          "io_deq_ready": 1,
+          "io_brupdate_b1_mispredict_mask": 16,
+          "io_enq_bits_uop_br_mask": 16,
+          "io_flush": 1,
+          "io_enq_bits_uop_uses_ldq": 1,
+          "_GEN": 16
+        },
+        "outputs": {
+          "enq_ptr_value.next": 4,
+          "deq_ptr_value.next": 4,
+          "maybe_full.next": 1,
+          "io_enq_ready": 1,
+          "io_deq_valid": 1,
+          "io_empty": 1
+        }
+      },
+      {
+        "top": "BranchKillableQueue",
+        "function": "tableHW",
+        "slice": true,
+        "inputs": {
+          "enq_ptr_value": 4,
+          "deq_ptr_value": 4,
+          "maybe_full": 1,
+          "io_enq_valid": 1,
+          "io_enq_bits_uop_mem_cmd": 5,
+          "io_brupdate_b1_mispredict_mask": 16,
+          "io_enq_bits_uop_br_mask": 16,
+          "io_flush": 1,
+          "io_enq_bits_uop_uses_ldq": 1,
+          "uops_0_mem_cmd": 5,
+          "uops_1_mem_cmd": 5,
+          "uops_2_mem_cmd": 5,
+          "uops_3_mem_cmd": 5,
+          "uops_4_mem_cmd": 5,
+          "uops_5_mem_cmd": 5,
+          "uops_6_mem_cmd": 5,
+          "uops_7_mem_cmd": 5,
+          "uops_8_mem_cmd": 5,
+          "uops_9_mem_cmd": 5,
+          "uops_10_mem_cmd": 5,
+          "uops_11_mem_cmd": 5,
+          "uops_12_mem_cmd": 5,
+          "uops_13_mem_cmd": 5,
+          "uops_14_mem_cmd": 5
+        },
+        "outputs": {
+          "io_deq_bits_uop_mem_cmd": 5,
+          "uops_0_mem_cmd.next": 5,
+          "uops_1_mem_cmd.next": 5,
+          "uops_2_mem_cmd.next": 5,
+          "uops_3_mem_cmd.next": 5,
+          "uops_4_mem_cmd.next": 5,
+          "uops_5_mem_cmd.next": 5,
+          "uops_6_mem_cmd.next": 5,
+          "uops_7_mem_cmd.next": 5,
+          "uops_8_mem_cmd.next": 5,
+          "uops_9_mem_cmd.next": 5,
+          "uops_10_mem_cmd.next": 5,
+          "uops_11_mem_cmd.next": 5,
+          "uops_12_mem_cmd.next": 5,
+          "uops_13_mem_cmd.next": 5,
+          "uops_14_mem_cmd.next": 5
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "function": "sourceHW",
+        "slice": true,
+        "inputs": {
+          "auto_out_d_valid": 1,
+          "auto_out_d_bits_source": 3,
+          "auto_out_d_bits_opcode": 3,
+          "auto_out_d_bits_param": 2,
+          "auto_out_d_bits_size": 4
+        },
+        "outputs": {
+          "mshrs.mshrs_0.io_id": 2,
+          "mshrs.mshrs_0.io_mem_grant_valid": 1,
+          "mshrs.mshrs_0.io_mem_grant_bits_opcode": 3,
+          "mshrs.mshrs_0.io_mem_grant_bits_param": 2,
+          "mshrs.mshrs_0.io_mem_grant_bits_size": 4,
+          "mshrs.mshrs_1.io_id": 2,
+          "mshrs.mshrs_1.io_mem_grant_valid": 1,
+          "mshrs.mshrs_1.io_mem_grant_bits_opcode": 3,
+          "mshrs.mshrs_1.io_mem_grant_bits_param": 2,
+          "mshrs.mshrs_1.io_mem_grant_bits_size": 4,
+          "mshrs.mshrs_2.io_id": 2,
+          "mshrs.mshrs_2.io_mem_grant_valid": 1,
+          "mshrs.mshrs_2.io_mem_grant_bits_opcode": 3,
+          "mshrs.mshrs_2.io_mem_grant_bits_param": 2,
+          "mshrs.mshrs_2.io_mem_grant_bits_size": 4,
+          "mshrs.mshrs_3.io_id": 2,
+          "mshrs.mshrs_3.io_mem_grant_valid": 1,
+          "mshrs.mshrs_3.io_mem_grant_bits_opcode": 3,
+          "mshrs.mshrs_3.io_mem_grant_bits_param": 2,
+          "mshrs.mshrs_3.io_mem_grant_bits_size": 4
+        }
+      },
+      {
+        "top": "MSHRProbe",
+        "function": "linkHW",
+        "slice": true,
+        "inputs": {
+          "dut.reset": 1,
+          "dut.io_req_uop_mem_cmd": 5,
+          "dut.rpq.main.io_enq_ready": 1
+        },
+        "outputs": {
+          "dut.rpq.reset": 1,
+          "dut.rpq.main.reset": 1,
+          "dut.rpq.main.io_enq_bits_uop_mem_cmd": 5,
+          "dut.rpq.io_enq_ready": 1
+        }
+      },
+      {
+        "top": "BranchKillableQueue_1",
+        "function": "pushHW",
+        "slice": true,
+        "inputs": {
+          "io_enq_valid": 1,
+          "io_enq_bits_uop_mem_cmd": 5
+        },
+        "outputs": {
+          "main.io_enq_valid": 1,
+          "main.io_enq_bits_uop_mem_cmd": 5
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "function": "fileGate",
+        "slice": true,
+        "inputs": {
+          "auto_out_d_valid": 1,
+          "auto_out_d_bits_source": 3
+        },
+        "outputs": {
+          "mshrs.io_mem_grant_valid": 1,
+          "mshrs.io_mem_grant_bits_source": 3
+        }
+      }
+    ]
+  },
+  "Refill": {
+    "tile": "boom",
+    "file": "BoomTile.sv",
+    "template": "Refill.lean.in",
+    "views": [
+      {
+        "top": "BoomNonBlockingDCache",
+        "function": "lineHW",
+        "slice": true,
+        "repeat": 4,
+        "inputs": {
+          "mshrs.mshrs_{i}.state": 5,
+          "reset": 1,
+          "mshrs.mshrs_{i}.r_counter": 8,
+          "mshrs.mshrs_{i}.io_mem_grant_valid": 1,
+          "mshrs.mshrs_{i}.io_mem_grant_bits_opcode": 3,
+          "mshrs.mshrs_{i}.io_mem_grant_bits_size": 4,
+          "auto_out_d_bits_data": 128,
+          "mshrs.mshrs_{i}.req_addr": 40,
+          "mshrs.mshrs_{i}.req_way_en": 8,
+          "mshrs.mshrs_{i}.refill_ctr": 2,
+          "mshrs.mshrs_{i}.rpq.io_deq_bits_addr": 40,
+          "mshrs.lb_{i}_0": 128,
+          "mshrs.lb_{i}_1": 128,
+          "mshrs.lb_{i}_2": 128,
+          "mshrs.lb_{i}_3": 128
+        },
+        "outputs": {
+          "mshrs.mshrs_{i}.r_counter.next": 8,
+          "mshrs.lb_{i}_0.next": 128,
+          "mshrs.lb_{i}_1.next": 128,
+          "mshrs.lb_{i}_2.next": 128,
+          "mshrs.lb_{i}_3.next": 128,
+          "mshrs.refill_arb.io_in_{i}_valid": 1,
+          "mshrs.refill_arb.io_in_{i}_bits_addr": 12,
+          "mshrs.refill_arb.io_in_{i}_bits_way_en": 8,
+          "mshrs.refill_arb.io_in_{i}_bits_data": 128
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "function": "arbHW",
+        "slice": true,
+        "inputs": {
+          "mshrs.mshrs_0.io_refill_valid": 1,
+          "mshrs.mshrs_0.io_refill_bits_way_en": 8,
+          "mshrs.mshrs_0.io_refill_bits_addr": 12,
+          "mshrs.mshrs_0.io_refill_bits_data": 128,
+          "mshrs.mshrs_1.io_refill_valid": 1,
+          "mshrs.mshrs_1.io_refill_bits_way_en": 8,
+          "mshrs.mshrs_1.io_refill_bits_addr": 12,
+          "mshrs.mshrs_1.io_refill_bits_data": 128,
+          "mshrs.mshrs_2.io_refill_valid": 1,
+          "mshrs.mshrs_2.io_refill_bits_way_en": 8,
+          "mshrs.mshrs_2.io_refill_bits_addr": 12,
+          "mshrs.mshrs_2.io_refill_bits_data": 128,
+          "mshrs.mshrs_3.io_refill_valid": 1,
+          "mshrs.mshrs_3.io_refill_bits_way_en": 8,
+          "mshrs.mshrs_3.io_refill_bits_addr": 12,
+          "mshrs.mshrs_3.io_refill_bits_data": 128,
+          "mshrs.io_refill_ready": 1
+        },
+        "outputs": {
+          "mshrs.mshrs_0.io_refill_ready": 1,
+          "mshrs.mshrs_1.io_refill_ready": 1,
+          "mshrs.mshrs_2.io_refill_ready": 1,
+          "mshrs.mshrs_3.io_refill_ready": 1,
+          "mshrs.io_refill_valid": 1,
+          "mshrs.io_refill_bits_way_en": 8,
+          "mshrs.io_refill_bits_addr": 12,
+          "mshrs.io_refill_bits_data": 128
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "function": "linePortHW",
+        "slice": true,
+        "repeat": 4,
+        "inputs": {
+          "mshrs.mshrs_{i}.io_lb_write_valid": 1,
+          "mshrs.mshrs_{i}.io_lb_write_bits_offset": 2,
+          "mshrs.mshrs_{i}.io_lb_write_bits_data": 128,
+          "mshrs.mshrs_{i}.io_lb_read_offset": 2,
+          "mshrs.lb_{i}_0": 128,
+          "mshrs.lb_{i}_1": 128,
+          "mshrs.lb_{i}_2": 128,
+          "mshrs.lb_{i}_3": 128
+        },
+        "outputs": {
+          "mshrs.mshrs_{i}.io_lb_resp": 128,
+          "mshrs.lb_{i}_0.next": 128,
+          "mshrs.lb_{i}_1.next": 128,
+          "mshrs.lb_{i}_2.next": 128,
+          "mshrs.lb_{i}_3.next": 128
+        }
+      }
+    ]
+  },
   "Responses": {
     "file": "NativeResponses.sv",
     "top": "NativeResponses",
     "function": "responseHW",
     "template": "Responses.lean.in",
     "inputs": {
-      "reset": 1, "valid": 1, "ready": 1, "error": 1, "mem_valid": 1,
-      "address": 32, "wmask": 16, "rdata": 128, "tag": 4, "mem_resp_valid": 1,
-      "mem_resp_tag": 4, "mem_resp_error": 1, "mem_resp_data": 128
+      "reset": 1,
+      "valid": 1,
+      "ready": 1,
+      "error": 1,
+      "mem_valid": 1,
+      "address": 32,
+      "wmask": 16,
+      "rdata": 128,
+      "tag": 4,
+      "mem_resp_valid": 1,
+      "mem_resp_tag": 4,
+      "mem_resp_error": 1,
+      "mem_resp_data": 128
     },
     "state": {
-      "local_valid": 1, "local_error": 1, "local_tag": 4, "local_data": 128,
-      "mem": 448, "reading": 16
+      "local_valid": 1,
+      "local_error": 1,
+      "local_tag": 4,
+      "local_data": 128,
+      "mem": 448,
+      "reading": 16
     },
     "outputs": {
-      "mem_resp_ready": 1, "refill_valid": 1, "refill_address": 32,
-      "pause": 1, "resp_valid": 1, "resp_error": 1, "resp_tag": 4, "resp_data": 128
+      "mem_resp_ready": 1,
+      "refill_valid": 1,
+      "refill_address": 32,
+      "pause": 1,
+      "resp_valid": 1,
+      "resp_error": 1,
+      "resp_tag": 4,
+      "resp_data": 128
     }
+  },
+  "AtomicALU": {
+    "file": "NativeFabric.sv",
+    "template": "AtomicRTL.lean.in",
+    "top": "NativeAtomicALU",
+    "function": "modified",
+    "inputs": {
+      "resp_data": 128,
+      "operand": 128,
+      "base_q": 32,
+      "size_q": 4,
+      "atomic_op_q": 6
+    },
+    "outputs": {
+      "modified": 128
+    }
+  },
+  "Monitor": {
+    "file": "NativeFabric.sv",
+    "template": "Monitor.lean.in",
+    "views": [
+      {
+        "top": "NativeRequestDecision",
+        "function": "decideHW",
+        "inputs": {
+          "take": 1,
+          "continuation": 1,
+          "clean_reply": 1,
+          "is_c": 1,
+          "op": 3,
+          "at": 6,
+          "addr": 32,
+          "sz": 4,
+          "reserved": 1,
+          "reserved_addr": 32,
+          "reserved_size": 4
+        },
+        "outputs": {
+          "out_grant": 1,
+          "out_store": 1,
+          "out_pass": 1,
+          "out_fail": 1,
+          "out_mutate": 1,
+          "out_fresh": 1
+        }
+      },
+      {
+        "top": "NativeReservation",
+        "function": "reservationHW",
+        "inputs": {
+          "reset": 1,
+          "new_request": 1,
+          "own": 1,
+          "is_c": 1,
+          "op": 3,
+          "at": 6,
+          "addr": 32,
+          "mutate": 1,
+          "resp_valid": 1,
+          "matching_response": 1,
+          "resp_error": 1,
+          "resp_op": 6,
+          "resp_own": 1,
+          "resp_addr": 32,
+          "resp_size": 4
+        },
+        "outputs": {
+          "reservations_q": 1,
+          "reserved_addr_q": 32,
+          "reserved_size_q": 4
+        },
+        "state": {
+          "reservations_q": 1,
+          "reserved_addr_q": 32,
+          "reserved_size_q": 4
+        }
+      }
+    ]
+  },
+  "Admission": {
+    "file": "NativeFabric.sv",
+    "template": "Fabric.lean.in",
+    "views": [
+      {
+        "top": "NativeConflict",
+        "function": "conflictHW",
+        "inputs": {
+          "phase": 4,
+          "evict": 1,
+          "base_addr": 32,
+          "candidate": 32,
+          "release_addr": 32,
+          "same_hart": 1,
+          "same_source": 1,
+          "incoming_atomic": 1,
+          "busy_atomic": 1
+        },
+        "outputs": {
+          "a_block": 1,
+          "c_block": 1
+        }
+      },
+      {
+        "top": "NativeEligibility",
+        "function": "eligibleHW",
+        "inputs": {
+          "a_valid": 1,
+          "c_valid": 1,
+          "a_cont": 1,
+          "c_cont": 1,
+          "room": 1,
+          "any_free": 1,
+          "a_busy": 1,
+          "c_busy": 1,
+          "c_op": 3
+        },
+        "outputs": {
+          "allow_a": 1,
+          "allow_c": 1
+        }
+      },
+      {
+        "top": "NativeDrain",
+        "function": "drainHW",
+        "inputs": {
+          "phase": 4,
+          "evict": 1,
+          "base_addr": 32,
+          "candidate": 32
+        },
+        "outputs": {
+          "stall": 1
+        }
+      }
+    ]
+  },
+  "Directory": {
+    "file": "NativeFabric.sv",
+    "template": "Directory.lean.in",
+    "views": [
+      {
+        "top": "NativeWinners",
+        "function": "winnerPins",
+        "parameters": {
+          "N": "n"
+        },
+        "inputs": {
+          "a_pool": "n",
+          "c_pool": "n",
+          "reset": 1,
+          "favor_a": 1
+        },
+        "outputs": {
+          "aw": "n",
+          "cw": "n",
+          "src": "h",
+          "take": 1,
+          "is_c": 1
+        }
+      },
+      {
+        "top": "NativeDirectory",
+        "function": "directoryHW",
+        "parameters": {
+          "N": "n"
+        },
+        "inputs": {
+          "reset": 1,
+          "addr": 32,
+          "aw": "n",
+          "src": "h",
+          "new_request": 1,
+          "grant": 1,
+          "invalid": 1
+        },
+        "state": {
+          "known": 64,
+          "allocated": "n",
+          "directory": 1280,
+          "owner": "ownerBits"
+        },
+        "arrayRegisters": true,
+        "indexedArrays": true,
+        "outputs": {
+          "targets": "n"
+        }
+      }
+    ]
   },
   "Ingress": {
     "file": "NativeFabric.sv",
     "top": "NativeIngress",
-    "parameters": {"N": "n"},
-    "inputs": {"a_eligible": "n", "c_eligible": "n", "reset": 1},
-    "outputs": {"a_ready": "n", "c_ready": "n", "take": 1, "is_c": 1, "aw": "n", "cw": "n", "src": "h"},
-    "state": {"a_priority": "n", "c_priority": "n", "favor_a": 1},
+    "parameters": {
+      "N": "n"
+    },
+    "inputs": {
+      "a_eligible": "n",
+      "c_eligible": "n",
+      "reset": 1
+    },
+    "outputs": {
+      "a_ready": "n",
+      "c_ready": "n",
+      "take": 1,
+      "is_c": 1,
+      "aw": "n",
+      "cw": "n",
+      "src": "h"
+    },
+    "state": {
+      "a_priority": "n",
+      "c_priority": "n",
+      "favor_a": 1
+    },
     "function": "arbHW",
     "template": "Ingress.lean.in"
   },
@@ -47,17 +1302,34 @@
     "observe": true,
     "function": "cacheHW",
     "inputs": {
-      "reset": 1, "io_valid": 1, "io_address": 32, "io_wmask": 16,
-      "io_mem_ready": 1, "io_mem_error": 1, "io_mem_rdata": 128,
-      "io_refill_valid": 1, "io_refill_address": 32,
-      "io_device_rdata": 128, "io_device_error": 1,
-      "rom_data": 128, "lookup_valid": 1, "lookup_data": "bits",
-      "watched": "width", "watched_valid": 1
+      "reset": 1,
+      "io_valid": 1,
+      "io_address": 32,
+      "io_wmask": 16,
+      "io_mem_ready": 1,
+      "io_mem_error": 1,
+      "io_mem_rdata": 128,
+      "io_refill_valid": 1,
+      "io_refill_address": 32,
+      "io_device_rdata": 128,
+      "io_device_error": 1,
+      "rom_data": 128,
+      "lookup_valid": 1,
+      "lookup_data": "bits",
+      "watched": "width",
+      "watched_valid": 1
     },
     "outputs": {
-      "io_ready": 1, "io_rdata": 128, "io_error": 1, "io_mem_valid": 1,
-      "write_index": "width", "write_enable": 1, "write_data": "bits",
-      "next_valid": 1, "io_device_valid": 1, "read_index": "width"
+      "io_ready": 1,
+      "io_rdata": 128,
+      "io_error": 1,
+      "io_mem_valid": 1,
+      "write_index": "width",
+      "write_enable": 1,
+      "write_data": "bits",
+      "next_valid": 1,
+      "io_device_valid": 1,
+      "read_index": "width"
     },
     "template": "Cache.lean.in"
   },
@@ -186,8 +1458,15 @@
     "tile": "boom",
     "file": "BoomTile.sv",
     "top": "RocketALU",
-    "inputs": {"io_dw": 1, "io_fn": 5, "io_in2": 64, "io_in1": 64},
-    "outputs": {"io_out": 64},
+    "inputs": {
+      "io_dw": 1,
+      "io_fn": 5,
+      "io_in2": 64,
+      "io_in1": 64
+    },
+    "outputs": {
+      "io_out": 64
+    },
     "template": "IntegerALU.lean.in",
     "result": ""
   },
@@ -196,17 +1475,608 @@
     "file": "RocketTile.sv",
     "top": "RocketALU",
     "mixed_top": "Rocket_RocketALU",
-    "inputs": {"io_dw": 1, "io_fn": 5, "io_in2": 64, "io_in1": 64},
-    "outputs": {"io_out": 64, "io_adder_out": 64, "io_cmp_out": 1},
+    "inputs": {
+      "io_dw": 1,
+      "io_fn": 5,
+      "io_in2": 64,
+      "io_in1": 64
+    },
+    "outputs": {
+      "io_out": 64,
+      "io_adder_out": 64,
+      "io_cmp_out": 1
+    },
     "template": "IntegerALU.lean.in",
     "result": ".1"
   },
   "RVFIOrder": {
     "file": "RVFIOrder.sv",
     "top": "RVFIOrder",
-    "inputs": {"reset": 1, "retire": 3},
-    "outputs": {"order0": 64, "order1": 64, "order2": 64},
-    "state": {"count": 64},
+    "inputs": {
+      "reset": 1,
+      "retire": 3
+    },
+    "outputs": {
+      "order0": 64,
+      "order1": 64,
+      "order2": 64
+    },
+    "state": {
+      "count": 64
+    },
     "template": "RVFIOrder.lean.in"
+  },
+  "TagBits": {
+    "file": "BoomTile.sv",
+    "harness": "TagObserve.sv",
+    "template": "Tag.lean.in",
+    "views": [
+      {
+        "top": "TagDCache",
+        "function": "validStepHW",
+        "slice": true,
+        "inputs": {
+          "dut.io_lsu_req_ready_0": 1,
+          "dut.io_lsu_req_valid": 1,
+          "dut.metaReadArb.io_in_1_ready": 1,
+          "dut.prober.io_meta_read_valid": 1,
+          "dut.wb_fire": 1,
+          "dut._s0_send_resp_or_nack_T_1": 1,
+          "dut._s0_type_T_1": 1,
+          "dut.io_lsu_req_bits_0_valid": 1,
+          "dut.io_lsu_brupdate_b1_mispredict_mask": 16,
+          "dut.io_lsu_req_bits_0_bits_uop_br_mask": 16,
+          "dut.mshrs.io_replay_bits_uop_br_mask": 16,
+          "dut.io_lsu_brupdate_b1_resolve_mask": 16,
+          "dut.io_lsu_req_bits_0_bits_uop_uses_ldq": 1,
+          "dut.mshrs.io_replay_bits_uop_uses_ldq": 1,
+          "dut.io_lsu_req_bits_0_bits_uop_uses_stq": 1,
+          "dut.mshrs.io_replay_bits_uop_uses_stq": 1,
+          "dut.io_lsu_exception": 1,
+          "dut.s2_store_failed": 1,
+          "dut.s1_valid_REG": 1,
+          "dut.reset": 1
+        },
+        "outputs": {
+          "dut.s1_valid_REG.next": 1,
+          "dut.s1_req_0_uop_br_mask.next": 16,
+          "dut.s1_req_0_uop_uses_ldq.next": 1,
+          "dut.s1_req_0_uop_uses_stq.next": 1
+        }
+      },
+      {
+        "top": "TagDCache",
+        "function": "validOutHW",
+        "slice": true,
+        "inputs": {
+          "dut.s1_valid_REG": 1,
+          "dut.s1_req_0_uop_br_mask": 16,
+          "dut.s1_req_0_uop_uses_ldq": 1,
+          "dut.s1_req_0_uop_uses_stq": 1,
+          "dut.io_lsu_s1_kill_0": 1,
+          "dut.io_lsu_brupdate_b1_mispredict_mask": 16,
+          "dut.io_lsu_exception": 1,
+          "dut.s2_store_failed": 1,
+          "dut.s1_type": 3
+        },
+        "outputs": {
+          "dut.s2_valid_REG.next": 1
+        }
+      },
+      {
+        "top": "TagDCache",
+        "function": "fanoutHW",
+        "slice": true,
+        "inputs": {
+          "dut.s2_tag_match_way_0": 8
+        },
+        "outputs": {
+          "dut.mshrs.mshrs_0.io_req_tag_match": 1,
+          "dut.mshrs.mshrs_1.io_req_tag_match": 1,
+          "dut.mshrs.mshrs_2.io_req_tag_match": 1,
+          "dut.mshrs.mshrs_3.io_req_tag_match": 1
+        }
+      },
+      {
+        "top": "TagDCache",
+        "function": "lsuReadyHW",
+        "slice": true,
+        "inputs": {
+          "dut.io_lsu_req_ready_0": 1
+        },
+        "outputs": {
+          "dut.io_lsu_req_ready": 1
+        }
+      },
+      {
+        "top": "TagLSU",
+        "function": "killStepHW",
+        "slice": true,
+        "inputs": {
+          "dut.io_dmem_req_ready": 1,
+          "dut.dmem_req_0_valid": 1,
+          "dut.s0_kills_0": 1
+        },
+        "outputs": {
+          "dut.REG_1.next": 1,
+          "dut.REG_2.next": 1,
+          "dut.REG_3.next": 1,
+          "dut.REG_4.next": 1,
+          "dut.REG_5.next": 1,
+          "dut.REG_6.next": 1,
+          "dut.REG_7.next": 1,
+          "dut.REG_8.next": 1,
+          "dut.REG_9.next": 1,
+          "dut.REG_10.next": 1,
+          "dut.REG_11.next": 1,
+          "dut.REG_12.next": 1,
+          "dut.REG_13.next": 1,
+          "dut.REG_14.next": 1,
+          "dut.REG_15.next": 1,
+          "dut.REG_16.next": 1,
+          "dut.REG_17.next": 1,
+          "dut.REG_18.next": 1,
+          "dut.REG_19.next": 1,
+          "dut.REG_20.next": 1,
+          "dut.REG_21.next": 1,
+          "dut.REG_22.next": 1,
+          "dut.REG_23.next": 1,
+          "dut.REG_24.next": 1,
+          "dut.REG_25.next": 1,
+          "dut.REG_26.next": 1,
+          "dut.io_dmem_s1_kill_0_REG.next": 1
+        }
+      },
+      {
+        "top": "TagLSU",
+        "function": "killOutHW",
+        "slice": true,
+        "inputs": {
+          "dut.REG_1": 1,
+          "dut.REG_2": 1,
+          "dut.REG_3": 1,
+          "dut.REG_4": 1,
+          "dut.REG_5": 1,
+          "dut.REG_6": 1,
+          "dut.REG_7": 1,
+          "dut.REG_8": 1,
+          "dut.REG_9": 1,
+          "dut.REG_10": 1,
+          "dut.REG_11": 1,
+          "dut.REG_12": 1,
+          "dut.REG_13": 1,
+          "dut.REG_14": 1,
+          "dut.REG_15": 1,
+          "dut.REG_16": 1,
+          "dut.REG_17": 1,
+          "dut.REG_18": 1,
+          "dut.REG_19": 1,
+          "dut.REG_20": 1,
+          "dut.REG_21": 1,
+          "dut.REG_22": 1,
+          "dut.REG_23": 1,
+          "dut.REG_24": 1,
+          "dut.REG_25": 1,
+          "dut.REG_26": 1,
+          "dut.io_dmem_s1_kill_0_REG": 1,
+          "dut._GEN_1003": 1,
+          "dut._GEN_1005": 1,
+          "dut._GEN_1006": 1,
+          "dut._GEN_1012": 1,
+          "dut._GEN_1014": 1,
+          "dut._GEN_1015": 1,
+          "dut._GEN_1021": 1,
+          "dut._GEN_1023": 1,
+          "dut._GEN_1024": 1,
+          "dut._GEN_1030": 1,
+          "dut._GEN_1032": 1,
+          "dut._GEN_1033": 1,
+          "dut._GEN_1039": 1,
+          "dut._GEN_1041": 1,
+          "dut._GEN_1042": 1,
+          "dut._GEN_1048": 1,
+          "dut._GEN_1050": 1,
+          "dut._GEN_1051": 1,
+          "dut._GEN_1057": 1,
+          "dut._GEN_1059": 1,
+          "dut._GEN_1060": 1,
+          "dut._GEN_1066": 1,
+          "dut._GEN_1068": 1,
+          "dut._GEN_1069": 1,
+          "dut._GEN_1075": 1,
+          "dut._GEN_1077": 1,
+          "dut._GEN_1078": 1,
+          "dut._GEN_1084": 1,
+          "dut._GEN_1086": 1,
+          "dut._GEN_1087": 1,
+          "dut._GEN_1093": 1,
+          "dut._GEN_1095": 1,
+          "dut._GEN_1096": 1,
+          "dut._GEN_1102": 1,
+          "dut._GEN_1104": 1,
+          "dut._GEN_1105": 1,
+          "dut._GEN_1111": 1,
+          "dut._GEN_1113": 1,
+          "dut._GEN_1114": 1,
+          "dut._GEN_1120": 1,
+          "dut._GEN_1122": 1,
+          "dut._GEN_1123": 1,
+          "dut._GEN_1130": 1,
+          "dut._GEN_1258": 1,
+          "dut._GEN_889": 1,
+          "dut._GEN_891": 1,
+          "dut._GEN_892": 1,
+          "dut._GEN_922": 1,
+          "dut._GEN_924": 1,
+          "dut._GEN_925": 1,
+          "dut._GEN_931": 1,
+          "dut._GEN_933": 1,
+          "dut._GEN_934": 1,
+          "dut._GEN_940": 1,
+          "dut._GEN_942": 1,
+          "dut._GEN_943": 1,
+          "dut._GEN_949": 1,
+          "dut._GEN_951": 1,
+          "dut._GEN_952": 1,
+          "dut._GEN_958": 1,
+          "dut._GEN_960": 1,
+          "dut._GEN_961": 1,
+          "dut._GEN_967": 1,
+          "dut._GEN_969": 1,
+          "dut._GEN_970": 1,
+          "dut._GEN_976": 1,
+          "dut._GEN_978": 1,
+          "dut._GEN_979": 1,
+          "dut._GEN_985": 1,
+          "dut._GEN_987": 1,
+          "dut._GEN_988": 1,
+          "dut._GEN_994": 1,
+          "dut._GEN_996": 1,
+          "dut._GEN_997": 1,
+          "dut.fired_load_agen_REG": 1,
+          "dut.lcam_younger_load_mask_0_0": 1
+        },
+        "outputs": {
+          "dut.io_dmem_s1_kill_0": 1
+        }
+      },
+      {
+        "top": "TagLSU",
+        "function": "lsuRequestHW",
+        "slice": true,
+        "inputs": {
+          "dut.dmem_req_0_valid": 1
+        },
+        "outputs": {
+          "dut.io_dmem_req_valid": 1
+        }
+      }
+    ]
+  },
+  "Memory": {
+    "file": "NativeMemory.sv",
+    "top": "NativeMemory",
+    "indexedArrays": true,
+    "function": "memoryHW",
+    "arrayRegisters": true,
+    "parameters": {
+      "DEPTH": "depth"
+    },
+    "inputs": {
+      "reset": 1,
+      "io_valid": 1,
+      "io_address": 32,
+      "io_wdata": 128,
+      "io_wmask": 16,
+      "io_tag": 4,
+      "io_resp_ready": 1,
+      "io_aw_ready": 1,
+      "io_w_ready": 1,
+      "io_b_valid": 1,
+      "io_b_bits_id": 4,
+      "io_b_bits_resp": 2,
+      "io_ar_ready": 1,
+      "io_r_valid": 1,
+      "io_r_bits_id": 4,
+      "io_r_bits_data": 64,
+      "io_r_bits_resp": 2,
+      "io_r_bits_last": 1
+    },
+    "outputs": {
+      "io_ready": 1,
+      "io_resp_valid": 1,
+      "io_resp_tag": 4,
+      "io_resp_data": 128,
+      "io_resp_error": 1,
+      "fault": 1,
+      "io_aw_valid": 1,
+      "io_aw_bits_addr": 32,
+      "io_aw_bits_id": 4,
+      "io_w_valid": 1,
+      "io_w_bits_data": 64,
+      "io_w_bits_strb": 8,
+      "io_w_bits_last": 1,
+      "io_b_ready": 1,
+      "io_ar_valid": 1,
+      "io_ar_bits_addr": 32,
+      "io_ar_bits_id": 4,
+      "io_r_ready": 1
+    },
+    "state": {
+      "fault": 1,
+      "live": "depth",
+      "writing": "depth",
+      "addr_sent": "depth",
+      "data_sent": "depth",
+      "upper": "depth",
+      "done": "depth",
+      "failed": "depth",
+      "read_tail": "cursor",
+      "write_tail": "cursor",
+      "ar_head": "cursor",
+      "aw_head": "cursor",
+      "w_head": "cursor",
+      "second": 1,
+      "priority_mask": "depth",
+      "held": "depth",
+      "tag": "tags",
+      "sector": "sectors",
+      "mask": "masks",
+      "payload": "payloads",
+      "low_data": "beats",
+      "high_data": "beats",
+      "reads": "ids",
+      "writes": "ids"
+    },
+    "template": "MemoryRTL.lean.in"
+  },
+  "ReplyBits": {
+    "tile": "boom",
+    "file": "BoomTile.sv",
+    "harness": "ReplayObserve.sv",
+    "template": "ReplyBits.lean.in",
+    "views": [
+      {
+        "top": "MSHRProbe",
+        "function": "ackHW",
+        "slice": true,
+        "inputs": {
+          "dut.state": 5,
+          "dut.grantack_valid": 1,
+          "dut.grantack_bits_sink": 4,
+          "dut.io_mem_grant_bits_sink": 4,
+          "dut.io_mem_grant_valid": 1,
+          "dut.io_mem_grant_bits_opcode": 3,
+          "dut.io_mem_grant_bits_size": 4,
+          "dut.r_counter": 8
+        },
+        "outputs": {
+          "dut.grantack_bits_sink.next": 4,
+          "dut.io_mem_grant_ready": 1,
+          "dut.io_mem_finish_valid": 1,
+          "dut.io_mem_finish_bits_sink": 4,
+          "done": 1
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "function": "gateHW",
+        "slice": true,
+        "inputs": {
+          "auto_out_d_bits_source": 3,
+          "auto_out_d_valid": 1,
+          "mshrs.io_mem_grant_ready": 1
+        },
+        "outputs": {
+          "mshrs.io_mem_grant_valid": 1,
+          "auto_out_d_ready": 1
+        }
+      },
+      {
+        "top": "BoomMSHRFile",
+        "function": "replyArbHW",
+        "slice": true,
+        "inputs": {
+          "reset": 1,
+          "io_mem_grant_bits_source": 3,
+          "io_mem_grant_valid": 1,
+          "io_mem_finish_ready": 1,
+          "beatsLeft_1": 1,
+          "state_1_0": 1,
+          "state_1_1": 1,
+          "state_1_2": 1,
+          "state_1_3": 1,
+          "mshrs_0.io_mem_grant_ready": 1,
+          "mshrs_0.io_mem_finish_valid": 1,
+          "mshrs_0.io_mem_finish_bits_sink": 4,
+          "mshrs_1.io_mem_grant_ready": 1,
+          "mshrs_1.io_mem_finish_valid": 1,
+          "mshrs_1.io_mem_finish_bits_sink": 4,
+          "mshrs_2.io_mem_grant_ready": 1,
+          "mshrs_2.io_mem_finish_valid": 1,
+          "mshrs_2.io_mem_finish_bits_sink": 4,
+          "mshrs_3.io_mem_grant_ready": 1,
+          "mshrs_3.io_mem_finish_valid": 1,
+          "mshrs_3.io_mem_finish_bits_sink": 4
+        },
+        "outputs": {
+          "beatsLeft_1.next": 1,
+          "io_mem_grant_ready": 1,
+          "io_mem_finish_valid": 1,
+          "io_mem_finish_bits_sink": 4,
+          "mshrs_0.io_mem_grant_valid": 1,
+          "mshrs_0.io_mem_finish_ready": 1,
+          "mshrs_1.io_mem_grant_valid": 1,
+          "mshrs_1.io_mem_finish_ready": 1,
+          "mshrs_2.io_mem_grant_valid": 1,
+          "mshrs_2.io_mem_finish_ready": 1,
+          "mshrs_3.io_mem_grant_valid": 1,
+          "mshrs_3.io_mem_finish_ready": 1
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "function": "grantLinksHW",
+        "slice": true,
+        "inputs": {
+          "reset": 1,
+          "auto_out_d_bits_source": 3,
+          "auto_out_d_bits_opcode": 3,
+          "auto_out_d_bits_size": 4,
+          "auto_out_d_bits_sink": 4,
+          "auto_out_d_bits_data": 128,
+          "auto_out_d_bits_param": 2,
+          "auto_out_e_ready": 1,
+          "mshrs.io_mem_finish_valid": 1,
+          "mshrs.io_mem_finish_bits_sink": 4
+        },
+        "outputs": {
+          "mshrs.reset": 1,
+          "mshrs.io_mem_grant_bits_source": 3,
+          "mshrs.io_mem_grant_bits_opcode": 3,
+          "mshrs.io_mem_grant_bits_size": 4,
+          "mshrs.io_mem_grant_bits_sink": 4,
+          "mshrs.io_mem_grant_bits_data": 128,
+          "mshrs.io_mem_grant_bits_param": 2,
+          "mshrs.io_mem_finish_ready": 1,
+          "auto_out_e_valid": 1,
+          "auto_out_e_bits_sink": 4
+        }
+      },
+      {
+        "top": "BoomMSHRFile",
+        "function": "grantLaneHW",
+        "slice": true,
+        "inputs": {
+          "reset": 1,
+          "io_mem_grant_bits_opcode": 3,
+          "io_mem_grant_bits_size": 4,
+          "io_mem_grant_bits_sink": 4,
+          "io_mem_grant_bits_data": 128,
+          "io_mem_grant_bits_param": 2
+        },
+        "outputs": {
+          "mshrs_{i}.reset": 1,
+          "mshrs_{i}.io_mem_grant_bits_opcode": 3,
+          "mshrs_{i}.io_mem_grant_bits_size": 4,
+          "mshrs_{i}.io_mem_grant_bits_sink": 4,
+          "mshrs_{i}.io_mem_grant_bits_data": 128,
+          "mshrs_{i}.io_mem_grant_bits_param": 2
+        },
+        "repeat": 4
+      },
+      {
+        "top": "BoomMSHRFile",
+        "function": "laneIdsHW",
+        "slice": true,
+        "inputs": {},
+        "outputs": {
+          "mshrs_0.io_id": 2,
+          "mshrs_1.io_id": 2,
+          "mshrs_2.io_id": 2,
+          "mshrs_3.io_id": 2
+        }
+      },
+      {
+        "top": "BoomNonBlockingDCache",
+        "function": "acquireLinksHW",
+        "slice": true,
+        "inputs": {
+          "auto_out_a_ready": 1,
+          "mshrs.io_mem_acquire_valid": 1,
+          "mshrs.io_mem_acquire_bits_source": 3,
+          "mshrs.io_mem_acquire_bits_address": 32,
+          "mshrs.io_mem_acquire_bits_opcode": 3
+        },
+        "outputs": {
+          "mshrs.io_mem_acquire_ready": 1,
+          "auto_out_a_valid": 1,
+          "auto_out_a_bits_source": 3,
+          "auto_out_a_bits_address": 32,
+          "auto_out_a_bits_opcode": 3
+        }
+      }
+    ]
+  },
+  "ReplyA": {
+    "tile": "boom",
+    "file": "BoomTile.sv",
+    "harness": "ReplayObserve.sv",
+    "template": "ReplyA.lean.in",
+    "views": [
+      {
+        "top": "GrantHoldProbe",
+        "function": "holdHW",
+        "slice": true,
+        "inputs": {
+          "dut.reset": 1,
+          "dut.beatsLeft": 8,
+          "dut.winner_4": 1,
+          "dut.io_mem_acquire_ready": 1,
+          "dut.io_mem_acquire_valid_0": 1,
+          "dut.mmios_0.req_uop_mem_cmd": 5,
+          "dut.mmios_0.req_uop_mem_size": 2
+        },
+        "outputs": {
+          "dut.beatsLeft.next": 8,
+          "dut.mmios_0.io_mem_access_bits_opcode": 3
+        }
+      },
+      {
+        "top": "MSHRProbe",
+        "function": "issueHW",
+        "slice": true,
+        "inputs": {
+          "dut.io_id": 2,
+          "dut.req_addr": 40,
+          "dut.state": 5
+        },
+        "outputs": {
+          "dut.io_mem_acquire_valid": 1,
+          "dut.io_mem_acquire_bits_source": 3,
+          "dut.io_mem_acquire_bits_address": 32
+        }
+      },
+      {
+        "top": "BoomMSHRFile",
+        "function": "replyMuxHW",
+        "slice": true,
+        "inputs": {
+          "io_mem_acquire_ready": 1,
+          "beatsLeft": 8,
+          "state_0": 1,
+          "state_1": 1,
+          "state_2": 1,
+          "state_3": 1,
+          "state_4": 1,
+          "mmios_0.io_mem_access_valid": 1,
+          "mmios_0.io_mem_access_bits_source": 3,
+          "mmios_0.io_mem_access_bits_address": 32,
+          "mmios_0.io_mem_access_bits_opcode": 3,
+          "mshrs_0.io_mem_acquire_valid": 1,
+          "mshrs_0.io_mem_acquire_bits_source": 3,
+          "mshrs_0.io_mem_acquire_bits_address": 32,
+          "mshrs_1.io_mem_acquire_valid": 1,
+          "mshrs_1.io_mem_acquire_bits_source": 3,
+          "mshrs_1.io_mem_acquire_bits_address": 32,
+          "mshrs_2.io_mem_acquire_valid": 1,
+          "mshrs_2.io_mem_acquire_bits_source": 3,
+          "mshrs_2.io_mem_acquire_bits_address": 32,
+          "mshrs_3.io_mem_acquire_valid": 1,
+          "mshrs_3.io_mem_acquire_bits_source": 3,
+          "mshrs_3.io_mem_acquire_bits_address": 32
+        },
+        "outputs": {
+          "io_mem_acquire_valid": 1,
+          "io_mem_acquire_bits_source": 3,
+          "io_mem_acquire_bits_address": 32,
+          "io_mem_acquire_bits_opcode": 3,
+          "mshrs_0.io_mem_acquire_ready": 1,
+          "mshrs_1.io_mem_acquire_ready": 1,
+          "mshrs_2.io_mem_acquire_ready": 1,
+          "mshrs_3.io_mem_acquire_ready": 1
+        }
+      }
+    ]
   }
 }

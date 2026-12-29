@@ -1,0 +1,100 @@
+import Memory
+
+namespace NativeSystem.AXI.Memory
+noncomputable section
+set_option maxRecDepth 16384
+set_option maxHeartbeats 8000000
+
+noncomputable @logic@
+
+-- Ascending SV arrays use the reverse of the CIRCT index order.
+def reverseID (j : BitVec @ptr@) := (BitVec.ofNat @ptr@ @last@) - j
+
+def rows {w : Nat} (f : BitVec @ptr@ → BitVec w) (j : BitVec @ptr@) :=
+  f (reverseID j)
+
+theorem reverse_id (j : BitVec @ptr@) : reverseID (BitVec.ofNat @ptr@ @last@ - j) = j := by
+  unfold reverseID
+  bv_decide
+
+private theorem app_mux {w : Nat} (c : Bool) (f g : BitVec @ptr@ → BitVec w)
+    (j : BitVec @ptr@) : (bif c then f else g) j = bif c then f j else g j := by
+  cases c <;> rfl
+
+private theorem reverse_twice (j : BitVec @ptr@) :
+    reverseID (reverseID j) = j := reverse_id j
+
+-- The two return data halves and the tag are uninterpreted functions of
+-- an ID. Move their equality obligation to the two selectors so the bit
+-- vector solver need not reason about function extensionality.
+private theorem same_response {P : Prop} (s : State) (a b c : BitVec @ptr@) (x y : Bool)
+    (h : a = b ∧ c = b ∧ x = y ∧ P) :
+    s.tag a = s.tag b ∧
+    (bif x then (0 : BitVec 128) else s.high_data c ++ s.low_data c) =
+    (if y then (0 : BitVec 128) else s.high_data b ++ s.low_data b) ∧ P := by
+  obtain ⟨ab,cb,xy,h⟩ := h
+  subst a c x
+  exact ⟨rfl, by cases y <;> rfl, h⟩
+
+-- LLHD reconverges control-flow paths after each clocked branch. Simplify
+-- these truth-table identities in Lean before bit-blasting the full circuit.
+private theorem fork (a b : Bool) :
+    ((a && b) || ((a ^^ true) && b)) = b := by cases a <;> cases b <;> rfl
+
+private theorem flipped (a b : Bool) :
+    (((a ^^ true) && b) || (a && b)) = b := by cases a <;> cases b <;> rfl
+
+private theorem gated (a b c : Bool) :
+    ((a && (b && c)) || ((a && (b && c)) ^^ true) && b) = b := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+private theorem nested (a b c : Bool) :
+    (((a ^^ true) && b) || (c && (a && b)) || ((c ^^ true) && (a && b))) = b := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+private theorem splitLast (a b c : Bool) :
+    ((b && (a ^^ true)) || (c && (a && b)) || ((a && b) && (c ^^ true))) = b := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+-- All channel outputs and every state bit, including arbitrary old RAM rows.
+theorem memory_step (i : Inputs) (q : State) (j : BitVec @ptr@) :
+    let (ready,valid,t,d,e,f,awv,awa,awid,wv,wd,ws,wl,br,arv,ara,arid,rr,
+         nf,lv,wr,ads,das,up,dn,fl,rt,wt,ah,bh,wh,sec,pm,held,
+         tags',sectors',masks',payloads',low',high',reads',writes') :=
+      memoryHW (BitVec.ofBool i.reset) (BitVec.ofBool i.io_valid) i.io_address i.io_wdata
+        i.io_wmask i.io_tag (BitVec.ofBool i.io_resp_ready) (BitVec.ofBool i.io_aw_ready)
+        (BitVec.ofBool i.io_w_ready) (BitVec.ofBool i.io_b_valid) i.io_b_bits_id
+        i.io_b_bits_resp (BitVec.ofBool i.io_ar_ready) (BitVec.ofBool i.io_r_valid)
+        i.io_r_bits_id i.io_r_bits_data i.io_r_bits_resp (BitVec.ofBool i.io_r_bits_last)
+        (BitVec.ofBool q.fault) q.live q.writing q.addr_sent q.data_sent q.upper q.done q.failed
+        q.read_tail q.write_tail q.ar_head q.aw_head q.w_head (BitVec.ofBool q.second)
+        q.priority_mask q.held (rows q.tag) (rows q.sector) (rows q.mask)
+        (rows q.payload) (rows q.low_data) (rows q.high_data) (rows q.reads) (rows q.writes)
+    let z := step q i
+    t = io_resp_tag q i ∧ d = io_resp_data q i ∧ e = BitVec.ofBool (io_resp_error q i) ∧
+    ready = BitVec.ofBool (io_ready q i) ∧ valid = BitVec.ofBool (io_resp_valid q i) ∧
+    f = BitVec.ofBool q.fault ∧ awv = BitVec.ofBool (io_aw_valid q i) ∧
+    awa = io_aw_bits_addr q i ∧ awid = io_aw_bits_id q i ∧ wv = BitVec.ofBool (io_w_valid q i) ∧
+    wd = io_w_bits_data q i ∧ ws = io_w_bits_strb q i ∧ wl = BitVec.ofBool (io_w_bits_last q i) ∧
+    br = BitVec.ofBool (io_b_ready q i) ∧ arv = BitVec.ofBool (io_ar_valid q i) ∧
+    ara = io_ar_bits_addr q i ∧ arid = io_ar_bits_id q i ∧ rr = BitVec.ofBool (io_r_ready q i) ∧
+    nf = BitVec.ofBool z.fault ∧ lv = z.live ∧ wr = z.writing ∧
+    ads = z.addr_sent ∧ das = z.data_sent ∧ up = z.upper ∧ dn = z.done ∧ fl = z.failed ∧
+    rt = z.read_tail ∧ wt = z.write_tail ∧ ah = z.ar_head ∧ bh = z.aw_head ∧ wh = z.w_head ∧
+    sec = BitVec.ofBool z.second ∧ pm = z.priority_mask ∧ held = z.held ∧
+    tags' (reverseID j) = z.tag j ∧ sectors' (reverseID j) = z.sector j ∧
+    masks' (reverseID j) = z.mask j ∧ payloads' (reverseID j) = z.payload j ∧
+    low' (reverseID j) = z.low_data j ∧ high' (reverseID j) = z.high_data j ∧
+    reads' (reverseID j) = z.reads j ∧ writes' (reverseID j) = z.writes j := by
+  simp only [memoryHW,step,io_ready,io_resp_valid,io_resp_tag,io_resp_data,io_resp_error,
+    io_aw_valid,io_aw_bits_addr,io_aw_bits_id,io_w_valid,io_w_bits_data,io_w_bits_strb,
+    io_w_bits_last,io_b_ready,io_ar_valid,io_ar_bits_addr,io_ar_bits_id,io_r_ready,
+    available,slot,push,ar,aw,w,r,b,match_r,match_b,eligible,candidates,winner,ret,index_of,
+    testBit,putBit,putMem,rows,app_mux,reverse_id,reverse_twice,
+    fork,flipped,gated,nested,splitLast]
+  apply same_response
+  unfold reverseID
+  bv_decide (config := {timeout := 60}) -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+
+end
+end NativeSystem.AXI.Memory

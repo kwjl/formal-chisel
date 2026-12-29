@@ -1,0 +1,290 @@
+-- Reference transition for the two independent issue rings. Its channel
+-- signals and next state are checked against the complete circuit by
+-- memory_step in MemoryRTL. The queue depth and ID widths come from the negotiated geometry.
+-- Highest set bit, with index zero as the default. getLsbD returns
+-- false above the active queue width for the smaller configurations.
+def index_of (onehot : BitVec @depth@) : BitVec @ptr@ :=
+  if onehot.getLsbD 15 then 15 else
+  if onehot.getLsbD 14 then 14 else
+  if onehot.getLsbD 13 then 13 else
+  if onehot.getLsbD 12 then 12 else
+  if onehot.getLsbD 11 then 11 else
+  if onehot.getLsbD 10 then 10 else
+  if onehot.getLsbD 9 then 9 else
+  if onehot.getLsbD 8 then 8 else
+  if onehot.getLsbD 7 then 7 else
+  if onehot.getLsbD 6 then 6 else
+  if onehot.getLsbD 5 then 5 else
+  if onehot.getLsbD 4 then 4 else
+  if onehot.getLsbD 3 then 3 else
+  if onehot.getLsbD 2 then 2 else
+  if onehot.getLsbD 1 then 1 else
+  0
+
+structure Inputs where
+  clock : Bool
+  reset : Bool
+  io_valid : Bool
+  io_address : BitVec 32
+  io_wdata : BitVec 128
+  io_wmask : BitVec 16
+  io_tag : BitVec 4
+  io_resp_ready : Bool
+  io_aw_ready : Bool
+  io_w_ready : Bool
+  io_b_valid : Bool
+  io_b_bits_id : BitVec 4
+  io_b_bits_resp : BitVec 2
+  io_ar_ready : Bool
+  io_r_valid : Bool
+  io_r_bits_id : BitVec 4
+  io_r_bits_data : BitVec 64
+  io_r_bits_resp : BitVec 2
+  io_r_bits_last : Bool
+
+structure State where
+  fault : Bool
+  live : BitVec @depth@
+  writing : BitVec @depth@
+  addr_sent : BitVec @depth@
+  data_sent : BitVec @depth@
+  upper : BitVec @depth@
+  done : BitVec @depth@
+  failed : BitVec @depth@
+  tag : BitVec @ptr@ → BitVec 4
+  sector : BitVec @ptr@ → BitVec 28
+  mask : BitVec @ptr@ → BitVec 16
+  payload : BitVec @ptr@ → BitVec 128
+  low_data : BitVec @ptr@ → BitVec 64
+  high_data : BitVec @ptr@ → BitVec 64
+  reads : BitVec @ptr@ → BitVec @ptr@
+  writes : BitVec @ptr@ → BitVec @ptr@
+  read_tail : BitVec @cursor@
+  write_tail : BitVec @cursor@
+  ar_head : BitVec @cursor@
+  aw_head : BitVec @cursor@
+  w_head : BitVec @cursor@
+  second : Bool
+  priority_mask : BitVec @depth@
+  held : BitVec @depth@
+
+-- Issue one free ID. The index function receives an isolated bit.
+def available (s : State) (_i : Inputs) := ~~~s.live
+
+def slot (s : State) (i : Inputs) := index_of (available s i &&& -available s i)
+
+def io_ready (s : State) (i : Inputs) := !i.reset && available s i != 0#@depth@
+
+def push (s : State) (i : Inputs) := i.io_valid && io_ready s i
+
+-- Independent heads on the common write ring allow either AW or W first.
+def ar (s : State) (_i : Inputs) := s.reads (s.ar_head.extractLsb' 0 @ptr@)
+
+def aw (s : State) (_i : Inputs) := s.writes (s.aw_head.extractLsb' 0 @ptr@)
+
+def w (s : State) (_i : Inputs) := s.writes (s.w_head.extractLsb' 0 @ptr@)
+
+def io_ar_valid (s : State) (i : Inputs) := !i.reset && s.ar_head != s.read_tail
+
+def io_ar_bits_addr (s : State) (i : Inputs) := s.sector (ar s i) ++ 0#4
+
+def io_ar_bits_id (s : State) (i : Inputs) := (ar s i).setWidth 4
+
+def io_aw_valid (s : State) (i : Inputs) := !i.reset && s.aw_head != s.write_tail
+
+def io_aw_bits_addr (s : State) (i : Inputs) := s.sector (aw s i) ++ 0#4
+
+def io_aw_bits_id (s : State) (i : Inputs) := (aw s i).setWidth 4
+
+def io_w_valid (s : State) (i : Inputs) := !i.reset && s.w_head != s.write_tail
+
+def io_w_bits_data (s : State) (i : Inputs) :=
+  if s.second then (s.payload (w s i)).extractLsb' 64 64
+  else (s.payload (w s i)).extractLsb' 0 64
+
+def io_w_bits_strb (s : State) (i : Inputs) :=
+  if s.second then (s.mask (w s i)).extractLsb' 8 8
+  else (s.mask (w s i)).extractLsb' 0 8
+
+def io_w_bits_last (s : State) (_i : Inputs) := s.second
+
+def io_r_ready (_s : State) (i : Inputs) := !i.reset
+
+def io_b_ready (_s : State) (i : Inputs) := !i.reset
+
+def r (_s : State) (i : Inputs) := i.io_r_bits_id.extractLsb' 0 @ptr@
+
+def b (_s : State) (i : Inputs) := i.io_b_bits_id.extractLsb' 0 @ptr@
+
+-- Reject upper ID bits when the depth is below sixteen.
+def match_r (s : State) (i : Inputs) :=
+  i.io_r_bits_id == (r s i).setWidth 4 && testBit s.live (r s i) &&
+    !testBit s.writing (r s i) && testBit s.addr_sent (r s i) && !testBit s.done (r s i)
+
+def match_b (s : State) (i : Inputs) :=
+  i.io_b_bits_id == (b s i).setWidth 4 && testBit s.live (b s i) &&
+    testBit s.writing (b s i) && testBit s.addr_sent (b s i) &&
+    testBit s.data_sent (b s i) && !testBit s.done (b s i)
+
+-- Rotate priority after acceptance. A blocked response keeps its ID.
+def eligible (s : State) (_i : Inputs) := s.done &&& s.priority_mask
+
+def candidates (s : State) (i : Inputs) :=
+  if eligible s i != 0#@depth@ then eligible s i else s.done
+
+def winner (s : State) (i : Inputs) :=
+  if s.held != 0#@depth@ then s.held else candidates s i &&& -candidates s i
+
+def ret (s : State) (i : Inputs) := index_of (winner s i)
+
+def io_resp_valid (s : State) (i : Inputs) := !i.reset && s.done != 0#@depth@
+
+def io_resp_tag (s : State) (i : Inputs) := s.tag (ret s i)
+
+def io_resp_error (s : State) (i : Inputs) := testBit s.failed (ret s i)
+
+def io_resp_data (s : State) (i : Inputs) :=
+  if testBit s.writing (ret s i) || testBit s.failed (ret s i) then 0#128
+  else s.high_data (ret s i) ++ s.low_data (ret s i)
+
+-- Read all operands from the same pre-edge state. Nest bit updates in
+-- priority order so the outer update wins when two indices alias.
+def step (s : State) (i : Inputs) : State :=
+  let run := !i.reset
+  let start := run && push s i
+  let store := i.io_wmask != 0#16
+  let putR := run && i.io_r_valid && match_r s i
+  let putB := run && i.io_b_valid && match_b s i
+  let secondBeat := testBit s.upper (r s i)
+  let malformed := i.io_r_bits_last != secondBeat
+  let pop := run && io_resp_valid s i && i.io_resp_ready
+  let sendAR := run && (io_ar_valid s i && i.io_ar_ready)
+  let sendAW := run && (io_aw_valid s i && i.io_aw_ready)
+  let sendW := run && (io_w_valid s i && i.io_w_ready)
+  { fault := run && (s.fault || (i.io_b_valid && !match_b s i) ||
+      (i.io_r_valid && (!match_r s i || malformed)))
+    live := putBit (putBit (if i.reset then 0 else s.live) start (slot s i) true)
+      pop (ret s i) false
+    writing := putBit s.writing start (slot s i) store
+    addr_sent := putBit (putBit (putBit s.addr_sent start (slot s i) false)
+      sendAR (ar s i) true) sendAW (aw s i) true
+    data_sent := putBit (putBit s.data_sent start (slot s i) false)
+      (sendW && s.second) (w s i) true
+    upper := putBit (putBit s.upper start (slot s i) false) putR (r s i) true
+    done := putBit (putBit (putBit (if i.reset then 0 else s.done)
+      (putR && i.io_r_bits_last) (r s i) true) putB (b s i) true) pop (ret s i) false
+    failed := putBit (putBit (putBit s.failed start (slot s i) false)
+      (putR && (i.io_r_bits_resp.getLsbD 1 || malformed)) (r s i) true)
+      putB (b s i) (i.io_b_bits_resp.getLsbD 1)
+    tag := putMem s.tag start (slot s i) i.io_tag
+    sector := putMem s.sector start (slot s i) (i.io_address.extractLsb' 4 28)
+    mask := putMem s.mask (start && store) (slot s i) i.io_wmask
+    payload := putMem s.payload (start && store) (slot s i) i.io_wdata
+    low_data := putMem s.low_data (putR && !secondBeat) (r s i) i.io_r_bits_data
+    high_data := putMem s.high_data (putR && secondBeat) (r s i) i.io_r_bits_data
+    reads := putMem s.reads (start && !store) (s.read_tail.extractLsb' 0 @ptr@) (slot s i)
+    writes := putMem s.writes (start && store) (s.write_tail.extractLsb' 0 @ptr@) (slot s i)
+    read_tail := if start && !store then s.read_tail + 1 else if i.reset then 0 else s.read_tail
+    write_tail := if start && store then s.write_tail + 1 else if i.reset then 0 else s.write_tail
+    ar_head := if sendAR then s.ar_head + 1 else if i.reset then 0 else s.ar_head
+    aw_head := if sendAW then s.aw_head + 1 else if i.reset then 0 else s.aw_head
+    w_head := if sendW && s.second then s.w_head + 1 else if i.reset then 0 else s.w_head
+    second := if sendW then !s.second else if i.reset then false else s.second
+    priority_mask := if pop then ~~~(winner s i ||| (winner s i - 1))
+      else if i.reset then -1 else s.priority_mask
+    held := if pop then 0 else if run && io_resp_valid s i && !i.io_resp_ready
+      then winner s i else if i.reset then 0 else s.held }
+
+-- Name the projections used by the safety and liveness proofs to avoid
+-- expanding the other registers in every rewrite.
+theorem step_live (s : State) (i : Inputs) :
+    (step s i).live =
+      putBit (putBit (if i.reset then 0 else s.live) (!i.reset && push s i) (slot s i) true) (!i.reset && io_resp_valid s i && i.io_resp_ready) (ret s i) false := rfl
+
+theorem step_writing (s : State) (i : Inputs) :
+    (step s i).writing =
+      putBit s.writing (!i.reset && push s i) (slot s i) (i.io_wmask != 0#16) := rfl
+
+theorem step_addr_sent (s : State) (i : Inputs) :
+    (step s i).addr_sent =
+      putBit (putBit (putBit s.addr_sent (!i.reset && push s i) (slot s i) false) (!i.reset && (io_ar_valid s i && i.io_ar_ready)) (ar s i) true) (!i.reset && (io_aw_valid s i && i.io_aw_ready)) (aw s i) true := rfl
+
+theorem step_data_sent (s : State) (i : Inputs) :
+    (step s i).data_sent =
+      putBit (putBit s.data_sent (!i.reset && push s i) (slot s i) false) (!i.reset && (io_w_valid s i && i.io_w_ready) && s.second) (w s i) true := rfl
+
+theorem step_upper (s : State) (i : Inputs) :
+    (step s i).upper =
+      putBit (putBit s.upper (!i.reset && push s i) (slot s i) false) (!i.reset && i.io_r_valid && match_r s i) (r s i) true := rfl
+
+theorem step_done (s : State) (i : Inputs) :
+    (step s i).done =
+      putBit (putBit (putBit (if i.reset then 0 else s.done) (!i.reset && i.io_r_valid && match_r s i && i.io_r_bits_last) (r s i) true) (!i.reset && i.io_b_valid && match_b s i) (b s i) true) (!i.reset && io_resp_valid s i && i.io_resp_ready) (ret s i) false := rfl
+
+theorem step_failed (s : State) (i : Inputs) :
+    (step s i).failed =
+      putBit (putBit (putBit s.failed (!i.reset && push s i) (slot s i) false) (!i.reset && i.io_r_valid && match_r s i && ((i.io_r_bits_resp.getLsbD 1) || (i.io_r_bits_last != (testBit s.upper (r s i))))) (r s i) true) (!i.reset && i.io_b_valid && match_b s i) (b s i) (i.io_b_bits_resp.getLsbD 1) := rfl
+
+theorem step_tag (s : State) (i : Inputs) :
+    (step s i).tag =
+      putMem s.tag (!i.reset && push s i) (slot s i) i.io_tag := rfl
+
+theorem step_sector (s : State) (i : Inputs) :
+    (step s i).sector =
+      putMem s.sector (!i.reset && push s i) (slot s i) (i.io_address.extractLsb' 4 28) := rfl
+
+theorem step_mask (s : State) (i : Inputs) :
+    (step s i).mask =
+      putMem s.mask (!i.reset && push s i && (i.io_wmask != 0#16)) (slot s i) i.io_wmask := rfl
+
+theorem step_payload (s : State) (i : Inputs) :
+    (step s i).payload =
+      putMem s.payload (!i.reset && push s i && (i.io_wmask != 0#16)) (slot s i) i.io_wdata := rfl
+
+theorem step_low_data (s : State) (i : Inputs) :
+    (step s i).low_data =
+      putMem s.low_data (!i.reset && i.io_r_valid && match_r s i && (!(testBit s.upper (r s i)))) (r s i) i.io_r_bits_data := rfl
+
+theorem step_high_data (s : State) (i : Inputs) :
+    (step s i).high_data =
+      putMem s.high_data (!i.reset && i.io_r_valid && match_r s i && (testBit s.upper (r s i))) (r s i) i.io_r_bits_data := rfl
+
+theorem step_reads (s : State) (i : Inputs) :
+    (step s i).reads =
+      putMem s.reads (!i.reset && push s i && (!(i.io_wmask != 0#16))) (s.read_tail.extractLsb' 0 @ptr@) (slot s i) := rfl
+
+theorem step_writes (s : State) (i : Inputs) :
+    (step s i).writes =
+      putMem s.writes (!i.reset && push s i && (i.io_wmask != 0#16)) (s.write_tail.extractLsb' 0 @ptr@) (slot s i) := rfl
+
+theorem step_read_tail (s : State) (i : Inputs) :
+    (step s i).read_tail =
+      if !i.reset && push s i && (!(i.io_wmask != 0#16)) then (s.read_tail + 1) else (if i.reset then 0 else s.read_tail) := rfl
+
+theorem step_write_tail (s : State) (i : Inputs) :
+    (step s i).write_tail =
+      if !i.reset && push s i && (i.io_wmask != 0#16) then (s.write_tail + 1) else (if i.reset then 0 else s.write_tail) := rfl
+
+theorem step_ar_head (s : State) (i : Inputs) :
+    (step s i).ar_head =
+      if !i.reset && (io_ar_valid s i && i.io_ar_ready) then (s.ar_head + 1) else (if i.reset then 0 else s.ar_head) := rfl
+
+theorem step_aw_head (s : State) (i : Inputs) :
+    (step s i).aw_head =
+      if !i.reset && (io_aw_valid s i && i.io_aw_ready) then (s.aw_head + 1) else (if i.reset then 0 else s.aw_head) := rfl
+
+theorem step_w_head (s : State) (i : Inputs) :
+    (step s i).w_head =
+      if !i.reset && (io_w_valid s i && i.io_w_ready) && s.second then (s.w_head + 1) else (if i.reset then 0 else s.w_head) := rfl
+
+theorem step_second (s : State) (i : Inputs) :
+    (step s i).second =
+      if !i.reset && (io_w_valid s i && i.io_w_ready) then (!s.second) else (if i.reset then false else s.second) := rfl
+
+theorem step_priority_mask (s : State) (i : Inputs) :
+    (step s i).priority_mask =
+      if !i.reset && io_resp_valid s i && i.io_resp_ready then (~~~((winner s i) ||| ((winner s i) - 1))) else (if i.reset then (-1) else s.priority_mask) := rfl
+
+theorem step_held (s : State) (i : Inputs) :
+    (step s i).held =
+      if !i.reset && io_resp_valid s i && i.io_resp_ready then 0 else (if !i.reset && io_resp_valid s i && !i.io_resp_ready then (winner s i) else (if i.reset then 0 else s.held)) := rfl

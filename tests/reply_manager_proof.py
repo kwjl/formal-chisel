@@ -1,5 +1,6 @@
 """Mutate the actual manager slot process and selected D assignments."""
 
+import json
 import os
 import re
 import subprocess
@@ -9,7 +10,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
-from reply_manager_proof import certificate
+from fabric_proof import FORMAL, check_wiring, module_proof
+
+
+def certificate(out):
+    binding = json.loads((FORMAL / "modules.json").read_text())["ReplyManager"]
+    return module_proof(out, "ReplyManager", binding)
 
 
 def local_proof(product, code):
@@ -22,7 +28,7 @@ def local_proof(product, code):
         slot
         + "\nnamespace NativeSystem.ReplyPath.ManagerRTL\nopen FabricRTL\n"
         + f"abbrev Id := {index}\n"
-        + code[code.index("set_option linter.") : code.index("private def silent")]
+        + code[code.index("def managerHW ") : code.index("private def silent")]
         + code[code.index("def sendD ") : code.index("end ManagerRTL")]
         + "end NativeSystem.ReplyPath.ManagerRTL\n"
     )
@@ -32,7 +38,34 @@ def check(product, temp):
     path = temp / "NativeFabric.sv"
     fabric = (product / path.name).read_text()
     path.write_text(fabric)
+    check_wiring(fabric)
     assert certificate(temp) == (product / "ReplyManager.lean").read_text()
+    # The transition and selector are translated whole, while their
+    # parent array indexes and acceptance pins are part of the wiring map.
+    for old, new in (
+        (".chosen_entry(entry == W'(t))", ".chosen_entry(entry != W'(t))"),
+        (".source(source[t])", ".source(source[0])"),
+        (
+            ".a_src(auto_buffer_out_a_bits_source[src])",
+            ".a_src(auto_buffer_out_a_bits_source[0])",
+        ),
+        (".source(source[d])", ".source(source[0])"),
+        (".idx(4'(d))", ".idx(4'(b))"),
+        (
+            ".out_sink(auto_buffer_out_d_bits_sink[h])",
+            ".out_sink(auto_buffer_out_d_bits_sink[0])",
+        ),
+    ):
+        assert fabric.count(old) == 1, old
+        try:
+            check_wiring(fabric.replace(old, new))
+        except ValueError as exc:
+            if "Unsupported NativeFabric wiring" not in str(exc):
+                raise
+        else:
+            raise AssertionError(f"accepted changed manager wiring at {old}")
+
+    # Bypass the wiring digest to test Lean against the mutated modules.
     binary = ROOT / ".tools/lean/bin/lean"
     src = temp / "Mutant.lean"
     for old, new, goal in [
@@ -42,18 +75,33 @@ def check(product, temp):
             "sample",
         ),
         (
-            "if (take && !clean_reply && entry == W'(t)) begin",
-            "if (take && !clean_reply && !(entry == W'(t))) begin",
+            "chosen_entry && !continuation",
+            "!chosen_entry && !continuation",
             "sample",
         ),
         (
-            "auto_buffer_out_d_bits_source[h] = source[d];",
-            "auto_buffer_out_d_bits_source[h] = source[d] ^ 4'h2;",
+            "if (!reset && take && !clean_reply && chosen_entry",
+            "if (take && !clean_reply && chosen_entry",
+            "tag_output",
+        ),
+        (
+            "assign source = source_q;",
+            "assign source = ~source_q;",
+            "tag_output",
+        ),
+        (
+            "assign out_source = source;",
+            "assign out_source = source ^ 4'h2;",
             "emitted",
         ),
         (
-            "auto_buffer_out_d_bits_sink[h] = acquire[d] ?",
-            "auto_buffer_out_d_bits_sink[h] = !acquire[d] ?",
+            "assign out_sink = acquire ?",
+            "assign out_sink = !acquire ?",
+            "emitted",
+        ),
+        (
+            "assign out_opcode = response;",
+            "assign out_opcode = response ^ 3'b001;",
             "emitted",
         ),
     ]:
@@ -88,7 +136,7 @@ def check(product, temp):
             raise AssertionError(
                 f"expected {goal} counterexample at {old}\n{msg[:1200]}"
             )
-    print("PASS BOOM manager capture, slot enable, D source and sink RTL mutations")
+    print("PASS BOOM manager capture, output and D fields, six parent wiring mutations")
 
 
 if __name__ == "__main__":

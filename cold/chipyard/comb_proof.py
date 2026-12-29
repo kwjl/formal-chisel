@@ -40,6 +40,10 @@ def extract(
     state: dict[str, int] | None = None,
     mlir: bool = False,
     watch_row: bool = False,
+    array_registers: bool = False,
+    indexed_arrays: bool = False,
+    slice: bool = False,
+    views=(),
     observe: bool = False,
     parameters: dict[str, int | str] | None = None,
     constants: bool = False,
@@ -61,6 +65,14 @@ def extract(
         cmd.append("--observe")
     if watch_row:
         cmd.append("--watch-row")
+    if array_registers:
+        cmd.append("--array-registers")
+    if indexed_arrays:
+        cmd.append("--indexed-arrays")
+    if slice:
+        cmd.append("--slice")
+    for label, args, results in views:
+        cmd.extend(["--view", label, _contract(args), _contract(results)])
     if mlir:
         cmd.append("--mlir")
     cmd.extend([top, name, "-"])

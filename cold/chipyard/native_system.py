@@ -731,7 +731,7 @@ theorem addresses_separate : Platform.Separate 32 addresses :=
 """
 
 
-FABRIC_PROOFS = {"Atomic.lean", "Directory.lean", "Fabric.lean", "Memory.lean",
+FABRIC_PROOFS = {"Atomic.lean", "Directory.lean", "Fabric.lean", "Memory.lean", "MemoryRTL.lean",
                  "Monitor.lean", "Transaction.lean", "Slot.lean", "Composition.lean",
                  "Ports.lean", "Ingress.lean", "Selection.lean", "Transfer.lean", "Progress.lean", "Routing.lean",
                  "AXILive.lean", "Network.lean", "Live.lean", "GrantOrder.lean"}
@@ -824,7 +824,7 @@ def _prove_fabric(inputs, lean, platform=None):
         # Network -> GrantOrder -> Collector -> Match -> Global is a long
         # serial path. Give its predecessors precedence over independent
         # leaves as soon as all their imports have been checked.
-        order = """Match Collector GrantOrder Network Routing Selection AXILive
+        order = """MemoryRTL Match Collector GrantOrder Network Routing Selection AXILive
                    Slot Memory Ports Transaction Fabric Directory Ingress Progress
                    Composition Transfer Permission Replay HazardBits ProbeBase
                    LoadMiss Load Snoop Buffers RVFI Cache Data Refill""".split()

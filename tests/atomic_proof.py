@@ -120,7 +120,7 @@ example (a b : BitVec 4) (en c : BitVec 1) :
     )
     check(out, certificate(out), expected)
     bridge.unlink()
-    manager.write_text(fabric.replace("lane_select[t] = base_q[3:2]", "lane_select[t] = base_q[4:3]"))
+    manager.write_text(fabric.replace("lane_select = base_q[3:2]", "lane_select = base_q[4:3]"))
     check(out, certificate(out), ("modified_correct",))
     manager.write_text(fabric.replace("payload_q[0] <= modified;", "payload_q[0] <= resp_data;"))
     expect_rejection(certificate, out)

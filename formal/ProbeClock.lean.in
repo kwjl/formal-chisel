@@ -116,7 +116,7 @@ private theorem probe_step (p : Probe.PState) (i : Probe.PInputs) (rst : i.reset
       (Probe.pOut p i).io_meta_write_bits_idx = Private.index p.req_address) ∧
     (p.state ≠ 0 → p.state ≤ 9 → ¬Probe.revoke p i → ¬(Probe.ack p i ∧ p.way_en = 0) →
       n.state ≠ 0 ∧ n.state ≤ 9 ∧ n.req_address = p.req_address) := by
-  dsimp only [Probe.pStep, Probe.pOut, Private.index, Probe.revoke, Probe.ack]
+  dsimp only [Probe.pStep, Probe.pStepHW, Probe.pOut, Probe.pOutHW, Private.index, Probe.revoke, Probe.ack]
   bv_decide -structures -fixedInt -enums
 
 def ends (c : Cache a) (t : Nat) :=

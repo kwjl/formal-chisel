@@ -33,28 +33,44 @@ def test(product, out):
     for name, src in modules(out).items():
         assert (product / name).read_text() == src, f"stale product {name}"
     dc = "BoomNonBlockingDCache"
-    for change in [
+    for message, change in [
         (
-            "BoomTile",
-            "(_lsu_io_dmem_s1_kill_0),\n    .io_lsu_",
-            "(_lsu_io_dmem_req_valid),\n    .io_lsu_",
+            "expected .io_lsu_s1_kill_0",
+            (
+                "BoomTile",
+                "(_lsu_io_dmem_s1_kill_0),\n    .io_lsu_",
+                "(_lsu_io_dmem_req_valid),\n    .io_lsu_",
+            ),
         ),
-        ("BoomMSHRFile", "(io_req_0_bits_tag_match),", "(io_req_0_valid),"),
         (
-            "LSU",
-            "io_dmem_req_valid = dmem_req_0_valid;",
-            "io_dmem_req_valid = ~dmem_req_0_valid;",
+            "undeclared slice register",
+            ("BoomMSHRFile", "(io_req_0_bits_tag_match),", "(io_req_0_valid),"),
         ),
     ]:
         path.write_text(edit(tile, *change))
         try:
             modules(out)
         except ValueError as err:
-            if not re.search("expected|changed BOOM LSU", str(err)):
+            if message not in str(err):
                 raise
         else:
             raise AssertionError("accepted incorrect pin " + change[1])
     faults = {
+        "request_valid": (
+            "LSU",
+            "io_dmem_req_valid = dmem_req_0_valid;",
+            "io_dmem_req_valid = ~dmem_req_0_valid;",
+        ),
+        "request_ready": (
+            dc,
+            "io_lsu_req_ready = io_lsu_req_ready_0;",
+            "io_lsu_req_ready = ~io_lsu_req_ready_0;",
+        ),
+        "all_lanes": (
+            "BoomMSHRFile",
+            "(io_req_0_bits_tag_match),",
+            "(~io_req_0_bits_tag_match),",
+        ),
         "kill_free": ("LSU", "REG_26 <= _GEN_916;", "REG_26 <= ~_GEN_916;"),
         "probe_valid": (
             dc,
@@ -116,4 +132,4 @@ if __name__ == "__main__":
     product = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build/products/boom64"
     with tempfile.TemporaryDirectory() as work:
         test(product, Path(work))
-    print("PASS BOOM synchronous tag sampling, wired LSU kill and six RTL mutations")
+    print("PASS BOOM synchronous tag sampling, wired LSU kill and eight RTL mutations")

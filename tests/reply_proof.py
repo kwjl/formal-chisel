@@ -1,5 +1,6 @@
 """Independent counterexamples for changed D source and E sink logic."""
 
+import json
 import os
 import re
 import subprocess
@@ -9,7 +10,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
-from reply_proof import certificate, modules
+from fabric_proof import FORMAL, module_proof
+
+
+def translate(folder, name):
+    binding = json.loads((FORMAL / "modules.json").read_text())[name]
+    return module_proof(folder, name, binding)
 
 
 def mutate(text, old, new):
@@ -22,16 +28,16 @@ def check(product, folder):
     path = folder / "BoomTile.sv"
     tile = (product / path.name).read_text()
     path.write_text(tile)
-    for name, code in modules(folder).items():
-        assert (product / name).read_text() == code
+    for name in ("ReplyA", "ReplyBits"):
+        assert (product / (name + ".lean")).read_text() == translate(folder, name)
     # This connection leaves no expression to translate. The extractor
     # must instead reject the mismatched instance pin.
     old = ".io_mem_finish_bits_sink        (_mshrs_1_io_mem_finish_bits_sink)"
     path.write_text(mutate(tile, old, old.replace("mshrs_1", "mshrs_2")))
     try:
-        certificate(folder)
+        translate(folder, "ReplyBits")
     except ValueError as exc:
-        if "expected .io_mem_finish_bits_sink" not in str(exc):
+        if "undriven observed wire" not in str(exc):
             raise
     else:
         raise AssertionError("swapped MSHR sink accepted")
@@ -81,10 +87,10 @@ scoped macro "slot_decide" : tactic =>
     ]:
         path.write_text(mutate(tile, old, new))
         if goal in ("issuedA", "unlocked"):
-            code = modules(folder)["ReplyA.lean"]
+            code = translate(folder, "ReplyA")
             code = header + code[code.index("def holdHW ") :]
         else:
-            code = certificate(folder)
+            code = translate(folder, "ReplyBits")
             code = (
                 header
                 + code[code.index("def ackHW ") : code.index("theorem counter_step")]

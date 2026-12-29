@@ -50,8 +50,13 @@ unsigned width(Type type) {
 }
 
 struct Options {
+  struct View { StringRef name, inputs, outputs; };
+  SmallVector<View> views;
   bool mlir = false;
   bool observe = false;
+  bool slice = false;
+  bool arrayRegisters = false;
+  bool indexedArrays = false;
   bool watchRow = false;
   std::optional<StringRef> select;
   std::vector<string> parameters;
@@ -70,8 +75,16 @@ struct Options {
       auto key = next();
       if (key == "--mlir")
         mlir = true;
+      else if (key == "--slice")
+        slice = true;
+      else if (key == "--view")
+        views.push_back({next(), next(), next()});
       else if (key == "--watch-row")
         watchRow = true;
+      else if (key == "--array-registers")
+        arrayRegisters = true;
+      else if (key == "--indexed-arrays")
+        indexedArrays = true;
       else if (key == "--select-ports")
         select = next();
       else if (key == "--parameter")
@@ -94,13 +107,22 @@ struct Options {
     if (n < argc)
       path = next();
     if (n != argc || top.empty() || (state && !transition))
-      fail("usage: circt-lean [--mlir] [--observe] [--watch-row] [--transition] [--inputs a:8,b:8] "
-           "[--outputs y:8] [--state q:8] Top leanName [file]");
-    if (name.empty() || !llvm::isAlpha(name.front()) ||
-        !llvm::all_of(name, [](char ch) { return llvm::isAlnum(ch) || ch == '_'; }))
-      fail("invalid Lean declaration name");
+      fail("usage: circt-lean [--mlir] [--slice] [--observe] [--watch-row] [--transition] [--inputs a:8,b:8] "
+           "[--array-registers] [--indexed-arrays] [--outputs y:8] [--state q:8] Top leanName [file]");
+    if (!views.empty() && !slice)
+      fail("additional views require --slice");
+    auto validate = [](StringRef s) {
+      if (s.empty() || !llvm::isAlpha(s.front()) ||
+          !llvm::all_of(s, [](char ch) { return llvm::isAlnum(ch) || ch == '_'; }))
+        fail("invalid Lean declaration name");
+    };
+    validate(name);
+    for (auto v : views)
+      validate(v.name);
   }
 };
+
+#include "slice.h"
 
 struct Port {
   StringRef name;
@@ -438,6 +460,13 @@ class Translation {
     unsigned total = width(store.getType());
     if (w >= 31 || !bits || total % bits || total / bits != (1u << w))
       fail("expected a power-of-two packed array with a full-width index");
+    if (opt.indexedArrays && isa<hw::ArrayType>(store.getType())) {
+      auto data = read(store), addr = read(index);
+      if (!update)
+        return data + " " + addr;
+      return "(fun (k : BitVec " + to_string(w) + ") => bif k == " + addr +
+             " then " + read(update) + " else " + data + " k)";
+    }
     string word = to_string(bits);
     if (w <= 3) {
       string table;
@@ -468,10 +497,30 @@ class Translation {
            size + " " + read(update) + ") <<< " + offset + ")";
   }
 
+  // An indexed state keeps each row symbolic. Do not silently coerce
+  // operations that observe the entire packed representation.
+  string leanType(Type type) {
+    if (opt.indexedArrays)
+      if (auto a = dyn_cast<hw::ArrayType>(type)) {
+        auto rows = a.getNumElements();
+        if (!isa<IntegerType>(a.getElementType()) || rows < 2 ||
+            !llvm::isPowerOf2_64(rows))
+          fail("indexed arrays require scalar rows and a power-of-two depth");
+        return "(BitVec " + to_string(llvm::Log2_64(rows)) + " → BitVec " +
+               to_string(width(a.getElementType())) + ")";
+      }
+    return "BitVec " + to_string(width(type));
+  }
+
   Term lower(Operation *op) {
     auto a = op->getOperands();
     Type type = op->getResult(0).getType();
     unsigned bits = width(type);
+    if (opt.indexedArrays &&
+        (isa<hw::ArrayType>(type) || llvm::any_of(op->getOperandTypes(),
+            [](Type t) { return isa<hw::ArrayType>(t); })) &&
+        !isa<hw::ArrayGetOp, hw::ArrayInjectOp, comb::MuxOp>(op))
+      fail("unsupported indexed array observation");
     if (isa<hw::BitcastOp>(op)) {
       if (bits != width(a[0].getType()))
         fail("packed bitcast width mismatch");
@@ -671,7 +720,7 @@ public:
         result += " × ";
         values += ", ";
       }
-      result += "BitVec " + to_string(width(v.getType()));
+      result += leanType(v.getType());
       values += text;
     };
     for (auto p : outputs)
@@ -683,7 +732,7 @@ public:
         auto id = refs.lookup(p.value).text;
         if (!used.contains(p.value))
           id = "_" + id;
-        header += "(" + id + " : BitVec " + to_string(width(p.value.getType())) + ") ";
+        header += "(" + id + " : " + leanType(p.value.getType()) + ") ";
       }
     return "def " + opt.name.str() + " " + header + ": " + result + " :=\n" +
            body + "  (" + values + ")\n";
@@ -727,9 +776,36 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
     PassManager pm(&ctx);
     populateVerilogToMoorePipeline(pm);
     populateMooreToCorePipeline(pm);
-    populateLlhdToCorePipeline(pm, {});
+    LlhdToCorePipelineOptions llhd;
+    llhd.detectMemories = !opt.arrayRegisters;
+    populateLlhdToCorePipeline(pm, llhd);
     if (failed(pm.run(*mod)))
       fail("cannot lower SystemVerilog");
+  }
+  if (opt.slice) {
+    // Keep the lowered parent immutable. Each slice owns a separate graph,
+    // so a cut in one view cannot become an assumption in another.
+    llvm::DenseMap<StringRef, string> unique;
+    string result;
+    auto emit = [&](const Options &view) {
+      OwningOpRef<ModuleOp> dst = ModuleOp::create(mod->getLoc());
+      HardwareSlice(*mod, view, *dst);
+      auto body = Translation(view).run(*dst);
+      auto [it, fresh] = unique.try_emplace(view.name, body);
+      if (fresh)
+        result += body;
+      else if (it->second != body)
+        fail("unequal hardware replicas for " + view.name);
+    };
+    emit(opt);
+    auto view = opt;
+    for (auto v : opt.views) {
+      view.name = v.name;
+      view.inputs = v.inputs;
+      view.outputs = v.outputs;
+      emit(view);
+    }
+    return result;
   }
   if (opt.observe)
     observeMemory(*mod, opt.top);

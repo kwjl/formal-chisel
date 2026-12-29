@@ -1,10 +1,10 @@
 # Lean 4 checks for the nonblocking Chipyard fabric
 
-A system using `NativeFabric` starts with **25 checked Lean sources**.
-One covers the platform, 18 cover the manager and memory path, and six
+A system using `NativeFabric` starts with **26 checked Lean sources**.
+One covers the platform, 19 cover the manager and memory path, and six
 cover the shared cache and its connections. Large BOOM v4 adds 39 for
 the private DCache and TileLink path, plus the shared retirement contract
-and a [whole-module ALU proof](Sail.md), giving **66 for BOOM-64**.
+and a [whole-module ALU proof](Sail.md), giving **67 for BOOM-64**.
 Big Rocket adds its own ALU proof. Each family contributes once. Linking
 `NativeAXI4TL.sv` adds `Bridge.lean` independently. Lean checks two-state
 projections of the configured RTL. These include safety through stalls
@@ -40,9 +40,34 @@ rejects unsupported dependencies. The following checks use that path.
 * [Permission](Permission.lean.in) uses the emitted metadata array
   and the three arbiters. `tag_readback` relates the clocked result to
   the selected row. Unobserved rows remain unconstrained.
+* [MemoryRTL](MemoryRTL.lean.in) checks the full linked AXI queue at its
+  configured depth. `AXI.Memory.memory_step` equates the 18 channel outputs
+  and 24 state elements with the [model](Memory.lean.in) used by the safety
+  and liveness proofs. Its row index is universally quantified. This covers
+  the whole table, including the reversal of ascending RTL array indices.
+* [Directory](Directory.lean.in) relates current targets and an arbitrary
+  next row of the 64-entry tag and owner table to the grant history model.
+  [Monitor](Monitor.lean.in) checks every request decision and the
+  registered LR/SC reservation. [AtomicRTL](AtomicRTL.lean.in) imports
+  the word and doubleword datapath. Request conflicts, admission, drain
+  and [D-channel source capture](ReplyManager.lean.in) also use linked
+  RTL modules.
+* [Replay](Replay.lean.in), [refill](Refill.lean.in), [data](Data.lean.in),
+  [probe](Probe.lean.in) and [tag sampling](Tag.lean.in) use typed views
+  of the BOOM hierarchy. The slice follows dependencies across instances
+  to declared inputs or named cuts. A register's current value and next
+  value are distinct. Replicated views sharing a Lean name must produce
+  identical functions after positional renaming. The parent is immutable
+  while each view is built. A selected cut is a proof input. Establishing
+  its driver requires another view, a wiring check or a stated assumption.
+* [A requests](ReplyA.lean.in) and [D/E transactions](ReplyBits.lean.in)
+  share these imports. `ReplyPath.links` checks the parent A and D fields,
+  E return path, four MSHR identifiers and each lane's grant pins.
+  The arbitration and sink capture theorems check the corresponding
+  transitions. The proof treats the unobserved inputs as arbitrary.
 
-Python still assembles checks and projects other logic, including the AXI
-queues, manager contexts, private data paths and outer wiring. The
+Python still assembles the graph and projects some manager contexts,
+ports, bridge logic, private paths and outer wiring. The
 [extraction boundary](#assumptions-and-limits) lists these dependencies.
 The Lean proofs concern the resulting functions. There is no independent
 proof of Slang, CIRCT or the translator itself.
@@ -295,7 +320,7 @@ import hashlib, json, os, subprocess, tempfile
 from pathlib import Path
 
 manifest = json.loads(Path("manifest.json").read_text())
-modules = """Platform Slot Directory Monitor Atomic Memory Fabric Transaction
+modules = """Platform Slot Directory Monitor Atomic Memory MemoryRTL Fabric Transaction
              Composition Transfer Ingress Ports Selection Routing Progress AXILive
              Network GrantOrder Live Cache CacheLink Wiring CacheLive Isolation Coherence""".split()
 tiles = json.loads(Path("fabric.json").read_text())["tiles"]
@@ -325,24 +350,26 @@ with tempfile.TemporaryDirectory() as work:
         )
     if "Global" in modules:
         audit = Path(work) / "Audit.lean"
-        names = ["AXI.Responses.response_step", "Cache.read_index", "Ingress.pins", "FabricRTL.Router.source_pin",
+        names = ["AXI.Memory.memory_step", "Directory.directory_step",
+                 "FabricRTL.reservation_outputs", "FabricRTL.decision_fields",
+                 "AXI.Responses.response_step", "Cache.read_index", "Ingress.pins", "FabricRTL.Router.source_pin",
                  "Buffers.packed_edge", "Buffers.buffer3_step", "Buffers.buffer4_step",
                  "Grants.broadcast", "Permission.tag_readback", "Global.coherence", "Global.exclusive_install", "Global.competing",
                  "Global.Links.latest", "Global.Links.recalled", "FabricRTL.GrantOrder.crossing",
                  "Hazard.revoke", "Visibility.handoff", "Refill.committed",
-                 "ProbeMatch.Path.sampled", "ReplyPath.Manager.source",
+                 "ProbeMatch.Path.sampled", "ReplyPath.links", "ReplyPath.Manager.source",
                  "ReplyPath.Path.request", "ReplyPath.Path.matching", "Tag.Clock.sample",
                  "Tag.Clock.hit", "TagLoad.history", "LoadMiss.DeviceTrace.uncached",
                  "LoadLSU.clocked", "LoadLSU.to_core", "Latest.load", "Latest.remote_load",
                  "CoreLoad.every", "LoadGrant.drain", "LoadGrant.every"]
-        audit.write_text("import LoadGrant\nimport BoomALU\nimport BufferGraph\n"
+        audit.write_text("import LoadGrant\nimport BoomALU\nimport BufferGraph\nimport MemoryRTL\n"
                          "#print axioms BoomALU.scalar\n#print axioms RVFI.load_result\n" +
                          "".join(f"#print axioms NativeSystem.{n}\n" for n in names))
         subprocess.run(["lean", audit], env=dict(os.environ, LEAN_PATH=work), check=True)
 PYTHON
 ```
 
-On BOOM-64 these 35 declarations report only `propext`,
+On BOOM-64 these 40 declarations report only `propext`,
 `Classical.choice`, `Quot.sound` and `Lean.ofReduceBool`. The last one
 reflects the native certificate checks used by `bv_decide`. The audit
 reports axioms. The theorem parameters, including the explicit `Links`
@@ -376,7 +403,7 @@ See [generator usage](../cold/chipyard/GENERATORS.md) and the
 | [Ports](Ports.lean.in), [Selection](Selection.lean.in) | Rotating B, invalidation, D and memory selectors hold stalled grants. `issue_phase` and `d_phase` establish selected slot eligibility across stalls, including D from COMPLETE through DELIVER. `progress` accounts for multibeat delivery and the memory bypass. |
 | [Slot](Slot.lean.in), [Fabric](Fabric.lean.in), [Directory](Directory.lean.in) | Slot transitions, snoop clearing and line exclusion. Two live A transactions cannot own one line. A same-line C writeback can overlap A only during collection or snoop. Directory lookup retains the prior grant target across arbitrary collisions until another grant for that line. |
 | [Progress](Progress.lean.in), [Network](Network.lean.in), [Live](Live.lean.in) | Phase and beat progress, `scheduled` and `exclusion` over connected slot projections, and conditional retirement. The manager derives memory readiness from the AXI path. |
-| [Memory](AXI.lean.in), [AXILive](AXILive.lean.in) | ID ownership, payload stability, AR/AW/W ring order, byte strobes and read assembly. A completed ID retires through the held rotating arbiter despite local-hit collisions. Under AXI fairness, `returns` proves eventual tagged response for each accepted command. |
+| [Memory](AXI.lean.in), [MemoryRTL](MemoryRTL.lean.in), [AXILive](AXILive.lean.in) | ID ownership, payload stability, AR/AW/W ring order, byte strobes and read assembly. A completed ID retires through the held rotating arbiter despite local-hit collisions. Under AXI fairness, `returns` proves eventual tagged response for each accepted command. |
 | [Cache](Cache.lean.in), [CacheLink](CacheLink.lean.in), [CacheLive](CacheLive.lean.in) | Reset, hit, store invalidation, aliasing and refill behavior for an arbitrary row. Every hit agrees with the byte image given valid refills. The linked response and memory transitions establish refill validity and `read_returns` under the response and fairness contracts. |
 | [Isolation](Isolation.lean.in), [Coherence](Coherence.lean.in) | `noninterference` excludes reuse of the pending tag or line through the return edge. `isolated` derives the cache response contract from manager exclusion, wiring and slave behavior. The final proofs connect A, the shared cache, AXI and D. |
 | [Transfer](Transfer.lean.in) | Checks collection and issue of a watched dirty sector, the progress of each requested read beat and the conditions for retiring grants. These checks can run in parallel with AXI verification. |
@@ -401,26 +428,23 @@ failed writes or faulty devices.
    the driver checks the linked inputs against the snapshots and requires
    each relevant RTL file exactly once. Lean uses a fresh module directory
    on every build. The product contains source certificates and hashes.
-2. [Manager extraction](../cold/chipyard/fabric_proof.py) projects a slot,
-   a snoop bit, a reservation and a result sector. It preserves old-state
-   reads and last-assignment priority. The
-   [port](../cold/chipyard/port_proof.py), [directory](../cold/chipyard/directory_proof.py),
-   [atomic](../cold/chipyard/atomic_proof.py) and optional
-   [bridge](../cold/chipyard/bridge_proof.py) extractors use the actual
-   winner logic and register updates. The [native translator](../cold/direct/circt-lean.cpp)
-   imports these projections through CIRCT in memory. It maps supported
-   HW, Comb and Seq operations to Lean bit vectors and Boolean controls.
-   It accepts complete modules for both ALUs and the clocked BOOM
-   `ForwardingAgeLogic`. The `LoadLSU.clocked` theorem relates both
-   current outputs and the next result to arbitrary previous registers.
+2. [Manager extraction](../cold/chipyard/fabric_proof.py) specializes
+   the [typed module contracts](modules.json) at the configured port and
+   queue widths. The [native translator](../cold/direct/circt-lean.cpp)
+   walks HW, Comb and Seq operations in memory. Python still projects
+   slot and result-sector logic, [ports](../cold/chipyard/port_proof.py)
+   and parts of the optional [bridge](../cold/chipyard/bridge_proof.py)
+   and [atomic adapter](../cold/chipyard/atomic_proof.py). These
+   projections must preserve old-state reads and last-assignment priority.
 3. [Typed memory translation](../cold/direct/observe.h) checks the emitted
    SRAM wrapper, asynchronous lookup and clocked writers. It projects one
    arbitrary column of the packed valid bits, retains the write index and
    data, and shares old state when lookup and watched rows alias. ROM and
-   device data remain inputs. The [AXI reader](../cold/chipyard/axi_proof.py)
-   directly parses the restricted clocked RTL of `NativeMemory.sv`,
-   including indexed arrays and ordered assignments. The response merger
-   is bound independently through the generic translator.
+   device data remain inputs. The [AXI helper](../cold/chipyard/axi_proof.py)
+   supplies geometry and assembles templates. CIRCT translates the complete
+   memory and response merger modules. Indexed arrays become functions
+   from bit-vector indices to rows. Partial indices, unsupported element
+   types and unmodeled changes of representation fail translation.
 4. [Wrapper extraction](../cold/chipyard/wiring_proof.py) resolves the
    named instances, the manager wildcard, clock and reset, pause gate,
    response mux, 23 AXI pins and 42 TL-C pins per BOOM instance. Unsupported
@@ -430,21 +454,17 @@ failed writes or faulty devices.
    connected system. A `System` pairs that execution with a manager circuit
    indexed by its exact AXI trace. `read_from_A`, `write_from_C` and
    `dirty_handoff` derive the command, result and cache links internally.
-5. The [buffer](../cold/chipyard/buffers_proof.py),
+5. The private checks specialize one shared BOOM v4 tile for all harts.
+   [Data](DataObserve.sv), [replay](ReplayObserve.sv) and
+   [tag](TagObserve.sv) harnesses provide observation points for typed
+   translation. [Probe](../cold/chipyard/probe_proof.py) assembles
+   related modules. The [tile binding](../cold/chipyard/tag_proof.py)
+   checks the outer LSU and DCache connections. Python remains involved
+   in [buffer links](../cold/chipyard/buffers_proof.py),
    [metadata](../cold/chipyard/permission_proof.py),
-   [probe](../cold/chipyard/probe_proof.py),
-   [interlock](../cold/chipyard/hazard_proof.py),
-   [refill](../cold/chipyard/refill_proof.py),
-   [RAM](../cold/chipyard/data_proof.py),
-   [manager source](../cold/chipyard/reply_manager_proof.py),
-   [tile transactions](../cold/chipyard/reply_proof.py),
-   [tag](../cold/chipyard/tag_proof.py),
-   [load](../cold/chipyard/load_proof.py) and
-   [replay](../cold/chipyard/replay_proof.py) extractors specialize the
-   BOOM v4 module definitions once for all harts sharing the tile. They
-   check replicated pin maps, SRAM shapes and writer priority before
-   projecting the logic. The controller proofs use the computed feedback
-   signals in their clock functions.
+   [interlocks](../cold/chipyard/hazard_proof.py) and
+   [load paths](../cold/chipyard/load_proof.py). The controller proofs
+   use the computed feedback signals in their clock functions.
 6. Lean checks bit-vector facts with `bv_decide` and uses induction and
    descending ranks for histories and unbounded executions. The trusted
    base includes the extractors, CIRCT, wrapper checks and Lean's native
@@ -487,6 +507,9 @@ failed writes or faulty devices.
   beat number to the requested offset still requires a common history.
   Store data, address matches, age, coverage, valid and kill inputs
   must represent the same instructions across the forwarding pipeline.
+  The tag path computes the two registered stages and checks the four
+  MSHR destinations. Its 76 comparator and speculation inputs remain
+  arbitrary, and a structural check binds the outer LSU and DCache pins.
   The proof does not derive the creation and lifetime of all these
   inputs, architectural retirement, or compliance with RVWMO.
 * **Client progress.** On a reset-free suffix, held B, invalidation and D

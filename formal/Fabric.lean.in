@@ -1,5 +1,14 @@
 namespace FabricRTL
-@definitions@
+@logic@
+
+-- One real conflict slot plus the reductions of all other conflict bits.
+def admissionHW (phase : BitVec 4) (evict : BitVec 1)
+    (base candidate release : BitVec 32) (hart src incoming busy a c ac cc room free
+    otherA otherC : BitVec 1) (op : BitVec 3) :=
+  let (aBlock, cBlock) := conflictHW phase evict base candidate release hart src incoming busy
+  let (aa, ca) := eligibleHW a c ac cc room free (aBlock ||| otherA) (cBlock ||| otherC) op
+  (aa, ca, drainHW phase evict base candidate)
+
 set_option maxHeartbeats 4000000
 set_option maxRecDepth 4096
 
@@ -96,7 +105,7 @@ def Shared (a b : Slot) (p q : Pins) : Prop :=
 
 theorem preserve (a b x y : Slot) (p q : Pins) (ha : Frame a p x) (hb : Frame b q y)
     (h : Safe a b) (hs : Shared a b p q) : Safe x y := by
-  unfold Shared Against admissionHW at hs
+  unfold Shared Against admissionHW conflictHW eligibleHW drainHW at hs
   unfold Frame at ha hb
   unfold Safe at h ⊢
   unfold Fresh at ha hb hs
@@ -127,7 +136,7 @@ theorem reduction (s : Slot) (addr : BitVec 32) (op : BitVec 3)
     (actual.1 = 1 → projected.1 = 1 ∧ room = 1 ∧
       (s.state_q ≠ 0 → s.eviction_q = 0 → hart = 1 → atm = 1 → busy = 0)) ∧
     (actual.2.1 = 1 → projected.2.1 = 1 ∧ (op ≠ 4 → free = 1)) := by
-  unfold admissionHW
+  unfold admissionHW conflictHW eligibleHW drainHW
   slot_decide
 
 end FabricRTL

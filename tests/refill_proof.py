@@ -1,5 +1,6 @@
 """Mutate the D to SRAM path and require localized Lean counterexamples."""
 
+import json
 import os
 import re
 import subprocess
@@ -9,9 +10,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
-from refill_proof import certificate
+from fabric_proof import FORMAL, module_proof
 
 from build import lean
+
+
+def certificate(out):
+    binding = json.loads((FORMAL / "modules.json").read_text())["Refill"]
+    return module_proof(out, "Refill", binding)
 
 
 def mutate(sv, name, before, after):
@@ -42,9 +48,7 @@ def check(product, out):
         try:
             certificate(out)
         except ValueError as exc:
-            if not re.search(
-                "nonuniform|changed packed|expected .io_lb_resp", str(exc)
-            ):
+            if not re.search("undeclared slice|replica|nonuniform", str(exc)):
                 raise
         else:
             raise AssertionError(f"bad refill accepted at {old}")

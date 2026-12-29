@@ -51,7 +51,8 @@ def certificate(out):
     # One watched request bit and one context. The D/E inputs here
     # are indexed by the context's owner. The B/I/D request bits use
     # the watched port, with "own" the hart comparison on D.
-    masks = constants + one(r"^  (localparam \[3:0\] FREE=[^;]+;)", sv) + "\n"
+    states = one(r"^  (localparam \[3:0\] FREE=[^;]+;)", sv.split("endmodule", 1)[0])
+    masks = constants + states + "\n"
     outputs = {}
     for net in (
         "free_slots[t]",
@@ -233,7 +234,7 @@ def certificate(out):
         wire(sv, "collecting"),
         [("[DEPTH-1:0] ", ""), ("c_collect[src]", "cc"), ("a_collect[src]", "ac")],
     )
-    control = constants + one(r"^  (localparam \[3:0\] FREE=[^;]+;)", sv) + "\n"
+    control = constants + states + "\n"
     control += "\n".join(
         wire(sv, k) for k in ("r", "matching_response", "c_ack", "clean_reply")
     )

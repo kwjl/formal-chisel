@@ -7,6 +7,7 @@ tag-matched D reply. Derive the arithmetic and dispatch from the actual
 RTL via CIRCT, then prove the architectural properties in Lean.
 """
 
+import json
 import re
 from pathlib import Path
 
@@ -32,57 +33,6 @@ def _check(src, *fragments):
     for fragment in fragments:
         if flat.count(fragment) != 1:
             raise ValueError(f"unexpected atomic datapath wiring at {fragment}")
-
-
-def alu(src):
-    body = _one(src, r"function automatic \[127:0\] modify\([^;]*;[\s\S]*?endfunction")
-    _check(
-        src,
-        "reg [31:0] base_q;",
-        "reg [3:0] state_q, size_q, source_q;",
-        "reg [5:0] atomic_op_q;",
-        "reg [127:0] payload_q [0:3];",
-        "reg [15:0] mask_q [0:3];",
-        "input wire [127:0] resp_data,",
-        "output wire [127:0] wdata,",
-        "output wire [15:0] wmask,",
-        "wire [1:0] lane_select [0:DEPTH-1];",
-        "wire [DEPTH-1:0] signed_word;",
-        "assign base[t] = base_q;",
-        "assign size[t] = size_q;",
-        "assign beat[t] = beat_q;",
-        "assign write_op[t] = write_op_q;",
-        "assign atomic_op[t] = atomic_op_q;",
-        "assign payload[4*t+u] = payload_q[u];",
-        "assign mask[4*t+u] = mask_q[u];",
-        "if (atomic_op_q[5] && !write_op_q && !resp_error) begin payload_q[0] <= modified;",
-        "if (resp_valid && matching_response && !write_op[r]) result[{r,beat[r]}] <= resp_data;",
-    )
-    lane = _one(src, r"assign lane_select\[t\] = ([^;]+);")
-    sign = _one(src, r"assign signed_word\[t\] = ([^;]+);")
-    expr = _one(src, r"wire \[127:0\] modified = ([^;]+);")
-    for lhs, rhs in (
-        ("payload[{r,2'b0}]", "operand"),
-        ("size[r]", "size_q"),
-        ("atomic_op[r]", "atomic_op_q"),
-        ("lane_select[r]", "lane_select"),
-        ("signed_word[r]", "signed_word"),
-    ):
-        expr = expr.replace(lhs, rhs)
-    rtl = f"""module AtomicALU(input wire [127:0] resp_data, operand, input wire [31:0] base_q,
-        input wire [3:0] size_q, input wire [5:0] atomic_op_q, output wire [127:0] modified);
-      {body}
-      wire [1:0] lane_select = {lane};
-      wire signed_word = {sign};
-      assign modified = {expr};
-    endmodule"""
-    return extract(
-        rtl,
-        "AtomicALU",
-        {"resp_data": 128, "operand": 128, "base_q": 32, "size_q": 4, "atomic_op_q": 6},
-        {"modified": 128},
-        "modified",
-    )
 
 
 def request(src):
@@ -247,16 +197,12 @@ theorem reply_correct : DecodesReply reply := by
 
 def certificate(out):
     proof = (FORMAL / "Atomic.lean").read_text().removeprefix("import Std")
-    proof += "\nnamespace AtomicRTL\n" + alu(_source(out / "NativeFabric.sv"))
-    proof += """
-set_option maxHeartbeats 2000000 in
-set_option maxRecDepth 8192 in
-theorem modified_correct : ImplementsALU modified := by
-  unfold ImplementsALU
-  intro old operand addr size op hsize halign
-  unfold modified masked architectural execute laneMask delta
-  bv_decide
-"""
+    from fabric_proof import check_wiring, module_proof
+    sv = check_wiring((out / "NativeFabric.sv").read_text())
+    _check(sv, "if (atomic_op_q[5] && !write_op_q && !resp_error) begin payload_q[0] <= modified;",
+           "if (resp_valid && matching_response && !write_op[r]) result[{r,beat[r]}] <= resp_data;")
+    binding = json.loads((FORMAL / "modules.json").read_text())["AtomicALU"]
+    proof += "\nnamespace AtomicRTL\n" + module_proof(out, "AtomicALU", binding)
     bridge = out / "NativeAXI4TL.sv"
     if bridge.is_file():
         proof += _bridge(_source(bridge))

@@ -18,7 +18,7 @@ private theorem pins (i : Replay.MInputs) (s : Replay.MState) (p : Hazard.HState
     (ok : i.grantack_valid = p.grantack_valid) (ctr : i.r_counter = p.r_counter) :
     (Replay.mOut s i).done = (ack p u old wire).2.2.2.2 ∧
     (Replay.mOut s i).finish = (ack p u old wire).2.2.1 := by
-  dsimp only [Replay.mOut,ack,ackHW]
+  dsimp only [Replay.mOut,Replay.mPortHW,ack,ackHW]
   slot_decide
 
 private theorem downLast (p : Hazard.HState) (u : Hazard.HInputs) (old wire : Sink)

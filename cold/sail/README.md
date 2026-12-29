@@ -43,7 +43,7 @@ afresh, in a temporary module directory under `build/sail/`.
 This path downloads generated definitions. It requires neither OCaml
 nor a local compiler for the Sail specification language. It compiles
 those definitions with Lean. The generated model and its runtime are
-external dependencies, not vendored source or pre-elaborated hardware.
+external dependencies kept separate from the generated hardware.
 
 ## What is checked
 
@@ -77,16 +77,13 @@ requires a successful read of the corresponding bytes.
 in each trace follow from prior base register writes and the instruction
 immediate. It requires that every base has a prior write or is x0.
 
-## Bounded ISA refinement
+## ISA refinement from program words
 
-[Sequence.lean](Sequence.lean) proves `SailBridge.Sequence.refine` by
-induction over retirement lists. [The regression](../../tests/sail_refinement.py)
-instantiates it for each CPU and workload in
-`build/rvfi/GeneratedCheck.lean`. Run `make verify-sail` to regenerate
-everything. With the mixed product and RVFI regression artifacts present,
-`python3 tests/sail_refinement.py` reruns just the composition and mutation
-checks. Run `cold/sail/setup.sh --lean cold/sail/Sequence.lean` for the
-general theorem alone.
+Run `make verify-sail` for the complete regression or
+`python3 tests/sail_refinement.py` after the mixed product and both RVFI
+simulation profiles have been generated. The latter checks the product
+manifest, re-translates the ALUs and checks their equivalence to the
+simulation ALUs. It emits six theorems in `build/rvfi/GeneratedCheck.lean`.
 
 | Workload | Retirements per core, including boot | What it exercises |
 | --- | ---: | --- |
@@ -95,70 +92,159 @@ general theorem alone.
 | Wrap | 166 | Forty store/load iterations, taken and untaken BNE, reused queue slots |
 
 For example, `BoomWrap_refines` has type
-`Refines BoomALU.alu programWrap RVFI.BoomWrap.rtl RVFI.BoomWrap.sail`.
-Each such theorem combines three different checks.
+`ProgramRefines BoomALU.alu programWrap RVFI.BoomWrap.rtl RVFI.BoomWrap.sail`.
+Each theorem combines four checks.
 
-1. The emitted ordered RVFI list equals the native Sail observation list.
-   Lean checks the length separately and checks every instruction against
-   the three-word boot ROM and the independent program image indexed by PC.
-2. Lean's `decide` checks a deterministic architectural replay, starting
-   at PC `0x10000` with zero integer registers and a zero data doubleword
-   at `0x80002000`. From just the instruction and current state, `predict`
-   computes register values, branches and memory effects. `matchesEffect`
-   checks all observed fields except order, which the shared contract checks.
-   `advance` applies the checked register and byte writes, preserving
-   unaffected bytes. The next retirement must have the predicted PC.
-   These finite checks require no hypotheses about Sail platform behavior.
-3. Given the platform conditions below, every accepted step runs the
-   corresponding generated Sail `execute_*` action successfully. It produces
-   exactly the state of a Sail register commit of the observed result after
-   the platform action. The same state is reached when the emitted core ALU
-   replaces the arithmetic in ADD, SUB, XOR, OR, AND and ADDI. Other
-   operations use the generated Sail action on both sides. `commit_eq`,
-   `read_eq` and `advance_registers` connect every index, including x0, to
-   Sail's concrete register map and propagate all 32 register values across
-   steps. Register operands are derived from that invariant.
+1. The ordered RVFI list equals the native Sail observation list.
+   Lean checks the length separately and compares each instruction with
+   the three-word ROM or the static program image indexed by PC.
+2. [Sequence](Sequence.lean) checks the observed effects independently
+   with Lean's `decide`. It starts at `0x10000` with zero integer registers
+   and a zero-initialized data memory. The upper 61 address bits select a
+   doubleword and the lower three select the byte lane. Stores preserve
+   unselected bytes and `untouched` proves every other doubleword is
+   unchanged. The replay predicts register values, jumps, branch outcomes,
+   addresses and memory bytes before using the checked event to advance.
+   These finite checks have no platform hypotheses.
+3. [Decode](Decode.lean) checks each static word with the actual generated
+   `ext_decode` (Sail's `encdec_backwards`) and `execute`. The proof
+   quantifies over every Sail state satisfying `Profile`. The
+   `sail_decode` tactic uses kernel reduction. Three shared monadic bind
+   factorizations avoid repeatedly checking the decoder's large residual
+   expression. Each factor includes an equality to the imported definition
+   proved by reflexivity. A changed instruction, earlier alias or changed
+   dispatch must still satisfy that equality and the word proof.
+4. [Execution](Execution.lean) executes the program without supplying
+   expected events to `step`. It reads the Sail PC, looks up the word,
+   calls the generated decoder and dispatcher, requires successful
+   retirement and advances PC from nextPC. `execute_trace` proves
+   agreement with all intermediate commits and the final register and PC
+   state. The product action replaces ADD, SUB, XOR, OR, AND and ADDI
+   arithmetic with the translated core ALU. The remaining operations use
+   Sail on both sides. The all-index read and write proofs cover x0 and
+   propagate all 32 integer registers.
 
-The local decoder also handles SLLI, AUIPC, BNE, JALR with destination x0,
-the terminal JAL x0,0, and naturally aligned integer loads and stores
-within that doubleword. Arithmetic and load destinations must be nonzero.
-Unsupported encodings or out-of-window accesses fail the replay. The
-negative tests change both observation lists identically. A wrong ADD,
-incorrect SD data, a stale LD consistent with its recorded register value,
-and an incorrect branch successor still pass list agreement. Lean proves
-each fails the independent replay. A changed program word fails fetch.
+Supported encodings include SLLI, AUIPC, BNE, JALR with destination x0,
+the terminal JAL x0,0, and naturally aligned integer loads and stores in
+addition to the six ALU instructions. New programs must pass both the
+replay and the word proofs. [Regression](Regression.lean) checks a wrong
+ADD/SUB decode, stale data from an adjacent doubleword and a spurious
+x0 write. Further tests mutate the two observed lists identically. Their
+agreement survives a bad ADD, wrong SD data, a stale LD and a wrong branch
+successor. Lean proves each fails architectural replay.
+
+### Arbitrary trace length and stuttering
+
+[Stuttering](Stuttering.lean) states the integration contract as
+`LocalMap`. A silent transition must preserve its architectural relation.
+An emitting transition must fetch the current image word, expose exactly
+its architectural effects and reestablish the relation. `Path.simulates`
+then relates every finite path to a run of the generated ISA model, one
+Sail instruction per event. It puts no fixed bound on clock cycles or
+retirements. The sparse-lane theorem below composes several such
+transitions per clock edge.
+
+A small two-instruction loop exercises this contract. `Loop.any_path`
+handles arbitrary stall placement. `Loop.arbitrary_length` constructs a
+path for every requested retirement count from any accumulator value.
+The generated decoder executes ADD x1,x1,x2 with x2=1 and BNE x2,x0,-4.
+The projected counter uses each emitted core ALU for both the event data
+and the next value. This is an ALU-level instance. Establishing the
+local obligations for all cycles of a BOOM or Rocket tile remains open.
+The generated `*_boot` proofs separately execute the first four events of
+every real trace, including the ROM jump and AUIPC, from a constructed
+Sail state with no memory, fetch, jump or register hypotheses.
+
+To check the generic proofs without product files, run
+
+```sh
+cold/sail/setup.sh --lean cold/sail/Regression.lean \
+  cold/sail/Sequence.lean cold/sail/Decode.lean cold/sail/MachineState.lean \
+  cold/sail/Execution.lean cold/sail/Stuttering.lean
+```
+
+### Sparse retirement and 64-bit order
+
+[Cycles.simulates](Lanes.lean) lifts `Path.simulates` to a list of physical
+clock edges. A packet carries three raw payloads and three valid bits.
+The BOOM monitor uses the ROB architectural-valid bits. Rocket drives
+only lane zero from `csr_io_retire`. The proof discards invalid payloads
+and concatenates active events in increasing lane order. A zero mask can
+account for an internal step that leaves the architectural state unchanged.
+
+The `ClockMap` interface requires two local hardware facts.
+
+* `tapped` connects the three sampled order fields when valid and the
+  next counter register to the outputs of the translated `RVFIOrder.dut`.
+* `split` supplies two intermediate states for each physical edge. Every
+  valid slot must emit its payload through the local edge relation. Each
+  hole either preserves state or takes a silent step. This includes the
+  obligation to expose the effects of earlier lanes to later lanes.
+
+`Tapped.ranked` derives the ranks from `RVFIOrder.ranks`. For every
+zero-based position `i` in the flattened list it proves
+`order = (initialCount + i) mod 2^64`. The final counter advances by
+exactly the list length modulo 2^64. A reset ends the interval.
+`reset_counter` proves the next count is zero for any prior count and
+mask. For example, mask `101` starting at 2^64−1 assigns that rank to
+lane 0, skips lane 1, assigns zero to lane 2 and leaves the counter at one.
+The finite trace checker still uses contiguous, zero-based natural order.
+Its simulation limits keep it far below hardware wraparound.
+
+[PacketLoop](PacketLoop.lean) constructs an instance from the ADD/BNE
+loop for every list of masks, including stalls and holes.
+[PacketChecks](PacketChecks.lean) instantiates the BOOM and Rocket
+product ALUs, checks the Rocket single-lane restriction, and rejects
+duplicate or skipped wraparound ranks and a wrong terminal count.
+`python3 tests/sail_refinement.py` checks these with the translated
+hardware orderer. The whole-tile obligations still include `ClockMap`,
+`LocalMap` and the memory conditions below.
 
 ### Platform conditions and remaining proof obligations
 
-The instruction-action theorem quantifies over any starting Sail state
-with matching zero registers and any inter-instruction fetch function
-satisfying `Ready`. `Control` requires the architectural PC and link PC
-to be set correctly and the landing-pad update to be inert. `Platform`
-requires successful generated virtual reads of the independently computed
-bytes, successful writes of the computed payload, and successful
-`jump_to` on predicted targets. Those platform operations and the fetch
-transition must preserve integer registers. The theorem carries the same
-Sail state between instructions through that fetch function. It does
-not construct a full platform instance satisfying these assumptions.
+[MachineState](MachineState.lean) constructs a Sail register map for any
+architectural register file with x0=0. The profile uses machine privilege,
+mseccfg=0 and misa.C=1. It proves the landing-pad update is inert, proves
+the generated `jump_to` succeeds for even targets, and advances the
+architectural and link PCs using Sail register operations. The proof uses
+an immutable program image and a separate architectural data memory.
+It does not simulate instruction-side translation or self-modifying code.
 
-The proof starts at decoded instruction bodies. Full Sail fetch/decode,
-precise exceptions, RTL decode and operand selection, virtual translation,
-the RVFI observation wiring and cross-hart freshness remain separate
-obligations. These six bounded executions do not establish behavior on
-arbitrary programs or a whole-core simulation invariant over RTL cycles.
-See [the fabric proof boundaries](../../formal/Fabric.md#assumptions-and-limits).
+For data accesses, `MemoryReady` requires successful generated virtual
+reads returning the independently predicted bytes, successful writes of
+the source payload, and preservation of the integer registers, CSR
+profile and nextPC by these memory operations. These hypotheses remain
+open for the six full traces. `pure_ready` eliminates them on
+memory-free paths. The concrete starting state witnesses the CSR and
+register assumptions. Its platform memory starts empty. A concrete
+virtual memory refinement would need to supply the backing store, access
+permissions and address translation.
 
-The bridge prints its axiom dependencies on every run. The generic ALU
-theorems and `load_value` use only `propext`, `Classical.choice` and
-`Quot.sound`. Through the generated virtual memory model, the load
-and store steps also mention `plat_term_write`,
-`sys_enable_experimental_extensions`, and respectively
-`load_reservation` or `match_reservation`. These come from the model's
-external platform declarations. Instantiating the generic ALU theorems
-with RTL lemmas additionally uses the printed native `bv_decide` axioms
-of the corresponding ALU certificate. The general sequence theorem
-carries both sets of platform declarations. The trace replay uses kernel
-reduction without a native decision axiom.
+Full ISA coverage, precise exceptions, asynchronous events, pipelined
+RTL decode and operand selection, virtual translation, RVFI observation
+wiring and cross-hart freshness remain separate obligations. See the
+[fabric proof boundaries](../../formal/Fabric.md#assumptions-and-limits).
+
+To validate a new two-instruction image against the pinned decoder, load
+`Execution` and supply the words directly. The tactic also checks the
+three ROM words.
+
+```lean
+import Execution
+open SailBridge.Sequence
+
+def increment : Image := [0x00108093, 0x0000006f]
+example : DecodedImage increment := by sail_image increment
+```
+
+The general bridge prints its axiom dependencies. The integer equations
+use standard Lean axioms. The original load/store lemmas also depend on
+the external platform declarations for reservations, configuration and
+terminal writes. Referencing the full generated dispatcher additionally
+brings in external floating-point and other model declarations, including
+branches unused by these integer programs. Core specializations also use
+the printed native `bv_decide` axioms of their ALU certificates. The
+word-specific decoder proofs and finite replay use kernel reduction.
 
 ## Composing a generated proof
 

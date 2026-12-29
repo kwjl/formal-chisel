@@ -93,6 +93,7 @@ def bits(names):
 
 
 def declarations(sv):
+    sv = sv.split("\nmodule NativeWinners #(", 1)[0]
     return (
         "\n".join(
             one(r"^  (localparam \[\d+:0\] " + k + r"=[^;]+;)", sv)
@@ -100,106 +101,6 @@ def declarations(sv):
         )
         + "\n"
     )
-
-
-def monitor(sv):
-    regs = {"reservations_q": 1, "reserved_addr_q": 32, "reserved_size_q": 4}
-    inputs = {
-        **regs,
-        **bits("reset take continuation clean_reply own is_c"),
-        "op": 3,
-        "at": 6,
-        "addr": 32,
-        "sz": 4,
-        **bits("resp_valid matching_response resp_error resp_own"),
-        "resp_op": 6,
-        "resp_addr": 32,
-        "resp_size": 4,
-        "reservations_src": 1,
-        "reserved_addr_src": 32,
-        "reserved_size_src": 4,
-    }
-    body = declarations(sv) + "\n".join(
-        wire(sv, k)
-        for k in ("grant", "store", "sc_pass", "sc_fail", "mutate", "new_request")
-    )
-    body += "\n" + next_state(process(sv, "monitors"), regs)
-    body = replace(
-        body,
-        [
-            (f"{name}[src]", name + "_src")
-            for name in ("reservations", "reserved_addr", "reserved_size")
-        ]
-        + [
-            ("aw[h]", "own"),
-            ("hart[r] == H'(h)", "resp_own"),
-            ("atomic_op[r]", "resp_op"),
-            ("base[r]", "resp_addr"),
-            ("size[r]", "resp_size"),
-        ],
-    )
-    body += "assign pass_out = sc_pass;\nassign mutate_out = mutate;\n"
-    return cone(
-        "monitorHW",
-        inputs,
-        {"n_" + k: w for k, w in regs.items()} | bits("pass_out mutate_out"),
-        body,
-    )
-
-
-def admission(sv):
-    inputs = {
-        "phase": 4,
-        "evict": 1,
-        "base_addr": 32,
-        "candidate": 32,
-        "release_addr": 32,
-        **bits(
-            "same_hart same_source incoming_atomic busy_atomic a_valid c_valid a_cont c_cont room any_free other_a other_c"
-        ),
-        "c_op": 3,
-    }
-    a = equation(sv, "conflict[t]")
-    c = equation(sv, "c_conflict[t]")
-    elig_a = equation(sv, "a_eligible[h]")
-    elig_c = equation(sv, "c_eligible[h]")
-    stalled = equation(sv, "stalled_by_c[t][u]")
-    body = (
-        declarations(sv)
-        + f"""
-  wire a_block = {a};
-  wire c_block = {c};
-  assign allow_a = {elig_a};
-  assign allow_c = {elig_c};
-  assign drain = {stalled};
-"""
-    )
-    body = replace(
-        body,
-        [
-            ("state[t]", "phase"),
-            ("eviction[t]", "evict"),
-            ("base[t]", "base_addr"),
-            ("line[t] == line[u]", "candidate[31:6] == base_addr[31:6]"),
-            ("state[u]", "phase"),
-            ("eviction[u]", "evict"),
-            ("line[t]", "base_addr[31:6]"),
-            ("hart[t] == H'(h)", "same_hart"),
-            ("source[t] == auto_buffer_out_a_bits_source[h]", "same_source"),
-            ("cpu_atomic[h] != 0", "incoming_atomic"),
-            ("atomic_op[t] != 0", "busy_atomic"),
-            ("|conflict", "(a_block || other_a)"),
-            ("|c_conflict", "(c_block || other_c)"),
-            ("|a_collect[h]", "a_cont"),
-            ("|c_collect[h]", "c_cont"),
-            ("|free_slots[DEPTH-2:0]", "room"),
-            ("|free_slots", "any_free"),
-            ("auto_buffer_out_a_valid[h]", "a_valid"),
-            ("auto_buffer_out_c_valid[h]", "c_valid"),
-            ("auto_buffer_out_c_bits_opcode[h]", "c_op"),
-        ],
-    )
-    return cone("admissionHW", inputs, bits("allow_a allow_c drain"), body)
 
 
 REGS = {
@@ -261,7 +162,7 @@ def slot(sv):
             "end_beat",
         )
     )
-    body += "\n" + next_state(block, REGS, ("source_q", "hart_q"), watch="lane")
+    body += "\n" + next_state(block, REGS, ("hart_q",), watch="lane")
     return cone(
         "slotHW",
         REGS | INPUTS | {"lane": 2},
@@ -355,7 +256,7 @@ def sector(sv):
             ("write_op[m]", "wr"),
             ("base[m]", "base_addr"),
             ("beat[m]", "beat_num"),
-            ("response[d]", "reply"),
+            ("auto_buffer_out_d_bits_opcode[h]", "reply"),
             ("denied[d]", "error"),
             ("d_active[h]", "active"),
             ("exclusive[d]", "exclusive"),
@@ -375,21 +276,11 @@ def wiring_digest(sv):
     sv = sv.split("\nmodule NativeWinners #(", 1)[0]
     fragments = [
         process(sv, "contexts"),
-        process(sv, "monitors"),
         result_block(sv),
-        one(r"^      (if \([^\n]+\) begin\n        known\[.*?^      end)$", sv),
-        one(r"^  (function automatic \[127:0\] modify\(.*?^  endfunction)", sv),
     ]
     fragments += [
         wire(sv, k)
         for k in (
-            "idx",
-            "hit",
-            "targets",
-            "sc_pass",
-            "sc_fail",
-            "mutate",
-            "modified",
             "invalid_atomic",
             "end_beat",
         )
@@ -402,11 +293,6 @@ def wiring_digest(sv):
         "i_req[t]",
         "d_req[t]",
         "snooped[h]",
-        "conflict[t]",
-        "c_conflict[t]",
-        "a_eligible[h]",
-        "c_eligible[h]",
-        "stalled_by_c[t][u]",
         "auto_buffer_out_d_bits_data[h]",
         "cpu_exokay[h]",
         "wmask",
@@ -439,8 +325,10 @@ def wiring_digest(sv):
     )
     for name in ("delivering", "selected", "ack"):
         fragments.append(one(r"^      (wire " + name + r" = [^;]+;)", sv))
-    # Preserve ignored tag writes as part of the wiring contract.
-    kept = re.findall(r"\b(?:hart_q|source_q)\s*<=\s*[^;]+;", fragments[0])
+    # Preserve the ignored hart write. The source tag and D fields
+    # are wired before NativeWinners, so this digest pins their instance
+    # arguments and guards even for products without BOOM reply proofs.
+    kept = re.findall(r"\bhart_q\s*<=\s*[^;]+;", fragments[0])
     skeleton = replace(
         sv, [(fragment, f"<cone{i}>") for i, fragment in enumerate(fragments)]
     )
@@ -449,27 +337,31 @@ def wiring_digest(sv):
     ).hexdigest()
 
 
+def check_wiring(source):
+    sv = re.sub(r"//[^\n]*", "", source)
+    if wiring_digest(sv) != "999fea5a3aab803982b6d359743dae3437ea4f84ff04d363803340a9a6f42f64":
+        raise ValueError("Unsupported NativeFabric wiring or indexed projection")
+    return sv
+
+
 def certificates(out):
     """Reconstruct the Lean modules from the linked primitives."""
     import atomic_proof
     import axi_proof
     import bridge_proof
-    import directory_proof
     import port_proof
 
-    def proof(code):
-        return "import Std\nnamespace NativeSystem\n" + code + "\nend NativeSystem\n"
+    bindings = json.loads((FORMAL / "modules.json").read_text())
+
+    def proof(code, base="Std.Tactic.BVDecide"):
+        return f"import {base}\nnamespace NativeSystem\n" + code + "\nend NativeSystem\n"
 
     def manager(name, code):
         template = (FORMAL / (name + ".lean.in")).read_text()
-        return proof(template.replace("@definitions@", code))
+        return proof(template.replace("@definitions@", code),
+                     "Std.Tactic.BVDecide" if name == "Slot" else "Slot")
 
-    sv = re.sub(r"//[^\n]*", "", (out / "NativeFabric.sv").read_text())
-    if (
-        wiring_digest(sv)
-        != "62893f7517c58488a230e3222b854f6eb615ce89f04ff974cd12ba697844ec81"
-    ):
-        raise ValueError("Unsupported NativeFabric wiring or indexed projection")
+    sv = check_wiring((out / "NativeFabric.sv").read_text())
     bus = json.loads((out / "fabric.json").read_text())
     n = len(bus["tiles"])
     depth = bus["transactions"]
@@ -499,26 +391,23 @@ def certificates(out):
         )
     }
     # Each large cone group launches several independent CIRCT imports.
-    # Overlap those with the single-cone projections and the AXI parser.
+    # Overlap those with the single-cone projections and AXI transition translation.
     with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = {}
         if (out / "NativeAXI4TL.sv").is_file():
             jobs["Bridge.lean"] = pool.submit(bridge_proof.certificate, out)
         jobs["Ports.lean"] = pool.submit(port_proof.certificate, out)
-        directory = pool.submit(directory_proof.certificate, out)
+        jobs["MemoryRTL.lean"] = pool.submit(axi_proof.refinement, out)
+        directory = pool.submit(directory_obligation, out)
         atomic = pool.submit(atomic_proof.certificate, out)
         jobs["Ingress.lean"] = pool.submit(ingress_obligation, out)
         proofs.update(
             {
                 "Slot.lean": manager("Slot", transitions(sv)),
-                "Transaction.lean": manager("Transaction", sector(sv)).replace(
-                    "import Std", "import Slot", 1
-                ),
-                "Fabric.lean": manager("Fabric", admission(sv)).replace(
-                    "import Std", "import Slot", 1
-                ),
+                "Transaction.lean": manager("Transaction", sector(sv)),
+                "Fabric.lean": proof(module_proof(out, "Admission", bindings["Admission"]), "Slot"),
                 "Memory.lean": proof(axi_proof.certificate(out)),
-                "Monitor.lean": manager("Monitor", monitor(sv)),
+                "Monitor.lean": proof(module_proof(out, "Monitor", bindings["Monitor"])),
                 "Directory.lean": proof(directory.result()),
                 "Atomic.lean": proof(atomic.result()),
             }
@@ -527,26 +416,127 @@ def certificates(out):
     return proofs
 
 
-def module_proof(out, name, binding, mixed=False, *, params=None):
-    """Bind a complete source module and check the observed typed interface."""
-    params = params or {}
+def view_groups(binding, mixed, params):
+    # A group has one lowered parent and independent cut sets. Do not
+    # duplicate the 13 MiB BOOM import for each reservation station.
+    groups = {}
+    names = set()
+    for view in binding.get("views", [binding]):
+        count = view.get("repeat", 1)
+        if type(count) is not int or not 1 <= count <= 1024 or (count > 1 and not view.get("slice")):
+            raise ValueError("invalid hardware replica count")
+        top = view.get("mixed_top", view["top"]) if mixed else view["top"]
+        function = view.get("function", "dut")
+        if function in names:
+            raise ValueError(f"duplicate view {function}")
+        names.add(function)
+        if count > 1 and not any("{i}" in k for k in view["outputs"]):
+            raise ValueError("replicas must select distinct outputs")
+        for i in range(count):
+            def widths(ports):
+                resolved = {k.replace("{i}", str(i)): params[w] if isinstance(w, str) else w
+                            for k, w in ports.items()}
+                if len(resolved) != len(ports):
+                    raise ValueError("duplicate hardware pin after replica expansion")
+                return resolved
 
-    def widths(ports):
-        return {pin: params[w] if isinstance(w, str) else w for pin, w in ports.items()}
+            args = function, widths(view["inputs"]), widths(view["outputs"])
+            opts = dict(
+                state=widths(view["state"]) if "state" in view else None,
+                watch_row=view.get("watchRow", False),
+                array_registers=view.get("arrayRegisters", False),
+                indexed_arrays=view.get("indexedArrays", False),
+                slice=view.get("slice", False),
+                observe=view.get("observe", False), constants=view.get("constants", False),
+                parameters=widths(view.get("parameters", {})),
+            )
+            if opts["slice"]:
+                key = top, json.dumps(opts, sort_keys=True)
+            else:
+                key = top, len(groups)
+            groups.setdefault(key, (opts, []))[1].append(args)
 
-    top = binding.get("mixed_top", binding["top"]) if mixed else binding["top"]
-    logic = extract(
-        (out / binding["file"]).read_text(), top, widths(binding["inputs"]),
-        widths(binding["outputs"]), binding.get("function", "dut"),
-        state=widths(binding["state"]) if "state" in binding else None,
-        observe=binding.get("observe", False), constants=binding.get("constants", False),
-        parameters=widths(binding.get("parameters", {})),
-    )
+    return groups
+
+
+def render_proof(name, binding, params, logic):
     template = (FORMAL / binding["template"]).read_text()
+    if template.count("@logic@") != 1 or not logic.strip():
+        raise ValueError(f"expected exactly one nonempty RTL binding for {name}")
     for key, value in params.items():
         template = template.replace(f"@{key}@", str(value))
     return (template.replace("@namespace@", name).replace("@result@", binding.get("result", ""))
             .replace("@logic@", logic))
+
+
+def module_batch(out, bindings, mixed=False, *, params=None):
+    """Lower identical parents once within a single immutable RTL snapshot."""
+    params = params or {}
+    files = {binding["file"] for binding in bindings.values()}
+    if len(files) != 1:
+        raise ValueError("a translation batch must have one source file")
+    sv = (out / files.pop()).read_text()
+    harnesses = dict.fromkeys(b["harness"] for b in bindings.values() if "harness" in b)
+    for path in harnesses:
+        harness = (FORMAL / path).resolve()
+        if not harness.is_relative_to(FORMAL) or harness.suffix != ".sv":
+            raise ValueError("expected a verification harness in formal/")
+        sv += "\n" + harness.read_text()
+
+    batches = {}
+    declarations = {name: [] for name in bindings}
+    for name, binding in bindings.items():
+        for (top, key), (opts, ports) in view_groups(binding, mixed, params).items():
+            group = declarations[name]
+            index = len(group)
+            group.append(None)
+            # Only slices of the same lowered design can share a translation.
+            batch = (top, key, None if opts["slice"] else name)
+            batches.setdefault(batch, (opts, []))[1].append((group, index, ports))
+
+    for (top, _, _), (opts, spans) in batches.items():
+        (fn, inputs, outputs), *peers = [p for _, _, ports in spans for p in ports]
+        code = extract(sv, top, inputs, outputs, fn, views=peers, **opts)
+        if len(spans) == 1:
+            group, index, _ = spans[0]
+            group[index] = code
+            continue
+        # Frame the translator's definitions without interpreting their bodies.
+        # Replicas within one contract have already been compared by circt-lean.
+        blocks = re.split(r"(?=^def )", code, flags=re.MULTILINE)
+        labels = [list(dict.fromkeys(p[0] for p in ports)) for _, _, ports in spans]
+        expected = [fn for names in labels for fn in names]
+        if (blocks[0] or len(expected) != len(blocks) - 1 or
+                any(not part.startswith(f"def {fn} ") for part, fn in zip(blocks[1:], expected))):
+            raise ValueError("unexpected declaration sequence in shared translation")
+        first = 1
+        for (group, index, _), names in zip(spans, labels, strict=True):
+            group[index] = "".join(blocks[first:first + len(names)])
+            first += len(names)
+    return {name: render_proof(name, binding, params, "\n".join(declarations[name]))
+            for name, binding in bindings.items()}
+
+
+def module_proof(out, name, binding, mixed=False, *, params=None):
+    """Bind a complete source module and check the observed typed interface."""
+    return module_batch(out, {name: binding}, mixed, params=params)[name]
+
+
+def private_batch(out, bindings, mixed):
+    import probe_proof
+
+    result = module_batch(out, bindings, mixed)
+    branches = probe_proof.split_modules(result.pop("ProbeBase"))
+    return {name + ".lean": code for name, code in result.items()} | branches
+
+
+def directory_obligation(out):
+    n = len(json.loads((out / "fabric.json").read_text())["tiles"])
+    if not 1 <= n <= 64:
+        raise ValueError("unsupported directory geometry")
+    h = max(1, (n - 1).bit_length())
+    binding = json.loads((FORMAL / "modules.json").read_text())["Directory"]
+    return module_proof(out, "Directory", binding, params=dict(n=n, h=h, ownerBits=h * 64))
 
 
 def ingress_obligation(out):
@@ -583,22 +573,12 @@ def cache_certificates(out, *, extracted=None):
     jobs = {"Cache.lean": cache_obligation, "Wiring.lean": wiring_proof.certificate}
     if "boom" in bus["tiles"]:
         import buffers_proof
-        import data_proof
         import hazard_proof
         import load_proof
         import permission_proof
-        import probe_proof
-        import refill_proof
-        import replay_proof
-        import reply_manager_proof
-        import reply_proof
         import tag_proof
         jobs.update({
-            "ReplyManager.lean": reply_manager_proof.certificate,
             "Permission.lean": permission_proof.certificate,
-            "Data.lean": data_proof.certificate,
-            "Replay.lean": replay_proof.certificate,
-            "Refill.lean": refill_proof.certificate,
             "Load.lean": load_proof.certificate,
             "LoadMiss.lean": load_proof.miss,
             "LoadLSU.lean": load_proof.lsu,
@@ -613,10 +593,17 @@ def cache_certificates(out, *, extracted=None):
     if "boom" in bus["tiles"]:
         executor = getattr(concurrent.futures, "InterpreterPoolExecutor", executor)
     with executor(max_workers=min(6, len(jobs))) as pool:
-        results = {pool.submit(f, out): name for name, f in jobs.items()}
-        proofs = {}
+        # Start the largest hierarchical slice before short leaf projections.
+        results = {}
         bindings = json.loads((FORMAL / "modules.json").read_text())
         mixed = {"boom", "rocket"}.issubset(bus["tiles"])
+        if "boom" in bus["tiles"]:
+            results[pool.submit(tag_proof.modules, out)] = None
+            private = {k: bindings.pop(k) for k in
+                       ("ProbeBase", "Refill", "Data", "Replay", "ReplyBits", "ReplyA")}
+            results[pool.submit(private_batch, out, private, mixed)] = None
+        results.update({pool.submit(f, out): name for name, f in jobs.items()})
+        proofs = {}
         for name, binding in bindings.items():
             if binding.get("tile") in bus["tiles"]:
                 results[pool.submit(module_proof, out, name, binding, mixed)] = name + ".lean"
@@ -625,10 +612,7 @@ def cache_certificates(out, *, extracted=None):
             if extracted:
                 extracted("RVFI.lean", proofs["RVFI.lean"])
             results[pool.submit(hazard_proof.modules, out)] = None
-            results[pool.submit(probe_proof.modules, out)] = None
-            results[pool.submit(tag_proof.modules, out)] = None
-            results[pool.submit(reply_proof.modules, out)] = None
-            for name in ("Flights.lean", "Transit.lean", "ProbeClock.lean", "Global.lean", "Visibility.lean",
+            for name in ("ReplyRoute.lean", "ReplyOrder.lean", "Reply.lean", "Flights.lean", "Transit.lean", "ProbeClock.lean", "Global.lean", "Visibility.lean",
                          "Snoop.lean", "Collector.lean", "Match.lean", "Latest.lean", "CoreLoad.lean", "LoadGrant.lean",
                          "Private.lean", "Eviction.lean"):
                 proofs[name] = (FORMAL / (name + ".in")).read_text()

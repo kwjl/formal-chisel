@@ -117,7 +117,7 @@ private theorem conflict (s : Slot) (p : Pins) (a0 : p.is_c = 0)
       (p.is_c = 1 ∧ p.op ≠ 4 ∧ (admissionHW s.state_q s.eviction_q s.base_q p.addr p.addr
           0 0 0 0 1 1 0 0 1 1 0 0 p.op).2.1 = 1)))
     (busy : s.state_q ≠ 0) : line p.addr ≠ line s.base_q := by
-  unfold admissionHW at check
+  unfold admissionHW conflictHW eligibleHW drainHW at check
   unfold line
   slot_decide
 

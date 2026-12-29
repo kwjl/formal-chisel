@@ -1,13 +1,15 @@
 # Checking BOOM and Rocket with Sail, RVFI and Lean 4
 
-Use `make verify-sail` to compare retirement from real, generated tiles with
-the RISC-V Sail simulator and check selected instruction semantics against
-the generated Lean RV64D model. The central distinction is the quantifier.
-The retirement check covers the instructions that ran. The ALU equations
-hold for all operands. The memory lemmas quantify over successful Sail
-memory actions, with explicit hypotheses. The [sequence proof](../cold/sail/Sequence.lean)
-connects the observed steps through all 32 Sail integer registers. Its
-instantiations cover 390 retirements across six single-hart runs.
+Use `make verify-sail` to compare retirement from generated tiles with
+the RISC-V Sail simulator and check program execution against the
+generated Lean RV64D decoder and dispatcher. The six single-hart runs
+cover 390 retirements. The [program proof](../cold/sail/Execution.lean)
+relates each checked sequence to Sail under explicit virtual memory
+conditions. The [local simulation theorem](../cold/sail/Stuttering.lean)
+covers arbitrary finite paths of a transition system satisfying its
+retirement contract. The supplied unbounded instance uses the emitted
+BOOM and Rocket ALU functions inside a two-instruction loop. Full-tile
+proofs of that contract remain open.
 
 ## Reproduce the checks
 
@@ -155,22 +157,48 @@ corrupting the first retirement-lane increment.
    and the sign-extended immediate. Each observed address also has to
    equal the native simulator's address. This check uses the register
    history in the trace.
-5. [Sequence.refine](../cold/sail/Sequence.lean) uses an independent
-   program image indexed by PC and a deterministic instruction replay.
-   It starts at the boot ROM with zero registers and one zero data
-   doubleword. It checks the computed successor, effects and bytes,
-   including branches and stores. A second argument relates each step
-   to the generated Sail action and preserves the register relation for
-   the next step. ADD, SUB, XOR, OR, AND and ADDI use the emitted ALU
-   correctness lemmas. Other supported actions use Sail on both sides.
-   The induction applies to any witness satisfying the checks. It assumes
-   the [platform conditions](../cold/sail/README.md#platform-conditions-and-remaining-proof-obligations)
-   for inter-instruction fetch, PC control, virtual memory and jumps.
-   There is no theorem that the whole RTL always emits such witnesses.
-   The generated checks include wrong arithmetic, store bytes, load data,
-   a branch successor and an instruction image mutation. Agreement of
-   two equally corrupted event lists cannot discharge these checks.
-6. Project Lean 4.19 checks the published product and standalone traces.
+5. The [architectural replay](../cold/sail/Sequence.lean) starts at the
+   boot ROM with zero registers and a zero-initialized data address space.
+   It checks the successor, register effects, computed addresses and
+   selected bytes. The [decoder proof](../cold/sail/Decode.lean) checks
+   every static word against generated `ext_decode` and `execute` in the
+   machine-mode profile. The proof reuses three kernel-checked factors of
+   the imported decoder to limit per-word cost. It rejects wrong decode,
+   arithmetic, store bytes, stale loads, a wrong branch successor, an
+   incorrect instruction image and writes to x0.
+6. [MachineState](../cold/sail/MachineState.lean) constructs a Sail
+   register map, sets PC and nextPC, and proves the extension checks and
+   successful jumps. [ProgramRefines](../cold/sail/Execution.lean) combines
+   the static image and dynamic observations. For any starting state with
+   the specified profile, PC and register contents, each successful step
+   agrees on all 32 registers and the successor PC. The instruction
+   runner reads its word from the image using the Sail PC. It takes no
+   recorded event as input. The generated `*_boot` proofs run the ROM
+   and AUIPC without platform assumptions. The full programs retain the
+   [virtual memory conditions](../cold/sail/README.md#platform-conditions-and-remaining-proof-obligations).
+7. [Path.simulates](../cold/sail/Stuttering.lean) requires a local relation
+   between a transition system and the architecture. A quiet transition
+   preserves the relation. A retirement must fetch the correct word,
+   match the predicted effects and preserve the relation to the successor
+   state. Under those local hypotheses every finite path matches a Sail
+   execution. `Loop.any_path` and `Loop.arbitrary_length` prove an instance
+   with arbitrary stalls, starting accumulator, wraparound and retirement
+   count. The transition computes its event and next state from the
+   product ALU. The loop contains no memory operation. Applying this
+   theorem to complete tile state requires separate proofs of the local
+   obligations through decode, speculation, ordered commit and memory.
+8. [Cycles.simulates](../cold/sail/Lanes.lean) combines the actual
+   translated `RVFIOrder.ranks` with the local simulation theorem. It
+   linearizes valid lanes 0, 1 and 2 across any finite list of post-reset
+   cycles. Rank at list position `i` is `(initialCount + i) mod 2^64`.
+   A zero mask emits nothing. The [clock interface](../cold/sail/README.md#sparse-retirement-and-64-bit-order)
+   requires correct order wiring and a decomposition of simultaneous
+   retirement into local architectural transitions. [PacketLoop](../cold/sail/PacketLoop.lean)
+   discharges that interface for arbitrary masks on the emitted-ALU loop,
+   with Rocket restricted to lane 0. The [checks](../cold/sail/PacketChecks.lean)
+   exercise sparse rank wrap and reject bad orders. The proof does not
+   establish lane independence or ordering for the complete physical ROB.
+9. Project Lean 4.19 checks the published product and standalone traces.
    [The isolated model build](../cold/sail/setup.sh) recompiles shared
    sources under Lean 4.29. No compiled module crosses toolchains. Native
    Sail 0.17.1 and the generated RV64D library are independently pinned.
@@ -178,11 +206,12 @@ corrupting the first retirement-lane increment.
 
 The trusted boundary includes CIRCT import and translation, ordinary
 two-state RTL semantics, the observation taps, trace decoding, simulator,
-model generation and the Lean toolchains. Existing Python projections
-still select signals inside large cache, fabric and scheduler blocks.
-The combination gives bounded differential evidence and universal local
-lemmas. Whole-processor refinement, all-hart RVWMO, unconditional
-latest-data correctness and liveness remain open. See the separate
+model generation and the Lean toolchains. The full dispatcher's printed axiom set includes
+external platform and floating-point declarations, even for these integer
+programs. The instruction runner uses an immutable image and excludes
+asynchronous traps, instruction-side address translation and self-modifying
+code. Whole-processor refinement, all-hart RVWMO, unconditional latest-data
+correctness and liveness remain open. See the separate
 [fabric assumptions](Fabric.md#assumptions-and-limits).
 
 ## Extending coverage

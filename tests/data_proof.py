@@ -1,5 +1,6 @@
 """Mutate the emitted BOOM cache SRAM, forwarding, store and writeback paths."""
 
+import json
 import os
 import re
 import subprocess
@@ -9,7 +10,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
-from data_proof import certificate
+from fabric_proof import FORMAL, module_proof
+
+
+def certificate(out):
+    binding = json.loads((FORMAL / "modules.json").read_text())["Data"]
+    return module_proof(out, "Data", binding)
 
 
 def mutate(sv, module, before, after):
@@ -88,21 +94,41 @@ def test(out, sv):
         ),
         ["write_step"],
     )
+    verify(
+        out,
+        mutate(sv, dc, "(wb_io_data_resp),", "(128'h0),"),
+        ["one_hot_data", "selectedData"],
+    )
+    verify(
+        out,
+        mutate(sv, "array_256x128", "Memory[_R0_addr_d0]", "Memory[R0_addr]"),
+        ["rowLocal"],
+    )
     for module, before, after in (
-        ("array_256x128", "Memory[_R0_addr_d0]", "Memory[R0_addr]"),
         (
             "BoomDuplicatedDataArray",
             "io_resp_0_4_REG <= _array_4_0_ext_R0_data",
             "io_resp_0_4_REG <= _array_3_0_ext_R0_data",
         ),
-        (dc, "(wb_io_data_resp),", "(128'h0),"),
+        (
+            "BoomDuplicatedDataArray",
+            ".W0_clk  (clock),",
+            ".W0_clk  (~clock),",
+        ),
     ):
-        (out / "BoomTile.sv").write_text(mutate(sv, module, before, after))
+        if before == ".W0_clk  (clock),":
+            start = sv.index("module BoomDuplicatedDataArray(")
+            assert sv.count(before, start, sv.index("endmodule", start)) == 8
+            mutant = sv[:start] + sv[start:].replace(before, after, 1)
+        else:
+            mutant = mutate(sv, module, before, after)
+        (out / "BoomTile.sv").write_text(mutant)
         try:
             certificate(out)
         except ValueError as exc:
             if not any(
-                k in str(exc) for k in ("data SRAM", "SRAM response", ".io_data_resp")
+                k in str(exc)
+                for k in ("slice signal", "slice register", "slice dependency", "clock")
             ):
                 raise
         else:
@@ -113,4 +139,4 @@ if __name__ == "__main__":
     product = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build/products/boom64"
     with tempfile.TemporaryDirectory() as folder:
         test(Path(folder), (product / "BoomTile.sv").read_text())
-    print("PASS BOOM two-cycle data provenance and nine RTL mutations")
+    print("PASS BOOM two-cycle data provenance and ten RTL mutations")

@@ -1,5 +1,5 @@
 namespace FabricRTL
-@definitions@
+@logic@
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 4096
 
@@ -34,9 +34,19 @@ def source (m : Reservation) (e : Event) := if e.own = 1 then m else e.peer
 
 def edge (m : Reservation) (e : Event) :=
   let r := source m e
-  monitorHW m.valid m.addr m.size e.reset e.take e.continuation e.clean e.own e.isC
-    e.op e.atomic e.addr e.size e.valid e.matched e.error e.localReply e.replyOp
-    e.replyAddr e.replySize r.valid r.addr r.size
+  let (_, _, pass, _, mutate, fresh) := decideHW e.take e.continuation e.clean e.isC
+    e.op e.atomic e.addr e.size r.valid r.addr r.size
+  let (_, _, _, v, a, z) := reservationHW e.reset fresh e.own e.isC e.op e.atomic e.addr
+    mutate e.valid e.matched e.error e.replyOp e.localReply e.replyAddr e.replySize
+    m.valid m.addr m.size
+  (v, a, z, pass, mutate)
+
+theorem reservation_outputs (m : Reservation) (e : Event) (fresh mutate : BitVec 1) :
+    let out := reservationHW e.reset fresh e.own e.isC e.op e.atomic e.addr
+      mutate e.valid e.matched e.error e.replyOp e.localReply e.replyAddr e.replySize
+      m.valid m.addr m.size
+    out.1 = m.valid ∧ out.2.1 = m.addr ∧ out.2.2.1 = m.size := by
+  exact ⟨rfl,rfl,rfl⟩
 
 def clock (m : Reservation) (e : Event) : Reservation :=
   let x := edge m e
@@ -47,6 +57,21 @@ def Holds (m : Reservation) (a : BitVec 32) (z : BitVec 4) : Prop :=
   m.valid = 1 ∧ m.addr = a ∧ m.size = z
 
 def Start (e : Event) : Prop := e.take = 1 ∧ e.continuation = 0 ∧ e.clean = 0
+
+-- Cover every output, including the operation encodings outside the reservation.
+theorem decision_fields (m : Reservation) (e : Event) :
+    let out := decideHW e.take e.continuation e.clean e.isC e.op e.atomic e.addr e.size
+      m.valid m.addr m.size
+    let grant := e.isC = 0 ∧ (e.op = 6 ∨ e.op = 7)
+    let store := e.isC = 0 ∧ (e.op = 0 ∨ e.op = 1)
+    let fail := e.atomic = 2 ∧ ¬Holds m e.addr e.size
+    (out.1 = 1 ↔ grant) ∧ (out.2.1 = 1 ↔ store) ∧
+    (out.2.2.1 = 1 ↔ Holds m e.addr e.size) ∧ (out.2.2.2.1 = 1 ↔ fail) ∧
+    (out.2.2.2.2.1 = 1 ↔ e.isC = 0 ∧ ¬fail ∧ (store ∨ grant ∨ e.atomic.getLsbD 5)) ∧
+    (out.2.2.2.2.2 = 1 ↔ Start e) := by
+  unfold Start Holds decideHW
+  bv_decide
+
 def SetLR (e : Event) : Prop :=
   e.valid = 1 ∧ e.matched = 1 ∧ e.error = 0 ∧ e.localReply = 1 ∧ e.replyOp = 1
 
@@ -63,7 +88,7 @@ theorem next (m : Reservation) (e : Event) (a : BitVec 32) (z : BitVec 4) :
     Holds (clock m e) a z ↔ e.reset = 0 ∧
       ((SetLR e ∧ e.replyAddr = a ∧ e.replySize = z) ∨
        (¬SetLR e ∧ ¬Clears e a ∧ Holds m a z)) := by
-  unfold Clears Start SetLR Holds clock edge source monitorHW
+  unfold Clears Start SetLR Holds clock edge source decideHW reservationHW
   bv_decide
 
 -- History is newest first. The reference predicate uses only accepted
@@ -87,7 +112,7 @@ theorem history (m : Reservation) (rst : Event) (hr : rst.reset = 1)
 
 theorem pass_iff (m : Reservation) (e : Event) (h : e.own = 1) :
     Pass m e ↔ Holds m e.addr e.size := by
-  unfold Pass Holds edge source monitorHW
+  unfold Pass Holds edge source decideHW reservationHW
   bv_decide
 
 theorem sc_history (m : Reservation) (rst : Event) (hr : rst.reset = 1)
@@ -101,7 +126,7 @@ theorem consume_sc (m : Reservation) (e : Event) (h : Start e)
     (clock m e).valid = 0 := by
   unfold Start at h
   unfold SetLR at hx
-  unfold clock edge source monitorHW
+  unfold clock edge source decideHW reservationHW
   bv_decide
 
 theorem successful_peer_sc (m : Reservation) (e : Event) (h : Start e)
@@ -111,8 +136,8 @@ theorem successful_peer_sc (m : Reservation) (e : Event) (h : Start e)
     (clock m e).valid = 0 := by
   unfold Start at h
   unfold SetLR at hx
-  unfold Pass edge source monitorHW at hs
-  unfold clock edge source monitorHW
+  unfold Pass edge source decideHW reservationHW at hs
+  unfold clock edge source decideHW reservationHW
   bv_decide
 
 end FabricRTL

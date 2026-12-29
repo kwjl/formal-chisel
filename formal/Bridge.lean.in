@@ -1,4 +1,4 @@
-import Std
+import Std.Tactic.BVDecide
 namespace NativeSystem.BridgeRTL
 set_option maxHeartbeats 1500000
 set_option maxRecDepth 4096

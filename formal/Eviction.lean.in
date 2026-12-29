@@ -45,7 +45,7 @@ def run (s : State) (i : Nat → Inputs) : Nat → State
 private theorem address (s : WState) (i : WInputs) (k : BitVec 2)
     (go : issued s i k) : s.data_req_cnt.extractLsb' 0 2 = k := by
   have h := go.2.2.2.2
-  dsimp only [wOut] at h
+  dsimp only [wOut, wOutHW] at h
   bv_decide
 
 -- Complete chain from an arbitrary one-hot way through a two-cycle

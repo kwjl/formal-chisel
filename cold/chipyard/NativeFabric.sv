@@ -97,34 +97,6 @@ module NativeFabric #(
     end
   endfunction
 
-  // The operand for ATOP_CLR is inverted by CVA6 for AMOAND. Pick the
-  // natural word first, then sign-extend only the signed comparisons.
-  function automatic [127:0] modify(input [127:0] old, input [127:0] operand,
-                                   input [5:0] op, input word32, input sign_extend, input [1:0] lane);
-    reg [63:0] x, y, z;
-    reg [6:0] shift;
-    begin
-      shift = {lane,5'b0};
-      x = 64'(old >> shift);
-      y = 64'(operand >> shift);
-      if (word32) begin
-        x[63:32] = {32{x[31] && sign_extend}};
-        y[63:32] = {32{y[31] && sign_extend}};
-      end
-      case (op)
-        6'h20: z = x + y;
-        6'h21: z = x & ~y;
-        6'h22: z = x ^ y;
-        6'h23: z = x | y;
-        6'h24: z = $signed(x) > $signed(y) ? x : y;
-        6'h25: z = $signed(x) < $signed(y) ? x : y;
-        6'h26: z = x > y ? x : y;
-        6'h27: z = x < y ? x : y;
-        default: z = y;
-      endcase
-      modify = {64'd0,z} << shift;
-    end
-  endfunction
 
   wire [3:0] state [0:DEPTH-1];
   wire [H-1:0] hart [0:DEPTH-1];
@@ -139,7 +111,6 @@ module NativeFabric #(
   wire [15:0] mask [0:4*DEPTH-1];
   wire [DEPTH-1:0] eviction, write_op, acquire, denied, acked, exclusive;
   wire [N-1:0] probes [0:DEPTH-1], invalidates [0:DEPTH-1];
-  reg [N-1:0] allocated;
   wire [N-1:0] reservations;
   wire [31:0] reserved_addr [0:N-1];
   wire [3:0] reserved_size [0:N-1];
@@ -163,11 +134,7 @@ module NativeFabric #(
   wire [15:0] enables = is_c ? 16'hffff : auto_buffer_out_a_bits_mask[src];
   wire corrupt = is_c ? auto_buffer_out_c_bits_corrupt[src] : auto_buffer_out_a_bits_corrupt[src];
   wire [5:0] at = !is_c && WT[src] ? cpu_atomic[src] : 0;
-  wire grant = !is_c && (op == BLOCK || op == PERM);
-  wire store = !is_c && (op == PUT || op == PARTIAL);
-  wire sc_pass = reservations[src] && reserved_addr[src] == addr && reserved_size[src] == sz;
-  wire sc_fail = at == SC && !sc_pass;
-  wire mutate = !is_c && !sc_fail && (store || grant || at[5]);
+  wire grant, store, sc_pass, sc_fail, mutate, new_request;
   wire invalid_atomic = at != 0 && (!addr[31] || (sz != 2 && sz != 3) ||
        (addr[1:0] != 0 || (sz == 3 && addr[2])) ||
        !(at == LR || at == SC || at == SWAP || at[5:3] == 3'b100));
@@ -179,15 +146,15 @@ module NativeFabric #(
   wire [1:0] end_beat = sz == 6 ? 2'd3 : sz == 5 ? 2'd1 : 2'd0;
   wire c_ack = is_c && !op[1] && !continuation;
   wire clean_reply = c_ack && !op[0];
+  NativeRequestDecision decision (
+    .take(take), .continuation(continuation), .clean_reply(clean_reply),
+    .is_c(is_c), .op(op), .at(at), .addr(addr), .sz(sz),
+    .reserved(reservations[src]), .reserved_addr(reserved_addr[src]), .reserved_size(reserved_size[src]),
+    .out_grant(grant), .out_store(store), .out_pass(sc_pass), .out_fail(sc_fail),
+    .out_mutate(mutate), .out_fresh(new_request)
+  );
 
-  // A directory hit is a hint for the sole possible dirty owner. On a
-  // collision, probe every hart that has ever requested permission.
-  reg [63:0] known;
-  reg [19:0] directory [0:63];
-  reg [H-1:0] owner [0:63];
-  wire [5:0] idx = addr[11:6];
-  wire hit = known[idx] && directory[idx] == addr[31:12];
-  wire [N-1:0] targets = hit ? (N'(1) << owner[idx]) : allocated;
+  wire [N-1:0] targets;
 
   wire [W-1:0] b_slot [0:N-1], i_slot [0:N-1], d_slot [0:N-1];
   wire [N-1:0] b_active, b_sent, i_active, d_active;
@@ -205,7 +172,10 @@ module NativeFabric #(
       assign free_slots[t] = state[t] == FREE;
       assign issuable[t] = state[t] == ISSUE;
       for (u=0; u<DEPTH; u=u+1) begin : dependencies
-        assign stalled_by_c[t][u] = state[u] != FREE && eviction[u] && line[t] == line[u];
+        NativeDrain dependency (
+          .phase(state[u]), .evict(eviction[u]), .base_addr(base[u]),
+          .candidate(base[t]), .stall(stalled_by_c[t][u])
+        );
       end
     end
     for (h=0; h<N; h=h+1) begin : ports
@@ -213,41 +183,41 @@ module NativeFabric #(
       wire [31:0] candidate = auto_buffer_out_a_bits_address[h];
       wire [31:0] release_addr = auto_buffer_out_c_bits_address[h];
       for (t=0; t<DEPTH; t=t+1) begin : check
-        assign conflict[t] = state[t] != FREE &&
-          (candidate[31:6] == line[t] ||
-           (!candidate[31] && !base[t][31] && candidate[31:16] != 1 && base[t][31:16] != 1) ||
-           (!eviction[t] && hart[t] == H'(h) &&
-             (source[t] == auto_buffer_out_a_bits_source[h] ||
-              (cpu_atomic[h] != 0 && atomic_op[t] != 0))));
-        // A racing release must drain before SNOOP can complete. Once the
-        // line is past SNOOP, no C write may interpose in a read/modify/write.
-        assign c_conflict[t] = state[t] != FREE && release_addr[31:6] == line[t] &&
-          (eviction[t] || (state[t] != SNOOP && state[t] != COLLECT));
+        NativeConflict hazard (
+          .phase(state[t]), .evict(eviction[t]), .base_addr(base[t]),
+          .candidate(candidate), .release_addr(release_addr),
+          .same_hart(hart[t] == H'(h)), .same_source(source[t] == auto_buffer_out_a_bits_source[h]),
+          .incoming_atomic(cpu_atomic[h] != 0), .busy_atomic(atomic_op[t] != 0),
+          .a_block(conflict[t]), .c_block(c_conflict[t])
+        );
         assign a_collect[h][t] = state[t] == COLLECT && !eviction[t] && hart[t] == H'(h);
         assign c_collect[h][t] = state[t] == COLLECT && eviction[t] && hart[t] == H'(h);
         assign b_req[t] = state[t] == SNOOP && probes[t][h];
         assign i_req[t] = state[t] == SNOOP && invalidates[t][h];
         assign d_req[t] = state[t] == COMPLETE && hart[t] == H'(h);
       end
-      assign a_eligible[h] = auto_buffer_out_a_valid[h] && (|a_collect[h] ||
-        (|free_slots[DEPTH-2:0] && !(|conflict)));
-      assign c_eligible[h] = auto_buffer_out_c_valid[h] && (|c_collect[h] ||
-        (|free_slots && !(|c_conflict)) ||
-        auto_buffer_out_c_bits_opcode[h] == 4);
+      NativeEligibility eligibility (
+        .a_valid(auto_buffer_out_a_valid[h]), .c_valid(auto_buffer_out_c_valid[h]),
+        .a_cont(|a_collect[h]), .c_cont(|c_collect[h]),
+        .room(|free_slots[DEPTH-2:0]), .any_free(|free_slots),
+        .a_busy(|conflict), .c_busy(|c_conflict), .c_op(auto_buffer_out_c_bits_opcode[h]),
+        .allow_a(a_eligible[h]), .allow_c(c_eligible[h])
+      );
       wire [W-1:0] b = b_slot[h], d = d_slot[h], inv = i_slot[h];
       assign auto_buffer_out_b_valid[h] = !reset && b_active[h] && !b_sent[h];
       assign auto_buffer_out_b_bits_address[h] = {line[b],6'b0};
       assign inv_valid[h] = !reset && i_active[h];
       assign inv_address[h] = {line[inv],6'b0};
       assign auto_buffer_out_d_valid[h] = !reset && d_active[h];
-      assign auto_buffer_out_d_bits_opcode[h] = response[d];
+      NativeDFields d_fields (
+        .source(source[d]), .idx(4'(d)), .response(response[d]), .size(size[d]), .acquire(acquire[d]),
+        .out_source(auto_buffer_out_d_bits_source[h]), .out_sink(auto_buffer_out_d_bits_sink[h]),
+        .out_opcode(auto_buffer_out_d_bits_opcode[h]), .out_size(auto_buffer_out_d_bits_size[h])
+      );
       assign auto_buffer_out_d_bits_param[h] = 0;
-      assign auto_buffer_out_d_bits_size[h] = size[d];
-      assign auto_buffer_out_d_bits_source[h] = source[d];
-      assign auto_buffer_out_d_bits_sink[h] = acquire[d] ? 4'(d) : 4'd0;
       assign auto_buffer_out_d_bits_denied[h] = denied[d];
-      assign auto_buffer_out_d_bits_corrupt[h] = denied[d] && response[d][0];
-      assign auto_buffer_out_d_bits_data[h] = response[d][0] && !denied[d] ?
+      assign auto_buffer_out_d_bits_corrupt[h] = denied[d] && auto_buffer_out_d_bits_opcode[h][0];
+      assign auto_buffer_out_d_bits_data[h] = auto_buffer_out_d_bits_opcode[h][0] && !denied[d] ?
           result[{d,beat[d]}] : 0;
       assign cpu_exokay[h] = d_active[h] && exclusive[d] && !denied[d];
       assign auto_buffer_out_e_ready[h] = !reset;
@@ -317,12 +287,18 @@ module NativeFabric #(
   assign wdata = payload[{m,beat[m]}];
   assign wmask = write_op[m] ? mask[{m,beat[m]}] : 0;
 
-  wire [1:0] lane_select [0:DEPTH-1];
-  wire [DEPTH-1:0] signed_word;
   // One atomic ALU on the returning sector port, shared across slots.
-  wire [127:0] modified = modify(resp_data, payload[{r,2'b0}], atomic_op[r],
-                                size[r] == 2, signed_word[r], lane_select[r]);
-  wire new_request = take && !continuation && !clean_reply;
+  wire [127:0] modified;
+  NativeAtomicALU rmw (
+    .resp_data(resp_data), .operand(payload[{r,2'b0}]), .base_q(base[r]),
+    .size_q(size[r]), .atomic_op_q(atomic_op[r]), .modified(modified)
+  );
+  // The same clock that installs a grant snapshots the previous owner
+  // into probes. The line lock excludes a second lookup until retirement.
+  NativeDirectory #(.N(N)) dest (
+    .clock(clock), .reset(reset), .addr(addr), .aw(aw), .src(src),
+    .new_request(new_request), .grant(grant), .invalid(invalid), .targets(targets)
+  );
   wire matching_response = 4'(r) == resp_tag && state[r] == WAIT_MEM;
   wire [N-1:0] bad_ack;
   always @(posedge clock) begin
@@ -330,8 +306,6 @@ module NativeFabric #(
       fabric_fault <= 0;
       mem_busy <= 0;
       cursor <= 0;
-      known <= 0;
-      allocated <= 0;
     end else begin
       if (valid) begin
         chosen <= m;
@@ -341,14 +315,6 @@ module NativeFabric #(
       if (take) begin
         if (c_ack && !matching_probe) fabric_fault <= 1;
         if (is_c && (corrupt || !op[2])) fabric_fault <= 1;
-      end
-      // Snapshot the previous owner into probes on this same edge. The
-      // line lock excludes another lookup until this grant retires.
-      if (new_request && grant && !invalid) begin
-        known[idx] <= 1;
-        directory[idx] <= addr[31:12];
-        owner[idx] <= src;
-        allocated <= allocated | aw;
       end
       if (resp_valid && (!matching_response || (resp_error && eviction[r]))) fabric_fault <= 1;
       if (resp_valid && matching_response && !write_op[r])
@@ -363,25 +329,15 @@ module NativeFabric #(
       assign bad_ack[h] = e_fire[h] && !(auto_buffer_out_e_bits_sink[h] == 4'(s) && acquire[s] &&
                   hart[s] == H'(h) && !acked[s] && (state[s] == WAIT_E ||
                   (d_active[h] && d_slot[h] == s)));
-      reg reservations_q;
-      reg [31:0] reserved_addr_q;
-      reg [3:0] reserved_size_q;
-      assign reservations[h] = reservations_q;
-      assign reserved_addr[h] = reserved_addr_q;
-      assign reserved_size[h] = reserved_size_q;
-      always @(posedge clock) begin
-        if (reset) reservations_q <= 0;
-        else begin
-          if (new_request && ((aw[h] && (at == SC || at == LR)) ||
-              ((mutate || (is_c && op[0])) && reserved_addr_q[31:6] == addr[31:6])))
-            reservations_q <= 0;
-          if (resp_valid && matching_response && !resp_error && atomic_op[r] == LR && hart[r] == H'(h)) begin
-            reservations_q <= 1;
-            reserved_addr_q <= base[r];
-            reserved_size_q <= size[r];
-          end
-        end
-      end
+      NativeReservation monitor (
+        .clock(clock), .reset(reset), .new_request(new_request), .own(aw[h]),
+        .is_c(is_c), .op(op), .at(at), .addr(addr), .mutate(mutate),
+        .resp_valid(resp_valid), .matching_response(matching_response),
+        .resp_error(resp_error), .resp_op(atomic_op[r]), .resp_own(hart[r] == H'(h)),
+        .resp_addr(base[r]), .resp_size(size[r]),
+        .reservations_q(reservations[h]), .reserved_addr_q(reserved_addr[h]),
+        .reserved_size_q(reserved_size[h])
+      );
     end
 
     // Each slot has one state writer. Different slots can accept D and E
@@ -395,7 +351,7 @@ module NativeFabric #(
       for (h=0; h<N; h=h+1) begin : completed
         assign snooped[h] = i_fire[h] && i_slot[h] == W'(t);
       end
-      reg [3:0] state_q, size_q, source_q;
+      reg [3:0] state_q, size_q;
       reg [H-1:0] hart_q;
       reg [31:0] base_q;
       reg [2:0] response_q;
@@ -406,11 +362,14 @@ module NativeFabric #(
       reg eviction_q, voluntary_q, write_op_q, acquire_q, denied_q, acked_q, exclusive_q;
       reg [N-1:0] probes_q, invalidates_q;
       assign line[t] = base_q[31:6];
-      assign lane_select[t] = base_q[3:2];
-      assign signed_word[t] = size_q == 2 && !atomic_op_q[1];
       assign state[t] = state_q;
       assign size[t] = size_q;
-      assign source[t] = source_q;
+      NativeSlotTag source_tag (
+        .clock(clock), .reset(reset), .take(take), .clean_reply(clean_reply),
+        .chosen_entry(entry == W'(t)), .continuation(continuation), .is_c(is_c),
+        .a_src(auto_buffer_out_a_bits_source[src]), .c_src(auto_buffer_out_c_bits_source[src]),
+        .source(source[t])
+      );
       assign hart[t] = hart_q;
       assign base[t] = base_q;
       assign response[t] = response_q;
@@ -456,7 +415,6 @@ module NativeFabric #(
               hart_q <= src;
               base_q <= addr;
               size_q <= sz;
-              source_q <= is_c ? auto_buffer_out_c_bits_source[src] : auto_buffer_out_a_bits_source[src];
               payload_q[0] <= data;
               mask_q[0] <= enables;
               eviction_q <= is_c;
@@ -518,6 +476,35 @@ module NativeFabric #(
 endmodule
 
 // Standalone proof boundaries shared by the manager and CIRCT verification.
+module NativeSlotTag (
+  input wire clock, reset, take, clean_reply, chosen_entry, continuation, is_c,
+  input wire [3:0] a_src, c_src,
+  output wire [3:0] source
+);
+  // A free slot's source is unspecified until the first accepted beat.
+  reg [3:0] source_q;
+  always @(posedge clock) begin
+    if (!reset && take && !clean_reply && chosen_entry && !continuation)
+      source_q <= is_c ? c_src : a_src;
+  end
+  assign source = source_q;
+endmodule
+
+module NativeDFields (
+  input wire [3:0] source, idx,
+  input wire [2:0] response,
+  input wire [3:0] size,
+  input wire acquire,
+  output wire [3:0] out_source, out_sink,
+  output wire [2:0] out_opcode,
+  output wire [3:0] out_size
+);
+  assign out_source = source;
+  assign out_sink = acquire ? idx : 4'd0;
+  assign out_opcode = response;
+  assign out_size = size;
+endmodule
+
 module NativeWinners #(
   parameter integer N = 1,
   localparam integer H = N == 1 ? 1 : $clog2(N)
@@ -579,4 +566,158 @@ module NativeIngress #(
       else a_priority <= ~(aw | (aw - 1'b1));
     end
   end
+endmodule
+
+// A hit identifies the sole possible dirty owner. On a collision, probe
+// every hart that has ever requested permission.
+module NativeDirectory #(
+  parameter integer N = 1,
+  localparam integer H = N == 1 ? 1 : $clog2(N)
+)(
+  input wire clock, reset,
+  input wire [31:0] addr,
+  input wire [N-1:0] aw,
+  input wire [H-1:0] src,
+  input wire new_request, grant, invalid,
+  output wire [N-1:0] targets
+);
+  reg [N-1:0] allocated;
+  reg [63:0] known;
+  reg [19:0] directory [63:0];
+  reg [H-1:0] owner [63:0];
+  wire [5:0] idx = addr[11:6];
+  wire hit = known[idx] && directory[idx] == addr[31:12];
+  assign targets = hit ? (N'(1) << owner[idx]) : allocated;
+  always @(posedge clock) begin
+    if (reset) begin
+      known <= 0;
+      allocated <= 0;
+    end else if (new_request && grant && !invalid) begin
+      known[idx] <= 1;
+      directory[idx] <= addr[31:12];
+      owner[idx] <= src;
+      allocated <= allocated | aw;
+    end
+  end
+endmodule
+
+module NativeAtomicALU (
+  input wire [127:0] resp_data, operand,
+  input wire [31:0] base_q,
+  input wire [3:0] size_q,
+  input wire [5:0] atomic_op_q,
+  output wire [127:0] modified
+);
+  // The operand for ATOP_CLR is inverted by CVA6 for AMOAND. Pick the
+  // natural word first, then sign-extend only the signed comparisons.
+  function automatic [127:0] modify(input [127:0] old, input [127:0] operand,
+                                   input [5:0] op, input word32, input sign_extend, input [1:0] lane);
+    reg [63:0] x, y, z;
+    reg [6:0] shift;
+    begin
+      shift = {lane,5'b0};
+      x = 64'(old >> shift);
+      y = 64'(operand >> shift);
+      if (word32) begin
+        x[63:32] = {32{x[31] && sign_extend}};
+        y[63:32] = {32{y[31] && sign_extend}};
+      end
+      case (op)
+        6'h20: z = x + y;
+        6'h21: z = x & ~y;
+        6'h22: z = x ^ y;
+        6'h23: z = x | y;
+        6'h24: z = $signed(x) > $signed(y) ? x : y;
+        6'h25: z = $signed(x) < $signed(y) ? x : y;
+        6'h26: z = x > y ? x : y;
+        6'h27: z = x < y ? x : y;
+        default: z = y;
+      endcase
+      modify = {64'd0,z} << shift;
+    end
+  endfunction
+  wire [1:0] lane_select = base_q[3:2];
+  wire signed_word = size_q == 2 && !atomic_op_q[1];
+  assign modified = modify(resp_data, operand, atomic_op_q, size_q == 2, signed_word, lane_select);
+endmodule
+
+module NativeRequestDecision (
+  input wire take, continuation, clean_reply, is_c,
+  input wire [2:0] op, input wire [5:0] at,
+  input wire [31:0] addr, input wire [3:0] sz,
+  input wire reserved, input wire [31:0] reserved_addr, input wire [3:0] reserved_size,
+  output wire out_grant, out_store, out_pass, out_fail, out_mutate, out_fresh
+);
+  localparam [2:0] PUT=0, PARTIAL=1, BLOCK=6, PERM=7;
+  localparam [5:0] SC=2;
+  wire grant = !is_c && (op == BLOCK || op == PERM);
+  wire store = !is_c && (op == PUT || op == PARTIAL);
+  wire sc_pass = reserved && reserved_addr == addr && reserved_size == sz;
+  wire sc_fail = at == SC && !sc_pass;
+  wire mutate = !is_c && !sc_fail && (store || grant || at[5]);
+  wire new_request = take && !continuation && !clean_reply;
+  assign out_grant = grant;
+  assign out_store = store;
+  assign out_pass = sc_pass;
+  assign out_fail = sc_fail;
+  assign out_mutate = mutate;
+  assign out_fresh = new_request;
+endmodule
+
+module NativeReservation (
+  input wire clock, reset, new_request, own, is_c,
+  input wire [2:0] op, input wire [5:0] at, input wire [31:0] addr,
+  input wire mutate, resp_valid, matching_response, resp_error,
+  input wire [5:0] resp_op, input wire resp_own,
+  input wire [31:0] resp_addr, input wire [3:0] resp_size,
+  output reg reservations_q, output reg [31:0] reserved_addr_q,
+  output reg [3:0] reserved_size_q
+);
+  localparam [5:0] LR=1, SC=2;
+  always @(posedge clock) begin
+    if (reset) reservations_q <= 0;
+    else begin
+      if (new_request && ((own && (at == SC || at == LR)) ||
+          ((mutate || (is_c && op[0])) && reserved_addr_q[31:6] == addr[31:6])))
+        reservations_q <= 0;
+      if (resp_valid && matching_response && !resp_error && resp_op == LR && resp_own) begin
+        reservations_q <= 1;
+        reserved_addr_q <= resp_addr;
+        reserved_size_q <= resp_size;
+      end
+    end
+  end
+endmodule
+
+module NativeDrain (
+  input wire [3:0] phase, input wire evict,
+  input wire [31:0] base_addr, candidate,
+  output wire stall
+);
+  assign stall = phase != 0 && evict && candidate[31:6] == base_addr[31:6];
+endmodule
+
+module NativeConflict (
+  input wire [3:0] phase, input wire evict,
+  input wire [31:0] base_addr, candidate, release_addr,
+  input wire same_hart, same_source, incoming_atomic, busy_atomic,
+  output wire a_block, c_block
+);
+  localparam [3:0] FREE=0, COLLECT=1, SNOOP=2;
+  assign a_block = phase != FREE &&
+    (candidate[31:6] == base_addr[31:6] ||
+     (!candidate[31] && !base_addr[31] && candidate[31:16] != 1 && base_addr[31:16] != 1) ||
+     (!evict && same_hart && (same_source || (incoming_atomic && busy_atomic))));
+  // Drain a racing release before the snoop completes. Once the line is
+  // past SNOOP, a release may no longer interpose in a read/modify/write.
+  assign c_block = phase != FREE && release_addr[31:6] == base_addr[31:6] &&
+    (evict || (phase != SNOOP && phase != COLLECT));
+endmodule
+
+module NativeEligibility (
+  input wire a_valid, c_valid, a_cont, c_cont, room, any_free, a_busy, c_busy,
+  input wire [2:0] c_op, output wire allow_a, allow_c
+);
+  assign allow_a = a_valid && (a_cont || (room && !a_busy));
+  assign allow_c = c_valid && (c_cont || (any_free && !c_busy) || c_op == 4);
 endmodule

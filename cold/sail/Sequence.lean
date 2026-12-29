@@ -1,6 +1,6 @@
 import Bridge
 
-/-! Bounded, single-hart RV64 retirement refinement. The decoder consumes
+/-! Single-hart RV64 retirement refinement. The decoder consumes
     only instruction bits. The predictor consumes only architectural state
     and the instruction. An unsupported opcode fails the certificate. -/
 noncomputable section
@@ -25,9 +25,9 @@ def decode (i : BitVec 32) : Op :=
 structure Machine where
   pc : BitVec 64
   reg : BitVec 5 → BitVec 64
-  word : BitVec 64
+  mem : BitVec 61 → BitVec 64
 
-def reset : Machine := ⟨0x10000, fun _ => 0, 0⟩
+def reset : Machine := ⟨0x10000, fun _ => 0, fun _ => 0⟩
 
 def x (m : Machine) (e : Event) := m.reg (e.insn.extractLsb' 15 5)
 def y (m : Machine) (e : Event) := m.reg (e.insn.extractLsb' 20 5)
@@ -36,6 +36,7 @@ def shift (e : Event) := e.insn.extractLsb' 20 6
 def branch (e : Event) : BitVec 13 :=
   e.insn.extractLsb' 31 1 ++ e.insn.extractLsb' 7 1 ++ e.insn.extractLsb' 25 6 ++
     e.insn.extractLsb' 8 4 ++ 0#1
+def index (a : BitVec 64) := a.extractLsb' 3 61
 def lane (a : BitVec 64) := a.extractLsb' 0 3 ++ 0#3
 
 inductive Effect where
@@ -60,37 +61,45 @@ def predict (m : Machine) (e : Event) : Op → Effect
   | .jal => .jump (m.pc + (0#21).signExtend 64)
   | .ld =>
     let a := x m e + (immediate e).signExtend 64
-    .load a (RVFI.extend (m.word >>> lane a) e.size true)
+    .load a (RVFI.extend (m.mem (index a) >>> lane a) e.size true)
   | .st => .store (x m e + (storeImm e).signExtend 64) (y m e)
   | .bad => .bad
 
 def effect (m : Machine) (e : Event) := predict m e (decode e.insn)
 
--- A single aligned eight-byte data window. Narrow stores preserve the
--- previous contents of the other lanes.
-def inWindow (a : BitVec 64) (size : BitVec 2) : Bool :=
-  (a &&& 0xfffffffffffffff8 == 0x80002000) &&
-    (a.extractLsb' 0 3 &&& ((1#3 <<< size) - 1) == 0)
+-- The upper 61 bits select a doubleword. Natural alignment ensures
+-- that all bytes of one accepted access fall within that doubleword.
+def aligned (a : BitVec 64) (size : BitVec 2) : Bool :=
+  a.extractLsb' 0 3 &&& ((1#3 <<< size) - 1) == 0
+
+def visible (rd : BitVec 5) (v : BitVec 64) := if rd = 0 then 0 else v
 
 def matchesEffect (m : Machine) (e : Event) : Effect → Bool :=
   let rd := e.insn.extractLsb' 7 5
   let blank : Event := ⟨e.order,m.pc,e.insn,0,0,0,0,0,0,0⟩
   fun
-  | .reg v => rd != 0 && decide (e = {blank with rd, value := v})
-  | .load a d => rd != 0 && inWindow a e.size &&
+  | .reg v => decide (e = {blank with rd, value := visible rd v})
+  | .load a d => aligned a e.size &&
       decide (e = {blank with
-        rd, value := RVFI.extend d e.size e.unsigned, addr := a, rmask := bytes e.size, rdata := d})
-  | .store a d => inWindow a e.size &&
+        rd, value := visible rd (RVFI.extend d e.size e.unsigned),
+        addr := a, rmask := bytes e.size, rdata := d})
+  | .store a d => aligned a e.size &&
       decide (e = {blank with addr := a, wmask := bytes e.size, wdata := RVFI.extend d e.size true})
-  | .jump _ | .skip => decide (e = blank)
+  | .jump t => Sail.BitVec.access t 0 == 0#1 && decide (e = blank)
+  | .skip => decide (e = blank)
   | .bad => false
 
 def advance (m : Machine) (e : Event) : Machine :=
   let pc := match effect m e with | .jump t => t | _ => e.pc + 4
   let regs := fun r => if r ≠ 0 ∧ e.rd = r then e.value else m.reg r
-  let word := if e.wmask = 0 then m.word else
-    (m.word &&& ~~~(RVFI.extend (-1) e.size true <<< lane e.addr)) ||| (e.wdata <<< lane e.addr)
-  ⟨pc,regs,word⟩
+  let mem := fun k =>
+    if e.wmask = 0 ∨ k ≠ index e.addr then m.mem k else
+      (m.mem k &&& ~~~(RVFI.extend (-1) e.size true <<< lane e.addr)) ||| (e.wdata <<< lane e.addr)
+  ⟨pc,regs,mem⟩
+
+theorem untouched (m : Machine) (e : Event) (k : BitVec 61) (other : k ≠ index e.addr) :
+    (advance m e).mem k = m.mem k := by
+  simp only [advance, if_pos (Or.inr other : e.wmask = 0 ∨ k ≠ index e.addr)]
 
 def checks (m : Machine) : List Event → Bool
   | [] => true
@@ -137,7 +146,7 @@ def applyEffect (e : Event) : Effect → SailM ExecutionResult
   | .bad => throw Sail.Error.Unreachable
   | _ => pure RETIRE_SUCCESS
 
-private theorem bind_ok {α β : Type} {a : SailM α} {s t : State} {v : α}
+theorem bind_ok {α β : Type} {a : SailM α} {s t : State} {v : α}
     (ha : a s = .ok v t) (k : α → SailM β) :
     (a >>= k) s = k v t := by
   change (EStateM.bind _ _) s = _
@@ -194,15 +203,30 @@ theorem observed (m : Machine) (e : Event) (a : Effect)
   cases a <;> simp only [matchesEffect, Bool.and_eq_true, decide_eq_true_eq,
     Bool.false_eq_true, applyEffect] at h ⊢
   case reg v =>
-    rw [show e.rd = e.insn.extractLsb' 7 5 from congrArg Event.rd h.2,
-        show e.value = v from congrArg Event.value h.2]; rfl
+    rw [show e.rd = e.insn.extractLsb' 7 5 from congrArg Event.rd h,
+        show e.value = visible (e.insn.extractLsb' 7 5) v from congrArg Event.value h]
+    unfold dest visible
+    split <;> rename_i z
+    · rw [z]; rfl
+    · rfl
   case load a d =>
     rw [show e.rd = e.insn.extractLsb' 7 5 from congrArg Event.rd h.2,
-        show e.value = RVFI.extend d e.size e.unsigned from congrArg Event.value h.2]; rfl
-  case store a d =>
+        show e.value = visible (e.insn.extractLsb' 7 5) (RVFI.extend d e.size e.unsigned)
+          from congrArg Event.value h.2]
+    unfold dest visible
+    split <;> rename_i z
+    · rw [z]; rfl
+    · rfl
+  case store | jump =>
     rw [show e.rd = 0 from congrArg Event.rd h.2]; rfl
-  case jump | skip =>
+  case skip =>
     rw [show e.rd = 0 from congrArg Event.rd h]; rfl
+
+theorem pc_matches {m : Machine} {e : Event} {a : Effect}
+    (h : matchesEffect m e a = true) : e.pc = m.pc := by
+  cases a <;> simp only [matchesEffect, Bool.and_eq_true, decide_eq_true_eq,
+    Bool.false_eq_true] at h
+  all_goals first | exact congrArg Event.pc h | exact congrArg Event.pc h.2
 
 -- Relate all integer registers to Sail's dependent register map. The
 -- finite cases check the generated rX_bits/wX_bits index mapping and
@@ -266,14 +290,14 @@ def readX (k : BitVec 5) (s : State) :=
 def install (k : BitVec 5) (v : BitVec 64) (s : State) : State :=
   if k = 0 then s else {s with regs := s.regs.insert (intReg k) (encode k v)}
 
-private theorem commit_eq (k : BitVec 5) (v : BitVec 64) (s : State) :
+theorem commit_eq (k : BitVec 5) (v : BitVec 64) (s : State) :
     commit (.Regidx k) v s = .ok RETIRE_SUCCESS (install k v s) := by
   rcases split5 k with rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|
       rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|
       rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|
       rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl <;> rfl
 
-private theorem read_eq (k : BitVec 5) (s : State) (v : BitVec 64)
+theorem read_eq (k : BitVec 5) (s : State) (v : BitVec 64)
     (h : readX k s = some v) : rX_bits (.Regidx k) s = .ok v s := by
   by_cases z : k = 0
   · subst k; simp [readX] at h; subst v; rfl
@@ -291,7 +315,7 @@ private theorem read_eq (k : BitVec 5) (s : State) (v : BitVec 64)
       rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl|
       rfl|rfl|rfl|rfl|rfl|rfl|rfl|rfl <;> first | contradiction | exact g
 
-private theorem installed (k j : BitVec 5) (v : BitVec 64) (s : State) :
+theorem installed (k j : BitVec 5) (v : BitVec 64) (s : State) :
     readX j (install k v s) = if j ≠ 0 ∧ k = j then some v else readX j s := by
   by_cases h : j = 0
   · simp [readX,h]
@@ -338,7 +362,7 @@ theorem replace_alu {alu : ALU} (ok : Correct alu) (e : Event) (op : Op) :
 def Registers (m : Machine) (s : State) := ∀ k, readX k s = some (m.reg k)
 def Preserves (s t : State) := ∀ k, readX k t = readX k s
 
-private theorem preserved (m : Machine) (s t : State)
+theorem preserved (m : Machine) (s t : State)
     (r : Registers m s) (p : Preserves s t) : Registers m t :=
   fun k => (p k).trans (r k)
 

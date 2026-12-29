@@ -9,6 +9,41 @@ set_option maxHeartbeats 2000000
 
 @logic@
 
+-- The two module boundaries use the same ready/valid signals as the
+-- internal register updates. Prove this even for a stalled request.
+theorem request_valid (req : BitVec 1) : lsuRequestHW req = req := by
+  unfold lsuRequestHW
+  bv_decide
+
+theorem request_ready (ready : BitVec 1) : lsuReadyHW ready = ready := by
+  unfold lsuReadyHW
+  bv_decide
+
+def matchHW (ways : BitVec 8) := (fanoutHW ways).1
+
+theorem all_lanes (ways : BitVec 8) :
+    let hit := matchHW ways
+    fanoutHW ways = (hit, hit, hit, hit) := by
+  simp only [matchHW, fanoutHW, Prod.mk.injEq]
+  all_goals bv_decide
+
+-- Register updates on the first edge become independent inputs of the
+-- second view, in physical REG_1 .. REG_26, io_dmem_s1_kill_0_REG order.
+-- All 76 comparator and speculation inputs on that edge remain arbitrary.
+noncomputable def killHW (ready req kill : BitVec 1) (comparisons : BitVec 76) :=
+  let (a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r,s,t,u,v,w,x,y,z,prior) := killStepHW ready req kill
+  let cmp := fun j => comparisons.extractLsb' j 1
+  killOutHW a b c d e f g h i j k l m n o p q r s t u v w x y z prior
+    (cmp 0) (cmp 1) (cmp 2) (cmp 3) (cmp 4) (cmp 5) (cmp 6) (cmp 7) (cmp 8) (cmp 9)
+    (cmp 10) (cmp 11) (cmp 12) (cmp 13) (cmp 14) (cmp 15) (cmp 16) (cmp 17) (cmp 18) (cmp 19)
+    (cmp 20) (cmp 21) (cmp 22) (cmp 23) (cmp 24) (cmp 25) (cmp 26) (cmp 27) (cmp 28) (cmp 29)
+    (cmp 30) (cmp 31) (cmp 32) (cmp 33) (cmp 34) (cmp 35) (cmp 36) (cmp 37) (cmp 38) (cmp 39)
+    (cmp 40) (cmp 41) (cmp 42) (cmp 43) (cmp 44) (cmp 45) (cmp 46) (cmp 47) (cmp 48) (cmp 49)
+    (cmp 50) (cmp 51) (cmp 52) (cmp 53) (cmp 54) (cmp 55) (cmp 56) (cmp 57) (cmp 58) (cmp 59)
+    (cmp 60) (cmp 61) (cmp 62) (cmp 63) (cmp 64) (cmp 65) (cmp 66) (cmp 67) (cmp 68) (cmp 69)
+    (cmp 70) (cmp 71) (cmp 72) (cmp 73) (cmp 74) (cmp 75)
+
+
 -- Free requests to the other arbiter ports, speculation signals and
 -- uninterpreted RAM responses when the watched row was not read.
 structure Inputs where
@@ -28,7 +63,7 @@ structure Inputs where
   data1 : BitVec 1
   data2 : BitVec 1
   kill0 : BitVec 1
-  comparisons : BitVec @width@
+  comparisons : BitVec 76
   wbFire : BitVec 1
   replayFire : BitVec 1
   missFire : BitVec 1
@@ -67,15 +102,15 @@ def read (i : Inputs) (p : POutputs) (ready : BitVec 1) : Request :=
   ⟨v.1,v.2.1,v.2.2.1,v.2.2.2.1,v.2.2.2.2.1,v.2.2.2.2.2⟩
 
 noncomputable def valid (i : Inputs) (p : POutputs) (r : Request) :=
-  validHW r.lsuReady i.lsu r.probeReady p.io_meta_read_valid
-    (killHW r.lsuReady i.lsu i.kill0 i.comparisons)
+  let (v,mask,ld,st) := validStepHW r.lsuReady i.lsu r.probeReady p.io_meta_read_valid
     i.wbFire i.replayFire i.missFire i.lsuLane i.mispredict i.lsuMask i.replayMask i.resolve
-    i.lsuLD i.replayLD i.lsuST i.replayST i.exception i.failed i.mispredict1
-    i.exception1 i.failed1 r.kind i.prev 0
+    i.lsuLD i.replayLD i.lsuST i.replayST i.exception i.failed i.prev 0
+  validOutHW v mask ld st (killHW r.lsuReady i.lsu i.kill0 i.comparisons)
+    i.mispredict1 i.exception1 i.failed1 r.kind
 
-theorem kill_free (ready req kill : BitVec 1) (comparisons : BitVec @width@) (idle : ready = 0) :
+theorem kill_free (ready req kill : BitVec 1) (comparisons : BitVec 76) (idle : ready = 0) :
     killHW ready req kill comparisons = 0 := by
-  unfold killHW
+  dsimp only [killHW, killStepHW, killOutHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem probe_valid (i : Inputs) (p : POutputs) (r : Request)
@@ -84,7 +119,7 @@ theorem probe_valid (i : Inputs) (p : POutputs) (r : Request)
     valid i p r = 1 := by
   unfold valid
   rw [kill_free _ _ _ _ stall,stall,probe,active,accepted]
-  dsimp only [validHW]
+  dsimp only [validStepHW,validOutHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem request (i : Inputs) (p : POutputs) (ready : BitVec 1) :
@@ -104,7 +139,7 @@ theorem prior (s : PState) (i : PInputs) (run : i.reset = 0) :
     (n.state = 3 → s.state = 2 ∧ n.req_address = s.req_address ∧ (pOut s i).io_meta_write_valid = 0) ∧
     (n.state = 2 → i.io_meta_read_ready = 1 ∧ (pOut s i).io_meta_read_valid = 1 ∧
       n.req_address = s.req_address) := by
-  dsimp only [pStep,pOut]
+  dsimp only [pStep, pStepHW,pOut, pOutHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem normal (d : Stage) (idx : SetId) (ready : BitVec 1)
@@ -117,7 +152,7 @@ theorem tag (row : BitVec 176) (addr : BitVec 40) (a : BitVec 32) (r w m : BitVe
     (hit : matchHW (lookupHW row addr 4 r w m).1 = 1)
     (same : addr.extractLsb' 12 20 = a.extractLsb' 12 20) :
     (lookupHW row (0#8 ++ a) 4 r w m).1 ≠ 0 := by
-  dsimp only [matchHW,lookupHW] at hit ⊢
+  dsimp only [matchHW,fanoutHW,lookupHW] at hit ⊢
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 -- Offset bits play no part in the hardware comparison.

@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from comb_proof import extract
-from fabric_proof import FORMAL, cone, one
+from fabric_proof import FORMAL, cone, one, next_state
 
 FIELDS = {
     "valid": 1,
@@ -20,6 +20,20 @@ FIELDS = {
     "bits_data_coh_state": 2,
     "bits_data_tag": 20,
 }
+
+
+def writers(sv, regs):
+    blocks = re.findall(
+        r"always @\(posedge clock\) (begin\n.*?^  end)", sv, re.MULTILINE | re.DOTALL
+    )
+    out = []
+    for k in regs:
+        pat = r"\b" + k + r"\s*<="
+        (block,) = [b for b in blocks if re.search(pat, b)]
+        if len(re.findall(pat, block)) != len(re.findall(pat, sv)):
+            raise ValueError("multiple writers for " + k)
+        out.append(block)
+    return next_state("\n".join(out), regs)
 
 
 def module(sv, name):

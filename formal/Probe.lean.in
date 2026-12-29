@@ -1,10 +1,392 @@
-import Std
+import Std.Tactic.BVDecide
 namespace NativeSystem.Probe
 set_option maxRecDepth 4096
 set_option maxHeartbeats 3000000
 
 -- module ProbeBase
 @logic@
+
+structure PState where
+  state : BitVec 4
+  req_param : BitVec 2
+  req_size : BitVec 4
+  req_source : BitVec 3
+  req_address : BitVec 32
+  way_en : BitVec 8
+  old_coh_state : BitVec 2
+
+structure PInputs where
+  reset : BitVec 1
+  io_req_valid : BitVec 1
+  io_req_bits_param : BitVec 2
+  io_req_bits_size : BitVec 4
+  io_req_bits_source : BitVec 3
+  io_req_bits_address : BitVec 32
+  io_rep_ready : BitVec 1
+  io_meta_read_ready : BitVec 1
+  io_meta_write_ready : BitVec 1
+  io_wb_req_ready : BitVec 1
+  io_way_en : BitVec 8
+  io_wb_rdy : BitVec 1
+  io_mshr_rdy : BitVec 1
+  io_block_state_state : BitVec 2
+  io_lsu_release_ready : BitVec 1
+
+structure POutputs where
+  io_req_ready : BitVec 1
+  io_rep_valid : BitVec 1
+  io_rep_bits_param : BitVec 3
+  io_rep_bits_size : BitVec 4
+  io_rep_bits_source : BitVec 3
+  io_rep_bits_address : BitVec 32
+  io_meta_read_valid : BitVec 1
+  io_meta_read_bits_idx : BitVec 6
+  io_meta_read_bits_tag : BitVec 20
+  io_meta_write_valid : BitVec 1
+  io_meta_write_bits_idx : BitVec 6
+  io_meta_write_bits_way_en : BitVec 8
+  io_meta_write_bits_data_coh_state : BitVec 2
+  io_meta_write_bits_data_tag : BitVec 20
+  io_wb_req_valid : BitVec 1
+  io_wb_req_bits_tag : BitVec 20
+  io_wb_req_bits_idx : BitVec 6
+  io_wb_req_bits_source : BitVec 3
+  io_wb_req_bits_param : BitVec 3
+  io_wb_req_bits_way_en : BitVec 8
+  io_mshr_wb_rdy : BitVec 1
+  io_lsu_release_valid : BitVec 1
+  io_lsu_release_bits_address : BitVec 32
+  io_state_valid : BitVec 1
+  io_state_bits : BitVec 40
+
+def pStep (s : PState) (i : PInputs) : PState :=
+  let (v0, v1, v2, v3, v4, v5, v6) :=
+    pStepHW
+      s.state s.req_param s.req_size
+      s.req_source s.req_address s.way_en
+      s.old_coh_state i.reset i.io_req_valid
+      i.io_req_bits_param i.io_req_bits_size i.io_req_bits_source
+      i.io_req_bits_address i.io_rep_ready i.io_meta_read_ready
+      i.io_meta_write_ready i.io_wb_req_ready i.io_way_en
+      i.io_wb_rdy i.io_mshr_rdy i.io_block_state_state
+      i.io_lsu_release_ready
+  ⟨v0, v1, v2, v3, v4, v5, v6⟩
+
+def pOut (s : PState) (_i : PInputs) : POutputs :=
+  let (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24) :=
+    pOutHW
+      s.state s.req_param s.req_size
+      s.req_source s.req_address s.way_en
+      s.old_coh_state
+  ⟨v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23, v24⟩
+
+structure WState where
+  req_tag : BitVec 20
+  req_idx : BitVec 6
+  req_source : BitVec 3
+  req_param : BitVec 3
+  req_way_en : BitVec 8
+  req_voluntary : BitVec 1
+  state : BitVec 3
+  r1_data_req_fired : BitVec 1
+  r2_data_req_fired : BitVec 1
+  r1_data_req_cnt : BitVec 3
+  r2_data_req_cnt : BitVec 3
+  data_req_cnt : BitVec 3
+  wb_buffer_0 : BitVec 128
+  wb_buffer_1 : BitVec 128
+  wb_buffer_2 : BitVec 128
+  wb_buffer_3 : BitVec 128
+  acked : BitVec 1
+
+structure WInputs where
+  reset : BitVec 1
+  io_req_valid : BitVec 1
+  io_req_bits_tag : BitVec 20
+  io_req_bits_idx : BitVec 6
+  io_req_bits_source : BitVec 3
+  io_req_bits_param : BitVec 3
+  io_req_bits_way_en : BitVec 8
+  io_req_bits_voluntary : BitVec 1
+  io_meta_read_ready : BitVec 1
+  io_data_req_ready : BitVec 1
+  io_data_resp : BitVec 128
+  io_mem_grant : BitVec 1
+  io_release_ready : BitVec 1
+  io_lsu_release_ready : BitVec 1
+
+structure WOutputs where
+  io_req_ready : BitVec 1
+  io_meta_read_valid : BitVec 1
+  io_meta_read_bits_idx : BitVec 6
+  io_meta_read_bits_tag : BitVec 20
+  io_resp : BitVec 1
+  io_idx_valid : BitVec 1
+  io_idx_bits : BitVec 6
+  io_data_req_valid : BitVec 1
+  io_data_req_bits_way_en : BitVec 8
+  io_data_req_bits_addr : BitVec 12
+  io_release_valid : BitVec 1
+  io_release_bits_opcode : BitVec 3
+  io_release_bits_param : BitVec 3
+  io_release_bits_source : BitVec 3
+  io_release_bits_address : BitVec 32
+  io_release_bits_data : BitVec 128
+  io_lsu_release_valid : BitVec 1
+  io_lsu_release_bits_address : BitVec 32
+
+def wStep (s : WState) (i : WInputs) : WState :=
+  let (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16) :=
+    wStepHW
+      s.req_tag s.req_idx s.req_source
+      s.req_param s.req_way_en s.req_voluntary
+      s.state s.r1_data_req_fired s.r2_data_req_fired
+      s.r1_data_req_cnt s.r2_data_req_cnt s.data_req_cnt
+      s.wb_buffer_0 s.wb_buffer_1 s.wb_buffer_2
+      s.wb_buffer_3 s.acked i.reset
+      i.io_req_valid i.io_req_bits_tag i.io_req_bits_idx
+      i.io_req_bits_source i.io_req_bits_param i.io_req_bits_way_en
+      i.io_req_bits_voluntary i.io_meta_read_ready i.io_data_req_ready
+      i.io_data_resp i.io_mem_grant i.io_release_ready
+      i.io_lsu_release_ready
+  ⟨v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16⟩
+
+def wOut (s : WState) (_i : WInputs) : WOutputs :=
+  let (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17) :=
+    wOutHW
+      s.req_tag s.req_idx s.req_source
+      s.req_param s.req_way_en s.req_voluntary
+      s.state s.r1_data_req_fired s.r2_data_req_fired
+      s.r1_data_req_cnt s.r2_data_req_cnt s.data_req_cnt
+      s.wb_buffer_0 s.wb_buffer_1 s.wb_buffer_2
+      s.wb_buffer_3 s.acked
+  ⟨v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17⟩
+
+structure CState where
+  beatsLeft : BitVec 8
+  state_0 : BitVec 1
+  state_1 : BitVec 1
+
+structure CInputs where
+  reset : BitVec 1
+  auto_out_b_valid : BitVec 1
+  auto_out_b_bits_param : BitVec 2
+  auto_out_b_bits_size : BitVec 4
+  auto_out_b_bits_source : BitVec 3
+  auto_out_b_bits_address : BitVec 32
+  auto_out_c_ready : BitVec 1
+  lrsc_count : BitVec 7
+  _mshrs_io_wb_req_valid : BitVec 1
+  _mshrs_io_wb_req_bits_tag : BitVec 20
+  _mshrs_io_wb_req_bits_idx : BitVec 6
+  _mshrs_io_wb_req_bits_source : BitVec 3
+  _mshrs_io_wb_req_bits_param : BitVec 3
+  _mshrs_io_wb_req_bits_way_en : BitVec 8
+  _prober_io_req_ready : BitVec 1
+  _prober_io_rep_valid : BitVec 1
+  _prober_io_rep_bits_param : BitVec 3
+  _prober_io_rep_bits_size : BitVec 4
+  _prober_io_rep_bits_source : BitVec 3
+  _prober_io_rep_bits_address : BitVec 32
+  _prober_io_meta_write_bits_idx : BitVec 6
+  _prober_io_wb_req_valid : BitVec 1
+  _prober_io_wb_req_bits_tag : BitVec 20
+  _prober_io_wb_req_bits_idx : BitVec 6
+  _prober_io_wb_req_bits_source : BitVec 3
+  _prober_io_wb_req_bits_param : BitVec 3
+  _prober_io_wb_req_bits_way_en : BitVec 8
+  _wb_io_req_ready : BitVec 1
+  _wb_io_idx_valid : BitVec 1
+  _wb_io_idx_bits : BitVec 6
+  _wb_io_release_valid : BitVec 1
+  _wb_io_release_bits_opcode : BitVec 3
+  _wb_io_release_bits_param : BitVec 3
+  _wb_io_release_bits_source : BitVec 3
+  _wb_io_release_bits_address : BitVec 32
+  _wb_io_release_bits_data : BitVec 128
+
+structure COutputs where
+  auto_out_b_ready : BitVec 1
+  auto_out_c_valid : BitVec 1
+  auto_out_c_bits_opcode : BitVec 3
+  auto_out_c_bits_param : BitVec 3
+  auto_out_c_bits_size : BitVec 4
+  auto_out_c_bits_source : BitVec 3
+  auto_out_c_bits_address : BitVec 32
+  auto_out_c_bits_data : BitVec 128
+  p_req_valid : BitVec 1
+  p_req_bits_param : BitVec 2
+  p_req_bits_size : BitVec 4
+  p_req_bits_source : BitVec 3
+  p_req_bits_address : BitVec 32
+  p_rep_ready : BitVec 1
+  p_wb_req_ready : BitVec 1
+  p_wb_rdy : BitVec 1
+  w_req_valid : BitVec 1
+  w_req_bits_tag : BitVec 20
+  w_req_bits_idx : BitVec 6
+  w_req_bits_source : BitVec 3
+  w_req_bits_param : BitVec 3
+  w_req_bits_way_en : BitVec 8
+  w_req_bits_voluntary : BitVec 1
+  w_release_ready : BitVec 1
+
+def cStep (s : CState) (i : CInputs) : CState :=
+  let (v0, v1, v2) :=
+    cStepHW
+      s.beatsLeft s.state_0 s.state_1
+      i.reset i.auto_out_b_valid i.auto_out_b_bits_param
+      i.auto_out_b_bits_size i.auto_out_b_bits_source i.auto_out_b_bits_address
+      i.auto_out_c_ready i.lrsc_count i._mshrs_io_wb_req_valid
+      i._mshrs_io_wb_req_bits_tag i._mshrs_io_wb_req_bits_idx i._mshrs_io_wb_req_bits_source
+      i._mshrs_io_wb_req_bits_param i._mshrs_io_wb_req_bits_way_en i._prober_io_req_ready
+      i._prober_io_rep_valid i._prober_io_rep_bits_param i._prober_io_rep_bits_size
+      i._prober_io_rep_bits_source i._prober_io_rep_bits_address i._prober_io_meta_write_bits_idx
+      i._prober_io_wb_req_valid i._prober_io_wb_req_bits_tag i._prober_io_wb_req_bits_idx
+      i._prober_io_wb_req_bits_source i._prober_io_wb_req_bits_param i._prober_io_wb_req_bits_way_en
+      i._wb_io_req_ready i._wb_io_idx_valid i._wb_io_idx_bits
+      i._wb_io_release_valid i._wb_io_release_bits_opcode i._wb_io_release_bits_param
+      i._wb_io_release_bits_source i._wb_io_release_bits_address i._wb_io_release_bits_data
+  ⟨v0, v1, v2⟩
+
+def cOut (s : CState) (i : CInputs) : COutputs :=
+  let (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23) :=
+    cOutHW
+      s.beatsLeft s.state_0 s.state_1
+      i.reset i.auto_out_b_valid i.auto_out_b_bits_param
+      i.auto_out_b_bits_size i.auto_out_b_bits_source i.auto_out_b_bits_address
+      i.auto_out_c_ready i.lrsc_count i._mshrs_io_wb_req_valid
+      i._mshrs_io_wb_req_bits_tag i._mshrs_io_wb_req_bits_idx i._mshrs_io_wb_req_bits_source
+      i._mshrs_io_wb_req_bits_param i._mshrs_io_wb_req_bits_way_en i._prober_io_req_ready
+      i._prober_io_rep_valid i._prober_io_rep_bits_param i._prober_io_rep_bits_size
+      i._prober_io_rep_bits_source i._prober_io_rep_bits_address i._prober_io_meta_write_bits_idx
+      i._prober_io_wb_req_valid i._prober_io_wb_req_bits_tag i._prober_io_wb_req_bits_idx
+      i._prober_io_wb_req_bits_source i._prober_io_wb_req_bits_param i._prober_io_wb_req_bits_way_en
+      i._wb_io_req_ready i._wb_io_idx_valid i._wb_io_idx_bits
+      i._wb_io_release_valid i._wb_io_release_bits_opcode i._wb_io_release_bits_param
+      i._wb_io_release_bits_source i._wb_io_release_bits_address i._wb_io_release_bits_data
+  ⟨v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18, v19, v20, v21, v22, v23⟩
+
+
+-- The probe samples the masked OR of the actual eight S2 hit states.
+-- The writeback data selection itself is checked in Data.
+theorem sampled (rst : BitVec 1) (way : BitVec 8) (mw mr msh wm wd : BitVec 1)
+    (a b c d e f g h : BitVec 2) :
+    let (p,w,x,y,z,t,u,v,s) := probePinsHW rst way mw mr msh wm wd a b c d e f g h
+    p = rst ∧ w = rst ∧ x = way ∧ y = mw ∧ z = mr ∧ t = msh ∧
+    u = wm &&& wd ∧ v = wm &&& wd ∧
+    s = (if way[0] then a else 0) ||| (if way[1] then b else 0) |||
+        (if way[2] then c else 0) ||| (if way[3] then d else 0) |||
+        (if way[4] then e else 0) ||| (if way[5] then f else 0) |||
+        (if way[6] then g else 0) ||| (if way[7] then h else 0) := by
+  dsimp only [probePinsHW]
+  bv_decide
+
+def connected (p : POutputs) (pi : PInputs) (w : WOutputs) (wi : WInputs)
+    (i : CInputs) (o : COutputs) :=
+  pi.reset = i.reset ∧
+  wi.reset = i.reset ∧
+  i._prober_io_req_ready = p.io_req_ready ∧
+  i._prober_io_rep_valid = p.io_rep_valid ∧
+  i._prober_io_rep_bits_param = p.io_rep_bits_param ∧
+  i._prober_io_rep_bits_size = p.io_rep_bits_size ∧
+  i._prober_io_rep_bits_source = p.io_rep_bits_source ∧
+  i._prober_io_rep_bits_address = p.io_rep_bits_address ∧
+  i._prober_io_meta_write_bits_idx = p.io_meta_write_bits_idx ∧
+  i._prober_io_wb_req_valid = p.io_wb_req_valid ∧
+  i._prober_io_wb_req_bits_tag = p.io_wb_req_bits_tag ∧
+  i._prober_io_wb_req_bits_idx = p.io_wb_req_bits_idx ∧
+  i._prober_io_wb_req_bits_source = p.io_wb_req_bits_source ∧
+  i._prober_io_wb_req_bits_param = p.io_wb_req_bits_param ∧
+  i._prober_io_wb_req_bits_way_en = p.io_wb_req_bits_way_en ∧
+  pi.io_req_valid = o.p_req_valid ∧
+  pi.io_req_bits_param = o.p_req_bits_param ∧
+  pi.io_req_bits_size = o.p_req_bits_size ∧
+  pi.io_req_bits_source = o.p_req_bits_source ∧
+  pi.io_req_bits_address = o.p_req_bits_address ∧
+  pi.io_rep_ready = o.p_rep_ready ∧
+  pi.io_wb_req_ready = o.p_wb_req_ready ∧
+  pi.io_wb_rdy = o.p_wb_rdy ∧
+  i._wb_io_req_ready = w.io_req_ready ∧
+  i._wb_io_idx_valid = w.io_idx_valid ∧
+  i._wb_io_idx_bits = w.io_idx_bits ∧
+  i._wb_io_release_valid = w.io_release_valid ∧
+  i._wb_io_release_bits_opcode = w.io_release_bits_opcode ∧
+  i._wb_io_release_bits_param = w.io_release_bits_param ∧
+  i._wb_io_release_bits_source = w.io_release_bits_source ∧
+  i._wb_io_release_bits_address = w.io_release_bits_address ∧
+  i._wb_io_release_bits_data = w.io_release_bits_data ∧
+  wi.io_req_valid = o.w_req_valid ∧
+  wi.io_req_bits_tag = o.w_req_bits_tag ∧
+  wi.io_req_bits_idx = o.w_req_bits_idx ∧
+  wi.io_req_bits_source = o.w_req_bits_source ∧
+  wi.io_req_bits_param = o.w_req_bits_param ∧
+  wi.io_req_bits_way_en = o.w_req_bits_way_en ∧
+  wi.io_req_bits_voluntary = o.w_req_bits_voluntary ∧
+  wi.io_release_ready = o.w_release_ready
+
+structure Drives where
+  pi : PInputs
+  wi : WInputs
+  ci : CInputs
+
+def resolve (ps : PState) (ws : WState) (cs : CState) (d : Drives) : Drives :=
+  let pi := d.pi
+  let wi := d.wi
+  let i := d.ci
+  let p := pOut ps pi
+  let w := wOut ws wi
+  let i := { i with
+    _prober_io_req_ready := p.io_req_ready,
+    _prober_io_rep_valid := p.io_rep_valid,
+    _prober_io_rep_bits_param := p.io_rep_bits_param,
+    _prober_io_rep_bits_size := p.io_rep_bits_size,
+    _prober_io_rep_bits_source := p.io_rep_bits_source,
+    _prober_io_rep_bits_address := p.io_rep_bits_address,
+    _prober_io_meta_write_bits_idx := p.io_meta_write_bits_idx,
+    _prober_io_wb_req_valid := p.io_wb_req_valid,
+    _prober_io_wb_req_bits_tag := p.io_wb_req_bits_tag,
+    _prober_io_wb_req_bits_idx := p.io_wb_req_bits_idx,
+    _prober_io_wb_req_bits_source := p.io_wb_req_bits_source,
+    _prober_io_wb_req_bits_param := p.io_wb_req_bits_param,
+    _prober_io_wb_req_bits_way_en := p.io_wb_req_bits_way_en,
+    _wb_io_req_ready := w.io_req_ready,
+    _wb_io_idx_valid := w.io_idx_valid,
+    _wb_io_idx_bits := w.io_idx_bits,
+    _wb_io_release_valid := w.io_release_valid,
+    _wb_io_release_bits_opcode := w.io_release_bits_opcode,
+    _wb_io_release_bits_param := w.io_release_bits_param,
+    _wb_io_release_bits_source := w.io_release_bits_source,
+    _wb_io_release_bits_address := w.io_release_bits_address,
+    _wb_io_release_bits_data := w.io_release_bits_data }
+  let o := cOut cs i
+  let pi := { pi with
+    reset := i.reset,
+    io_req_valid := o.p_req_valid,
+    io_req_bits_param := o.p_req_bits_param,
+    io_req_bits_size := o.p_req_bits_size,
+    io_req_bits_source := o.p_req_bits_source,
+    io_req_bits_address := o.p_req_bits_address,
+    io_rep_ready := o.p_rep_ready,
+    io_wb_req_ready := o.p_wb_req_ready,
+    io_wb_rdy := o.p_wb_rdy }
+  let wi := { wi with
+    reset := i.reset,
+    io_req_valid := o.w_req_valid,
+    io_req_bits_tag := o.w_req_bits_tag,
+    io_req_bits_idx := o.w_req_bits_idx,
+    io_req_bits_source := o.w_req_bits_source,
+    io_req_bits_param := o.w_req_bits_param,
+    io_req_bits_way_en := o.w_req_bits_way_en,
+    io_req_bits_voluntary := o.w_req_bits_voluntary,
+    io_release_ready := o.w_release_ready,
+    io_meta_read_ready := wi.io_data_req_ready }
+  ⟨pi,wi,i⟩
+
+theorem resolved (ps : PState) (ws : WState) (cs : CState) (d : Drives) :
+    let y := resolve ps ws cs d
+    connected (pOut ps y.pi) y.pi (wOut ws y.wi) y.wi y.ci (cOut cs y.ci) := by
+  exact ⟨rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl,rfl⟩
 
 -- A B-channel cap of toN. Metadata is sampled only on a lookup which
 -- both the MSHRs and the writeback hazard detector allow to proceed.
@@ -115,8 +497,8 @@ theorem dirty_barrier (p : PState) (pi : PInputs) (w : WState) (wi : WInputs)
   dsimp only [barrier, cap, dirty, well, received, pending, agrees] at inv
   dsimp only [locked] at lock
   dsimp only [locked, ours, buffer, revoke, barrier, cap, dirty, well, received, pending, agrees]
-  dsimp only [connected, cOut, pOut, wOut] at pins
-  dsimp only [cStep, cOut, pOut, pStep, wStep]
+  dsimp only [connected, cOut, cOutHW, pOut, pOutHW, wOut, wOutHW] at pins
+  dsimp only [cStep, cStepHW, cOut, cOutHW, pOut, pOutHW, pStep, pStepHW, wStep, wStepHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem dirty_history (p : Nat → PState) (pi : Nat → PInputs)
@@ -219,7 +601,7 @@ theorem p_step (s : PState) (i : PInputs) :
       (s.state = 10 → n.state = 0) ∧
       (s.state = 3 → n.state = if looked s i then 4 else 1) ∧
       (looked s i → n.state = 4 ∧ n.way_en = i.io_way_en ∧ n.old_coh_state = i.io_block_state_state)) := by
-  dsimp only [same, looked, pStep, pOut]
+  dsimp only [same, looked, pStep, pStepHW, pOut, pOutHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem toN (s : PState) (i : PInputs) (h : cap s) :
@@ -235,7 +617,7 @@ theorem toN (s : PState) (i : PInputs) (h : cap s) :
     o.io_rep_bits_address = s.req_address ∧ o.io_rep_bits_size = 6 ∧
     o.io_rep_bits_source = s.req_source ∧ o.io_rep_bits_param = report s := by
   dsimp only [cap] at h
-  dsimp only [report, pOut]
+  dsimp only [report, pOut, pOutHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem reply_step (s : PState) (i : PInputs) (sent : Bool)
@@ -258,7 +640,7 @@ theorem reply_step (s : PState) (i : PInputs) (sent : Bool)
            ((s.state = 7 ∨ s.state = 8) ∧ i.io_wb_req_ready = 0) ∨
            (s.state = 9 ∧ i.io_meta_write_ready = 0))))) := by
   dsimp only [phase, cap, dirty] at good
-  dsimp only [phase, same, sentAfter, ack, revoke, cap, dirty, pOut, pStep]
+  dsimp only [phase, same, sentAfter, ack, revoke, cap, dirty, pOut, pOutHW, pStep, pStepHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem history (s : Nat → PState) (i : Nat → PInputs)
@@ -298,7 +680,7 @@ theorem history (s : Nat → PState) (i : Nat → PInputs)
 theorem w_reset (s : WState) (i : WInputs) (rst : i.reset = 1) :
     let n := wStep s i
     n.state = 0 ∧ well n := by
-  dsimp only [well, received, pending, wStep]
+  dsimp only [well, received, pending, wStep, wStepHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem w_step (s : WState) (i : WInputs) (h : well s) (run : i.reset = 0) :
@@ -329,7 +711,7 @@ theorem w_step (s : WState) (i : WInputs) (h : well s) (run : i.reset = 0) :
     o.io_release_bits_param = s.req_param ∧
     o.io_release_bits_data = buffer s (s.data_req_cnt.extractLsb' 0 2) := by
   dsimp only [well, received, pending] at h
-  dsimp only [well, capture, received, pending, retained, buffer, wOut, wStep]
+  dsimp only [well, capture, received, pending, retained, buffer, wOut, wOutHW, wStep, wStepHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem buffer_step (s : WState) (i : WInputs) (k : BitVec 2) (h : well s) (run : i.reset = 0)
@@ -337,13 +719,13 @@ theorem buffer_step (s : WState) (i : WInputs) (k : BitVec 2) (h : well s) (run 
     ((capture s k ∧ buffer (wStep s i) k = i.io_data_resp) ∨
       (filled s k ∧ buffer (wStep s i) k = buffer s k)) := by
   dsimp only [well, received, pending] at h
-  dsimp only [filled, received, pending, wStep] at f
-  dsimp only [retained, capture, buffer, filled, received, pending, wStep]
+  dsimp only [filled, received, pending, wStep, wStepHW] at f
+  dsimp only [retained, capture, buffer, filled, received, pending, wStep, wStepHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem c_reset (s : CState) (i : CInputs) (rst : i.reset = 1) :
     locked (cStep s i) ∧ (cStep s i).beatsLeft = 0 := by
-  dsimp only [locked, cStep]
+  dsimp only [locked, cStep, cStepHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem c_step (s : CState) (i : CInputs) (h : locked s) :
@@ -389,7 +771,7 @@ theorem c_step (s : CState) (i : CInputs) (h : locked s) :
         if i.auto_out_c_ready = 1 ∧ i._wb_io_release_valid = 1 ∧
           i._wb_io_release_bits_opcode.getLsbD 0 = true then 3 else 0)) := by
   dsimp only [locked] at h
-  dsimp only [locked, cOut, cStep]
+  dsimp only [locked, cOut, cOutHW, cStep, cStepHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem retained.trans {a b c : WState} (h : retained a b) (g : retained b c) : retained a c :=
@@ -400,7 +782,7 @@ theorem pipeline (s : WState) (i : WInputs) (k : BitVec 2) (h : well s) (run : i
     (capture (wStep s i) k → flying s k ∧ retained (wStep s i) s) ∧
     (flying (wStep s i) k → issued s i k ∧ retained (wStep s i) s) := by
   dsimp only [well, received, pending] at h
-  dsimp only [capture, flying, retained, issued, wOut, wStep]
+  dsimp only [capture, flying, retained, issued, wOut, wOutHW, wStep, wStepHW]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 -- For arbitrary stalls and arbitrarily many requests, every filled

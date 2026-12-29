@@ -33,9 +33,9 @@ def main():
             shutil.copytree(ROOT / name, work / name)
         (work / "cold/chipyard").mkdir()
         for name in ("build.py", "licensing.py", "sources.py", "generator.py", "cpu_adapters.py", "native_tree.py", "native_system.py", "Fabric.scala",
-                     "comb_proof.py", "fabric_proof.py", "atomic_proof.py", "axi_proof.py", "directory_proof.py",
-                     "replay_proof.py", "hazard_proof.py", "refill_proof.py", "data_proof.py", "buffers_proof.py", "permission_proof.py", "probe_proof.py", "wiring_proof.py",
-                     "load_proof.py", "reply_proof.py", "reply_manager_proof.py", "tag_proof.py",
+                     "comb_proof.py", "fabric_proof.py", "atomic_proof.py", "axi_proof.py",
+                     "hazard_proof.py", "buffers_proof.py", "permission_proof.py", "probe_proof.py", "wiring_proof.py",
+                     "load_proof.py", "tag_proof.py",
                      "bridge_proof.py", "port_proof.py",
                      "ibex.py", "WordIbex.sv", "NativeWordTL.sv", "TLCIbex.sv", "system.lock", "vexii_sources.py",
                      "CoherentCVA6.sv", "NativeMemory.sv", "NativeResponses.sv", "NativeFabric.sv",

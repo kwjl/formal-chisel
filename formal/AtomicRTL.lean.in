@@ -1,0 +1,8 @@
+@logic@
+set_option maxHeartbeats 2000000 in
+set_option maxRecDepth 8192 in
+theorem modified_correct : ImplementsALU modified := by
+  unfold ImplementsALU
+  intro old operand addr size op hsize halign
+  unfold modified masked architectural execute laneMask delta
+  bv_decide

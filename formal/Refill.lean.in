@@ -17,6 +17,17 @@ structure Line where
 def Line.get (x : Line) (k : K) :=
   if k = 0 then x.d0 else if k = 1 then x.d1 else if k = 2 then x.d2 else x.d3
 
+-- Cutting every MSHR at its own ports independently also checks the
+-- identity of its producer, even when all four carry the same D input.
+theorem linePort (x : Line) (we : BitVec 1) (wa ra : K) (w : Beat) :
+    let (read,a,b,c,d) := linePortHW we wa w ra x.d0 x.d1 x.d2 x.d3
+    read = x.get ra ∧ a = (if we = 1 ∧ wa = 0 then w else x.d0) ∧
+    b = (if we = 1 ∧ wa = 1 then w else x.d1) ∧
+    c = (if we = 1 ∧ wa = 2 then w else x.d2) ∧
+    d = (if we = 1 ∧ wa = 3 then w else x.d3) := by
+  dsimp only [linePortHW, Line.get]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
 structure Input where
   state : BitVec 5
   valid : BitVec 1
