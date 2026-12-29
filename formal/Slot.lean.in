@@ -20,4 +20,8 @@ def Fresh (p : Pins) : Prop :=
   p.take = 1 ∧ p.chosen_entry = 1 ∧ p.continuation = 0 ∧ p.clean_reply = 0
 
 
+def Fire (p : Pins) : Prop := p.valid = 1 ∧ p.ready = 1 ∧ p.mem_sel = 1
+def Returned (p : Pins) : Prop := p.resp_valid = 1 ∧ p.resp_match = 1
+def DFire (p : Pins) : Prop := p.selected = 1 ∧ p.d_accept = 1
+
 end FabricRTL

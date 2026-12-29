@@ -10,6 +10,7 @@ the resulting combinational cones before comb_proof translates them to Lean.
 import hashlib
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from comb_proof import extract
@@ -52,7 +53,7 @@ def cone(name, inputs, outputs, body):
     return extract(sv, top, inputs, outputs, name)
 
 
-def next_state(code, fields, ignore=()):
+def next_state(code, fields, ignore=(), *, watch="0"):
     """Nonblocking RHSs read Q, and later assignments have priority over earlier ones."""
     assigned = set()
 
@@ -63,12 +64,12 @@ def next_state(code, fields, ignore=()):
             return ";"
         if key not in fields:
             raise ValueError(f"unhandled fabric register {key}")
-        # Slice sector zero. An atomic is always a single sector.
+        # Atomics access sector zero. Dirty responses can update any sector.
         if index:
             if key not in ("payload_q", "mask_q") or index not in ("0", "beat_q"):
                 raise ValueError(f"unhandled fabric index {index}")
-            if index == "beat_q":
-                return f"if (beat_q == 0) n_{key} = {rhs};"
+            if index == "beat_q" or watch != "0":
+                return f"if ({index} == {watch}) n_{key} = {rhs};"
         return f"n_{key} = {rhs};"
 
     body = re.sub(r"\b(\w+)(?:\[(\w+)\])?\s*<=\s*([^;]+);", write, code)
@@ -259,8 +260,13 @@ def slot(sv):
             "end_beat",
         )
     )
-    body += "\n" + next_state(block, REGS, ("source_q", "hart_q"))
-    return cone("slotHW", REGS | INPUTS, {"n_" + k: w for k, w in REGS.items()}, body)
+    body += "\n" + next_state(block, REGS, ("source_q", "hart_q"), watch="lane")
+    return cone(
+        "slotHW",
+        REGS | INPUTS | {"lane": 2},
+        {"n_" + k: w for k, w in REGS.items()},
+        body,
+    )
 
 
 def transitions(sv):
@@ -281,11 +287,16 @@ def transitions(sv):
     fields = ", ".join(
         "v" + ".2" * i + (".1" if i + 1 < len(REGS) else "") for i in range(len(REGS))
     )
+    bank_args = args.replace("s.payload_q", "old.1").replace("s.mask_q", "old.2")
     return (
         slot(sv)
         + structure("Slot", REGS)
         + structure("Pins", INPUTS)
-        + f"\ndef tick (s : Slot) (p : Pins) : Slot :=\n  let v := slotHW {args}\n  ⟨{fields}⟩\n"
+        + f"\ndef tick (s : Slot) (p : Pins) : Slot :=\n  let v := slotHW {args} 0\n  ⟨{fields}⟩\n"
+        + "\ndef bank (s : Slot) (p : Pins) (k : BitVec 2) (old : BitVec 128 × BitVec 16) :=\n"
+        + f"  let v := slotHW {bank_args} k\n  v"
+        + ".2" * (len(REGS) - 2)
+        + "\n"
     )
 
 
@@ -381,6 +392,15 @@ def wiring_digest(sv):
         )
     ]
     for name in (
+        "auto_buffer_out_a_ready",
+        "auto_buffer_out_c_ready",
+        "valid",
+        "free_slots[t]",
+        "issuable[t]",
+        "b_req[t]",
+        "i_req[t]",
+        "d_req[t]",
+        "snooped[h]",
         "conflict[t]",
         "c_conflict[t]",
         "a_eligible[h]",
@@ -393,6 +413,41 @@ def wiring_digest(sv):
         "address",
     ):
         fragments.append(one(r"^ +(assign " + re.escape(name) + r"\s*=\s*[^;]+;)", sv))
+    from scheduler_proof import priority
+
+    fragments.extend(priority(sv))
+    fragments.extend(
+        wire(sv, name)
+        for name in (
+            "a_pref",
+            "c_pref",
+            "a_pool",
+            "c_pool",
+            "cw",
+            "aw",
+            "is_c",
+            "take",
+            "m",
+            "continuation",
+            "entry",
+        )
+    )
+    fragments.extend(
+        [
+            process(sv, "ports"),
+            one(
+                r"^  (function automatic \[W-1:0\] select_slot\(.*?^  endfunction)", sv
+            ),
+            one(r"^  (function automatic \[W-1:0\] rotate\(.*?^  endfunction)", sv),
+            one(r"^      (mem_busy <= [^;]+;\n      cursor <= [^;]+;)", sv),
+            one(
+                r"^      (if \(valid\) begin\n        chosen <= [^;]+;.*?^      end)$",
+                sv,
+            ),
+        ]
+    )
+    for name in ("delivering", "selected", "ack"):
+        fragments.append(one(r"^      (wire " + name + r" = [^;]+;)", sv))
     # Preserve ignored tag writes as part of the wiring contract.
     kept = re.findall(r"\b(?:hart_q|source_q)\s*<=\s*[^;]+;", fragments[0])
     skeleton = replace(
@@ -407,7 +462,10 @@ def certificates(out):
     """Reconstruct the Lean modules from the linked primitives."""
     import atomic_proof
     import axi_proof
+    import bridge_proof
     import directory_proof
+    import port_proof
+    import scheduler_proof
 
     def proof(code):
         return "import Std\nnamespace NativeSystem\n" + code + "\nend NativeSystem\n"
@@ -419,28 +477,76 @@ def certificates(out):
     sv = re.sub(r"//[^\n]*", "", (out / "NativeFabric.sv").read_text())
     if (
         wiring_digest(sv)
-        != "3e62cd1a2ab198a162240130bc0fdb3dbb35181f922ab918af58220e3b7c7b1f"
+        != "705daf645fa3f4c953f712b79d6d1e63284db458a3a98dec07c50fd565039cf1"
     ):
         raise ValueError("Unsupported NativeFabric wiring or indexed projection")
     bus = json.loads((out / "fabric.json").read_text())
     n = len(bus["tiles"])
-    composition = (FORMAL / "Composition.lean.in").read_text()
-    composition = composition.replace(
-        "@ptr@", str(bus["transactions"].bit_length() - 1)
-    )
-    return {
-        "Slot.lean": manager("Slot", transitions(sv)),
-        "Transaction.lean": manager("Transaction", sector(sv)).replace(
-            "import Std", "import Slot", 1
-        ),
-        "Fabric.lean": manager("Fabric", admission(sv)).replace(
-            "import Std", "import Slot", 1
-        ),
-        "Memory.lean": proof(axi_proof.certificate(out)),
-        "Directory.lean": proof(directory_proof.certificate(out)),
-        "Atomic.lean": proof(atomic_proof.certificate(out)),
-        "Monitor.lean": manager("Monitor", monitor(sv)),
-        "Composition.lean": composition.replace(
-            "@h@", str(max(1, (n - 1).bit_length()))
-        ).replace("@n@", str(n)),
+    depth = bus["transactions"]
+
+    def specialize(name):
+        return (
+            (FORMAL / (name + ".lean.in"))
+            .read_text()
+            .replace("@ptr@", str(depth.bit_length() - 1))
+            .replace("@depth@", str(depth))
+            .replace("@h@", str(max(1, (n - 1).bit_length())))
+            .replace("@n@", str(n))
+        )
+
+    proofs = {
+        name + ".lean": specialize(name)
+        for name in (
+            "Composition",
+            "Selection",
+            "Routing",
+            "Progress",
+            "Network",
+            "Live",
+            "AXILive",
+        )
+    }
+    # Each large cone group launches several independent CIRCT imports.
+    # Overlap those with the single-cone projections and the AXI parser.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = {}
+        if (out / "NativeAXI4TL.sv").is_file():
+            jobs["Bridge.lean"] = pool.submit(bridge_proof.certificate, out)
+        jobs["Ports.lean"] = pool.submit(port_proof.certificate, out)
+        directory = pool.submit(directory_proof.certificate, out)
+        atomic = pool.submit(atomic_proof.certificate, out)
+        jobs["Ingress.lean"] = pool.submit(scheduler_proof.certificate, out)
+        proofs.update(
+            {
+                "Slot.lean": manager("Slot", transitions(sv)),
+                "Transaction.lean": manager("Transaction", sector(sv)).replace(
+                    "import Std", "import Slot", 1
+                ),
+                "Fabric.lean": manager("Fabric", admission(sv)).replace(
+                    "import Std", "import Slot", 1
+                ),
+                "Memory.lean": proof(axi_proof.certificate(out)),
+                "Monitor.lean": manager("Monitor", monitor(sv)),
+                "Directory.lean": proof(directory.result()),
+                "Atomic.lean": proof(atomic.result()),
+            }
+        )
+        proofs.update({name: job.result() for name, job in jobs.items()})
+    return proofs
+
+
+def cache_certificates(out):
+    """Extract the final cache after the configured platform has been lowered."""
+    import cache_proof
+
+    bus = json.loads((out / "fabric.json").read_text())
+    n = len(bus["tiles"])
+    depth = bus["transactions"]
+    return {"Cache.lean": cache_proof.certificate(out)} | {
+        name + ".lean": (FORMAL / (name + ".lean.in"))
+        .read_text()
+        .replace("@ptr@", str(depth.bit_length() - 1))
+        .replace("@h@", str(max(1, (n - 1).bit_length())))
+        .replace("@n@", str(n))
+        for name in ("CacheLink", "CacheLive", "Isolation", "Coherence")
     }

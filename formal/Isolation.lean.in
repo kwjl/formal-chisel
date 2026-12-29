@@ -1,0 +1,292 @@
+import Network
+import CacheLive
+
+namespace NativeSystem.FabricRTL
+open AXI.Memory
+set_option maxHeartbeats 3000000
+set_option maxRecDepth 4096
+
+structure Coupled (z : Network) : Prop where
+  source : ∀ h n, (z.ram.port n).valid → (z.ram.port n).ready →
+    ∃ k, Fire (z.u h n k) ∧ (z.ram.port n).address =
+      (z.x h n k).base_q + ((z.x h n k).beat_q.setWidth 32 <<< 4)
+  returned : ∀ h n k, Returned (z.u h n k) →
+    AXI.Responses.resp_valid (z.ram.mux n) (z.ram.port n) ∧
+    AXI.Responses.resp_tag (z.ram.mux n) (z.ram.port n) = k.setWidth 4
+  align : ∀ h n k, Fresh (z.u h n k) → Aligned (z.u h n k)
+
+-- On successful reads the slave supplies the two legal AXI R beats
+-- from the serialized byte image. No protection of tags or addresses
+-- is required from the slave.
+def Slave (x : Cache.Trace) : Prop :=
+  ∀ a t j, a < t → startID (x.mem a) (x.i a) j →
+    (∀ n, a < n → n < t → releaseID (x.mem n) (x.i n) j = false) →
+    releaseID (x.mem t) (x.i t) j →
+    (io_resp_error (x.mem t) (x.i t) = false → (x.i a).io_wmask = 0 →
+      ∃ l h, a < l ∧ l < h ∧ h < t ∧
+        (∀ n, a < n → n < l → takeR (x.mem n) (x.i n) j = false) ∧
+        takeR (x.mem l) (x.i l) j ∧ (x.i l).io_r_bits_last = false ∧
+        (x.i l).io_r_bits_resp.getLsbD 1 = false ∧
+        (∀ n, l < n → n < h → takeR (x.mem n) (x.i n) j = false) ∧
+        takeR (x.mem h) (x.i h) j ∧ (x.i h).io_r_bits_last ∧
+        (x.i h).io_r_bits_resp.getLsbD 1 = false ∧
+        (x.i h).io_r_bits_data ++ (x.i l).io_r_bits_data = x.ram a (Cache.sector (x.i a).io_address))
+
+private theorem within_line (s : Slot) (ok : InLine s) (phase : s.state_q = 3) :
+    line (s.base_q + (s.beat_q.setWidth 32 <<< 4)) = line s.base_q := by
+  unfold InLine at ok
+  unfold line
+  bv_decide
+
+private theorem cast_inj (a b : Id) (eq : a.setWidth 4 = b.setWidth 4) : a = b := by
+  unfold Id Ports.Index at *
+  bv_decide
+
+private theorem in_line (z : Network) (wire : Coupled z) (h : Client) (k : Id) (n : Nat) :
+    InLine (z.x h n k) := by
+  have tr := scheduled z h k
+  induction n with
+  | zero => simp [InLine,tr.start]
+  | succ n ih =>
+    rw [(wired z h).clock]
+    exact (slot_step _ _ (tr.legal n) (tr.run n) ih (wire.align h n k)).1
+
+private theorem running_slot (z : Network) (wire : Coupled z) (h : Client) (k : Id) (n : Nat)
+    (go : Fire (z.u h n k) ∨ ((z.x h n k).state_q = 4 ∧ ¬ Returned (z.u h n k))) :
+    (z.x h (n+1) k).state_q = 4 := by
+  have tr := scheduled z h k
+  rw [(wired z h).clock]
+  exact (slot_step _ _ (tr.legal n) (tr.run n) (in_line z wire h k n) (wire.align h n k)).2 go
+
+private theorem command_slot (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+    (wire : Coupled z) (h : Client) (n : Nat) (v : (x.port n).valid) (r : (x.port n).ready) :
+    ∃ k, Fire (z.u h n k) ∧ (x.port n).tag = k.setWidth 4 ∧
+      line (x.port n).address = line (z.x h n k).base_q := by
+  have eq : z.ram.port n = x.port n := by rw [bus]; rfl
+  have src := wire.source h n
+  rw [eq] at src
+  obtain ⟨k,fire,addr⟩ := src v r
+  have tag := (z.command h n k fire).2.2
+  rw [eq] at tag
+  refine ⟨k,fire,tag,?_⟩
+  rw [addr]
+  exact within_line _ (in_line z wire h k n) (((scheduled z h k).legal n).2.1 fire.1 fire.2.2)
+
+-- Injection from live AXI IDs into waiting manager slots, disjoint
+-- from the response held by the local hit pipeline.
+private def Owned (z : Network) (x : Cache.Trace) (h : Client) (n : Nat) : Prop :=
+  ∀ j, AXI.testBit (x.mem n).live j →
+    (∃ k, (x.mem n).tag j = k.setWidth 4 ∧ (z.x h n k).state_q = 4) ∧
+    (∀ b, AXI.testBit (x.mem n).live b → (x.mem n).tag b = (x.mem n).tag j → b = j) ∧
+    ((x.mux n).local_valid → (x.mux n).local_tag ≠ (x.mem n).tag j)
+
+private theorem separate (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+    (wire : Coupled z) (h : Client) (n : Nat) (owned : Owned z x h n)
+    (j : ID) (live : AXI.testBit (x.mem n).live j)
+    (v : (x.port n).valid) (r : (x.port n).ready) :
+    (x.port n).tag ≠ (x.mem n).tag j := by
+  intro eq
+  obtain ⟨k,fire,kt,_⟩ := command_slot z x bus wire h n v r
+  obtain ⟨b,bt,waiting⟩ := (owned j live).1
+  have same := cast_inj k b (kt.symm.trans (eq.trans bt))
+  subst b
+  have phase : (z.x h n k).state_q = 3 := ((scheduled z h k).legal n).2.1 fire.1 fire.2.2
+  simp [phase] at waiting
+
+-- A return for a waiting slot must release that very ID. In particular
+-- a bypass hit wins in a collision without advancing a live AXI owner.
+private theorem held_tag (z : Network) (x : Cache.Trace)
+    (h : Client) (n : Nat) (owned : Owned z x h n)
+    (j : ID) (live : AXI.testBit (x.mem n).live j)
+    (keep : releaseID (x.mem n) (x.i n) j = false) :
+    AXI.Responses.resp_valid (x.mux n) (x.port n) →
+    AXI.Responses.resp_tag (x.mux n) (x.port n) ≠ (x.mem n).tag j := by
+  intro valid eq
+  obtain ⟨⟨k,tag,_⟩,unique,localTag⟩ := owned j live
+  have response : AXI.Responses.resp_valid (x.mux n) (x.port n) ∧
+      AXI.Responses.resp_tag (x.mux n) (x.port n) = k.setWidth 4 := ⟨valid,eq.trans tag⟩
+  cases loc : (x.mux n).local_valid with
+  | true =>
+    have wrong := response.2
+    simp [AXI.Responses.resp_tag,loc] at wrong
+    exact localTag loc (wrong.trans tag.symm)
+  | false =>
+    have link := x.link n
+    simp [AXI.Responses.resp_valid, AXI.Responses.resp_tag, x.run, loc, link.response,
+      link.tag, io_resp_tag] at response
+    have safe := reachable_safe (x.memReached n)
+    have lit := safe.owned _ (selected _ _ safe response.1).2
+    have eq := unique _ lit (response.2.trans tag.symm)
+    have ready : (x.i n).io_resp_ready := by simp [link.take,AXI.Responses.mem_resp_ready,x.run,loc]
+    simp [releaseID,response.1,ready,eq] at keep
+
+private theorem held_slot (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+    (wire : Coupled z) (h : Client) (n : Nat) (owned : Owned z x h n)
+    (j : ID) (live : AXI.testBit (x.mem n).live j)
+    (keep : releaseID (x.mem n) (x.i n) j = false) :
+    ∃ k, (x.mem n).tag j = k.setWidth 4 ∧ (z.x h (n+1) k).state_q = 4 := by
+  obtain ⟨⟨k,tag,waiting⟩,_,_⟩ := owned j live
+  refine ⟨k,tag,running_slot z wire h k n (.inr ⟨waiting,?_⟩)⟩
+  intro back
+  have response := wire.returned h n k back
+  rw [bus] at response
+  change AXI.Responses.resp_valid (x.mux n) (x.port n) ∧
+    AXI.Responses.resp_tag (x.mux n) (x.port n) = k.setWidth 4 at response
+  exact held_tag z x h n owned j live keep response.1 (response.2.trans tag.symm)
+
+private theorem classify (x : Cache.Trace) (n : Nat) (j : ID)
+    (live : AXI.testBit (x.mem (n+1)).live j) :
+    (startID (x.mem n) (x.i n) j ∧ (x.mem (n+1)).tag j = (x.port n).tag) ∨
+    (AXI.testBit (x.mem n).live j ∧ releaseID (x.mem n) (x.i n) j = false ∧
+      (x.mem (n+1)).tag j = (x.mem n).tag j) := by
+  rw [x.memStep, live_step _ _ _ (x.running n)] at live
+  rw [x.memStep, tag_step _ _ _ (x.running n)]
+  cases fresh : startID (x.mem n) (x.i n) j with
+  | true => exact .inl ⟨rfl,(x.link n).requestTag⟩
+  | false =>
+    simp [fresh] at live
+    exact .inr ⟨live.2,live.1,rfl⟩
+
+private theorem sending (x : Cache.Trace) (n : Nat) (j : ID)
+    (sent : startID (x.mem n) (x.i n) j) :
+    ((x.port n).valid ∧ (x.port n).ready) ∧ (x.port n).mem_valid := by
+  have push := (Cache.command (x.link n)).mp ((Bool.and_eq_true _ _).mp sent).1
+  simp [AXI.Responses.store, x.run] at push
+  exact push
+
+private theorem ownership (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+    (wire : Coupled z) (h : Client) (n : Nat) : Owned z x h n := by
+  induction n with
+  | zero =>
+    intro j live
+    obtain ⟨s,p,hr,eq⟩ := x.memInit
+    simp [eq,AXI.Memory.step,hr,AXI.putBit,AXI.testBit] at live
+  | succ n ih =>
+    intro j live
+    have disjoint := separate z x bus wire h n ih
+    rcases classify x n j live with ⟨sent,tag⟩|⟨old,keep,tag⟩
+    · obtain ⟨⟨v,r⟩,mem⟩ := sending x n j sent
+      obtain ⟨k,fire,kt,_⟩ := command_slot z x bus wire h n v r
+      refine ⟨⟨k,tag.trans kt,running_slot z wire h k n (.inl fire)⟩,?_,?_⟩
+      · intro b lit eq
+        rcases classify x n b lit with ⟨other,_⟩|⟨prev,_,bt⟩
+        · simp [startID] at sent other
+          exact other.2.trans sent.2.symm
+        · exact False.elim (disjoint b prev v r (tag.symm.trans (eq.symm.trans bt)))
+      · simp [x.muxStep,AXI.Responses.step,x.run,mem]
+    · obtain ⟨k,kt,state⟩ := held_slot z x bus wire h n ih j old keep
+      refine ⟨⟨k,tag.trans kt,state⟩,?_,?_⟩
+      · intro b lit eq
+        rcases classify x n b lit with ⟨other,bt⟩|⟨prev,_,bt⟩
+        · obtain ⟨⟨v,r⟩,_⟩ := sending x n b other
+          exact False.elim (disjoint j old v r (bt.symm.trans (eq.trans tag)))
+        · exact (ih j old).2.1 b prev (bt.symm.trans (eq.trans tag))
+      · intro loc
+        simp [x.muxStep,AXI.Responses.step,x.run] at loc
+        obtain ⟨⟨v,r⟩,mem⟩ := loc
+        simp [x.muxStep,AXI.Responses.step,x.run,v,r,mem,tag,disjoint j old v r]
+
+private theorem same_sector {a b : BitVec 32} (eq : Cache.sector a = Cache.sector b) :
+    line a = line b := by
+  unfold Cache.sector at eq
+  unfold line
+  bv_decide
+
+private theorem no_overlap (a b : Slot) (wait : a.state_q = 4) (issue : b.state_q = 3)
+    (safe : Safe a b) : line a.base_q ≠ line b.base_q := by
+  simp [Safe,Early,wait,issue] at safe
+  exact safe
+
+private theorem captured (x : Cache.Trace) (a n : Nat) (j : ID) (lt : a < n)
+    (sent : startID (x.mem a) (x.i a) j)
+    (keep : ∀ t, a < t → t < n → releaseID (x.mem t) (x.i t) j = false) :
+    AXI.testBit (x.mem n).live j ∧ (x.mem n).tag j = (x.port a).tag := by
+  have hold := x.held j (a+1) n lt keep
+  rw [x.memStep] at hold
+  obtain ⟨live,tag⟩ := tag_captured _ _ j (reachable_safe (x.memReached a)) (x.running a) sent
+  have stable := stable_tag hold live
+  exact ⟨stable.1, stable.2.1.trans (tag.trans (x.link a).requestTag)⟩
+
+-- The response clock is included. Even a simultaneous new command
+-- cannot use the returning tag or any sector on the returning line.
+theorem noninterference (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+    (wire : Coupled z) (a n : Nat) (j : ID) (lt : a < n)
+    (sent : startID (x.mem a) (x.i a) j)
+    (keep : ∀ t, a < t → t < n → releaseID (x.mem t) (x.i t) j = false)
+    (valid : (x.port n).valid) (ready : (x.port n).ready) :
+    (x.port n).tag ≠ (x.port a).tag ∧ line (x.port n).address ≠ line (x.port a).address := by
+  let h : Client := ⟨0,by decide⟩
+  have own := ownership z x bus wire h
+  obtain ⟨live,stable⟩ := captured x a n j lt sent keep
+  have tags := separate z x bus wire h n (own n) j live valid ready
+  rw [stable] at tags
+  refine ⟨tags,?_⟩
+  obtain ⟨⟨v,r⟩,_⟩ := sending x a j sent
+  obtain ⟨k,fire,kt,ka⟩ := command_slot z x bus wire h a v r
+  obtain ⟨b,go,bt,ba⟩ := command_slot z x bus wire h n valid ready
+  have wait : ∀ m, a < m → m ≤ n → (z.x h m k).state_q = 4 := by
+    intro m lo hi
+    obtain ⟨lit,tag⟩ := captured x a m j lo sent (fun t tlo thi => keep t tlo (by omega))
+    obtain ⟨u,ut,held⟩ := (own m j lit).1
+    have eq := cast_inj u k (ut.symm.trans (tag.trans kt))
+    subst u
+    exact held
+  have active : ∀ m, a ≤ m → m ≤ n → (z.x h m k).state_q ≠ 0 := by
+    intro m lo hi
+    by_cases eq : a = m
+    · subst m
+      have phase : (z.x h a k).state_q = 3 := ((scheduled z h k).legal a).2.1 fire.1 fire.2.2
+      simp [phase]
+    · simp [wait m (by omega) hi]
+  have base : ∀ m, a ≤ m → m ≤ n → (z.x h m k).base_q = (z.x h a k).base_q := by
+    intro m lo
+    induction lo with
+    | refl => exact fun _ => rfl
+    | @step m lo ih =>
+      intro hi
+      rw [(wired z h).clock]
+      exact ((frame _ _ ((scheduled z h k).legal m)).1 (active m lo (by omega))).1.trans
+        (ih (by omega))
+  have distinct : k ≠ b := by
+    intro eq
+    subst b
+    exact tags (bt.trans kt.symm)
+  have sep := no_overlap _ _ (wait n lt (Nat.le_refl n))
+    (((scheduled z h b).legal n).2.1 go.1 go.2.2) (exclusion z h k b distinct n)
+  rw [base n (by omega) (Nat.le_refl n)] at sep
+  rw [ba,ka]
+  exact Ne.symm sep
+
+theorem isolated (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+    (wire : Coupled z) (slave : Slave x) : x.ResponsesOK := by
+  intro a t j lt sent keep rel
+  have locks : ∀ n, a < n → n < t → AXI.Responses.store (x.port n) →
+      (x.port n).tag ≠ (x.port a).tag ∧ line (x.port n).address ≠ line (x.port a).address := by
+    intro n lo hi command
+    simp [AXI.Responses.store,x.run] at command
+    exact noninterference z x bus wire a n j lo sent
+      (fun m ml mh => keep m ml (by omega)) command.1.1 command.1.2
+  refine ⟨fun n lo hi go => (locks n lo hi go).1,?_⟩
+  intro success read
+  refine ⟨?_,slave a t j lt sent keep rel success read⟩
+  intro n lo hi store eq
+  have push := ((Cache.accepted_write (x.link n)).mp store).1
+  have cmd := (Cache.command (x.link n)).mp push
+  rw [(x.link n).addr] at eq
+  exact (locks n lo hi cmd).2 (same_sector eq)
+
+-- While the ID is held, neither an unrelated RAM completion nor
+-- a colliding cache/IO hit can be taken as this slot's reply.
+theorem no_early_response (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi)
+    (wire : Coupled z) (a n : Nat) (j : ID) (_lt : a < n)
+    (sent : startID (x.mem a) (x.i a) j)
+    (keep : ∀ t, a < t → t < n → releaseID (x.mem t) (x.i t) j = false)
+    (k : Nat) (lo : a < k) (hi : k < n)
+    (valid : AXI.Responses.resp_valid (x.mux k) (x.port k)) :
+    AXI.Responses.resp_tag (x.mux k) (x.port k) ≠ (x.port a).tag := by
+  let h : Client := ⟨0,by decide⟩
+  obtain ⟨lit,tag⟩ := captured x a k j lo sent (fun m ml mh => keep m ml (by omega))
+  rw [← tag]
+  exact held_tag z x h k (ownership z x bus wire h k) j lit (keep k lo hi) valid
+
+end NativeSystem.FabricRTL

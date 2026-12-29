@@ -75,4 +75,50 @@ theorem sector_io (s : Slot) (old data : BitVec 128) (valid matched active : Bit
   unfold sectorHW
   bv_decide
 
+-- For a fresh read, fix any of its requested beats. Until that beat
+-- issues, a return can only advance an earlier beat. This includes RAM
+-- errors, which set denied but do not discard the rest of a block.
+def ReadRequest (p : Pins) (k : BitVec 2) : Prop :=
+  Fresh p ∧ p.is_c = 0 ∧ p.atomic = 0 ∧ p.corrupt = 0 ∧ p.addr.getLsbD 31 = true ∧
+  (p.op = 4 ∨ (p.op = 6 ∧ p.sz = 6)) ∧ p.sz ≤ 6 ∧
+  k ≤ (if p.sz = 6 then 3 else if p.sz = 5 then 1 else 0)
+
+def Seek (s : Slot) (base : BitVec 32) (k : BitVec 2) : Prop :=
+  s.base_q = base ∧ s.eviction_q = 0 ∧ s.write_op_q = 0 ∧ s.atomic_op_q = 0 ∧
+  s.response_q.getLsbD 0 = true ∧ s.beat_q ≤ s.last_q ∧ k ≤ s.last_q ∧
+  ((s.state_q = 2 ∧ s.beat_q = 0 ∧ s.denied_q = 0) ∨
+    (s.state_q = 3 ∧ s.beat_q ≤ k) ∨ (s.state_q = 4 ∧ s.beat_q < k))
+
+theorem seek_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
+    (legal : Legal s p) (run : p.reset = 0) :
+    (ReadRequest p k → Seek (tick s p) p.addr k) ∧
+    (Seek s base k → s.state_q ≠ 0 ∧
+      (¬(p.valid = 1 ∧ p.ready = 1 ∧ p.mem_sel = 1 ∧ s.beat_q = k) → Seek (tick s p) base k)) := by
+  unfold Legal at legal
+  unfold ReadRequest Fresh Seek tick slotHW
+  bv_decide
+
+def sectorAddress (s : Slot) :=
+  (sectorHW 0 0 0 0 0 s.write_op_q s.payload_q s.mask_q s.base_q s.beat_q
+    s.response_q s.denied_q 0 s.exclusive_q).2.2.2.1
+
+theorem beat_address (s : Slot) : sectorAddress s = s.base_q + (s.beat_q.setWidth 32 <<< 4) := by
+  unfold sectorAddress sectorHW
+  bv_decide
+
+-- Observe a single grant from the edge of allocation to the first FREE.
+-- D and E are tracked separately because GrantAck may accompany the last beat.
+def LastD (s : Slot) (p : Pins) : Prop := DFire p ∧ s.beat_q = s.last_q
+
+theorem grant_steps (s : Slot) (p : Pins) (legal : Legal s p) (run : p.reset = 0) :
+    let v := tick s p
+    (Fresh p → p.is_c = 0 → v.eviction_q = 0) ∧
+    (s.state_q ≠ 0 → s.eviction_q = 0 →
+      (s.state_q ≠ 7 → ¬LastD s p → v.state_q ≠ 0 ∧ v.state_q ≠ 7 ∧ v.eviction_q = 0) ∧
+      (s.acquire_q = 1 → s.acked_q = 0 → p.ack ≠ 1 →
+        v.state_q ≠ 0 ∧ v.eviction_q = 0 ∧ v.acquire_q = 1 ∧ v.acked_q = 0)) := by
+  unfold Legal at legal
+  unfold Fresh LastD DFire tick slotHW
+  bv_decide
+
 end FabricRTL

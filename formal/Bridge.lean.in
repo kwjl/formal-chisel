@@ -1,0 +1,208 @@
+import Std
+namespace NativeSystem.BridgeRTL
+set_option maxHeartbeats 1500000
+set_option maxRecDepth 4096
+
+@choices@
+
+structure State where
+  active : BitVec 1
+  preferWrite : BitVec 1
+
+structure Pins where
+  reset : BitVec 1
+  ar : BitVec 1
+  aw : BitVec 1
+  w : BitVec 1
+  rFull : BitVec 1
+  bFull : BitVec 1
+  localDone : BitVec 1
+  full : BitVec 1
+  wt : BitVec 1
+  ready : BitVec 1
+  readIndex : BitVec 8
+  atop : BitVec 6
+
+def choose (s : State) (p : Pins) :=
+  chooseHW p.reset s.active s.preferWrite p.ar p.aw p.w p.rFull p.bFull p.localDone
+    p.full p.wt p.ready p.readIndex p.atop
+
+def step (s : State) (p : Pins) : State :=
+  ⟨(choose s p).1,(choose s p).2.1⟩
+
+-- Direction 0 is AR, 1 is the paired AW/W. A write returning its old
+-- value needs a slot in both queues and cannot split a read burst.
+def ReturnsOld (p : Pins) : Prop := p.wt = 1 ∧ p.atop.getLsbD 5 = true
+def Eligible (p : Pins) (dir : BitVec 1) : Prop :=
+  if dir = 1 then p.aw = 1 ∧ p.w = 1 ∧ p.bFull = 0 ∧
+    (ReturnsOld p → p.rFull = 0 ∧ p.readIndex = 0)
+  else p.ar = 1 ∧ p.rFull = 0
+
+def Opportunity (s : State) (p : Pins) (dir : BitVec 1) : Prop :=
+  (s.active = 0 ∨ p.ready = 1) ∧ p.full = 0 ∧ Eligible p dir
+
+def Issued (s : State) (p : Pins) (dir : BitVec 1) : Prop :=
+  if dir = 1 then (choose s p).2.2.2.1 = 1 else (choose s p).2.2.1 = 1
+
+theorem arbitration (s : State) (p : Pins) (dir : BitVec 1) (active : p.reset = 0) :
+    (Issued s p dir → Opportunity s p dir) ∧
+    (Opportunity s p dir → s.preferWrite = dir → Issued s p dir) ∧
+    (Opportunity s p dir → ¬Issued s p dir → (step s p).preferWrite = dir) ∧
+    (s.preferWrite = dir → ¬Issued s p dir → (step s p).preferWrite = dir) := by
+  unfold Issued Opportunity Eligible ReturnsOld step choose chooseHW
+  by_cases e : dir = 1 <;> simp only [e,if_true,if_false] <;> bv_decide
+
+theorem reservation (s : State) (p : Pins) (active : p.reset = 0) :
+    let x := choose s p
+    ¬(Issued s p 0 ∧ Issued s p 1) ∧
+    (x.2.2.2.2.1 = 1 ↔ Issued s p 0 ∨ (Issued s p 1 ∧ ReturnsOld p)) ∧
+    (x.2.2.2.2.2.1 = 1 ↔ Issued s p 1) ∧
+    x.2.2.2.2.2.2.1 = s.active ∧
+    (x.2.2.2.2.2.2.2.1 = 1 ↔ (Issued s p 0 ∨ Issued s p 1) ∧ p.localDone = 0) ∧
+    (s.active = 1 → p.ready = 0 → (step s p).active = 1) ∧
+    (x.2.2.2.2.2.2.2.1 = 1 → (step s p).active = 1) := by
+  unfold Issued ReturnsOld step choose chooseHW
+  bv_decide
+
+structure Trace where
+  s : Nat → State
+  p : Nat → Pins
+  run : ∀ n, (p n).reset = 0
+  next : ∀ n, s (n+1) = step (s n) (p n)
+
+-- A waiting direction can lose only the first opportunity. During
+-- arbitrary intervening stalls or opposite-direction issues its priority
+-- persists. Credits need only recur, not remain continuously available.
+theorem two_chances (x : Trace) (dir : BitVec 1) (a b : Nat) (after : b > a)
+    (first : Opportunity (x.s a) (x.p a) dir) (second : Opportunity (x.s b) (x.p b) dir) :
+    ∃ n ≥ a, n ≤ b ∧ Issued (x.s n) (x.p n) dir := by
+  apply Classical.byContradiction
+  intro no
+  have miss (n : Nat) (lo : n ≥ a) (hi : n ≤ b) : ¬ Issued (x.s n) (x.p n) dir :=
+    fun issue => no ⟨n,lo,hi,issue⟩
+  have preferred (n : Nat) (lo : n > a) (hi : n ≤ b) : (x.s n).preferWrite = dir := by
+    induction lo with
+    | refl =>
+      rw [x.next]
+      exact (arbitration _ _ dir (x.run a)).2.2.1 first (miss a (by omega) (by omega))
+    | @step n ge ih =>
+      rw [x.next]
+      exact (arbitration _ _ dir (x.run n)).2.2.2 (ih (by omega)) (miss n (Nat.le_of_lt ge) (by omega))
+  exact miss b (by omega) (by omega)
+    ((arbitration _ _ dir (x.run b)).2.1 second (preferred b after (by omega)))
+
+theorem eventual_issue (x : Trace) (dir : BitVec 1) (t : Nat)
+    (opportunities : ∀ k ≥ t, ∃ n ≥ k, Opportunity (x.s n) (x.p n) dir) :
+    ∃ n ≥ t, Issued (x.s n) (x.p n) dir := by
+  obtain ⟨a, ge, first⟩ := opportunities t (Nat.le_refl _)
+  obtain ⟨b, gt, second⟩ := opportunities (a+1) (by omega)
+  obtain ⟨n, lo, _, issued⟩ := two_chances x dir a b gt first second
+  exact ⟨n,by omega,issued⟩
+
+-- An issued command may require as many as 256 transfers. A paired
+-- refill, or an early WLAST error, can finish the command earlier.
+structure Burst where
+  readLen : BitVec 8
+  writeLen : BitVec 8
+  writeIndex : BitVec 8
+  pairRead : BitVec 1
+  wLast : BitVec 1
+
+def transfer (s : State) (p : Pins) (b : Burst) :=
+  let v := choose s p
+  burstHW v.2.2.2.2.2.2.2.2 v.2.2.2.2.1 v.2.2.2.2.2.1 b.pairRead b.wLast
+    p.readIndex b.writeIndex b.readLen b.writeLen
+
+def Pop (s : State) (p : Pins) (b : Burst) (dir : BitVec 1) : Prop :=
+  let v := transfer s p b
+  if dir = 1 then v.2.2.2.1 = 1 else v.2.2.1 = 1
+
+def remaining (p : Pins) (b : Burst) (dir : BitVec 1) :=
+  if dir = 1 then b.writeLen - b.writeIndex else b.readLen - p.readIndex
+
+theorem burst_step (s : State) (p pn : Pins) (b bn : Burst) (dir : BitVec 1)
+    (nextR : pn.readIndex = (transfer s p b).1)
+    (nextW : bn.writeIndex = (transfer s p b).2.1)
+    (len : if dir = 1 then bn.writeLen = b.writeLen else bn.readLen = b.readLen)
+    (keep : ¬ Pop s p b dir) :
+    remaining pn bn dir ≤ remaining p b dir ∧
+    (Issued s p dir → remaining pn bn dir < remaining p b dir) ∧
+    ((transfer s p b).2.2.2.2 = 1 ↔ Issued s p 1) := by
+  unfold Pop at keep
+  unfold remaining Issued
+  unfold transfer choose burstHW chooseHW at nextR nextW keep ⊢
+  by_cases e : dir = 1 <;> simp only [e,if_true,if_false] at len keep ⊢ <;> bv_decide
+
+-- The current queue head's burst length stays fixed until it pops.
+-- Opportunities can be arbitrarily spaced between consecutive beats.
+theorem burst_service (x : Trace) (b : Nat → Burst) (dir : BitVec 1)
+    (nextR : ∀ n, (x.p (n+1)).readIndex = (transfer (x.s n) (x.p n) (b n)).1)
+    (nextW : ∀ n, (b (n+1)).writeIndex = (transfer (x.s n) (x.p n) (b n)).2.1)
+    (stable : ∀ n, (∀ k ≤ n, ¬ Pop (x.s k) (x.p k) (b k) dir) →
+      if dir = 1 then (b (n+1)).writeLen = (b n).writeLen else (b (n+1)).readLen = (b n).readLen)
+    (opportunities : (∀ n, ¬ Pop (x.s n) (x.p n) (b n) dir) →
+      ∀ k, ∃ n ≥ k, Opportunity (x.s n) (x.p n) dir) :
+    ∃ n, Pop (x.s n) (x.p n) (b n) dir := by
+  apply Classical.byContradiction
+  intro no
+  have stuck (n : Nat) : ¬ Pop (x.s n) (x.p n) (b n) dir := fun h => no ⟨n,h⟩
+  let rank n := (remaining (x.p n) (b n) dir).toNat
+  have dec (n : Nat) : rank (n+1) ≤ rank n ∧ (Issued (x.s n) (x.p n) dir → rank (n+1) < rank n) := by
+    have h := burst_step _ _ _ _ _ dir (nextR n) (nextW n) (stable n (fun k _ => stuck k)) (stuck n)
+    exact ⟨h.1,h.2.1⟩
+  have limit (k : Nat) : ∃ n, rank n + k ≤ rank 0 := by
+    induction k with
+    | zero => exact ⟨0,Nat.le_refl _⟩
+    | succ k ih =>
+      obtain ⟨n, low⟩ := ih
+      obtain ⟨m, ge, issued⟩ := eventual_issue x dir n (fun j _ => opportunities stuck j)
+      have le : rank m ≤ rank n := by
+        clear issued
+        induction ge with
+        | refl => exact Nat.le_refl _
+        | step _ ih => exact Nat.le_trans (dec _).1 ih
+      have lt := (dec m).2 issued
+      exact ⟨m+1, by omega⟩
+  obtain ⟨_, absurd⟩ := limit (rank 0 + 1)
+  omega
+
+@depths@
+@source@
+
+-- One watched source. The reply may be concurrent with a different
+-- allocation, but can affect only its own reserved bit.
+theorem sources@depth@ (mask : BitVec @depth@) (alloc opened d : BitVec 1)
+    (aTag replyTag k : BitVec 4) (space : alloc = 1 → mask ≠ ~~~0) :
+    let v := source@depth@HW mask 0 alloc opened d aTag replyTag
+    (v.2.2.2.1 = 1 ↔ mask ≠ ~~~0) ∧
+    (alloc = 0 → v.2.1 = aTag) ∧
+    (alloc = 1 → v.2.1.setWidth 5 < @depth@#5 ∧
+      (mask >>> v.2.1).getLsbD 0 = false ∧ (v.1 >>> v.2.1).getLsbD 0 = true) ∧
+    (d = 1 → (v.2.2.2.2 = 1 ↔ (mask >>> replyTag).getLsbD 0 = true)) ∧
+    (v.2.2.1 = 1 ↔ d = 1 ∧ (mask >>> replyTag).getLsbD 0 = true ∧ (opened = 1 ∨ replyTag ≠ aTag)) ∧
+    ((v.1 >>> k).getLsbD 0 = true ↔
+       (alloc = 1 ∧ k = v.2.1) ∨ ((mask >>> k).getLsbD 0 = true ∧ ¬(v.2.2.1 = 1 ∧ k = replyTag))) := by
+  unfold source@depth@HW
+  bv_decide
+
+theorem queue_reset@depth@ (rd wr : BitVec @ptr@) (count : BitVec @width@) (push pop : BitVec 1) :
+    let v := queue@depth@HW rd wr count 1 push pop
+    v.1 = 0 ∧ v.2.1 = 0 ∧ v.2.2.1 = 0 := by
+  unfold queue@depth@HW
+  bv_decide
+
+-- All three command FIFOs use this same queue. A push never increases
+-- the logical position of a waiting entry. Each pop moves it up by one.
+theorem queue@depth@ (rd wr : BitVec @ptr@) (count ahead : BitVec @width@) (push pop : BitVec 1)
+    (bound : count ≤ @depth@) (tail : wr = rd + count.setWidth @ptr@)
+    (room : push = 1 → count < @depth@) (nonempty : pop = 1 → count ≠ 0) :
+    let v := queue@depth@HW rd wr count 0 push pop
+    (v.2.2.2.1 = 1 ↔ count < @depth@) ∧ (v.2.2.2.2 = 1 ↔ count ≠ 0) ∧
+    v.2.2.1 ≤ @depth@ ∧ v.2.1 = v.1 + v.2.2.1.setWidth @ptr@ ∧
+    v.1 = (if pop = 1 then rd + 1 else rd) ∧ v.2.1 = (if push = 1 then wr + 1 else wr) ∧
+    v.2.2.1 = count + push.setWidth @width@ - pop.setWidth @width@ ∧
+    (ahead < count → pop = 1 → ahead ≠ 0 →
+      ahead - 1 < ahead ∧ ahead - 1 < v.2.2.1 ∧
+      v.1 + (ahead - 1).setWidth @ptr@ = rd + ahead.setWidth @ptr@) := by
+  unfold queue@depth@HW
+  bv_decide

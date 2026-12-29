@@ -33,8 +33,19 @@ def write(path, obj):
 def check_fabric_proofs(product):
     manifest = data(product / "manifest.json")
     assert manifest["top"] == "NativeSystem"
-    assert {"Platform.lean", "Directory.lean", "Fabric.lean", "Monitor.lean",
-            "Transaction.lean", "Atomic.lean", "Memory.lean", "Slot.lean", "Composition.lean"} <= set(manifest["lean"])
+    expected = native_system.FABRIC_PROOFS | native_system.CACHE_PROOFS | {"Platform.lean"}
+    if "NativeAXI4TL.sv" in manifest["rtl"]:
+        expected.add("Bridge.lean")
+    assert sorted(expected) == sorted(manifest["lean"])
+    assert expected == {p.name for p in product.glob("*.lean")}
+    for name, theorem in (("Ingress", "served"), ("Ports", "progress"), ("Selection", "issue_phase"),
+                          ("Live", "retires"), ("AXILive", "returns"), ("Cache", "coherent"),
+                          ("CacheLive", "read_returns"), ("Bridge", "burst_service"),
+                          ("Isolation", "isolated"), ("Isolation", "no_early_response"),
+                          ("Coherence", "handoff"), ("Coherence", "read_from_A"),
+                          ("Coherence", "write_from_C")):
+        if name + ".lean" in expected:
+            assert f"theorem {theorem} " in (product / (name + ".lean")).read_text()
     for name in manifest["lean"]:
         assert hashlib.sha256((product / name).read_bytes()).hexdigest() == manifest["sha256"][name]
     composition = (product / "Composition.lean").read_text()

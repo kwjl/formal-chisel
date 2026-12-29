@@ -371,6 +371,7 @@ class RTL:
         # Nonblocking RHSs all read the old state. Only writes to the same
         # destination are composed, in source order, last enabled write wins.
         lines = ["def step (s : State) (i : Inputs) : State where"]
+        projections = []
         for name, updates in self.updates.items():
             field = f"s.{name}"
             for guard, index, value in updates:
@@ -380,7 +381,14 @@ class RTL:
                     write = "putMem" if self.nets[name][2] else "putBit"
                     field = f"({write} {field} ({guard}) {index} {value})"
             lines.append(f"  {name} := {field}")
+            # Rewrite a register without expanding all the unrelated next-state
+            # logic on each use. Lean checks each projection by reduction.
+            projections.append(
+                f"theorem step_{name} (s : State) (i : Inputs) :\n"
+                f"    (step s i).{name} = {field} := rfl"
+            )
         pieces.append("\n".join(lines))
+        pieces.extend(projections)
         return "\n\n".join(pieces)
 
 

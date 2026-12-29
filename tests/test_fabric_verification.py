@@ -19,17 +19,23 @@ class VerificationTest(unittest.TestCase):
         self.out = Path(folder.name)
         self.started = Event()
         self.checked = []
+        self.caches = []
 
         def certificates(src):
             self.checked.append((src / "NativeFabric.sv").read_bytes())
             self.started.set()
             return {name: name for name in system.FABRIC_PROOFS}
 
+        def cache_certificates(src):
+            self.caches.append((src / "NativePlatform.sv").read_bytes())
+            return {name: name for name in system.CACHE_PROOFS}
+
         def build(out, *args, **kwargs):
             self.assertTrue(
                 self.started.wait(5), "fabric checks did not overlap elaboration"
             )
             inputs = system._fabric_inputs(system.HERE, ["rocket", "boom"], 8, {})
+            inputs["NativePlatform.sv"] = b"shared cache"
             for name, data in inputs.items():
                 (out / name).write_bytes(data)
             files = [name for name in inputs if name.endswith(".sv")]
@@ -38,6 +44,7 @@ class VerificationTest(unittest.TestCase):
 
         for target in (
             patch("fabric_proof.certificates", certificates, create=True),
+            patch("fabric_proof.cache_certificates", cache_certificates, create=True),
             patch.object(system, "certificate", return_value="platform"),
             patch.object(system, "build", build),
             patch.object(system, "check_rtl"),
@@ -53,16 +60,20 @@ class VerificationTest(unittest.TestCase):
         system.verified_build(self.out, "mixed", 2, {}, self.lean)
         self.assertEqual(
             {p.name for p in self.out.glob("*.lean")},
-            system.FABRIC_PROOFS | {"Platform.lean"},
+            system.FABRIC_PROOFS | system.CACHE_PROOFS | {"Platform.lean"},
         )
         self.assertEqual(len(self.checked), 1)
+        self.assertEqual(self.caches, [b"shared cache"])
         (self.out / "NativeFabric.sv").write_bytes(b"modified")
+        (self.out / "NativePlatform.sv").write_bytes(b"new cache")
         system.verify(self.out, "mixed", 2, self.lean)
         self.assertEqual(self.checked[1:], [b"modified"])
+        self.assertEqual(self.caches[1:], [b"new cache"])
 
     def test_changed_while_checking(self):
         for name, data in (
             ("NativeMemory.sv", "modified"),
+            ("NativePlatform.sv", "modified"),
             (
                 "fabric.json",
                 json.dumps({"tiles": ["boom", "rocket"], "transactions": 8}),
@@ -91,6 +102,25 @@ class VerificationTest(unittest.TestCase):
         ):
             system.verify(self.out, "mixed", 2, self.lean)
 
+    def test_linked_cache_required_once(self):
+        system.verified_build(self.out, "mixed", 2, {}, self.lean)
+        filelist = self.out / "filelist.f"
+        linked = filelist.read_text()
+        for count in (0, 2):
+            with self.subTest(count=count):
+                line = "NativePlatform.sv\n"
+                filelist.write_text(linked.replace(line, line * count))
+                with self.assertRaisesRegex(ValueError, "Cache proof inputs"):
+                    system.verify(self.out, "mixed", 2, self.lean)
+
+    def test_missing_cache_obligation(self):
+        with (
+            patch("fabric_proof.cache_certificates", return_value={}),
+            self.assertRaisesRegex(ValueError, "Missing cache proof"),
+        ):
+            system.verified_build(self.out, "mixed", 2, {}, self.lean)
+        self.assertFalse((self.out / "Coherence.lean").exists())
+
     def test_failing_obligation(self):
         def reject(out, name, code, *, module=False):
             if name == "Monitor.lean":
@@ -105,6 +135,7 @@ class VerificationTest(unittest.TestCase):
         (self.out / "fabric.json").write_text("{}")
         system.verify(self.out, "boom", 1, self.lean)
         self.assertFalse(self.checked)
+        self.assertFalse(self.caches)
         self.assertEqual([p.name for p in self.out.glob("*.lean")], ["Platform.lean"])
 
 

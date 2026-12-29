@@ -96,6 +96,9 @@ They omit the debug module, external MMIO port, pads and harness.
 * [NativeFabric.sv](NativeFabric.sv) overlaps TileLink requests on
   independent 64-byte lines. Each outstanding Grant has its own sink.
   The default eight contexts include one reserved for writebacks.
+  Under contention, each acceptance gives the other channel priority.
+  Each channel rotates its own hart mask. This bounds competition for a
+  continuously eligible request even during a stream of dirty releases.
   A last-owner table reduces probes.
   Collisions trigger probes of potential owners. Dirty data is written
   back before a conflicting read. The controller retains the physical
@@ -110,7 +113,9 @@ They omit the debug module, external MMIO port, pads and harness.
   concurrent aligned two-beat bursts on the 64-bit `mem_axi4_0_*` port.
   Echo the four-bit ARID and AWID on R and B. [NativeResponses.sv](NativeResponses.sv)
   routes hits and tagged refills. Use private backing memory. External
-  writers cannot invalidate cached sectors. The fixed one-hart Ibex and
+  writers cannot invalidate cached sectors. The [Lean proof](../../formal/Fabric.md)
+  follows Get and AcquireBlock beats through this cache to D and proves
+  eventual retirement given fair, conforming clients and RAM. The fixed one-hart Ibex and
   CVA6 adapters retain [NativeAXI.scala](NativeAXI.scala). For cached SMP
   CVA6 use [the reusable preset](CPU_ADAPTERS.md#coherent-write-through-cpus).
 * The Ibex and CVA6 adapters wrap the pinned upstream SystemVerilog
@@ -142,12 +147,13 @@ and address windows. Vexii checks the uncached and coherent partitions,
 the internal clients' source ranges and the return route for every local
 source ID. Shared systems check the memory credit, tag and sink widths
 and snoop mask and include the [line and reservation model](../../formal/Nonblocking.lean).
-Eight [fabric proof modules](../../formal/Fabric.md) now check the
-nonblocking RTL and compose the line, reservation, AMO and AXI safety
-properties. Their scheduler, client and memory assumptions apply to each
-configured product. Ibex, CVA6 and Sodor also retain their scoped CPU
-proofs. The source extraction, hardware linker and RTL matching are trusted.
-ISA execution, complete protocol compliance and forward progress remain outside these proofs.
+The [fabric proofs](../../formal/Fabric.md) check the nonblocking RTL,
+including slot exclusion, reservations, AMOs, owner handoff, the generated
+shared cache and the AXI4 scheduler. The proofs establish progress under
+explicit client and RAM fairness conditions. Fixed Ibex, CVA6 and Sodor
+systems retain their scoped CPU proofs. The source extraction, hardware
+linker and RTL matching remain trusted. Private caches, ISA execution
+and complete protocol compliance remain outside these proofs.
 
 The native system regression blocks Java launch and lowers all 16 systems
 through CIRCT HW. It checks all six Sodor programs and the CVA6 bridge,

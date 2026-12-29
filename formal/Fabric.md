@@ -1,142 +1,188 @@
 # Lean 4 checks for the nonblocking Chipyard fabric
 
-A shared `NativeFabric` product has **nine** checked Lean source files.
-`Platform.lean` covers the linked system and its negotiated parameters.
-The other eight cover the selected fabric RTL, including the transaction
-depth and number of clients. These are safety proofs over two-state logic.
-For example, a store-conditional without a matching reservation cannot
-reach the memory issue state, regardless of the number of stalled cycles.
+A generated system using `NativeFabric` publishes **22 checked Lean sources**.
+One covers the platform, 16 cover the manager and memory path, and five
+cover the shared cache and its connections. Products linking
+`NativeAXI4TL.sv` add **Bridge.lean** for 23. The proofs cover the
+two-state RTL projections of the configured system. Safety holds across
+stalls. Progress depends on the client and memory contracts below.
 
-## Generate and inspect a product
+## Follow a read through the fabric
 
-With the native tools and public archives provisioned, run from the repo root.
+Start with [Coherence.lean.in](Coherence.lean.in) or the specialized
+`Coherence.lean` in a product. Each 64-byte line has four 128-bit sectors.
+
+* **Ownership.** `drained_before` proves that leaving SNOOP requires a
+  response for each initially set probe or write-through invalidation bit.
+  This needs no fairness. Given a previous grant, the corresponding
+  directory target bit and a fresh well-formed acquire by another client,
+  `handoff` proves under fairness that the old owner responds before the
+  last D transfer. The manager observes GrantAck before the slot becomes
+  free. The theorem allows the acknowledgement to overlap delivery.
+* **Data.** `read_from_A` starts at the accepted A request for a noncorrupt
+  Get or 64-byte AcquireBlock. For any requested sector in tracked RAM,
+  it finds a later memory-path handshake and then a D handshake for that
+  beat. If D is not denied, the data equals the serialized RAM image at
+  **that sector's issue edge**. `first_reply` and `end_to_end` cover
+  local hits, two-beat AXI misses, response collisions, buffering and D
+  stalls. Each sector has its own issue time.
+* **Writes.** The reference image starts arbitrary and merges enabled
+  bytes on each accepted RAM store. `write_from_C` follows any accepted
+  dirty beat, including a continuation, from the manager's C input through
+  the indexed payload array to a full-sector store at the correct address.
+  `last_write` proves that a full
+  sector store determines that sector at any later edge with no intervening
+  store to it. This gives the value seen by a later successful read under
+  those conditions. The client must supply the correct dirty bytes.
+  The continuation case assumes the corresponding collecting context.
+* **Dirty handoff.** `dirty_handoff` combines the C and A results for
+  distinct slots on the same line. When the reader remains in SNOOP
+  through acceptance of the dirty beat, the store must precede the read.
+  If there is no intervening store to that sector and D succeeds, D
+  returns the bytes from C. The proof covers hits and misses.
+* **Progress.** `retires` in [Live](Live.lean.in) shows that from any cycle
+  each manager slot eventually reaches FREE. The proof rules out a
+  permanent wait in each phase, drains the finite set of snoop bits and
+  shows that a conflicting release can finish independently of the snoop.
+  There is no cycle bound or guarantee of admission for a request that
+  never becomes continuously eligible.
+
+## Generate and replay
+
+With native tools and public archives provisioned, run from the repo root.
+The target compiles a generator once and elaborates five product specs.
+The two-hart CVA6 example includes the optional AXI bridge.
 
 ```sh
 make protocol-products
-cd build/products/cva6_smp
-cat fabric.json
-cat Composition.lean
+cat build/products/cva6_smp/fabric.json
+cat build/products/cva6_smp/Coherence.lean
 ```
 
-The target compiles one archive, then uses different CDE specs to build
-five systems. The CVA6 pair uses two write-through invalidation ports.
-The mixed systems exercise those ports alongside TileLink-C clients. See
-[generator usage](../cold/chipyard/GENERATORS.md) and the
-[CPU contract](../cold/chipyard/CPU_ADAPTERS.md).
-
-To replay just the eight fabric modules in a delivered product with
-Lean 4.19.0 on PATH, use a fresh module directory. This rechecks the
-published math. Re-elaborate the spec to also re-extract RTL, verify links
-and check the platform.
+To recheck the published proofs, start at the repo root with Lean 4.19.0
+on PATH. The script compares the expected modules and source hashes with
+the manifest, then writes compiled modules in dependency order to an empty
+directory. Re-elaborate the spec to repeat RTL extraction and link checks.
 
 ```sh
+cd build/products/cva6_smp
 python3 - <<'PYTHON'
-import os
-import subprocess
-import tempfile
+import hashlib, json, os, subprocess, tempfile
 from pathlib import Path
 
+manifest = json.loads(Path("manifest.json").read_text())
+modules = """Platform Slot Directory Monitor Atomic Memory Fabric Transaction
+             Composition Ingress Ports Selection Routing Progress AXILive
+             Network Live Cache CacheLink CacheLive Isolation Coherence""".split()
+if "NativeAXI4TL.sv" in Path("filelist.f").read_text().splitlines():
+    modules.append("Bridge")
+files = [name + ".lean" for name in modules]
+if sorted(files) != sorted(manifest["lean"]):
+    raise SystemExit("Unexpected proof set")
 with tempfile.TemporaryDirectory() as work:
-    modules = "Slot Directory Monitor Atomic Memory Fabric Transaction Composition"
-    for name in modules.split():
+    for name in files:
+        src = Path(name)
+        if hashlib.sha256(src.read_bytes()).hexdigest() != manifest["sha256"][name]:
+            raise SystemExit(f"Changed proof {name}")
         subprocess.run(
-            ["lean", "-DwarningAsError=true", "-o", Path(work) / (name + ".olean"), name + ".lean"],
+            ["lean", "-DwarningAsError=true", "--root=" + str(Path.cwd()),
+             "-o", Path(work) / src.with_suffix(".olean"), src.resolve()],
             env=dict(os.environ, LEAN_PATH=work), check=True,
         )
 PYTHON
 ```
 
-## What is proved
+See [generator usage](../cold/chipyard/GENERATORS.md) and the
+[CPU contract](../cold/chipyard/CPU_ADAPTERS.md) for other configurations.
 
-| Generated module | Principal claim |
+## Where the claims come from
+
+| Modules | Checked behavior |
 | --- | --- |
-| [Slot](Slot.lean.in) | Defines the projected register transition and the scheduler conditions used by both manager proofs. The generator supplies the concrete register types, port map and CIRCT logic. |
-| [Directory](Directory.lean.in) | The winning A mask is one-hot at the encoded source. After a grant, any lookup of that line includes the previous owner until another grant for the same line. Arbitrarily many intervening table collisions are allowed. |
-| [Fabric](Fabric.lean.in) | `line_exclusion` proves a pair invariant from reset over arbitrary-length traces. Two live A transactions cannot own one line. A C writeback may overlap A only during collection or snoop. Snoop cannot finish until C drains. `rules` covers probe and invalidation clearing, installation on grant, D acceptance and waiting for E. |
-| [Monitor](Monitor.lean.in) | `sc_history` equates the actual pass comparator with an unbroken successful LR since reset at the exact address and size. A new LR or SC consumes the issuer's old reservation. A peer grant, dirty C, store, AMO or successful SC kills same-line reservations. The history records simultaneous inputs and the RTL's LR-response priority. |
-| [Transaction](Transaction.lean.in) | Legal aligned W/D atomics capture one sector. Each step preserves address, opcode and mask until completion. A successful AMO read causes a write issue. A failed read goes to denied completion. The write response leaves the saved data intact. The D datapath suppresses EXOKAY on denial. |
-| [Atomic](Atomic.lean) | The extracted ALU implements ADD, CLR, XOR, OR, signed and unsigned MIN/MAX and SWAP in the addressed lane, preserving bytes outside the write mask. CLR uses CVA6's inverted operand for AND. Where `NativeAXI4TL` is linked, the proof also covers first-beat authorization, size, alignment, operand, strobes, both result statuses and the selected half of the old sector. |
-| [Memory](AXI.lean.in) | From reset, AXI ID ownership, ring order and capacity are invariant under interleavings, wraparound and stalls. A live ID retains its payload and tag. A successful two-beat read assembles the original low and high halves. W beats select the right bytes. Response arbitration and refill address checks cover simultaneous local and RAM replies. |
-| [Composition](Composition.lean.in) | Imports the other proofs. `owner_probed` connects the directory to the installed bit. `captured_read` carries two AXI read beats and their tag through the response mux to the saved result. `atomicity`, `write_once` and `atomic_beats` link line exclusion, the ALU and AXI write data over an unbounded write window. `sc_from_history` and `no_store` connect the monitor to the selected slot and rule out memory issue on a miss through retirement. |
+| [Platform](../cold/chipyard/native_system.py) | Checks negotiated hart IDs, address and source ranges, cache geometry, transaction capacity, tag widths and snoop routes against the linked system. |
+| [Ingress](Ingress.lean.in), [Routing](Routing.lean.in) | The A/C turn bit and per-channel priority masks select one eligible client. `served` proves a continuously eligible bit wins even under contention. `entry` and `shared` derive slot admission and pairwise constraints from the winner, free and collecting masks and conflict reductions. |
+| [Ports](Ports.lean.in), [Selection](Selection.lean.in) | Rotating B, invalidation, D and memory selectors hold stalled grants. `issue_phase` and `d_phase` establish selected slot eligibility across stalls, including D from COMPLETE through DELIVER. `progress` accounts for multibeat delivery and the memory bypass. |
+| [Slot](Slot.lean.in), [Fabric](Fabric.lean.in), [Directory](Directory.lean.in) | Slot transitions, snoop clearing and line exclusion. Two live A transactions cannot own one line. A same-line C writeback can overlap A only during collection or snoop. Directory lookup retains the prior grant target across arbitrary collisions until another grant for that line. |
+| [Progress](Progress.lean.in), [Network](Network.lean.in), [Live](Live.lean.in) | Phase and beat progress, `scheduled` and `exclusion` over connected slot projections, and conditional retirement. The manager derives memory readiness from the AXI path. |
+| [Memory](AXI.lean.in), [AXILive](AXILive.lean.in) | ID ownership, payload stability, AR/AW/W ring order, byte strobes and read assembly. A completed ID retires through the held rotating arbiter despite local-hit collisions. Under AXI fairness, `returns` proves eventual tagged response for each accepted command. |
+| [Cache](Cache.lean.in), [CacheLink](CacheLink.lean.in), [CacheLive](CacheLive.lean.in) | Reset, hit, store invalidation, aliasing and refill behavior for an arbitrary row. Every hit agrees with the byte image given valid refills. The linked response and memory transitions establish refill validity and `read_returns` under the response and fairness contracts. |
+| [Isolation](Isolation.lean.in), [Coherence](Coherence.lean.in) | `noninterference` excludes reuse of the pending tag or line through the return edge. `isolated` derives the cache response contract from manager exclusion, wiring and slave behavior. The final proofs connect A, the shared cache, AXI and D. |
+| [Monitor](Monitor.lean.in), [Transaction](Transaction.lean.in) | `sc_history` connects the comparator to an unbroken successful LR at the same address and size, including competing mutations and response priority. Captured transaction fields survive stalls. A successful AMO read issues a write and a denied read goes to completion. |
+| [Atomic](Atomic.lean), [Composition](Composition.lean.in) | Masked W/D ALU semantics, tagged read capture, exclusive read-modify-write window and AXI write beats. `sc_from_history` and `no_store` rule out memory issue after a failed SC. AXI adapter products also check atomic authorization, alignment, strobes and reply data/status. |
+| [Bridge](Bridge.lean.in), when linked | AXI-to-TL read/write choice, source reservation and command FIFO cursor rules for depths 2, 4, 8 and 16. A direction wins within two eligible opportunities. `burst_service` proves the current queue head eventually pops given stable burst length and recurring opportunities. |
 
-A 64-byte line contains four 128-bit sectors. The atomic theorems concern
-a single naturally aligned 32- or 64-bit operation in tracked RAM. The
-read-modify-write window starts at a successful tagged read, covers any
-number of issue and response stalls, and ends at the matching write
-response. The lock lasts through D or GrantAck. A successful masked write
-is the observable memory update under the RAM contract. A denied response
-reports a fault. The proofs make no rollback claim about a failing device.
+The atomic claims cover naturally aligned 32- or 64-bit operations in
+tracked RAM. A fresh conflicting dirty release is blocked after the AMO
+read. Clean ProbeAck can still proceed without a free slot. The
+[directed regression](../tests/fabric_nb.sv) exercises that conflict
+through the last D handshake. The proofs make no rollback claim for
+failed writes or faulty devices.
 
-### Why the C admission rule matters
+## RTL extraction and trust boundary
 
-The earlier manager admitted a fresh ReleaseData whenever there was a free
-slot. A late same-line writeback could therefore enter after an AMO read.
-The current conflict equation blocks that case, allows dirty writebacks
-to drain while A is snooping and keeps clean ProbeAck independent of free
-slots. The [directed regression](../tests/fabric_nb.sv) offers the conflicting release
-after the AMO read response and through the final D handshake. Removing the gate
-also gives a Lean counterexample to `preserve`.
-
-## From SystemVerilog to the checked transitions
-
-1. Native CDE and Diplomacy resolve the ordered clients, memory credits,
-   adapter choices and edge widths. The driver copies the selected
-   primitives to a private directory. It starts the proofs alongside tile
-   elaboration and CIRCT lowering. Before publication it checks that the
-   exact primitive bytes, tile list and depth agree with the linked system
-   and that each required file occurs once. The linked top and the
-   platform parameters are checked separately.
-2. [Manager extraction](../cold/chipyard/fabric_proof.py) projects a
-   context, one snoop target bit, one reservation, and one result sector.
-   It translates ordered nonblocking assignments with old-state reads
-   and last-assignment priority. [Directory extraction](../cold/chipyard/directory_proof.py)
-   projects a watched row and the actual client vector.
-   [Atomic extraction](../cold/chipyard/atomic_proof.py) selects the ALU
-   and optional AXI command and reply logic. The generated combinational
-   modules go through native `circt-verilog --ir-hw`. The
-   [HW/comb importer](../cold/chipyard/comb_proof.py) checks port types
-   and translates supported SSA operations to fixed-width Lean bit vectors.
-3. The [AXI extractor](../cold/chipyard/axi_proof.py) parses the restricted
-   clocked RTL in `NativeMemory.sv` and `NativeResponses.sv` directly. It
-   checks the interface and sizes, models indexed register arrays, and
-   derives the ordered next-state assignments. Unsupported constructs
-   stop generation. These paths use the emitted primitives and require
-   neither a JVM nor pre-elaborated FIRRTL.
-4. Lean checks the transition properties with `bv_decide` and applies
-   induction to histories, slot pairs, the directory and the AXI rings.
-   The proofs run in a fresh module directory. Only source certificates
-   and their manifest hashes are published. No prior product, compiled
-   proof or solver response is an input to a cold build or archive reuse.
+1. [The driver](../cold/chipyard/native_system.py) starts fabric proofs
+   alongside tile elaboration using the ordered clients, selected RTL
+   primitives and negotiated depth. The emitted `NativePlatform.sv` and
+   `fabric.json` join the proof graph after lowering. Before publication
+   the driver checks the linked inputs against the snapshots and requires
+   each relevant RTL file exactly once. Lean uses a fresh module directory
+   on every build. The product contains source certificates and hashes.
+2. [Manager extraction](../cold/chipyard/fabric_proof.py) projects a slot,
+   a snoop bit, a reservation and a result sector. It preserves old-state
+   reads and last-assignment priority. The [ingress](../cold/chipyard/scheduler_proof.py),
+   [port](../cold/chipyard/port_proof.py), [directory](../cold/chipyard/directory_proof.py),
+   [atomic](../cold/chipyard/atomic_proof.py) and optional
+   [bridge](../cold/chipyard/bridge_proof.py) extractors use the actual
+   winner logic and register updates. `circt-verilog --ir-hw` lowers
+   the combinational projections. The [importer](../cold/chipyard/comb_proof.py)
+   translates supported HW/comb operations to Lean bit vectors.
+3. [Cache extraction](../cold/chipyard/cache_proof.py) checks the emitted
+   SRAM wrapper, asynchronous lookup and clocked writers. It projects one
+   arbitrary column of the packed valid bits, retains the write index and
+   data, and shares old state when lookup and watched rows alias. ROM and
+   device data remain inputs. The [AXI reader](../cold/chipyard/axi_proof.py)
+   directly parses the restricted clocked RTL of `NativeMemory.sv` and
+   `NativeResponses.sv`, including indexed arrays and ordered assignments.
+4. Lean checks bit-vector facts with `bv_decide` and uses induction and
+   descending ranks for histories and unbounded executions. The trusted
+   base includes the extractors, CIRCT, wrapper checks and Lean's native
+   certificate checking. A digest pins the reviewed manager wiring outside
+   the extracted logic. It detects changes and cannot establish the
+   semantics of omitted wiring.
 
 ## Assumptions and limits
 
-* `Legal`, `Shared` and `Against` state the manager cuts. A fresh operation
-  selects one free context, continuations select the matching collecting
-  context, and the selected request is eligible. The two projections see
-  the same winning bus. Memory and D selections belong to the appropriate
-  phase. A set mask bit implies a nonempty reduction. The trace proof
-  does not derive every cut from the full crossbar or scheduler.
-* The result and monitor cuts use the addressed element, the matching
-  reply and the initiator's current reservation. Local target bits come
-  from the directory vector. The connection hypotheses in
-  `Composition.lean` identify these samples explicitly. AXI payload,
-  tag and lane conclusions concern the same accepted command and ID
-  until release, with the specified handshakes and response channels.
-* Clients must honor TL-C permission, probe, beat ordering and GrantAck
-  rules. A write-through client must finish invalidating stale data before
-  acknowledgement. Memory must honor AXI IDs and byte strobes and return
-  successful writes consistently. All writers must participate in the
-  same coherence domain. A reset starts a new history.
-* The trusted base includes the SV projection, restricted parsers, CIRCT,
-  wrapper checks and Lean's native certificate checking used by
-  `bv_decide`. A digest pins the reviewed manager wiring outside the
-  extracted cones. A wiring mismatch requires review of the projection.
-  The digest is a compatibility guard, with no semantic proof of the
-  omitted wiring. Internal caches, arbitrary vendor RTL, four-state
-  behavior, liveness, fairness, RVWMO, ISA execution and whole-SoC
-  equivalence are outside the theorems.
+* **Connections.** `Routed`, `Ports.Wiring`, `Network`, `Coupled`,
+  `Cache.Link`, `WritePath` and `DataPath` state the remaining signal correspondences.
+  They include the winning request and eligibility reductions, collecting
+  and owner comparisons, phase and mask sharing, probe/ack decoding,
+  stall detection, tag and address routing, result-cell updates and
+  ready/valid links. Directory history and its target-bit connection are
+  premises of `handoff`. Lean derives slot legality and pairwise exclusion
+  from these connections. The complete top-level netlist has no formal
+  equivalence proof to these records.
+* **Client progress.** On a reset-free suffix, held B, invalidation and D
+  transfers eventually see ready, waiting grants receive E, and pending
+  probe replies or collection beats eventually present a persistent
+  eligible bid whose win supplies the required event. After probes and
+  invalidations drain, new same-line C traffic must eventually cease if
+  snooping persists. The bridge separately requires recurring downstream
+  openings, source and response credits and available input beats.
+* **Memory.** A continuously valid AR, AW or W eventually sees ready.
+  Accepted reads receive a matching final R beat and completed AW/W pairs
+  receive a matching B. For data correctness `Slave` requires two legal
+  successful R beats for a successful read with bytes from the image at
+  issue. All writers must share this domain and honor byte strobes.
+* **Boundary.** Clients must obey TL-C permissions, alignment, probes,
+  beat order and GrantAck. A write-through client must finish invalidation
+  before acknowledging it. These are interface obligations for public and
+  proprietary CPUs. The proofs do not verify private caches, vendor CPU
+  logic, arbitrary bridge payloads, four-state behavior, RVWMO, ISA
+  execution or whole-SoC equivalence.
 
-Run `make verify-fabric-proofs` for translation, mutation, scheduling
-and digest checks. `make verify-protocol-adapters` also builds actual
-products, runs the RTL protocol regressions and checks linked interfaces.
-`make boot-protocol-adapters` runs dirty handoffs and contended SMP tests.
+Run `make verify-fabric-proofs` for translation, mutation, scheduling and
+digest checks. [Ingress mutations](../tests/scheduler_proof.py) include
+forcing either A/C turn permanently, which breaks progress even with
+one-hot winners. `make verify-protocol-adapters` also builds products and
+runs RTL protocol regressions. `make boot-protocol-adapters` runs dirty
+handoffs and contended SMP tests.

@@ -103,4 +103,22 @@ theorem reduction (s : Slot) (addr : BitVec 32) (op : BitVec 3)
   bv_decide
 
 
+def Aligned (p : Pins) : Prop :=
+  (p.sz = 6 → p.addr.extractLsb' 0 6 = 0) ∧
+  (p.sz = 5 → p.addr.extractLsb' 0 5 = 0)
+
+def InLine (s : Slot) : Prop :=
+  s.state_q ≠ 0 → s.beat_q ≤ s.last_q ∧
+    (s.last_q = 0 ∨ (s.last_q = 1 ∧ s.base_q.extractLsb' 0 5 = 0) ∨
+      s.base_q.extractLsb' 0 6 = 0)
+
+theorem slot_step (s : Slot) (p : Pins) (legal : Legal s p) (run : p.reset = 0)
+    (ok : InLine s) (alignment : Fresh p → Aligned p) :
+    InLine (tick s p) ∧ (Fire p ∨ (s.state_q = 4 ∧ ¬Returned p) → (tick s p).state_q = 4) := by
+  unfold Legal at legal
+  unfold Fresh Aligned at alignment
+  unfold InLine at ok
+  unfold InLine Fire Returned tick slotHW
+  bv_decide
+
 end FabricRTL

@@ -6,7 +6,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
 import cpu_adapters as cpu
@@ -552,8 +552,30 @@ def transaction_proof(out, bus, sv):
         widths.append(int(high) + 1)
         if f".io_{pin}(mem_axi4_0_{pin})" not in master:
             raise ValueError("Incorrect AXI memory ID routing")
-    if (int(entries) != depth or int(contexts) != depth or widths != [4] * 4 or
-            "  NativeResponses responses (.*);" not in sv or
+    # A valid proof of two 64-bit beats also needs the external
+    # scheduler handshakes, payloads and fixed burst geometry to agree.
+    channel = {
+        "ar": ("bits_addr",), "aw": ("bits_addr",),
+        "w": ("bits_data", "bits_strb", "bits_last"),
+        "r": ("bits_data", "bits_resp", "bits_last"), "b": ("bits_resp",),
+    }
+    for side, fields in channel.items():
+        for field in ("valid", "ready", *fields):
+            pin = f"{side}_{field}"
+            if master.count(f".io_{pin}(mem_axi4_0_{pin})") != 1:
+                raise ValueError("Incorrect AXI memory handshake or payload routing")
+    for side in ("ar", "aw"):
+        for field, value in (("len", "8'd1"), ("size", "3'd3"), ("burst", "2'd1")):
+            if sv.count(f"assign mem_axi4_0_{side}_bits_{field} = {value};") != 1:
+                raise ValueError("Incorrect AXI memory burst geometry")
+    shared = (".clock(clock)", ".reset(reset)", ".io_address(address)", ".io_wmask(wmask)")
+    if (f"NativeFabric #(.N({len(bus['tiles'])})," not in sv or
+            any(pin not in master or pin not in router for pin in shared) or
+            any(pin not in master for pin in (".io_wdata(wdata)", ".io_ready(mem_ready)", ".io_valid(mem_valid)")) or
+            any(pin not in router for pin in (".io_ready(platform_ready)", ".io_rdata(rdata)", ".io_error(error)",
+                                             ".io_mem_valid(mem_valid)", ".io_mem_ready(mem_ready)", ".io_mem_error(1'b0)")) or
+            int(entries) != depth or int(contexts) != depth or widths != [4] * 4 or
+            ") manager (.*);" not in sv or "  NativeResponses responses (.*);" not in sv or
             "  assign ready = platform_ready && !pause;" not in sv or
             ".io_tag(tag)" not in master or
             any(f".io_resp_{p}(mem_resp_{p})" not in master for p in ("tag", "valid", "ready", "data", "error")) or
@@ -700,7 +722,10 @@ theorem addresses_separate : Platform.Separate 32 addresses :=
 
 
 FABRIC_PROOFS = {"Atomic.lean", "Directory.lean", "Fabric.lean", "Memory.lean",
-                 "Monitor.lean", "Transaction.lean", "Slot.lean", "Composition.lean"}
+                 "Monitor.lean", "Transaction.lean", "Slot.lean", "Composition.lean",
+                 "Ports.lean", "Ingress.lean", "Selection.lean", "Progress.lean", "Routing.lean",
+                 "AXILive.lean", "Network.lean", "Live.lean"}
+CACHE_PROOFS = {"Cache.lean", "CacheLink.lean", "CacheLive.lean", "Isolation.lean", "Coherence.lean"}
 
 
 def _fabric_inputs(folder, tiles, depth, adapters):
@@ -728,32 +753,49 @@ def _linked_fabric(out):
     return inputs
 
 
-def _prove_fabric(inputs, lean):
-    from fabric_proof import certificates
+def _cache_inputs(out):
+    if (out / "filelist.f").read_text().splitlines().count("NativePlatform.sv") != 1:
+        raise ValueError("Cache proof inputs must be linked exactly once")
+    return {name: (out / name).read_bytes() for name in ("NativePlatform.sv", "fabric.json")}
 
-    # Check a private copy so a parallel wrapper writer cannot race extraction.
-    # No generated certificate or Lean result is reused across builds.
-    with tempfile.TemporaryDirectory() as tmp:
+
+def _prove_fabric(inputs, lean, platform=None):
+    from fabric_proof import cache_certificates, certificates
+
+    # All roots start immediately. Each imported module is checked exactly
+    # once in this empty directory. A late platform joins the same graph.
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=10) as pool:
         folder = Path(tmp)
         for name, data in inputs.items():
             (folder / name).write_bytes(data)
         proofs = certificates(folder)
-        if not FABRIC_PROOFS <= proofs.keys():
+        required = FABRIC_PROOFS | ({"Bridge.lean"} if "NativeAXI4TL.sv" in inputs else set())
+        if proofs.keys() != required:
             raise ValueError("Missing fabric proof obligations")
-        def check(name):
-            lean(folder, name, proofs[name], module=True)
-
-        # Only the two manager proofs share the Slot definitions. Other
-        # cones can be checked while the common module is being built.
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            common = pool.submit(check, "Slot.lean")
-            jobs = [pool.submit(check, name) for name in
-                    ("Memory.lean", "Directory.lean", "Atomic.lean", "Monitor.lean")]
-            common.result()
-            jobs.extend(pool.submit(check, name) for name in ("Transaction.lean", "Fabric.lean"))
-            for job in jobs:
-                job.result()
-        check("Composition.lean")
+        todo, done, jobs = set(proofs), set(), {}
+        if platform is not None:
+            jobs[platform] = None
+        while todo or jobs:
+            for name in sorted(todo):
+                imports = re.findall(r"^import (\w+)", proofs[name], re.M)
+                if all(dep == "Std" or dep + ".lean" in done for dep in imports):
+                    jobs[pool.submit(lean, folder, name, proofs[name], module=True)] = name
+                    todo.remove(name)
+            if not jobs:
+                raise ValueError(f"Unresolved Lean imports in {sorted(todo)}")
+            for job in wait(jobs, return_when=FIRST_COMPLETED).done:
+                name = jobs.pop(job)
+                result = job.result()
+                if job is platform:
+                    for key, data in result.items():
+                        (folder / key).write_bytes(data)
+                    cache = cache_certificates(folder)
+                    if cache.keys() != CACHE_PROOFS:
+                        raise ValueError("Missing cache proof obligations")
+                    proofs.update(cache)
+                    todo.update(cache)
+                else:
+                    done.add(name)
         return {name: (folder / name).read_bytes() for name in proofs}
 
 
@@ -765,8 +807,16 @@ def verified_build(out, core, count, sodor, lean, *, upstream=UPSTREAM, scala_ti
         if (product or core in TILE_NAMES or core == "mixed") and (assets / "NativeFabric.sv").is_file():
             inputs = _fabric_inputs(assets, _tiles(core, count, product), product.transactions if product else 8,
                                     product.adapters if product else {})
-            pending = inputs, pool.submit(_prove_fabric, inputs, lean)
-        top = build(out, core, count, sodor, upstream=upstream, scala_tile=scala_tile, product=product)
+            cache = Future()
+            pending = inputs, pool.submit(_prove_fabric, inputs, lean, cache), cache
+        try:
+            top = build(out, core, count, sodor, upstream=upstream, scala_tile=scala_tile, product=product)
+            if pending:
+                cache.set_result(_cache_inputs(out))
+        except BaseException as error:
+            if pending:
+                cache.set_exception(error)
+            raise
         verify(out, core, count, lean, product=product, _pending=pending)
     return top
 
@@ -783,7 +833,9 @@ def verify(out, core, count, lean, *, product=None, _pending=None):
         if _pending is None:
             inputs = _linked_fabric(out)
             if inputs is not None:
-                _pending = inputs, pool.submit(_prove_fabric, inputs, lean)
+                cache = Future()
+                cache.set_result(_cache_inputs(out))
+                _pending = inputs, pool.submit(_prove_fabric, inputs, lean, cache), cache
         job = pool.submit(lean, out, "Platform.lean", proof)
         # Adapter certificates already import the complete linked design
         # to read the actual Moore module types before checking Lean.
@@ -791,9 +843,9 @@ def verify(out, core, count, lean, *, product=None, _pending=None):
             check_rtl(out, "NativeSystem")
         job.result()
         if _pending is not None:
-            inputs, checked = _pending
+            inputs, checked, cache = _pending
             proofs = checked.result()
-            if _linked_fabric(out) != inputs:
+            if _linked_fabric(out) != inputs or _cache_inputs(out) != cache.result():
                 raise ValueError("Linked fabric differs from the Lean proof inputs")
             for name, data in proofs.items():
                 (out / name).write_bytes(data)

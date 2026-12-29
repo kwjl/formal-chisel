@@ -96,11 +96,16 @@ protocol-products: hybrid-tools
 	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/protocols64.yaml
 
 .PHONY: verify-fabric-proofs
-verify-fabric-proofs:
+verify-fabric-proofs: direct-tools native-tools
 	python3 tests/test_fabric_verification.py
 	python3 tests/test_bench_system.py
 	python3 tests/atomic_proof.py
 	python3 tests/axi_proof_rtl.py
+	python3 tests/axi_live.py
+	python3 tests/bridge_proof.py
+	python3 tests/cache_proof.py
+	python3 tests/scheduler_proof.py
+	python3 tests/port_proof.py
 	python3 tests/fabric_proof_rtl.py
 
 verify-protocol-adapters: protocol-products verify-fabric-proofs

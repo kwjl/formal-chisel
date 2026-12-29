@@ -78,7 +78,14 @@ def negatives(root):
         ("atomic(cpu_atomic[2])", "atomic(cpu_atomic[1])"),
         ("NativeMemory #(.DEPTH(8))", "NativeMemory #(.DEPTH(4))"),
         ("io_resp_tag(mem_resp_tag)", "io_resp_tag(tag)"),
+        ("io_mem_ready(mem_ready)", "io_mem_ready(platform_ready)"),
+        ("io_mem_rdata(mem_resp_data)", "io_mem_rdata(rdata)"),
+        ("io_mem_valid(mem_valid)", "io_mem_valid(valid)"),
+        ("io_ready(platform_ready)", "io_ready(mem_ready)"),
         ("io_refill_address(refill_address)", "io_refill_address(address)"),
+        ("io_ar_ready(mem_axi4_0_ar_ready)", "io_ar_ready(mem_axi4_0_aw_ready)"),
+        ("io_r_bits_last(mem_axi4_0_r_bits_last)", "io_r_bits_last(1'b1)"),
+        ("mem_axi4_0_aw_bits_len = 8'd1", "mem_axi4_0_aw_bits_len = 8'd0"),
         ("io_r_bits_id(mem_axi4_0_r_bits_id)", "io_r_bits_id(mem_axi4_0_b_bits_id)"),
     ):
         assert source in original

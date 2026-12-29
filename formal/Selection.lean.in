@@ -1,0 +1,128 @@
+import Slot
+import Ports
+
+namespace NativeSystem.Ports
+set_option maxHeartbeats 4000000
+set_option maxRecDepth 4096
+
+def delivery (x : FabricRTL.Slot) : Prop := x.state_q = 5 ∨ x.state_q = 6
+
+def entry_phase (x : FabricRTL.Slot) (u : FabricRTL.Pins) : Prop :=
+  u.take = 1 → u.clean_reply = 0 → u.chosen_entry = 1 →
+    (u.continuation = 0 ∧ x.state_q = 0) ∨
+    (u.continuation = 1 ∧ x.state_q = 1 ∧ x.eviction_q = u.is_c)
+
+-- Observe one TL-C port and the global memory scheduler across all slots.
+-- mine is the comparison of the saved hart with this port. This predicate
+-- must be stable during delivery, even across cycles with no handshake.
+structure Wiring (s : Nat → State) (p : Nat → Pins) (x : Nat → Index → FabricRTL.Slot)
+    (u : Nat → Index → FabricRTL.Pins) (mine : Nat → Index → Prop) : Prop where
+  run : Run s p
+  initial : (s 0).mem_busy = 0 ∧ (s 0).d_active_q = 0
+  start : ∀ j, (x 0 j).state_q = 0
+  clock : ∀ n j, x (n+1) j = FabricRTL.tick (x n j) (u n j)
+  reset : ∀ n j, (u n j).reset = 0
+  entry : ∀ n j, entry_phase (x n j) (u n j)
+  issuable : ∀ n j, pressed (p n).issuable j ↔ (x n j).state_q = 3
+  requestD : ∀ n j, pressed (p n).d_req j ↔ (x n j).state_q = 5 ∧ mine n j
+  m_sel : ∀ n j, ((u n j).valid = 1 ∧ (u n j).mem_sel = 1) ↔ selected .m (s n) (p n) j
+  ready : ∀ n j, (u n j).ready = (p n).ready
+  gate : ∀ n j, (u n j).selected = 1 → delivery (x n j)
+  owner : ∀ n j, delivery (x n j) → (mine (n+1) j ↔ mine n j)
+  d_sel : ∀ n j, mine n j → delivery (x n j) →
+    ((u n j).selected = 1 ↔ selected .d (s n) (p n) j)
+  d_bus : ∀ n j, selected .d (s n) (p n) j →
+    (p n).d_beat = (x n j).beat_q ∧ (p n).d_last = (x n j).last_q
+  d_ack : ∀ n j, mine n j → selected .d (s n) (p n) j →
+    (u n j).d_accept = (p n).d_ready
+
+variable {s : Nat → State} {p : Nat → Pins} {x : Nat → Index → FabricRTL.Slot}
+         {u : Nat → Index → FabricRTL.Pins} {mine : Nat → Index → Prop}
+
+private def pushed (u : FabricRTL.Pins) : Prop := u.valid = 1 ∧ u.mem_sel = 1 ∧ u.ready = 1
+
+private def lastBeat (x : FabricRTL.Slot) (u : FabricRTL.Pins) : Prop :=
+  u.selected = 1 ∧ u.d_accept = 1 ∧ x.beat_q = x.last_q
+
+-- Establish the two stutter conditions from the context writer without
+-- using Legal. Memory issue validity is derived first, then used to
+-- exclude a competing memory handshake during delivery.
+private theorem local_step (x : FabricRTL.Slot) (u : FabricRTL.Pins)
+    (hr : u.reset = 0) (he : entry_phase x u) (hg : u.selected = 1 → delivery x) :
+    let y := FabricRTL.tick x u
+    (x.state_q = 3 → ¬pushed u → y.state_q = 3) ∧
+    (delivery x → ¬pushed u → ¬lastBeat x u →
+      delivery y ∧ y.last_q = x.last_q ∧
+      (u.selected = 1 → y.beat_q = x.beat_q + u.d_accept.setWidth 2)) ∧
+    (y.state_q = 6 → delivery x ∧ (x.state_q = 6 ∨ u.selected = 1) ∧ ¬lastBeat x u) := by
+  unfold entry_phase at he
+  unfold delivery at hg
+  unfold pushed lastBeat delivery FabricRTL.tick FabricRTL.slotHW
+  bv_decide
+
+theorem issue_phase (w : Wiring s p x u mine) (n : Nat) (j : Index)
+    (sel : selected .m (s n) (p n) j) : (x n j).state_q = 3 := by
+  apply (w.issuable n j).mp
+  refine memory_eligible w.run w.initial.1 ?_ n j sel
+  intro k i pick req stall
+  rw [w.issuable, w.clock]
+  apply (local_step _ _ (w.reset k i) (w.entry k i) (w.gate k i)).1 ((w.issuable k i).mp req)
+  exact fun go => stall ⟨pick, (w.ready k i).symm.trans go.2.2⟩
+
+private theorem no_mem (w : Wiring s p x u mine) (n : Nat) (j : Index)
+    (del : delivery (x n j)) : ¬pushed (u n j) := by
+  rintro ⟨valid, mem, _⟩
+  have issue := issue_phase w n j ((w.m_sel n j).mp ⟨valid, mem⟩)
+  simp [delivery, issue] at del
+
+private theorem end_transfer (w : Wiring s p x u mine) (n : Nat) (j : Index)
+    (owner : mine n j) (del : delivery (x n j)) :
+    lastBeat (x n j) (u n j) ↔ served .d (s n) (p n) j := by
+  unfold lastBeat served
+  rw [w.d_sel n j owner del]
+  apply and_congr_right
+  intro active
+  obtain ⟨beat, last⟩ := w.d_bus n j active
+  simp only [done, w.d_ack n j owner active, beat, last]
+
+theorem d_phase (w : Wiring s p x u mine) (n : Nat) (j : Index)
+    (sel : selected .d (s n) (p n) j) : mine n j ∧ delivery (x n j) := by
+  refine eligible .d w.run w.initial.2 (fun k i => mine k i ∧ delivery (x k i)) ?_ ?_ n j sel
+  · intro k i req
+    obtain ⟨phase, owner⟩ := (w.requestD k i).mp req
+    exact ⟨owner, .inl phase⟩
+  · rintro k i _ ⟨owner, del⟩ stall
+    refine ⟨(w.owner k i del).mpr owner, ?_⟩
+    rw [w.clock]
+    exact ((local_step _ _ (w.reset k i) (w.entry k i) (w.gate k i)).2.1
+      del (no_mem w k i del) (mt (end_transfer w k i owner del).mp stall)).1
+
+theorem delivering (w : Wiring s p x u mine) (n : Nat) (j : Index)
+    (phase : (x n j).state_q = 6) (owner : mine n j) : selected .d (s n) (p n) j := by
+  induction n with
+  | zero => simp [w.start] at phase
+  | succ n ih =>
+    rw [w.clock] at phase
+    obtain ⟨del, either, hold⟩ :=
+      (local_step _ _ (w.reset n j) (w.entry n j) (w.gate n j)).2.2 phase
+    have old := (w.owner n j del).mp owner
+    have active := either.elim (fun h => ih h old) (w.d_sel n j old del).mp
+    exact held .d w.run n j active (mt (end_transfer w n j old del).mpr hold)
+
+theorem beats (w : Wiring s p x u mine) (n : Nat)
+    (active : (s n).d_active_q = 1) (stall : ¬done .d (s n) (p n)) :
+    (p (n+1)).d_last = (p n).d_last ∧
+    (p (n+1)).d_beat = (p n).d_beat + (p n).d_ready.setWidth 2 := by
+  let j := (s n).d_slot_q
+  have sel : selected .d (s n) (p n) j := ⟨active, rfl⟩
+  obtain ⟨owner, del⟩ := d_phase w n j sel
+  have keep : ¬served .d (s n) (p n) j := fun h => stall h.2
+  have next : selected .d (s (n+1)) (p (n+1)) j := held .d w.run _ _ sel keep
+  obtain ⟨_, last, beat⟩ := (local_step _ _ (w.reset n j) (w.entry n j) (w.gate n j)).2.1 del
+    (no_mem w n j del) (mt (end_transfer w n j owner del).mp keep)
+  obtain ⟨ofB, ofL⟩ := w.d_bus n j sel
+  obtain ⟨toB, toL⟩ := w.d_bus (n+1) j next
+  rw [ofB, ofL, toB, toL, w.clock, beat ((w.d_sel n j owner del).mpr sel), w.d_ack n j owner sel]
+  exact ⟨last,rfl⟩
+
+end NativeSystem.Ports

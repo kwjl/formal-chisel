@@ -1,0 +1,84 @@
+import CacheLink
+import AXILive
+
+namespace NativeSystem.Cache.Trace
+
+-- The same trajectory serves both the safety and scheduler proofs.
+def axi (x : Trace) : AXI.Memory.Trace where
+  s := x.mem
+  i := x.i
+  mux := x.mux
+  port := x.port
+  init := x.memReached 0
+  stepS := x.memStep
+  stepM := x.muxStep
+  run := x.running
+  runM := x.run
+  requestGate t blocked := by simp [(x.link t).ready, blocked]
+  validWire t := (x.link t).response
+  readyWire t := (x.link t).take
+  tagWire t := (x.link t).tag
+
+private theorem off (v : BitVec 1) : ¬v = 1 ↔ v = 0 := by bv_decide
+
+theorem wiring (x : Trace) : AXI.Memory.Wiring x.axi := by
+  constructor
+  · obtain ⟨s,p,r,eq⟩ := x.memInit
+    change (x.mem 0).live = 0
+    simp [eq, AXI.Memory.step, r, AXI.putBit]
+  · exact fun t => (x.link t).memValid
+  · exact fun t => (x.link t).requestTag
+  · intro t blocked
+    change AXI.Responses.pause (x.mux t) (x.port t) at blocked
+    have invalid : (x.c t).valid = 0 := by simp [(x.link t).valid, blocked]
+    have lookup := (access (x.c t) ((x.cache t).present (index (x.c t).addr))
+      ((x.cache t).line (index (x.c t).addr))).1
+    change (x.port t).mem_valid = false
+    rw [(x.link t).mem]
+    apply Bool.eq_false_iff.mpr
+    intro hv
+    have impossible := (lookup.mp (of_decide_eq_true hv)).1
+    simp [invalid] at impossible
+  · intro t
+    have h := x.link t
+    have gate := (access (x.c t) ((x.cache t).present (index (x.c t).addr))
+      ((x.cache t).line (index (x.c t).addr))).2.1
+    let p := ports (x.cache t) (x.c t)
+    change p.ready = 1 ↔ p.memValid = 0 ∨ (x.c t).memReady = 1 at gate
+    have go : (x.c t).memReady = 1 ↔ AXI.Memory.io_ready (x.mem t) (x.i t) := by
+      rw [h.accepted]
+      cases AXI.Memory.io_ready (x.mem t) (x.i t) <;> decide
+    rw [go] at gate
+    change (x.port t).ready = ((!(x.port t).mem_valid || AXI.Memory.io_ready (x.mem t) (x.i t)) &&
+      !AXI.Responses.pause (x.mux t) (x.port t))
+    rw [h.ready, h.mem]
+    congr 1
+    apply Bool.eq_iff_iff.mpr
+    simp only [decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true', decide_eq_false_iff_not, off]
+    exact gate
+
+-- Every accepted RAM read terminates. For a fault-free return, the data
+-- equals the byte image at the issue edge, for both hits and AXI misses.
+theorem read_returns (x : Trace) (h : x.ResponsesOK) (fair : AXI.Memory.Fair x.axi) (t : Nat)
+    (accepted : (x.port t).valid ∧ (x.port t).ready) (ram : InRAM (x.c t).addr) (rd : (x.c t).mask = 0) :
+    ∃ n > t, AXI.Responses.resp_valid (x.mux n) (x.port n) ∧
+      AXI.Responses.resp_tag (x.mux n) (x.port n) = (x.port t).tag ∧
+      (AXI.Responses.resp_error (x.mux n) (x.port n) = false →
+       AXI.Responses.resp_data (x.mux n) (x.port n) = x.ram t (sector (x.c t).addr)) := by
+  cases miss : (x.port t).mem_valid with
+  | false =>
+    have ready := accepted.2
+    simp [(x.link t).ready] at ready
+    have valid : (x.c t).valid = 1 := by simp [(x.link t).valid, accepted.1, ready.2]
+    have hit : (ports (x.cache t) (x.c t)).memValid = 0 := by
+      rw [(x.link t).mem, decide_eq_false_iff_not, off] at miss
+      exact miss
+    obtain ⟨v, tag, data, _⟩ := x.local_latest h t ram valid rd hit
+    exact ⟨t+1, Nat.lt_succ_self _, v, tag, fun _ => data⟩
+  | true =>
+    have start := (command (x.link t)).mpr (by simp [AXI.Responses.store, x.run, accepted.1, accepted.2, miss])
+    obtain ⟨n,gt,rel,_,held⟩ := AXI.Memory.first_retirement x.axi fair t start
+    exact ⟨n, gt, x.miss_latest h t n (AXI.Memory.slot (x.mem t) (x.i t)) gt
+      (by simp [AXI.Memory.startID, start]) held rel rd⟩
+
+end NativeSystem.Cache.Trace

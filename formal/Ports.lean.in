@@ -1,0 +1,406 @@
+import Std
+namespace NativeSystem.Ports
+
+abbrev Index := BitVec @ptr@
+abbrev Mask := BitVec @depth@
+@cones@
+
+set_option maxHeartbeats 3000000
+set_option maxRecDepth 4096
+
+def pressed (mask : Mask) (i : Index) : Prop := (mask >>> i).getLsbD 0 = true
+
+-- Exact pointwise predicates, including the COMPLETE-only request mask,
+-- delivery through DELIVER, and comparison of all four E sink bits.
+theorem gates (phase : BitVec 4) (probe inv own iFire active eFire bad : BitVec 1)
+    (t iSlot dSlot : Index) (sink : BitVec 4) :
+    let g := gatesHW phase probe inv own iFire active eFire bad t iSlot dSlot sink
+    (g.1 = 1 ↔ phase = 0) ∧ (g.2.1 = 1 ↔ phase = 3) ∧
+    (g.2.2.1 = 1 ↔ phase = 2 ∧ probe = 1) ∧
+    (g.2.2.2.1 = 1 ↔ phase = 2 ∧ inv = 1) ∧
+    (g.2.2.2.2.1 = 1 ↔ phase = 5 ∧ own = 1) ∧
+    (g.2.2.2.2.2.1 = 1 ↔ iFire = 1 ∧ iSlot = t) ∧
+    (g.2.2.2.2.2.2.1 = 1 ↔ phase = 5 ∨ phase = 6) ∧
+    (g.2.2.2.2.2.2.2.1 = 1 ↔ (phase = 5 ∨ phase = 6) ∧ active = 1 ∧ dSlot = t) ∧
+    (g.2.2.2.2.2.2.2.2 = 1 ↔ (phase = 5 ∨ phase = 6 ∨ phase = 7) ∧
+      eFire = 1 ∧ bad = 0 ∧ sink = t.setWidth 4) := by
+  unfold gatesHW Index at *
+  bv_decide
+
+theorem entry_ok (collecting free : Mask) :
+    let e := entryHW collecting free
+    (e.2 = 1 ↔ collecting ≠ 0) ∧ (e.2 = 1 → pressed collecting e.1) ∧
+    (e.2 = 0 → free ≠ 0 → pressed free e.1) := by
+  unfold pressed entryHW
+  unfold Mask Index at *
+  bv_decide
+
+theorem choose (mask : Mask) (start j : Index) :
+    let sel := rotateHW mask start
+    (mask ≠ 0 → pressed mask sel) ∧
+    (pressed mask j → mask ≠ 0 ∧ (sel = j ∨ j - (sel+1) < j - start)) := by
+  unfold pressed rotateHW
+  unfold Mask Index at *
+  bv_decide
+
+structure State where
+  b_slot_q : Index
+  i_slot_q : Index
+  d_slot_q : Index
+  b_active_q : BitVec 1
+  b_sent_q : BitVec 1
+  i_active_q : BitVec 1
+  d_active_q : BitVec 1
+  chosen : Index
+  cursor : Index
+  mem_busy : BitVec 1
+
+structure Pins where
+  reset : BitVec 1
+  b_ready : BitVec 1
+  i_ready : BitVec 1
+  d_ready : BitVec 1
+  take : BitVec 1
+  c_ack : BitVec 1
+  line_match : BitVec 1
+  cw : BitVec 1
+  b_req : Mask
+  i_req : Mask
+  d_req : Mask
+  d_beat : BitVec 2
+  d_last : BitVec 2
+  ready : BitVec 1
+  issuable : Mask
+
+structure Memory where
+  chosen : Index
+  cursor : Index
+  busy : BitVec 1
+  slot : Index
+  valid : BitVec 1
+
+def memory (s : State) (p : Pins) : Memory :=
+  let m := memoryHW s.chosen s.cursor s.mem_busy p.reset p.ready p.issuable
+  ⟨m.1, m.2.1, m.2.2.1, m.2.2.2.1, m.2.2.2.2⟩
+
+def ports (s : State) (p : Pins) :=
+  portHW s.b_slot_q s.i_slot_q s.d_slot_q s.b_active_q s.b_sent_q s.i_active_q s.d_active_q
+    p.reset p.b_ready p.i_ready p.d_ready p.take p.c_ack p.line_match p.cw
+    p.b_req p.i_req p.d_req p.d_beat p.d_last
+
+def step (s : State) (p : Pins) : State :=
+  let v := ports s p
+  let m := memory s p
+  ⟨v.1, v.2.1, v.2.2.1, v.2.2.2.1, v.2.2.2.2.1, v.2.2.2.2.2.1, v.2.2.2.2.2.2.1,
+    m.chosen, m.cursor, m.busy⟩
+
+inductive Channel | b | i | d | m
+
+def requests (c : Channel) (p : Pins) : Mask :=
+  match c with
+  | .b => p.b_req
+  | .i => p.i_req
+  | .d => p.d_req
+  | .m => p.issuable
+
+def busy (c : Channel) (s : State) : BitVec 1 :=
+  match c with
+  | .b => s.b_active_q
+  | .i => s.i_active_q
+  | .d => s.d_active_q
+  | .m => s.mem_busy
+
+-- Memory bypasses the holding register when ready. Its cursor advances
+-- on acceptance rather than on selection.
+def previous (c : Channel) (s : State) : Index :=
+  match c with
+  | .b => s.b_slot_q
+  | .i => s.i_slot_q
+  | .d => s.d_slot_q
+  | .m => if s.mem_busy = 1 then s.chosen else s.cursor - 1
+
+def selected (c : Channel) (s : State) (p : Pins) (j : Index) : Prop :=
+  match c with
+  | .b => s.b_active_q = 1 ∧ s.b_slot_q = j
+  | .i => s.i_active_q = 1 ∧ s.i_slot_q = j
+  | .d => s.d_active_q = 1 ∧ s.d_slot_q = j
+  | .m => (memory s p).valid = 1 ∧ (memory s p).slot = j
+
+def reply (p : Pins) : Prop := p.take = 1 ∧ p.c_ack = 1 ∧ p.cw = 1 ∧ p.line_match = 1
+
+def done (c : Channel) (s : State) (p : Pins) : Prop :=
+  match c with
+  | .b => reply p ∧ (s.b_sent_q = 1 ∨ p.b_ready = 1)
+  | .i => p.i_ready = 1
+  | .d => p.d_ready = 1 ∧ p.d_beat = p.d_last
+  | .m => p.ready = 1
+
+def served (c : Channel) (s : State) (p : Pins) (j : Index) : Prop :=
+  selected c s p j ∧ done c s p
+
+def Rules (c : Channel) (s : State) (p : Pins) (n : State) (j : Index) : Prop :=
+  let was := previous c s
+  let r := requests c p
+  let next := rotateHW r (was+1)
+  (busy c s = 1 →
+    (selected c s p j ↔ was = j) ∧ previous c n = was ∧
+    (busy c n = 0 ↔ done c s p)) ∧
+  (busy c s = 0 →
+    (selected c s p j → r ≠ 0 ∧ next = j) ∧
+    (r ≠ 0 → previous c n = next ∧ (busy c n = 1 ∨ served c s p next)) ∧
+    (busy c n = 1 → r ≠ 0 ∧ previous c n = next ∧ ¬served c s p next ∧
+      (match c with | .m => selected c s p next | _ => True)))
+
+theorem rules (s : State) (p : Pins) (j : Index) :
+    let n := step s p
+    let valid := (ports s p).2.2.2.2.2.2.2
+    (p.reset = 1 → n.b_active_q = 0 ∧ n.i_active_q = 0 ∧ n.d_active_q = 0 ∧ n.mem_busy = 0) ∧
+    (p.reset = 0 →
+      (valid.1 = 1 ↔ s.b_active_q = 1 ∧ s.b_sent_q = 0) ∧
+      valid.2.1 = s.i_active_q ∧ valid.2.2 = s.d_active_q ∧
+      (s.b_active_q = 1 → (n.b_sent_q = 1 ↔ s.b_sent_q = 1 ∨ p.b_ready = 1)) ∧
+      Rules .b s p n j ∧ Rules .i s p n j ∧ Rules .d s p n j ∧ Rules .m s p n j) := by
+  unfold Rules served
+  simp only [selected, busy, requests, previous, done, reply]
+  unfold step ports memory portHW memoryHW rotateHW
+  unfold Mask Index at *
+  bv_decide
+
+def Run (s : Nat → State) (p : Nat → Pins) : Prop :=
+  ∀ n, (p n).reset = 0 ∧ s (n+1) = step (s n) (p n)
+
+variable {s : Nat → State} {p : Nat → Pins}
+
+private theorem arb (c : Channel) (run : Run s p) (n : Nat) (j : Index) :
+    Rules c (s n) (p n) (s (n+1)) j := by
+  obtain ⟨hr, update⟩ := run n
+  rw [update]
+  obtain ⟨_, _, _, _, b, i, d, m⟩ := (rules (s n) (p n) j).2 hr
+  cases c <;> assumption
+
+theorem reset_busy (c : Channel) (s : State) (p : Pins) (hr : p.reset = 1) :
+    busy c (step s p) = 0 := by
+  obtain ⟨hb, hi, hd, hm⟩ := (rules s p 0).1 hr
+  cases c <;> assumption
+
+private theorem ne_zero {b : BitVec 1} (h : b ≠ 0) : b = 1 := by bv_decide
+private theorem ne_one {b : BitVec 1} (h : b ≠ 1) : b = 0 := by bv_decide
+
+theorem selects (c : Channel) (run : Run s p) (n : Nat) (j : Index)
+    (free : busy c (s n) = 0) (sel : selected c (s n) (p n) j) :
+    pressed (requests c (p n)) j := by
+  obtain ⟨nz, eq⟩ := ((arb c run n j).2 free).1 sel
+  rw [← eq]
+  exact (choose _ _ j).1 nz
+
+theorem held (c : Channel) (run : Run s p) (n : Nat) (j : Index)
+    (sel : selected c (s n) (p n) j) (wait : ¬served c (s n) (p n) j) :
+    busy c (s (n+1)) = 1 ∧ previous c (s (n+1)) = j := by
+  have r := arb c run n j
+  by_cases h : busy c (s n) = 1
+  · obtain ⟨owner, keep, release⟩ := r.1 h
+    exact ⟨ne_zero (fun hz => wait ⟨sel, release.mp hz⟩), keep.trans (owner.mp sel)⟩
+  obtain ⟨pick, hold, _⟩ := r.2 (ne_one h)
+  obtain ⟨nz, eq⟩ := pick sel
+  obtain ⟨keep, next⟩ := hold nz
+  rw [eq] at next keep
+  exact ⟨next.resolve_right wait, keep⟩
+
+-- The requester may switch from COMPLETE to DELIVER after selection.
+-- Carry its phase predicate across a stall rather than assuming that the
+-- d_req bit remains high after the slot has already won the arbiter.
+private theorem eligible_aux (c : Channel) (run : Run s p) (initial : busy c (s 0) = 0)
+    (ok : Nat → Index → Prop)
+    (src : ∀ n j, pressed (requests c (p n)) j → ok n j)
+    (keep : ∀ n j, (selected c (s n) (p n) j ∨ (c ≠ .m ∧ pressed (requests c (p n)) j)) → ok n j →
+      ¬served c (s n) (p n) j → ok (n+1) j)
+    (n : Nat) (j : Index) (sel : selected c (s n) (p n) j) : ok n j := by
+  induction n with
+  | zero => exact src _ _ (selects c run 0 j initial sel)
+  | succ n ih =>
+    by_cases h : busy c (s (n+1)) = 1
+    · have own := ((arb c run (n+1) j).1 h).1.mp sel
+      have r := arb c run n j
+      by_cases prev : busy c (s n) = 1
+      · obtain ⟨owner, stay, release⟩ := r.1 prev
+        have picked := owner.mpr (stay.symm.trans own)
+        exact keep n j (.inl picked) (ih picked) (fun done => by
+          have bad := release.mpr done.2
+          simp [h] at bad)
+      · obtain ⟨nz, eq, ns, mem⟩ := (r.2 (ne_one prev)).2.2 h
+        have pick := (choose (requests c (p n)) (previous c (s n)+1) j).1 nz
+        rw [←eq, own] at pick
+        rw [←eq, own] at ns mem
+        refine keep n j ?_ (src n j pick) ns
+        by_cases hm : c = .m
+        · subst c
+          exact .inl mem
+        · exact .inr ⟨hm, pick⟩
+    · exact src _ _ (selects c run _ _ (ne_one h) sel)
+
+
+theorem eligible (c : Channel) (run : Run s p) (initial : busy c (s 0) = 0)
+    (ok : Nat → Index → Prop)
+    (src : ∀ n j, pressed (requests c (p n)) j → ok n j)
+    (keep : ∀ n j, (selected c (s n) (p n) j ∨ pressed (requests c (p n)) j) → ok n j →
+      ¬served c (s n) (p n) j → ok (n+1) j)
+    (n : Nat) (j : Index) (sel : selected c (s n) (p n) j) : ok n j :=
+  eligible_aux c run initial ok src (fun k i h => keep k i (h.imp_right And.right)) n j sel
+
+theorem memory_eligible (run : Run s p) (initial : (s 0).mem_busy = 0)
+    (keep : ∀ n j, selected .m (s n) (p n) j → pressed (p n).issuable j →
+      ¬served .m (s n) (p n) j → pressed (p (n+1)).issuable j)
+    (n : Nat) (j : Index) (sel : selected .m (s n) (p n) j) : pressed (p n).issuable j :=
+  eligible_aux .m run initial (fun k => pressed (p k).issuable) (fun _ _ h => h)
+    (fun k i h => keep k i (h.resolve_right (fun x => x.1 rfl))) n j sel
+
+-- Weak fairness only at the backpressure boundaries. Ready may stay
+-- low on an idle port. The D beat relation is the connection to the
+-- selected context's counter when a multi-beat grant is in progress.
+structure Fair (s : Nat → State) (p : Nat → Pins) : Prop where
+  b : ∀ t, (∀ n ≥ t, (s n).b_active_q = 1 ∧ (s n).b_sent_q = 0) →
+    ∃ n ≥ t, (p n).b_ready = 1
+  ack : ∀ t, (∀ n ≥ t, (s n).b_active_q = 1 ∧ (s n).b_sent_q = 1) →
+    ∃ n ≥ t, reply (p n)
+  i : ∀ t, (∀ n ≥ t, (s n).i_active_q = 1) → ∃ n ≥ t, (p n).i_ready = 1
+  d : ∀ t, (∀ n ≥ t, (s n).d_active_q = 1) → ∃ n ≥ t, (p n).d_ready = 1
+  m : ∀ t, (∀ n ≥ t, (s n).mem_busy = 1) → ∃ n ≥ t, (p n).ready = 1
+  beats : ∀ n, (s n).d_active_q = 1 → ¬done .d (s n) (p n) →
+    (p (n+1)).d_last = (p n).d_last ∧
+    (p (n+1)).d_beat = (p n).d_beat + (p n).d_ready.setWidth 2
+
+private theorem no_descent (P : Nat → Prop) (r : Nat → Nat)
+    (x : Nat) (hx : P x) (dec : ∀ t, P t → ∃ k, P k ∧ r k < r t) : False := by
+  suffices ∀ bound t, P t → r t < bound → False from this _ x hx (Nat.lt_succ_self _)
+  intro bound
+  induction bound with
+  | zero => exact fun t _ lt => Nat.not_lt_zero _ lt
+  | succ bound ih =>
+    intro t ht lt
+    obtain ⟨k, hk, dec⟩ := dec t ht
+    exact ih k hk (Nat.lt_of_lt_of_le dec (Nat.le_of_lt_succ lt))
+
+private theorem d_stalls_end (run : Run s p) (fair : Fair s p) (t : Nat)
+    (stuck : ∀ n ≥ t, (s n).d_active_q = 1) : False := by
+  let r := fun n => (p n).d_last - (p n).d_beat
+  have decreases (n : Nat) (le : t ≤ n) :
+      r (n+1) ≤ r n ∧ ((p n).d_ready = 1 → r (n+1) < r n) := by
+    have no : ¬done .d (s n) (p n) := fun h => by
+      have eq := ((arb .d run n 0).1 (stuck n le)).2.2.mpr h
+      simp [busy, stuck (n+1) (by omega)] at eq
+    obtain ⟨hl, hb⟩ := fair.beats n (stuck n le) no
+    unfold done at no
+    simp only [r, hl, hb]
+    bv_decide
+  apply no_descent (fun n => t ≤ n) (fun n => (r n).toNat) t (Nat.le_refl _)
+  intro start hs
+  obtain ⟨n, hn, ready⟩ := fair.d start (fun k hk => stuck k (Nat.le_trans hs hk))
+  have le : (r n).toNat ≤ (r start).toNat := by
+    clear ready
+    induction hn with
+    | refl => exact Nat.le_refl _
+    | @step k hk ih => exact Nat.le_trans (decreases k (Nat.le_trans hs hk)).1 ih
+  exact ⟨n+1, by omega, Nat.lt_of_lt_of_le ((decreases n (by omega)).2 ready) le⟩
+
+-- No held channel can lock the scheduler indefinitely.
+theorem release_busy (c : Channel) (run : Run s p) (fair : Fair s p) (t : Nat) :
+    ∃ n ≥ t, busy c (s n) = 0 := by
+  apply Classical.byContradiction
+  intro never
+  have stuck (n : Nat) (le : t ≤ n) : busy c (s n) = 1 :=
+    ne_zero (fun hz => never ⟨n, le, hz⟩)
+  have refuse (n : Nat) (le : t ≤ n) (done : done c (s n) (p n)) : False :=
+    never ⟨n+1, by omega, ((arb c run n 0).1 (stuck n le)).2.2.mpr done⟩
+  cases c with
+  | m =>
+    obtain ⟨n,le,h⟩ := fair.m t stuck
+    exact refuse n le h
+  | i =>
+    obtain ⟨n,le,h⟩ := fair.i t stuck
+    exact refuse n le h
+  | d => exact d_stalls_end run fair t stuck
+  | b =>
+    have sent (n : Nat) (le : t ≤ n) :
+        (s (n+1)).b_sent_q = 1 ↔ (s n).b_sent_q = 1 ∨ (p n).b_ready = 1 := by
+      rw [(run n).2]
+      exact ((rules (s n) (p n) 0).2 (run n).1).2.2.2.1 (stuck n le)
+    have issued : ∃ n ≥ t, (s n).b_sent_q = 1 := by
+      apply Classical.byContradiction
+      intro miss
+      obtain ⟨n, le, h⟩ := fair.b t (fun n le => ⟨stuck n le, ne_one (fun eq => miss ⟨n,le,eq⟩)⟩)
+      exact miss ⟨n+1, by omega, (sent n le).mpr (.inr h)⟩
+    obtain ⟨start, hs, h⟩ := issued
+    have wait (n : Nat) (le : start ≤ n) : (s n).b_sent_q = 1 := by
+      induction le with
+      | refl => exact h
+      | @step k hk ih => exact (sent k (Nat.le_trans hs hk)).mpr (.inl ih)
+    obtain ⟨n, le, ack⟩ := fair.ack start (fun n le => ⟨stuck n (Nat.le_trans hs le), wait n le⟩)
+    exact refuse n (Nat.le_trans hs le) ⟨ack, .inl (wait n le)⟩
+
+-- The next idle cycle has the same rotating priority as the current
+-- held transaction. This couples weak backpressure fairness to selection.
+private theorem idle (c : Channel) (run : Run s p) (fair : Fair s p) (t : Nat) :
+    ∃ n ≥ t, busy c (s n) = 0 ∧ previous c (s n) = previous c (s t) := by
+  apply Classical.byContradiction
+  intro never
+  have fixed (n : Nat) (le : t ≤ n) : previous c (s n) = previous c (s t) := by
+    induction le with
+    | refl => rfl
+    | @step k hk ih =>
+      have active := ne_zero (fun hz => never ⟨k, hk, hz, ih⟩)
+      exact ((arb c run k 0).1 active).2.1.trans ih
+  obtain ⟨n,le,hz⟩ := release_busy c run fair t
+  exact never ⟨n,le,hz,fixed n le⟩
+
+theorem finish (c : Channel) (run : Run s p) (fair : Fair s p)
+    (t : Nat) (j : Index) (sel : selected c (s t) (p t) j) :
+    ∃ n ≥ t, served c (s n) (p n) j := by
+  apply Classical.byContradiction
+  intro never
+  have hold (n : Nat) (le : t+1 ≤ n) : busy c (s n) = 1 ∧ previous c (s n) = j := by
+    induction le with
+    | refl => exact held c run t j sel (fun h => never ⟨t, Nat.le_refl _, h⟩)
+    | @step k hk ih =>
+      have picked := ((arb c run k j).1 ih.1).1.mpr ih.2
+      exact held c run k j picked (fun h => never ⟨k, Nat.le_trans (Nat.le_succ _) hk, h⟩)
+  obtain ⟨n,le,hz⟩ := release_busy c run fair (t+1)
+  have h := (hold n le).1
+  simp [hz] at h
+
+-- The forward modular distance to a persistent requester strictly
+-- decreases at each arbitration it loses, even across wraparound.
+theorem eventually_selected (c : Channel) (run : Run s p) (fair : Fair s p)
+    (t : Nat) (j : Index)
+    (persist : ∀ n ≥ t, (∀ k, t ≤ k → k ≤ n → ¬selected c (s k) (p k) j) →
+      pressed (requests c (p n)) j) :
+    ∃ n ≥ t, selected c (s n) (p n) j := by
+  apply Classical.byContradiction
+  intro never
+  let rank := fun n => (j - (previous c (s n)+1)).toNat
+  obtain ⟨start,le,free,_⟩ := idle c run fair t
+  apply no_descent (fun n => t ≤ n ∧ busy c (s n) = 0) rank start ⟨le,free⟩
+  intro n hn
+  have ready := persist n hn.1 (fun k hk _ h => never ⟨k,hk,h⟩)
+  obtain ⟨nz, order⟩ := (choose (requests c (p n)) (previous c (s n)+1) j).2 ready
+  obtain ⟨next, outcome⟩ := ((arb c run n j).2 hn.2).2.1 nz
+  cases order with
+  | inl own =>
+    rw [own] at next outcome
+    cases outcome with
+    | inl active =>
+      exact False.elim (never ⟨n+1, by omega, ((arb c run (n+1) j).1 active).1.mpr next⟩)
+    | inr done => exact False.elim (never ⟨n, hn.1, done.1⟩)
+  | inr smaller =>
+    obtain ⟨k,hk,hz,eq⟩ := idle c run fair (n+1)
+    refine ⟨k, ⟨by omega, hz⟩, ?_⟩
+    simp only [rank, eq, next]
+    exact smaller
+
+theorem progress (c : Channel) (run : Run s p) (fair : Fair s p)
+    (t : Nat) (j : Index) (req : ∀ n ≥ t, pressed (requests c (p n)) j) :
+    ∃ n ≥ t, served c (s n) (p n) j := by
+  obtain ⟨n, hn, win⟩ := eventually_selected c run fair t j (fun n le _ => req n le)
+  obtain ⟨k, hk, done⟩ := finish c run fair n j win
+  exact ⟨k,Nat.le_trans hn hk,done⟩
+
+end NativeSystem.Ports

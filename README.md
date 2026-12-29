@@ -74,9 +74,11 @@ contended AMO and LR/SC tests on two real CVA6 harts. The word-only
 examples remain in `make adapter-products`.
 
 Each new shared product includes [Lean 4 proofs extracted from the fabric RTL](formal/Fabric.md).
-They cover same-line exclusion, owner probes, grants, AMO arithmetic and
-sequencing, reservation history, AXI ID ownership and burst contents under
-the stated scheduler, client and memory assumptions. Run
+They follow Get and AcquireBlock beats from A through the generated shared
+cache to D. They check owner handoff, same-line exclusion, AMO sequencing,
+LR/SC history and progress through the TileLink-C and AXI4 schedulers.
+Liveness requires fair clients and RAM. Private cache compliance and
+the RTL projection are assumptions. Run
 `make verify-fabric-proofs` for the proof and RTL mutation suite.
 
 On 64 Large BOOM v4 harts, [three matched cold pairs](benchmarks/generators-fabric.json)

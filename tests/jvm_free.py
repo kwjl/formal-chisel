@@ -30,6 +30,7 @@ def main():
         (work / "cold/chipyard").mkdir()
         for name in ("build.py", "sources.py", "generator.py", "cpu_adapters.py", "native_tree.py", "native_system.py", "Fabric.scala",
                      "comb_proof.py", "fabric_proof.py", "atomic_proof.py", "axi_proof.py", "directory_proof.py",
+                     "bridge_proof.py", "cache_proof.py", "port_proof.py", "scheduler_proof.py",
                      "ibex.py", "WordIbex.sv", "NativeWordTL.sv", "TLCIbex.sv", "system.lock", "vexii_sources.py",
                      "CoherentCVA6.sv", "NativeMemory.sv", "NativeResponses.sv", "NativeFabric.sv",
                      "cva6.py", "AxiCVA6.sv", "NativeAXI4TL.sv",
@@ -54,11 +55,14 @@ def main():
         # Carry only the native programs and verified original archives.
         # Neither the JVM launcher nor any migration tools are installed.
         sys.path.insert(0, str(ROOT / "cold/chipyard"))
-        from sources import CACHE, source
-        from cva6 import CVA6, DEPS, WRAPPER as CVA6_WRAPPER
-        from ibex import IBEX, WRAPPER as IBEX_WRAPPER
+        from cva6 import CVA6, DEPS
+        from cva6 import WRAPPER as CVA6_WRAPPER
+        from ibex import IBEX
+        from ibex import WRAPPER as IBEX_WRAPPER
+        from native_system import CACHE_PROOFS, FABRIC_PROOFS
         from shuttle import PIN
-        from vexii_sources import WRAPPER, VEXII, SPINAL
+        from sources import CACHE, source
+        from vexii_sources import SPINAL, VEXII, WRAPPER
         for name in ("boom3", "shuttle", "vexii_native"):
             src = Path("cold/chipyard") / name
             shutil.copytree(ROOT / src, work / src, ignore=shutil.ignore_patterns("__pycache__"))
@@ -119,9 +123,9 @@ def main():
         system = work / "build/chipyard/native-systems/boom-64"
         if not (system / "Platform.lean").is_file() or not (system / "NativeSystem.sv").is_file():
             raise SystemExit("Missing native platform or Lean proof")
-        for proof in ("Atomic", "Composition", "Directory", "Fabric", "Memory", "Monitor", "Slot", "Transaction"):
-            if not (system / (proof + ".lean")).is_file():
-                raise SystemExit(f"Missing {proof} proof for BOOM-64")
+        for proof in FABRIC_PROOFS | CACHE_PROOFS:
+            if not (system / proof).is_file():
+                raise SystemExit(f"Missing {proof} for BOOM-64")
         subprocess.run(["python3", "cold/chipyard/build.py", "--native-system",
                         "--cores", "boom3", "shuttle", "shuttle3", "vexii"],
                        cwd=work, env=env, check=True)
@@ -175,13 +179,18 @@ def main():
         shutil.rmtree(work / "cold/meta")
         shutil.rmtree(work / "examples")
         for ext in ("*.scala", "*.sv"):
-            for source in (work / "cold/chipyard").glob(ext):
-                source.unlink()
+            for asset in (work / "cold/chipyard").glob(ext):
+                asset.unlink()
         for name in ("mixed.yaml", "boom64.yaml", "ibex-rocket.yaml", "ibex-pair.yaml",
                      "ibex-tlc.yaml", "cva6-axi.yaml", "cva6-smp.yaml", "tlc-axi.yaml"):
             out_dir = work / "detached" / Path(name).stem
             subprocess.run([driver, "elaborate", package, "--spec", ROOT / "examples/products" / name,
                             "--out", out_dir], cwd=work, env=env, check=True)
+            expected = FABRIC_PROOFS | CACHE_PROOFS | {"Platform.lean"}
+            if (out_dir / "NativeAXI4TL.sv").is_file():
+                expected.add("Bridge.lean")
+            if expected != {p.name for p in out_dir.glob("*.lean")}:
+                raise SystemExit(f"Unexpected detached proof set for {name}")
         detached = work / "detached/boom64"
         for item in json.loads((system / "manifest.json").read_text())["sha256"]:
             if (system / item).read_bytes() != (detached / item).read_bytes():

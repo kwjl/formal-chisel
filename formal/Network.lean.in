@@ -1,0 +1,121 @@
+import Routing
+import Selection
+import Progress
+import AXILive
+
+namespace NativeSystem.FabricRTL
+set_option maxHeartbeats 3000000
+set_option maxRecDepth 4096
+abbrev Client := Fin @n@
+abbrev Id := Ports.Index
+
+-- Each projection observes one bit of the two snoop masks. Phase,
+-- address, request, D selection and memory signals are shared. Connect
+-- every slot to every arbiter without assuming Legal, Shared or service.
+structure Network where
+  route : Nat → Router
+  x : Client → Nat → Id → Slot
+  u : Client → Nat → Id → Pins
+  q : Client → Nat → Ports.State
+  io : Client → Nat → Ports.Pins
+  mine : Client → Nat → Id → Prop
+  ram : AXI.Memory.Trace
+  ingress : Ingress.Run (fun n => (route n).arb) (fun n => (route n).bids)
+  routing : ∀ h n, Routed (route n) (x h n) (u h n)
+  ports : ∀ h, (∀ n j, Ports.entry_phase (x h n j) (u h n j)) →
+    Ports.Wiring (q h) (io h) (x h) (u h) (mine h)
+  owner : ∀ n j, ∃ h, mine h n j
+  phase : ∀ h g n j, (x h n j).state_q = (x g n j).state_q
+  dGate : ∀ h g n j, (u h n j).selected = (u g n j).selected
+  dReady : ∀ h g n j, (u h n j).d_accept = (u g n j).d_accept
+  eGate : ∀ h n j, (u h n j).ack = 1 → Ports.delivery (x h n j) ∨ (x h n j).state_q = 7
+  probes : ∀ h n j, (u h n j).probes_pending = 1 ↔ ∃ g, (x g n j).probes_q = 1
+  inv : ∀ h n j, (u h n j).inv_pending = 1 ↔ ∃ g, (x g n j).invalidates_q = 1
+  bReq : ∀ h n j, (x h n j).state_q = 2 → (x h n j).probes_q = 1 →
+    Ports.pressed (io h n).b_req j
+  iReq : ∀ h n j, (x h n j).state_q = 2 → (x h n j).invalidates_q = 1 →
+    Ports.pressed (io h n).i_req j
+  bClear : ∀ h n j, Ports.served .b (q h n) (io h n) j →
+    (u h n j).take = 1 ∧ (u h n j).probe_hit = 1 ∧ (u h n j).cw = 1
+  iClear : ∀ h n j, Ports.served .i (q h n) (io h n) j → (u h n j).snooped = 1
+  stalled : ∀ h n j, (u h n j).stalled = 1 →
+    ∃ k, (x h n k).state_q ≠ 0 ∧ (x h n k).eviction_q = 1 ∧
+      line (x h n k).base_q = line (x h n j).base_q
+  link : AXI.Memory.Wiring ram
+  ready : ∀ h n, (ram.port n).ready → (io h n).ready = 1
+  command : ∀ h n j, Fire (u h n j) →
+    (ram.port n).valid ∧ (ram.port n).ready ∧ (ram.port n).tag = j.setWidth 4
+  response : ∀ h n j, (x h n j).state_q = 4 → AXI.Responses.resp_valid (ram.mux n) (ram.port n) →
+    AXI.Responses.resp_tag (ram.mux n) (ram.port n) = j.setWidth 4 → Returned (u h n j)
+
+variable (z : Network)
+
+theorem wired (h : Client) : Ports.Wiring (z.q h) (z.io h) (z.x h) (z.u h) (z.mine h) :=
+  z.ports h (fun n j => entry (z.routing h n) j)
+
+theorem scheduled (h : Client) (j : Id) :
+    Trace (fun n => z.x h n j) (fun n => z.u h n j) := by
+  have w := wired z h
+  refine ⟨w.start j,fun n => w.clock n j,?_,fun n => w.reset n j⟩
+  intro n
+  refine ⟨w.entry n j,fun v m => Ports.issue_phase w n j ((w.m_sel n j).mp ⟨v,m⟩),
+    w.gate n j, ?_, fun b => (z.probes h n j).mpr ⟨h,b⟩,
+    fun i => (z.inv h n j).mpr ⟨h,i⟩⟩
+  intro ack
+  rcases z.eGate h n j ack with (a|b)|c
+  · exact .inl a
+  · exact .inr (.inl b)
+  · exact .inr (.inr c)
+
+-- From actual priority winners and selected entries to pairwise
+-- exclusion throughout the execution, including WAIT_E and stalls.
+theorem exclusion (h : Client) (j k : Id) (ne : j ≠ k) (n : Nat) :
+    Safe (z.x h n j) (z.x h n k) := by
+  induction n with
+  | zero => exact .inl ((wired z h).start j)
+  | succ n ih =>
+    have w := wired z h
+    rw [w.clock,w.clock]
+    exact preserve _ _ _ _ _ _ (frame _ _ ((scheduled z h j).legal n))
+      (frame _ _ ((scheduled z h k).legal n)) ih (shared (z.routing h n) j k ne)
+
+-- A client offering the required continuation/reply keeps it asserted
+-- once it becomes eligible. Neither an internal arbiter grant nor
+-- acceptance of a memory command is a fairness premise.
+def Offered (start : Nat) (result : Nat → Prop) : Prop :=
+  ∃ t ≥ start, ∃ a bit, Ingress.One bit ∧
+    (∀ n ≥ t, Ingress.requests a (z.route n).bids &&& bit = bit) ∧
+    (∀ n ≥ t, Ingress.requests a (z.route n).winner = bit → result n)
+
+theorem accept {t : Nat} {result : Nat → Prop} (bid : Offered z t result) :
+    ∃ n ≥ t, result n := by
+  obtain ⟨k,le,a,bit,one,pending,decode⟩ := bid
+  obtain ⟨n,hn,won⟩ := Ingress.served z.ingress a bit one k pending
+  exact ⟨n,Nat.le_trans le hn,decode n hn won⟩
+
+structure Fair : Prop where
+  memory : AXI.Memory.Fair z.ram
+  b : ∀ h t, (∀ n ≥ t, (z.q h n).b_active_q = 1 ∧ (z.q h n).b_sent_q = 0) →
+    ∃ n ≥ t, (z.io h n).b_ready = 1
+  ack : ∀ h t, (∀ n ≥ t, (z.q h n).b_active_q = 1 ∧ (z.q h n).b_sent_q = 1) →
+    Offered z t (fun n => Ports.reply (z.io h n))
+  i : ∀ h t, (∀ n ≥ t, (z.q h n).i_active_q = 1) → ∃ n ≥ t, (z.io h n).i_ready = 1
+  d : ∀ h t, (∀ n ≥ t, (z.q h n).d_active_q = 1) → ∃ n ≥ t, (z.io h n).d_ready = 1
+  e : ∀ h j t, (∀ n ≥ t, (z.x h n j).state_q = 7) → ∃ n ≥ t, (z.u h n j).ack = 1
+  collect : ∀ h j t, (∀ n ≥ t, (z.x h n j).state_q = 1) →
+    Offered z t (fun n => CaptureBeat (z.u h n j))
+  -- A client cannot keep injecting fresh releases of the disputed
+  -- line after its probes and invalidations have all been answered.
+  quiet : ∀ h j t, (∀ n ≥ t, (z.x h n j).state_q = 2 ∧
+    (z.u h n j).probes_pending ≠ 1 ∧ (z.u h n j).inv_pending ≠ 1) →
+    ∃ k ≥ t, ∀ n ≥ k, ¬((z.u h n j).take = 1 ∧ (z.u h n j).is_c = 1 ∧
+      line (z.u h n j).addr = line (z.x h n j).base_q)
+
+theorem port_fair (fair : Fair z) (h : Client) : Ports.Fair (z.q h) (z.io h) := by
+  refine ⟨fair.b h, fun t stalled => accept z (fair.ack h t stalled),
+    fair.i h, fair.d h, ?_, Ports.beats (wired z h)⟩
+  intro t _
+  obtain ⟨n,hn,r⟩ := AXI.Memory.unpaused_ready z.ram fair.memory z.link t
+  exact ⟨n,hn,z.ready h n r⟩
+
+end NativeSystem.FabricRTL

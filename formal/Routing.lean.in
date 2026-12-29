@@ -1,0 +1,112 @@
+import Ingress
+import Fabric
+import Ports
+
+namespace NativeSystem.FabricRTL
+set_option maxHeartbeats 3000000
+set_option maxRecDepth 4096
+
+-- Controls at one clock. The request vector is observed at the winning
+-- port, and one term of each reduction is exposed at a time.
+structure Router where
+  arb : Ingress.State
+  bids : Ingress.Bids
+  free : Ports.Mask
+  collecting : Ports.Mask
+  addr : BitVec 32
+  op : BitVec 3
+
+def Router.entry (r : Router) := Ports.entryHW r.collecting r.free
+def Router.winner (r : Router) := Ingress.win r.arb r.bids
+def Router.valid (r : Router) := (Ingress.pick r.arb r.bids).2.2.2.2.2.1
+def Router.release (r : Router) := (Ingress.pick r.arb r.bids).2.2.2.2.2.2
+
+def Accepted (r : Router) : Prop :=
+  (r.release = 0 ∧ r.winner.a ≠ 0 ∧ r.winner.a &&& r.bids.a = r.winner.a) ∨
+  (r.release = 1 ∧ r.winner.c ≠ 0 ∧ r.winner.c &&& r.bids.c = r.winner.c)
+
+theorem arbitration (r : Router) (hv : r.valid = 1) : Accepted r := by
+  obtain ⟨a,c,_,winner,_⟩ := Ingress.exact_selection r.arb r.bids
+  rcases winner hv with ha | hc
+  · exact .inl ⟨(a ha).2.2.2.2,ha,(a ha).2.1⟩
+  · exact .inr ⟨(c hc).2.2.2.2,hc,(c hc).2.1⟩
+
+-- Scalar projection of the two eligibility reductions. The nonselected
+-- address is irrelevant to that channel's eligibility output.
+def BidsAt (r : Router) (s : Slot) : Prop :=
+  ∃ hart src am busy av cv room anyFree moreA moreC : BitVec 1,
+    let result := admissionHW s.state_q s.eviction_q s.base_q r.addr r.addr
+      hart src am busy av cv 0 0 room anyFree moreA moreC r.op
+    (room = 1 → r.free ≠ 0) ∧ (anyFree = 1 → r.free ≠ 0) ∧
+    (r.release = 0 → r.winner.a ≠ 0 → (r.winner.a &&& r.bids.a = r.winner.a ↔ result.1 = 1)) ∧
+    (r.release = 1 → r.winner.c ≠ 0 → (r.winner.c &&& r.bids.c = r.winner.c ↔ result.2.1 = 1))
+
+def Drain (s q : Slot) (p : Pins) : Prop :=
+  (admissionHW q.state_q q.eviction_q q.base_q s.base_q p.addr
+    0 0 0 0 1 1 0 0 1 1 0 0 p.op).2.2 = 1 → p.stalled = 1
+
+structure Routed (r : Router) (s : Ports.Index → Slot) (p : Ports.Index → Pins) : Prop where
+  signals : ∀ j, (p j).take = r.valid ∧ (p j).is_c = r.release ∧
+    (p j).addr = r.addr ∧ (p j).op = r.op ∧ (p j).continuation = r.entry.2
+  selected : ∀ j, (p j).chosen_entry = 1 ↔ r.entry.1 = j
+  clean : ∀ j, r.release = 1 → r.entry.2 = 0 → r.op = 4 → (p j).clean_reply = 1
+  free : ∀ j, Ports.pressed r.free j ↔ (s j).state_q = 0
+  collecting : ∀ j, Ports.pressed r.collecting j →
+    (s j).state_q = 1 ∧ (s j).eviction_q = r.release
+  bids : ∀ j, r.entry.2 = 0 → BidsAt r (s j)
+  stall : ∀ j k, Drain (s j) (s k) (p j)
+
+variable {r : Router} {s : Ports.Index → Slot} {p : Ports.Index → Pins}
+
+theorem authorized (link : Routed r s p) (j k : Ports.Index) (fresh : Fresh (p j)) :
+    let q := s k
+    let check := admissionHW q.state_q q.eviction_q q.base_q (p j).addr (p j).addr
+      0 0 0 0 1 1 0 0 1 1 0 0 (p j).op
+    r.free ≠ 0 ∧ (((p j).is_c = 0 ∧ check.1 = 1) ∨
+      ((p j).is_c = 1 ∧ (p j).op ≠ 4 ∧ check.2.1 = 1)) := by
+  obtain ⟨take, channel, addr, op, cont⟩ := link.signals j
+  have nc := cont.symm.trans fresh.2.2.1
+  have won := arbitration r (take.symm.trans fresh.1)
+  obtain ⟨hart,src,am,busy,av,cv,room,free,a,c,roomOK,freeOK,aa,cc⟩ := link.bids k nc
+  have red := reduction (s k) r.addr r.op hart src am busy av cv room free a c
+  simp only [addr,op,channel]
+  rcases won with ⟨ha,nz,hit⟩ | ⟨hc,nz,hit⟩
+  · have yes := (aa ha nz).mp hit
+    refine ⟨roomOK ?_, .inl ⟨ha,(red.1 yes).1⟩⟩
+    unfold admissionHW at yes
+    bv_decide
+  · have yes := (cc hc nz).mp hit
+    have dirty : r.op ≠ 4 := by
+      intro clean
+      have h := link.clean j hc nc clean
+      simp [fresh.2.2.2] at h
+    refine ⟨freeOK ?_, .inr ⟨hc,dirty,red.2 yes⟩⟩
+    unfold admissionHW at yes
+    bv_decide
+
+theorem entry (link : Routed r s p) (j : Ports.Index) :
+    (p j).take = 1 → (p j).clean_reply = 0 → (p j).chosen_entry = 1 →
+    ((p j).continuation = 0 ∧ (s j).state_q = 0) ∨
+    ((p j).continuation = 1 ∧ (s j).state_q = 1 ∧ (s j).eviction_q = (p j).is_c) := by
+  intro take clean chosen
+  obtain ⟨_,channel,_,_,cont⟩ := link.signals j
+  have pos := (link.selected j).mp chosen
+  obtain ⟨_,collect,free⟩ := Ports.entry_ok r.collecting r.free
+  by_cases first : (p j).continuation = 0
+  · have room := (authorized link j j ⟨take, chosen, first, clean⟩).1
+    exact .inl ⟨first,(link.free j).mp (pos ▸ free (cont.symm.trans first) room)⟩
+  · have second : (p j).continuation = 1 := by bv_decide
+    have atSlot : Ports.pressed r.collecting j := pos ▸ collect (cont.symm.trans second)
+    obtain ⟨h,e⟩ := link.collecting j atSlot
+    exact .inr ⟨second,h,e.trans channel.symm⟩
+
+theorem shared (link : Routed r s p) (j k : Ports.Index) (ne : j ≠ k) :
+    Shared (s j) (s k) (p j) (p k) := by
+  obtain ⟨a,c,x,_⟩ := link.signals j
+  obtain ⟨b,d,y,_⟩ := link.signals k
+  refine ⟨a.trans b.symm, x.trans y.symm, c.trans d.symm, ?_,
+    ⟨fun h => (authorized link j k h).2,link.stall j k⟩,
+    ⟨fun h => (authorized link k j h).2,link.stall k j⟩⟩
+  exact fun ⟨f,g⟩ => ne (((link.selected j).mp f.2.1).symm.trans ((link.selected k).mp g.2.1))
+
+end NativeSystem.FabricRTL

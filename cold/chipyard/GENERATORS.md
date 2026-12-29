@@ -347,25 +347,26 @@ Lean runs with warnings treated as errors. Both checks must succeed.
 | --- | --- |
 | `Interface.lean`, `ports.json` | Positive extracted port widths and the optional user-specified width constraints at their actual port indices |
 | `Platform.lean` | Emitted contiguous hart IDs, distinct ten-bit encodings, unique in-range crossbar slots, non-overlapping address and source ranges, and cache tag/index/offset arithmetic against emitted SRAM geometry |
-| [Fabric modules](../../formal/Fabric.md) | Extracted register transitions, line exclusion and directory coverage, grant acknowledgements, AMO data and sequencing, LR/SC history, AXI ID ownership, burst assembly, write lanes and queue order |
+| [Fabric modules](../../formal/Fabric.md) | Extracted register transitions, line exclusion and directory coverage, grant acknowledgements, AMO data and sequencing, LR/SC history, AXI ID ownership, burst assembly, write lanes, scheduler progress and coherent reads from A through D |
 | Attached module | ABI names and directions checked by the driver, port-width proof appended to the system certificate |
 | CPU adapters | Linked Moore interface widths and directions, bridge slots, probe sources, AXI queue and ID geometry, byte lanes, reset handoffs and per-hart PLIC routing |
 | Import, simulation and differential tests | Link and type consistency, behavior exercised by the tests, and exact output agreement at the selected reference boundary |
 
-The shared nonblocking system runs eight additional Lean modules. The
-driver starts the independent checks during tile lowering. It builds a fresh
-`.olean` dependency tree in a private directory for every spec, then checks
-`Composition.lean`. It compares the selected RTL bytes and negotiated topology
-with the linked files before publishing the source proofs. Use the
-[proof guide](../../formal/Fabric.md) for replay commands, the transition
-model and environmental assumptions. Recompile archives containing the older
-manager before using this path. Its C-channel arbitration allowed same-line
-writebacks to enter during a read-modify-write.
+A shared nonblocking product contains 22 Lean sources, plus
+`Bridge.lean` when a CPU AXI bridge is linked. Independent checks begin
+during tile elaboration. As the configured platform becomes available,
+the driver extracts its cache SRAM and control logic. It runs the proof
+dependency graph in an empty module directory on each build and checks
+that the linked inputs still match the checked snapshots before publication.
+Recompile old archives to include the current A/C arbitration and
+same-line admission logic.
 
-The host-language parser, source bindings, RTL extraction, linking and
-correspondence between a certificate and the actual circuits remain trusted.
-Lean does not establish full ISA equivalence, arbitrary protocol compliance, timing,
-liveness, or universal equivalence of generated RTL to arbitrary Scala code.
+The [proof guide](../../formal/Fabric.md) explains how to replay the proofs,
+the wiring projections and the fairness assumptions. Liveness covers
+continuously eligible requests and accepted transactions. It requires
+participating clients and RAM. The parser, RTL projection and linking remain
+trusted. The proofs do not establish ISA equivalence, arbitrary private
+cache compliance or equivalence to arbitrary Scala code.
 
 ### 5. Consume the product
 

@@ -585,7 +585,40 @@ module test #(parameter integer DEPTH=4, N=4);
     end
   endtask
 
+  // A four-beat dirty release used to monopolize C even with independent,
+  // eligible reads. The read must take the next turn after the first beat.
+  task automatic contested;
+    start(9);
+    setup(2,3,Y);
+    ca[0]=X;
+    co[0]=7;
+    cp[0]=1;
+    csrc[0]=6;
+    cd[0]=128'hf100;
+    cv[0]=1;
+    @(posedge clock);
+    if (!cr[0] || ar[2]) $fatal(1,"expected C to win first");
+    @(negedge clock);
+    cd[0]=128'hf101;
+    @(posedge clock);
+    if (!ar[2] || cr[0]) $fatal(1,"eligible A starved by C traffic");
+    @(negedge clock);
+    av[2]=0;
+    for (integer i=1;i<4;i=i+1) begin
+      cd[0]=128'hf100+i;
+      do @(posedge clock); while (!cr[0]);
+      @(negedge clock);
+    end
+    cv[0]=0;
+    memory(Y,92);
+    d(2,3,92);
+    for (integer i=0;i<4;i=i+1) memory(X+16*i,128'hf100+i,16'hffff);
+    d(0,6,0,6,6);
+    idle();
+  endtask
+
   initial begin
+    contested();
     concurrent_misses();
     full_fabric();
     reservations();

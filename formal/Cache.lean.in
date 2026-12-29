@@ -1,0 +1,199 @@
+import Std
+
+namespace NativeSystem.Cache
+set_option maxHeartbeats 2000000
+set_option maxRecDepth 4096
+
+@logic@
+
+abbrev RAM := BitVec 28 → BitVec 128
+abbrev Index := BitVec @width@
+abbrev Line := BitVec @bits@
+
+structure Inputs where
+  reset : BitVec 1
+  valid : BitVec 1
+  addr : BitVec 32
+  mask : BitVec 16
+  memReady : BitVec 1
+  memError : BitVec 1
+  data : BitVec 128
+  fill : BitVec 1
+  returning : BitVec 32
+  deviceData : BitVec 128
+  deviceError : BitVec 1
+  bootData : BitVec 128
+  writeData : BitVec 128
+
+structure State where
+  present : Index → BitVec 1
+  line : Index → Line
+
+structure Outputs where
+  ready : BitVec 1
+  rdata : BitVec 128
+  error : BitVec 1
+  memValid : BitVec 1
+  writeIndex : Index
+  writeEnable : BitVec 1
+  writeLine : Line
+  nextValid : BitVec 1
+
+def sector (a : BitVec 32) := a.extractLsb' 4 28
+def index (a : BitVec 32) : Index := a.extractLsb' 4 @width@
+def tag (a : BitVec 32) := (sector a).extractLsb' @width@ @tag@
+def key (x : Line) := x.extractLsb' 128 @tag@
+def value (x : Line) := x.extractLsb' 0 128
+abbrev InRAM (a : BitVec 32) : Prop := a &&& ~~~@mask@#32 = @base@#32
+
+-- One arbitrary column of the packed valid-bit update. Both read ports
+-- refer to the same old state if the request and watched indices alias.
+def evaluate (i : Inputs) (r : BitVec 1) (x : Line) (j : Index) (v : BitVec 1) : Outputs :=
+  let p := cacheHW i.reset i.valid i.addr i.mask i.memReady i.memError i.data i.fill
+    i.returning i.deviceData i.deviceError i.bootData r x j v
+  ⟨p.1, p.2.1, p.2.2.1, p.2.2.2.1, p.2.2.2.2.1, p.2.2.2.2.2.1,
+    p.2.2.2.2.2.2.1, p.2.2.2.2.2.2.2.1⟩
+
+def atRow (s : State) (i : Inputs) (j : Index) : Outputs :=
+  evaluate i (s.present (index i.addr)) (s.line (index i.addr)) j (s.present j)
+
+def ports (s : State) (i : Inputs) := atRow s i (index i.addr)
+
+def afterLine (o : Outputs) (j : Index) (old : Line) : Line :=
+  if o.writeEnable = 1 ∧ o.writeIndex = j then o.writeLine else old
+
+def step (s : State) (i : Inputs) : State where
+  present j := (atRow s i j).nextValid
+  line j := afterLine (atRow s i j) j (s.line j)
+
+def Matches (a : BitVec 32) (v : BitVec 1) (x : Line) : Prop :=
+  v = 1 ∧ key x = tag a
+
+def Hit (s : State) (a : BitVec 32) := Matches a (s.present (index a)) (s.line (index a))
+
+abbrev Store (i : Inputs) : Prop :=
+  i.reset = 0 ∧ i.valid = 1 ∧ InRAM i.addr ∧ i.memReady = 1 ∧ i.mask ≠ 0
+
+def Install (i : Inputs) : Prop :=
+  i.reset = 0 ∧ i.fill = 1 ∧ ¬(Store i ∧ sector i.returning = sector i.addr)
+
+-- Characterize every row, including collisions between index aliases.
+theorem transition (i : Inputs) (a : BitVec 32) (r v : BitVec 1) (x y : Line)
+    (alias : index i.addr = index a → r = v ∧ x = y) :
+    let o := evaluate i r x (index a) v
+    let next := afterLine o (index a) y
+    (i.reset = 1 → o.nextValid = 0) ∧
+    (Install i → index a = index i.returning →
+      o.nextValid = 1 ∧ key next = tag i.returning ∧ value next = i.data) ∧
+    (Matches a o.nextValid next →
+      (Install i ∧ sector a = sector i.returning ∧ value next = i.data) ∨
+      (Matches a v y ∧ next = y ∧ ¬(Store i ∧ sector a = sector i.addr))) := by
+  unfold index at alias
+  unfold Matches afterLine Install Store InRAM value key tag sector index evaluate cacheHW
+  bv_decide
+
+theorem access (i : Inputs) (v : BitVec 1) (x : Line) :
+    let o := evaluate i v x (index i.addr) v
+    (o.memValid = 1 ↔ i.valid = 1 ∧ InRAM i.addr ∧ (i.mask ≠ 0 ∨ ¬Matches i.addr v x)) ∧
+    (o.ready = 1 ↔ o.memValid = 0 ∨ i.memReady = 1) ∧
+    (Store i ↔ i.reset = 0 ∧ o.memValid = 1 ∧ o.ready = 1 ∧ i.mask ≠ 0) ∧
+    (InRAM i.addr → i.valid = 1 → i.mask = 0 → o.memValid = 0 →
+       Matches i.addr v x ∧ o.ready = 1 ∧ o.error = 0 ∧ o.rdata = value x) := by
+  unfold Store InRAM Matches value key tag sector index evaluate cacheHW
+  bv_decide
+
+-- Reference write-through RAM. Bytes become visible at the accepted
+-- sector command. The fabric excludes conflicting reads until completion.
+def lane (x : BitVec 128) (j : BitVec 4) : BitVec 8 :=
+  (x >>> (j.setWidth 128 <<< 3)).extractLsb' 0 8
+
+def merge (old fresh : BitVec 128) (mask : BitVec 16) : BitVec 128 :=
+  let put := fun (j : Nat) =>
+    if mask.getLsbD j then fresh.extractLsb' (j * 8) 8 else old.extractLsb' (j * 8) 8
+  put 15 ++ put 14 ++ put 13 ++ put 12 ++ put 11 ++ put 10 ++ put 9 ++ put 8 ++
+    put 7 ++ put 6 ++ put 5 ++ put 4 ++ put 3 ++ put 2 ++ put 1 ++ put 0
+
+theorem merge_byte (old fresh : BitVec 128) (mask : BitVec 16) (j : BitVec 4) :
+    lane (merge old fresh mask) j =
+      if (mask >>> j).extractLsb' 0 1 = 1 then lane fresh j else lane old j := by
+  unfold merge lane
+  bv_decide
+
+def commit (m : RAM) (i : Inputs) : RAM := fun k =>
+  if Store i ∧ k = sector i.addr then merge (m k) i.writeData i.mask else m k
+
+theorem merge_full (x y : BitVec 128) : merge x y 0xffff = y := by
+  unfold merge
+  bv_decide
+
+theorem commit_other (m : RAM) (i : Inputs) (k : BitVec 28)
+    (ne : k ≠ sector i.addr) : commit m i k = m k := by
+  rw [commit, if_neg (fun h => ne h.2)]
+
+-- The returning address is that of the accepted read, independent of the
+-- current request. No same-sector write may pass the outstanding read.
+def RefillOK (m : RAM) (i : Inputs) : Prop :=
+  i.fill = 1 → i.data = m (sector i.returning)
+
+def Coherent (s : State) (m : RAM) : Prop :=
+  ∀ a, Hit s a → value (s.line (index a)) = m (sector a)
+
+theorem reset_safe (s : State) (m : RAM) (i : Inputs) (hr : i.reset = 1) :
+    Coherent (step s i) m := by
+  intro a hit
+  have reset := (transition i a (s.present (index i.addr)) (s.present (index a))
+    (s.line (index i.addr)) (s.line (index a)) (by intro same; rw [same]; exact ⟨rfl,rfl⟩)).1 hr
+  change (step s i).present (index a) = 0 at reset
+  have bad := hit.1
+  rw [reset] at bad
+  contradiction
+
+theorem step_safe (s : State) (m : RAM) (i : Inputs) (h : Coherent s m) (fill : RefillOK m i) :
+    Coherent (step s i) (commit m i) := by
+  intro a hit
+  have update := (transition i a (s.present (index i.addr)) (s.present (index a))
+    (s.line (index i.addr)) (s.line (index a)) (by intro same; rw [same]; exact ⟨rfl,rfl⟩)).2.2 hit
+  rcases update with ⟨installed, eq, data⟩ | ⟨old, kept, diff⟩
+  · rw [show value ((step s i).line (index a)) = i.data from data, eq, fill installed.2.1]
+    rw [commit, if_neg installed.2.2]
+  · rw [show (step s i).line (index a) = s.line (index a) from kept, h a old]
+    rw [commit, if_neg diff]
+
+theorem installs (s : State) (i : Inputs) (ok : Install i) :
+    Hit (step s i) i.returning ∧ value ((step s i).line (index i.returning)) = i.data := by
+  obtain ⟨valid, address, data⟩ := (transition i i.returning (s.present (index i.addr))
+    (s.present (index i.returning)) (s.line (index i.addr)) (s.line (index i.returning))
+    (by intro same; rw [same]; exact ⟨rfl,rfl⟩)).2.1 ok rfl
+  exact ⟨⟨valid, address⟩, data⟩
+
+-- A stale refill aimed at the very sector being written cannot
+-- resurrect the previous cache value, even if its data is malformed.
+theorem invalidated (s : State) (i : Inputs) (store : Store i) (a : BitVec 32)
+    (same : sector a = sector i.addr) : ¬Hit (step s i) a := by
+  intro hit
+  have update := (transition i a (s.present (index i.addr)) (s.present (index a))
+    (s.line (index i.addr)) (s.line (index a)) (by intro eq; rw [eq]; exact ⟨rfl,rfl⟩)).2.2 hit
+  rcases update with ⟨install, eq, _⟩ | ⟨_, _, diff⟩
+  · exact install.2.2 ⟨store, eq.symm.trans same⟩
+  · exact diff ⟨store, same⟩
+
+inductive Reachable : State → RAM → Prop
+  | reset (s : State) (m : RAM) (i : Inputs) (hr : i.reset = 1) :
+      Reachable (step s i) m
+  | step {s : State} {m : RAM} (i : Inputs) (past : Reachable s m)
+      (fill : RefillOK m i) : Reachable (Cache.step s i) (commit m i)
+
+theorem coherent {s : State} {m : RAM} (h : Reachable s m) : Coherent s m := by
+  induction h with
+  | reset s m i hr => exact reset_safe s m i hr
+  | step i _ fill ih => exact step_safe _ _ i ih fill
+
+theorem local_read {s : State} {m : RAM} (h : Reachable s m) (i : Inputs)
+    (ram : InRAM i.addr) (valid : i.valid = 1) (read : i.mask = 0)
+    (localHit : (ports s i).memValid = 0) :
+    (ports s i).ready = 1 ∧ (ports s i).error = 0 ∧ (ports s i).rdata = m (sector i.addr) := by
+  obtain ⟨hit, ready, ok, data⟩ := (access i (s.present (index i.addr))
+    (s.line (index i.addr))).2.2.2 ram valid read localHit
+  exact ⟨ready, ok, data.trans (coherent h i.addr hit)⟩
+
+end NativeSystem.Cache

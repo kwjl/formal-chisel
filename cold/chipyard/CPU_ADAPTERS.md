@@ -424,9 +424,13 @@ crossing or speculative response queue in this interface.
 - Shared products also check [RTL transition proofs](../../formal/Fabric.md).
   The composed theorems cover the previous owner's probe, exclusion of
   same-line traffic during an AMO, AXI beat contents and unsuccessful SC
-  suppression through arbitrary stalls. They assume legal bus handshakes,
-  correct client invalidation and a participating external memory system.
-  The source parser, extraction and link checks remain trusted. ISA
-  execution, full cache behavior, liveness and vendor logic remain outside
-  this scope. The pinned Ibex wrapper leaves unused integrity pins open
+  suppression through arbitrary stalls. The read proof connects A to D
+  through the generated shared cache, including the memory response mux.
+  The progress proof covers the selected manager and AXI schedulers.
+  Clients must complete probes, invalidations, multibeat transfers and
+  acknowledgements. External memory must respond fairly and implement the
+  specified byte writes. `Bridge.lean` checks AXI adapter arbitration with
+  stable queue heads and recurring credit opportunities. Private cache
+  compliance and core execution remain client obligations. The source
+  parser, extraction and link checks remain trusted. The pinned Ibex wrapper leaves unused integrity pins open
   and CIRCT reports them during import.

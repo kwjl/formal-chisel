@@ -160,7 +160,10 @@ module NativeFabric #(
   wire [N-1:0] c_pref = c_eligible & c_priority;
   wire [N-1:0] a_pool = |a_pref ? a_pref : a_eligible;
   wire [N-1:0] c_pool = |c_pref ? c_pref : c_eligible;
-  wire [N-1:0] cw = c_pool & -c_pool;
+  // Alternate traffic classes when both are eligible. A still cannot
+  // consume the final C credit. Reset gives a pending writeback first turn.
+  reg favor_a;
+  wire [N-1:0] cw = favor_a && (|a_pool) ? '0 : c_pool & -c_pool;
   wire [N-1:0] aw = (|cw) ? '0 : a_pool & -a_pool;
   wire [H-1:0] src = select_hart(aw | cw);
   wire is_c = |cw;
@@ -344,6 +347,7 @@ module NativeFabric #(
       cursor <= 0;
       known <= 0;
       allocated <= 0;
+      favor_a <= 0;
       a_priority <= '1;
       c_priority <= '1;
     end else begin
@@ -353,6 +357,7 @@ module NativeFabric #(
         if (ready) cursor <= m + 1'b1;
       end
       if (take) begin
+        favor_a <= is_c;
         if (is_c) c_priority <= ~(cw | (cw - 1'b1));
         else a_priority <= ~(aw | (aw - 1'b1));
         if (c_ack && !matching_probe) fabric_fault <= 1;

@@ -1,0 +1,525 @@
+import Memory
+
+namespace NativeSystem.AXI.Memory
+set_option maxHeartbeats 2000000
+set_option maxRecDepth 4096
+
+-- An infinite execution after the last reset. The return path is part
+-- of the hardware, including the local-hit/RAM collision interlock.
+structure Trace where
+  s : Nat → State
+  i : Nat → Inputs
+  mux : Nat → Responses.State
+  port : Nat → Responses.Inputs
+  init : Reachable (s 0)
+  stepS : ∀ t, s (t+1) = step (s t) (i t)
+  stepM : ∀ t, mux (t+1) = Responses.step (mux t) (port t)
+  run : ∀ t, (i t).reset = false
+  runM : ∀ t, (port t).reset = false
+  requestGate : ∀ t, Responses.pause (mux t) (port t) → (port t).ready = false
+  validWire : ∀ t, (port t).mem_resp_valid = io_resp_valid (s t) (i t)
+  readyWire : ∀ t, (i t).io_resp_ready = Responses.mem_resp_ready (mux t) (port t)
+  tagWire : ∀ t, (port t).mem_resp_tag = io_resp_tag (s t) (i t)
+
+theorem Trace.reaches (x : Trace) (t : Nat) : Reachable (x.s t) := by
+  induction t with
+  | zero => exact x.init
+  | succ t ih => rw [x.stepS]; exact .next _ _ ih
+
+-- No internal service, occupancy, or arbitration fairness assumptions.
+def Responsive (valid ready : Nat → Bool) : Prop :=
+  ∀ t, (∀ n ≥ t, valid n) → ∃ n ≥ t, ready n
+
+structure Fair (x : Trace) : Prop where
+  arReady : Responsive (fun t => io_ar_valid (x.s t) (x.i t)) (fun t => (x.i t).io_ar_ready)
+  awReady : Responsive (fun t => io_aw_valid (x.s t) (x.i t)) (fun t => (x.i t).io_aw_ready)
+  wReady : Responsive (fun t => io_w_valid (x.s t) (x.i t)) (fun t => (x.i t).io_w_ready)
+  readReply : ∀ t, popR (x.s t) (x.i t) →
+    ∃ n > t, (x.i n).io_r_valid ∧ (x.i n).io_r_bits_last ∧
+      (x.i n).io_r_bits_id = io_ar_bits_id (x.s t) (x.i t)
+  writeReply : ∀ a d, popA (x.s a) (x.i a) → popW (x.s d) (x.i d) →
+    aw (x.s a) (x.i a) = w (x.s d) (x.i d) →
+    ∃ n > max a d, (x.i n).io_b_valid ∧
+      (x.i n).io_b_bits_id = io_aw_bits_id (x.s a) (x.i a)
+
+theorem Trace.no_double_stall (x : Trace) (t : Nat) (v : io_resp_valid (x.s t) (x.i t))
+    (blocked : (x.i t).io_resp_ready = false) : (x.i (t+1)).io_resp_ready := by
+  rw [x.readyWire] at blocked
+  simp [Responses.mem_resp_ready, x.runM] at blocked
+  rw [x.readyWire, x.stepM]
+  exact (Responses.collision _ _ _ blocked ((x.validWire t).trans v)
+    (x.requestGate t) (x.runM _)).2.2
+
+-- Held selections are one-hot in every reachable state. A stalled
+-- previous winner may precede a newly completed lower-numbered ID.
+private def Sparse (v : BitVec @depth@) := v &&& (v - 1) = 0
+
+private theorem sparse_winner (s : State) (i : Inputs) (h : Sparse s.held) :
+    Sparse (winner s i) := by
+  unfold Sparse at *
+  unfold winner
+  bv_decide
+
+private theorem sparse_held {s : State} (h : Reachable s) : Sparse s.held := by
+  induction h with
+  | reset s i hr => simp [step_held,hr,Sparse]
+  | next s i _ ih =>
+    have win := sparse_winner s i ih
+    simp only [step_held]
+    split
+    · simp [Sparse]
+    split
+    · exact win
+    split
+    · simp [Sparse]
+    · exact ih
+
+-- After accepting winner k, a continuously completed ID j is closer to
+-- the new winner in circular order. Even adversarial new completions
+-- cannot skip over j. Compute the actual registered mask and encoder.
+private theorem closer (s : State) (i : Inputs) (j : ID) (t : State) (n : Inputs)
+    (h : Sparse (winner s i)) (nz : winner s i ≠ 0)
+    (next : t.priority_mask = ~~~(winner s i ||| (winner s i - 1)))
+    (free : t.held = 0) (done : testBit t.done j) (other : j ≠ ret s i) :
+    j - ret t n < j - ret s i := by
+  unfold ret at other ⊢
+  generalize winner s i = prev at *
+  unfold winner candidates eligible
+  unfold ID at *
+  unfold Sparse at h
+  unfold testBit at done
+  unfold index_of at other ⊢
+  bv_decide
+
+def turns (x : Trace) (j : ID) (t : Nat) : Nat :=
+  2 * (j - ret (x.s t) (x.i t)).toNat + if (x.i t).io_resp_ready then 0 else 1
+
+theorem turns_decrease (x : Trace) (j : ID) (t : Nat)
+    (done : testBit (x.s t).done j) (no : releaseID (x.s t) (x.i t) j = false) :
+    testBit (x.s (t+1)).done j ∧ turns x j (t+1) < turns x j t := by
+  have still := remains_done _ _ _ (x.run t) done no
+  have safe := reachable_safe (x.reaches t)
+  have valid : io_resp_valid (x.s t) (x.i t) := by
+    simp [io_resp_valid,x.run]
+    intro h
+    simp [h,testBit] at done
+  have nz := (selected _ _ safe valid).1
+  refine ⟨by rw [x.stepS]; exact still, ?_⟩
+  unfold turns
+  cases ready : (x.i t).io_resp_ready with
+  | false =>
+    have same : ret (x.s (t+1)) (x.i (t+1)) = ret (x.s t) (x.i t) := by
+      have held : (x.s (t+1)).held = winner (x.s t) (x.i t) := by
+        rw [x.stepS]
+        simp [step_held,x.run,valid,ready]
+      unfold ret
+      conv => lhs; unfold winner
+      simp [held]
+      split
+      · next eq => exact False.elim (nz eq)
+      · rfl
+    rw [same, x.no_double_stall t valid ready]
+    simp
+  | true =>
+    have other : j ≠ ret (x.s t) (x.i t) := by simpa [releaseID,valid,ready] using no
+    have closer' := closer _ _ j (step (x.s t) (x.i t)) (x.i (t+1))
+      (sparse_winner _ _ (sparse_held (x.reaches t))) nz
+      (by simp [step_priority_mask,step_held,x.run,valid,ready])
+      (by simp [step_priority_mask,step_held,x.run,valid,ready]) still other
+    rw [x.stepS]
+    change (j - _).toNat < (j - _).toNat at closer'
+    split <;> omega
+
+private theorem finish_in (x : Trace) (j : ID) (t budget : Nat)
+    (done : testBit (x.s t).done j) (bound : turns x j t ≤ budget) :
+    ∃ n ≥ t, n ≤ t + budget ∧ releaseID (x.s n) (x.i n) j := by
+  induction budget generalizing t with
+  | zero =>
+    refine ⟨t, Nat.le_refl _, Nat.le_refl _, ?_⟩
+    cases e : releaseID (x.s t) (x.i t) j
+    · have := (turns_decrease x j t done e).2
+      omega
+    · rfl
+  | succ k ih =>
+    cases e : releaseID (x.s t) (x.i t) j with
+    | true => exact ⟨t, Nat.le_refl _, by omega, e⟩
+    | false =>
+      obtain ⟨pending,less⟩ := turns_decrease x j t done e
+      obtain ⟨n,ge,lt,r⟩ := ih (t+1) pending (by omega)
+      exact ⟨n, by omega, by omega, r⟩
+
+-- No external fairness is needed once both the data and status are ready.
+theorem done_retires (x : Trace) (j : ID) (t : Nat) (done : testBit (x.s t).done j) :
+    ∃ n ≥ t, n < t + 2 * @depth@ ∧ releaseID (x.s n) (x.i n) j := by
+  obtain ⟨n,ge,lt,r⟩ := finish_in x j t _ done (Nat.le_refl _)
+  refine ⟨n, ge, ?_, r⟩
+  have small : (j - ret (x.s t) (x.i t)).toNat < @depth@ := BitVec.isLt _
+  unfold turns at lt
+  split at lt <;> omega
+
+-- The wrap bit counts toward the distance to the head, so an older
+-- entry cannot be silently overtaken by simultaneous enqueue/dequeue.
+private theorem queued_push (q : Ring) (pop : Bool) (j : ID)
+    (space : q.tail - q.head < @depth@)
+    (nonempty : pop → q.head ≠ q.tail) :
+    let next := advance q true pop j
+    queued next q.tail ∧ key next q.tail = j := by
+  simp only [advance,queued,key,pos,putMem]
+  unfold Cursor ID at *
+  bv_decide
+
+private theorem queued_keep (q : Ring) (add pop : Bool) (j : ID)
+    (cap : q.tail - q.head ≤ @depth@)
+    (room : add → q.tail - q.head < @depth@)
+    (k : Cursor) (member : queued q k) (kept : pop → k ≠ q.head) :
+    let next := advance q add pop j
+    queued next k ∧ key next k = key q k ∧
+    k - next.head ≤ k - q.head ∧ (pop → k - next.head < k - q.head) := by
+  simp only [advance,queued,key,pos,putMem] at member ⊢
+  unfold Cursor ID at *
+  bv_decide
+
+-- Any infinite sequence of natural ranks has a point with no smaller
+-- subsequent rank. This avoids assumptions of bounded bus latency.
+private theorem bottom (f : Nat → Nat) (start : Nat) :
+    ∃ n ≥ start, ∀ m ≥ n, f n ≤ f m := by
+  suffices h : ∀ b t, f t ≤ b → ∃ n ≥ t, ∀ m ≥ n, f n ≤ f m from h _ start (Nat.le_refl _)
+  intro b
+  induction b with
+  | zero =>
+    intro t ht
+    exact ⟨t,Nat.le_refl _, fun m _ => by omega⟩
+  | succ b ih =>
+    intro t ht
+    by_cases smaller : ∃ k ≥ t, f k < f t
+    · obtain ⟨k, ge, lt⟩ := smaller
+      obtain ⟨n, hn, good⟩ := ih k (by omega)
+      exact ⟨n, by omega, good⟩
+    · exact ⟨t,Nat.le_refl _,fun m ge => Nat.le_of_not_gt (fun l => smaller ⟨m, ge, l⟩)⟩
+
+private theorem queue_service (x : Trace) (q : State → Ring) (add pop : State → Inputs → Bool)
+    (wr data : Bool)
+    (order : ∀ s, Rings s → Ordered s wr data (q s))
+    (update : ∀ s i, i.reset = false → q (step s i) = advance (q s) (add s i) (pop s i) (slot s i))
+    (enqueue_guard : ∀ s i, add s i → push s i)
+    (not_empty : ∀ s i, pop s i → (q s).head ≠ (q s).tail)
+    (service : ∀ t, (∀ n ≥ t, (q (x.s n)).head ≠ (q (x.s n)).tail) →
+      ∃ n ≥ t, pop (x.s n) (x.i n))
+    (t : Nat) (accepted : add (x.s t) (x.i t)) :
+    ∃ n > t, pop (x.s n) (x.i n) ∧ key (q (x.s n)) (q (x.s n)).head = slot (x.s t) (x.i t) := by
+  let k := (q (x.s t)).tail
+  let j := slot (x.s t) (x.i t)
+  let Q n := q (x.s n)
+  let rank n := (k - (Q n).head).toNat
+  have ok n := order (x.s n) (reachable_rings (x.reaches n))
+  have eq (n : Nat) : Q (n+1) = advance (Q n) (add (x.s n) (x.i n)) (pop (x.s n) (x.i n))
+      (slot (x.s n) (x.i n)) := by
+    unfold Q
+    rw [x.stepS,update _ _ (x.run n)]
+  have room n := fun a => space (ok n) (x.i n) (enqueue_guard _ _ a)
+  apply Classical.byContradiction
+  intro no
+  have next (n : Nat) (ge : n ≥ t+1) (prev : queued (Q n) k ∧ key (Q n) k = j) :
+      (queued (Q (n+1)) k ∧ key (Q (n+1)) k = j) ∧ rank (n+1) ≤ rank n ∧
+      (pop (x.s n) (x.i n) → rank (n+1) < rank n) := by
+    have kept (p : pop (x.s n) (x.i n)) : k ≠ (Q n).head := by
+      intro e
+      exact no ⟨n,ge,p,by rw [e] at prev; exact prev.2⟩
+    unfold rank
+    rw [eq]
+    obtain ⟨alive,key_eq,le,lt⟩ := queued_keep (Q n) _ _ (slot (x.s n) (x.i n)) (ok n).size (room n) k prev.1 kept
+    exact ⟨⟨alive,key_eq.trans prev.2⟩,le,lt⟩
+  have pending (n : Nat) (ge : n ≥ t+1) : queued (Q n) k ∧ key (Q n) k = j := by
+    induction ge with
+    | refl =>
+      rw [eq,accepted]
+      exact queued_push (Q t) _ j (room t accepted) (not_empty _ _)
+    | step ge ih => exact (next _ ge ih).1
+  obtain ⟨m,after,low⟩ := bottom rank (t+1)
+  have active (n : Nat) (ge : n ≥ m) : (Q n).head ≠ (Q n).tail := by
+    have cur := pending n (by omega)
+    have member := cur.1
+    unfold queued at member
+    intro e
+    rw [e] at member
+    simp at member
+  obtain ⟨n,ge,p⟩ := service m active
+  have upper : rank n ≤ rank m := by
+    clear p
+    induction ge with
+    | refl => exact Nat.le_refl _
+    | @step n ge ih =>
+      have le : t + 1 ≤ n := Nat.le_trans after ge
+      exact Nat.le_trans (next n le (pending n le)).2.1 ih
+  have drop := (next n (by omega) (pending n (by omega))).2.2 p
+  have := low (n+1) (by omega)
+  omega
+
+theorem ar_service (x : Trace) (fair : Fair x) (t : Nat) (h : pushR (x.s t) (x.i t)) :
+    ∃ n > t, popR (x.s n) (x.i n) ∧ ar (x.s n) (x.i n) = slot (x.s t) (x.i t) := by
+  refine queue_service x readQ pushR popR false false (fun _ ok => ok.reads)
+    (fun s i hr => (rings_step s i hr).1) (fun _ _ a => (Bool.and_eq_true_iff.mp a).1)
+    (fun _ _ p => ?_) ?_ t h
+  · simp [popR,io_ar_valid] at p
+    exact p.1.2
+  · intro k nonempty
+    have valid : ∀ n ≥ k, io_ar_valid (x.s n) (x.i n) := by
+      intro n ge
+      have ne : (x.s n).ar_head ≠ (x.s n).read_tail := nonempty n ge
+      simp [io_ar_valid, x.run, ne]
+    obtain ⟨n, ge, ready⟩ := fair.arReady k valid
+    exact ⟨n, ge, Bool.and_eq_true_iff.mpr ⟨valid n ge,ready⟩⟩
+
+theorem aw_service (x : Trace) (fair : Fair x) (t : Nat) (h : pushW (x.s t) (x.i t)) :
+    ∃ n > t, popA (x.s n) (x.i n) ∧ aw (x.s n) (x.i n) = slot (x.s t) (x.i t) := by
+  refine queue_service x addrQ pushW popA true false (fun _ ok => ok.addresses)
+    (fun s i hr => (rings_step s i hr).2.1) (fun _ _ a => (Bool.and_eq_true_iff.mp a).1)
+    (fun _ _ p => ?_) ?_ t h
+  · simp [popA,io_aw_valid] at p
+    exact p.1.2
+  · intro k nonempty
+    have valid : ∀ n ≥ k, io_aw_valid (x.s n) (x.i n) := by
+      intro n ge
+      have ne : (x.s n).aw_head ≠ (x.s n).write_tail := nonempty n ge
+      simp [io_aw_valid, x.run, ne]
+    obtain ⟨n, ge, ready⟩ := fair.awReady k valid
+    exact ⟨n, ge, Bool.and_eq_true_iff.mpr ⟨valid n ge,ready⟩⟩
+
+theorem w_service (x : Trace) (fair : Fair x) (t : Nat) (h : pushW (x.s t) (x.i t)) :
+    ∃ n > t, popW (x.s n) (x.i n) ∧ w (x.s n) (x.i n) = slot (x.s t) (x.i t) := by
+  refine queue_service x dataQ pushW popW true true (fun _ ok => ok.beats)
+    (fun s i hr => (rings_step s i hr).2.2) (fun _ _ a => (Bool.and_eq_true_iff.mp a).1)
+    (fun _ _ p => ?_) ?_ t h
+  · simp [popW,io_w_valid] at p
+    exact p.1.1.2
+  · intro k nonempty
+    have valid : ∀ n ≥ k, io_w_valid (x.s n) (x.i n) := by
+      intro n ge
+      have ne : (x.s n).w_head ≠ (x.s n).write_tail := nonempty n ge
+      simp [io_w_valid, x.run, ne]
+    obtain ⟨n, ge, ready⟩ := fair.wReady k valid
+    apply Classical.byContradiction
+    intro no
+    have sent (m : Nat) (hm : m ≥ k) (rdy : (x.i m).io_w_ready) : (x.s m).second = false := by
+      apply Bool.eq_false_iff.mpr
+      intro second
+      exact no ⟨m, hm, by simp [popW, valid _ hm, rdy, second]⟩
+    have finalBeat (m : Nat) (hm : m ≥ n + 1) : (x.s m).second = true := by
+      induction hm with
+      | refl =>
+        rw [x.stepS,(cursors _ _ (x.run n)).2.2.2]
+        simp [valid _ ge, ready, sent _ ge ready]
+      | @step m hm ih =>
+        rw [x.stepS,(cursors _ _ (x.run m)).2.2.2]
+        have blocked : (x.i m).io_w_ready = false :=
+          Bool.eq_false_iff.mpr (fun r => Bool.noConfusion (ih.symm.trans (sent m (Nat.le_trans (Nat.le_succ_of_le ge) hm) r)))
+        simp [blocked,ih]
+    obtain ⟨m, hm, rdy⟩ := fair.wReady (n+1) (fun m g => valid m (by omega))
+    exact no ⟨m, by omega, by simp [popW, valid m (by omega),rdy,finalBeat m hm]⟩
+
+-- Suppose an accepted request were to remain live forever. Every derived
+-- property here follows either from that supposition or the actual RTL.
+private structure Hanging (x : Trace) (t : Nat) (j : ID) : Prop where
+  stored : ∀ n > t, testBit (x.s n).live j
+  kind : ∀ n > t, testBit (x.s n).writing j = ((x.i t).io_wmask != 0#16)
+  pending : ∀ n > t, testBit (x.s n).done j = false
+  stay : ∀ n > t, releaseID (x.s n) (x.i n) j = false
+
+private theorem Hanging.sent {x : Trace} {t : Nat} {j : ID} (h : Hanging x t j)
+    (data : Bool) (m n : Nat) (after : m > t) (before : n > m)
+    (mark : marked (x.s m) (x.i m) data j) :
+    testBit (if data then (x.s n).data_sent else (x.s n).addr_sent) j := by
+  induction before with
+  | refl =>
+    rw [x.stepS,marks_step _ _ _ data (x.run m)]
+    simp [mark]
+  | @step n ge ih =>
+    rw [x.stepS,marks_step _ _ _ data (x.run n)]
+    have fresh := no_reuse _ (x.i n) j (h.stored n (Nat.lt_trans after ge))
+    simp [fresh,ih]
+
+private theorem id_cycle (j : ID) : (j.setWidth 4).extractLsb' 0 @ptr@ = j := by
+  rw [← BitVec.setWidth_eq_extractLsb' (by decide)]
+  simp [ID]
+
+private theorem read_completes (x : Trace) (fair : Fair x) (t : Nat)
+    (accept : push (x.s t) (x.i t)) (read : (x.i t).io_wmask = 0#16)
+    (h : Hanging x t (slot (x.s t) (x.i t))) : False := by
+  let j := slot (x.s t) (x.i t)
+  obtain ⟨a, ha, fire, hit⟩ := ar_service x fair t (by simp [pushR,accept,read])
+  obtain ⟨n, hn, valid, last, id⟩ := fair.readReply _ fire
+  have ge := Nat.lt_trans ha hn
+  have addr := h.sent false a n ha hn (by simp [marked, fire, hit])
+  simp at addr
+  have live := h.stored n ge
+  have kind := h.kind n ge
+  have pending := h.pending n ge
+  have bits : (x.i n).io_r_bits_id = j.setWidth 4 := by rw [id,io_ar_bits_id,hit]
+  have rid : r (x.s n) (x.i n) = j := by rw [r,bits,id_cycle]
+  have take : takeR (x.s n) (x.i n) j := by
+    simp [takeR,match_r,valid,rid,bits,j,live,kind,read,pending,addr]
+  unfold j at take
+  have remains := h.pending (n+1) (by omega)
+  rw [x.stepS,done_step _ _ _ (x.run n)] at remains
+  simp [h.stay n ge,take,last] at remains
+
+private theorem write_completes (x : Trace) (fair : Fair x) (t : Nat)
+    (accept : push (x.s t) (x.i t)) (write : (x.i t).io_wmask ≠ 0#16)
+    (h : Hanging x t (slot (x.s t) (x.i t))) : False := by
+  let j := slot (x.s t) (x.i t)
+  have add : pushW (x.s t) (x.i t) := by simp [pushW,accept,write]
+  obtain ⟨a, ha, fireA, hitA⟩ := aw_service x fair t add
+  obtain ⟨d, hd, fireD, hitD⟩ := w_service x fair t add
+  obtain ⟨n, hn, valid, id⟩ := fair.writeReply a d fireA fireD (hitA.trans hitD.symm)
+  have ge : n > t := by omega
+  have addr := h.sent false a n ha (by omega) (by simp [marked,fireA,hitA])
+  simp at addr
+  have data := h.sent true d n hd (by omega) (by simp [marked,fireD,hitD])
+  simp at data
+  have live := h.stored n ge
+  have kind := h.kind n ge
+  have pending := h.pending n ge
+  have bits : (x.i n).io_b_bits_id = j.setWidth 4 := by rw [id,io_aw_bits_id,hitA]
+  have bid : b (x.s n) (x.i n) = j := by rw [b,bits,id_cycle]
+  have take : takeB (x.s n) (x.i n) j := by
+    simp [takeB,match_b,valid,bid,bits,j,live,kind,write,pending,addr,data]
+  unfold j at take
+  have remains := h.pending (n+1) (by omega)
+  rw [x.stepS,done_step _ _ _ (x.run n)] at remains
+  simp [h.stay n ge,take] at remains
+
+-- Starting at acceptance removes any ambiguity about reused tags or IDs.
+-- There is no earlier retirement of this ID and it stays live until n.
+theorem first_retirement (x : Trace) (fair : Fair x) (t : Nat) (accept : push (x.s t) (x.i t)) :
+    let j := slot (x.s t) (x.i t)
+    ∃ n > t, releaseID (x.s n) (x.i n) j ∧ Held j (step (x.s t) (x.i t)) (x.s n) ∧
+      ∀ k, t < k → k < n → releaseID (x.s k) (x.i k) j = false := by
+  let j := slot (x.s t) (x.i t)
+  apply Classical.byContradiction
+  intro no
+  have hold (n : Nat) (after : n > t) :
+      Held j (step (x.s t) (x.i t)) (x.s n) ∧
+      ∀ k, t < k → k < n → releaseID (x.s k) (x.i k) j = false := by
+    induction after with
+    | refl => rw [x.stepS]; exact ⟨.refl _,fun k hk kn => by omega⟩
+    | @step n after ih =>
+      have stay : releaseID (x.s n) (x.i n) j = false :=
+        Bool.eq_false_iff.mpr (fun h => no ⟨n,after,h,ih⟩)
+      rw [x.stepS]
+      refine ⟨.next _ _ _ ih.1 (x.run n) stay, ?_⟩
+      intro k hk kn
+      by_cases eq : k = n
+      · exact eq.symm ▸ stay
+      · exact ih.2 k hk (by omega)
+  have stay (n : Nat) (after : n > t) : releaseID (x.s n) (x.i n) j = false :=
+    Bool.eq_false_iff.mpr (fun h => no ⟨n,after,h,hold n after⟩)
+  have initial := tag_captured _ _ j (reachable_safe (x.reaches t)) (x.run t)
+    (by simp [startID,accept,j])
+  have hanging : Hanging x t j := by
+    constructor
+    · exact fun n ge => (stable_tag (hold n ge).1 initial.1).1
+    · intro n ge
+      rw [(stable_tag (hold n ge).1 initial.1).2.2, writing_step _ _ _ (x.run t)]
+      simp [startID,j,accept]
+    · intro n ge
+      apply Bool.eq_false_iff.mpr
+      intro done
+      obtain ⟨m,lower,_,finished⟩ := done_retires x j n done
+      exact Bool.noConfusion ((stay m (by omega)).symm.trans finished)
+    · exact stay
+  by_cases read : (x.i t).io_wmask = 0#16
+  · exact read_completes x fair t accept read hanging
+  · exact write_completes x fair t accept read hanging
+
+theorem issued_retires (x : Trace) (fair : Fair x) (t : Nat) (accept : push (x.s t) (x.i t)) :
+    ∃ n > t, releaseID (x.s n) (x.i n) (slot (x.s t) (x.i t)) ∧
+      Responses.resp_valid (x.mux n) (x.port n) ∧ Responses.resp_tag (x.mux n) (x.port n) = (x.i t).io_tag := by
+  obtain ⟨n, gt, fire, held, _⟩ := first_retirement x fair t accept
+  have route := delivered (reachable_safe (x.reaches t)) (x.run t)
+    (by simp [startID,accept]) held fire
+  obtain ⟨valid,ready⟩ := Bool.and_eq_true_iff.mp (Bool.and_eq_true_iff.mp fire).1
+  have mux := Responses.return_to_fabric (x.mux n) (x.port n) ((x.validWire n).trans valid)
+    ((x.readyWire n).symm.trans ready)
+  exact ⟨n, gt, fire, mux.1, mux.2.1.trans ((x.tagWire n).trans route)⟩
+
+-- Top-level request connections and the NativePlatform combinations.
+-- Empty IDs follow from starting the trace just after the reset edge.
+structure Wiring (x : Trace) : Prop where
+  empty : (x.s 0).live = 0
+  mem : ∀ t, (x.i t).io_valid = (x.port t).mem_valid
+  tag : ∀ t, (x.i t).io_tag = (x.port t).tag
+  gated : ∀ t, Responses.pause (x.mux t) (x.port t) → (x.port t).mem_valid = false
+  ready : ∀ t, (x.port t).ready =
+    ((!(x.port t).mem_valid || io_ready (x.s t) (x.i t)) && !Responses.pause (x.mux t) (x.port t))
+
+private theorem allocated (x : Trace) (link : Wiring x) (j : ID) (t : Nat)
+    (busy : testBit (x.s t).live j) :
+    ∃ k < t, startID (x.s k) (x.i k) j ∧ ∀ m, k < m → m < t → releaseID (x.s m) (x.i m) j = false := by
+  induction t with
+  | zero => simp [link.empty,testBit] at busy
+  | succ t ih =>
+    rw [x.stepS,live_step _ _ _ (x.run t)] at busy
+    simp only [Bool.and_eq_true,Bool.not_eq_true',Bool.or_eq_true] at busy
+    rcases busy with ⟨stay, start | live⟩
+    · exact ⟨t,by omega,start,fun m a b => by omega⟩
+    · obtain ⟨k,lt,st,none⟩ := ih live
+      refine ⟨k,by omega,st,?_⟩
+      intro m lo hi
+      by_cases last : m = t
+      · exact last.symm ▸ stay
+      · exact none m lo (by omega)
+
+private theorem free_ready (x : Trace) (j : ID) (t : Nat) (free : testBit (x.s t).live j = false) :
+    io_ready (x.s t) (x.i t) := by
+  simp [io_ready,x.run,available]
+  unfold testBit at free
+  unfold ID at *
+  bv_decide
+
+theorem ready_recurs (x : Trace) (fair : Fair x) (link : Wiring x) (t : Nat) :
+    ∃ n ≥ t, io_ready (x.s n) (x.i n) := by
+  cases busy : testBit (x.s t).live (0 : ID)
+  · exact ⟨t, Nat.le_refl _,free_ready x _ t busy⟩
+  · obtain ⟨k,_,start,past⟩ := allocated x link _ _ busy
+    simp [startID] at start
+    obtain ⟨n,after,release,_,_⟩ := first_retirement x fair k start.1
+    rw [←start.2] at release
+    have lower : t ≤ n := Nat.le_of_not_gt
+      (fun lt => Bool.noConfusion ((past n after lt).symm.trans release))
+    have free := (released _ _ _ (x.run n) release).1
+    rw [← x.stepS] at free
+    exact ⟨n+1,by omega,free_ready x _ _ free⟩
+
+-- If the first free cycle was consumed by a cache hit colliding with a
+-- RAM response, no memory request issued and the next cycle is unpaused.
+theorem unpaused_ready (x : Trace) (fair : Fair x) (link : Wiring x) (t : Nat) :
+    ∃ n ≥ t, (x.port n).ready := by
+  obtain ⟨n,ge,ready⟩ := ready_recurs x fair link t
+  cases paused : Responses.pause (x.mux n) (x.port n)
+  · exact ⟨n,ge,by simp [link.ready,ready,paused]⟩
+  · have no : (x.i n).io_valid = false := (link.mem n).trans (link.gated n paused)
+    have resumed : Responses.pause (x.mux (n+1)) (x.port (n+1)) = false := by
+      rw [x.stepM]
+      simp [Responses.pause,Responses.step_local_valid,x.runM,x.requestGate n paused]
+    have still : io_ready (x.s (n+1)) (x.i (n+1)) := by
+      have stalled : (x.i n).io_resp_ready = false := by
+        simp [Responses.pause] at paused
+        simp [x.readyWire,Responses.mem_resp_ready,paused.1]
+      rw [x.stepS]
+      simpa [step_live,io_ready,x.run,available,putBit,push,no,stalled] using ready
+    exact ⟨n+1,by omega,by simp [link.ready,still,resumed]⟩
+
+theorem returns (x : Trace) (fair : Fair x) (link : Wiring x) (t : Nat)
+    (accepted : (x.port t).valid ∧ (x.port t).ready) :
+    ∃ n > t, Responses.resp_valid (x.mux n) (x.port n) ∧
+      Responses.resp_tag (x.mux n) (x.port n) = (x.port t).tag := by
+  cases miss : (x.port t).mem_valid
+  · obtain ⟨v,tag,_⟩ := Responses.local_hit (x.mux t) _ _ (x.runM t) (x.runM (t+1))
+      accepted.1 accepted.2 miss
+    exact ⟨t+1, by omega, by rw [x.stepM]; exact ⟨v,tag⟩⟩
+  · have ok := accepted.2
+    simp [link.ready,miss] at ok
+    have fire : push (x.s t) (x.i t) := by simp [push,link.mem,miss,ok.1]
+    obtain ⟨n,gt,_,v,tag⟩ := issued_retires x fair t fire
+    exact ⟨n,gt,v,tag.trans (link.tag t)⟩
+end NativeSystem.AXI.Memory

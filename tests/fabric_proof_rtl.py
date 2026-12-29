@@ -36,6 +36,17 @@ def reject(out, name, changes, theorem):
         raise AssertionError("accepted changed guard on response routing")
     proofs = certificates(out)
     code = proofs[name].replace("import Slot", proofs["Slot.lean"], 1)
+    if theorem == "dirty_step":
+        # The bank lemma uses Slot alone. Keep its actual definitions and
+        # theorem while avoiding rechecking unrelated AXI imports per fault.
+        begin = code.index("def Dirty ")
+        end = code.index("end NativeSystem.FabricRTL", begin)
+        code = (
+            proofs["Slot.lean"] + "\nnamespace NativeSystem.FabricRTL\n"
+            "set_option maxHeartbeats 4000000\nset_option maxRecDepth 4096\n"
+            + code[begin:end]
+            + "end NativeSystem.FabricRTL\n"
+        )
     path = out / name
     path.write_text(code)
     local = RTL.parents[1] / ".tools/lean/bin/lean"
@@ -108,6 +119,24 @@ def test(out):
         [("!resp_error && atomic_op[r] == LR", "resp_error && atomic_op[r] == LR")],
         "next",
     )
+    reject(
+        out,
+        "Transaction.lean",
+        [("{26'd0,beat[m],4'b0}", "{27'd0,beat[m],3'b0}")],
+        "beat_address",
+    )
+    reject(
+        out,
+        "Transaction.lean",
+        [("sz == 6 ? 2'd3", "sz == 6 ? 2'd2")],
+        "seek_step",
+    )
+    reject(
+        out,
+        "Composition.lean",
+        [("payload_q[beat_q] <= data", "payload_q[0] <= data")],
+        "dirty_step",
+    )
     reject(out, "", [("4'(r) == resp_tag", "4'(r) != resp_tag")], None)
 
 
@@ -115,5 +144,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as folder:
         test(Path(folder))
     print(
-        "PASS manager RTL mutations for line locks, probes, SC, write mask, LR and response wiring"
+        "PASS manager RTL mutations for line locks, probes, SC, write mask, LR, read beats and response wiring"
     )

@@ -1,0 +1,419 @@
+import Cache
+import Memory
+
+namespace NativeSystem.Cache
+
+-- Active interface of NativePlatform, the response arbiter and NativeMemory.
+-- Request valid and ready are gated only on arbiter collisions. Returned
+-- RAM beats feed both cache write data and the selected response.
+structure Link (s : State) (c : Inputs) (r : AXI.Responses.State) (b : AXI.Responses.Inputs)
+    (q : AXI.Memory.State) (i : AXI.Memory.Inputs) : Prop where
+  reset : c.reset = BitVec.ofBool b.reset
+  running : i.reset = b.reset
+  addr : c.addr = b.address
+  mask : c.mask = b.wmask
+  valid : c.valid = BitVec.ofBool (b.valid && !AXI.Responses.pause r b)
+  ready : b.ready = (decide ((ports s c).ready = 1) && !AXI.Responses.pause r b)
+  hitData : b.rdata = (ports s c).rdata
+  error : b.error = decide ((ports s c).error = 1)
+  mem : b.mem_valid = decide ((ports s c).memValid = 1)
+  accepted : c.memReady = BitVec.ofBool (AXI.Memory.io_ready q i)
+  memValid : i.io_valid = b.mem_valid
+  address : i.io_address = b.address
+  requestTag : i.io_tag = b.tag
+  writeMask : i.io_wmask = b.wmask
+  writeData : i.io_wdata = c.writeData
+  response : b.mem_resp_valid = AXI.Memory.io_resp_valid q i
+  take : i.io_resp_ready = AXI.Responses.mem_resp_ready r b
+  tag : b.mem_resp_tag = AXI.Memory.io_resp_tag q i
+  memData : b.mem_resp_data = AXI.Memory.io_resp_data q i
+  memError : b.mem_resp_error = AXI.Memory.io_resp_error q i
+  data : c.data = b.mem_resp_data
+  refill : c.fill = BitVec.ofBool (AXI.Responses.refill_valid r b)
+  refillAddress : c.returning = AXI.Responses.refill_address r b
+
+private theorem bool_on (b : Bool) : BitVec.ofBool b = 1 ↔ b := by cases b <;> decide
+
+theorem command {s c r b q i} (h : Link s c r b q i) :
+    AXI.Memory.push q i ↔ AXI.Responses.store b := by
+  have control := access c (s.present (index c.addr)) (s.line (index c.addr))
+  change (AXI.Memory.push q i = true) ↔ _
+  constructor
+  · intro sent
+    have took := sent
+    simp only [AXI.Memory.push, Bool.and_eq_true, h.memValid] at took
+    have valid := took.1
+    rw [h.mem, decide_eq_true_eq] at valid
+    have issued := (control.1.mp valid).1
+    rw [h.valid, bool_on] at issued
+    simp at issued
+    have ready : (ports s c).ready = 1 := control.2.1.mpr (.inr (h.accepted.trans (by simp [took.2])))
+    have run := took.2
+    simp [AXI.Memory.io_ready, h.running] at run
+    simp [AXI.Responses.store, h.ready, run.1, issued.1, ready, issued.2, took.1]
+  · intro sent
+    simp [AXI.Responses.store] at sent
+    obtain ⟨⟨⟨_, _⟩, ready⟩, valid⟩ := sent
+    rw [h.ready] at ready
+    have av := (Bool.and_eq_true _ _).mp ready
+    have go := control.2.1.mp (of_decide_eq_true av.1)
+    rcases go with bad | good
+    · rw [h.mem, decide_eq_true_eq] at valid
+      change (ports s c).memValid = 0 at bad
+      simp [valid] at bad
+    · rw [h.accepted, bool_on] at good
+      simp [AXI.Memory.push, h.memValid, valid, good]
+
+theorem accepted_write {s c r b q i} (h : Link s c r b q i) :
+    Store c ↔ AXI.Memory.push q i ∧ i.io_wmask ≠ 0 := by
+  have control := (access c (s.present (index c.addr)) (s.line (index c.addr))).2.2.1
+  rw [control, h.writeMask, ← h.mask]
+  have valid : b.mem_valid ↔ (ports s c).memValid = 1 := by simp [h.mem]
+  constructor
+  · rintro ⟨_, hit, ready, mask⟩
+    have bus := (access c (s.present (index c.addr)) (s.line (index c.addr))).2.1.mp ready
+    rcases bus with bad | good
+    · simp [hit] at bad
+    · rw [h.accepted, bool_on] at good
+      exact ⟨by simp [AXI.Memory.push, h.memValid, valid.mpr hit, good], mask⟩
+  · rintro ⟨go, mask⟩
+    have issue := (command h).mp go
+    simp [AXI.Responses.store] at issue
+    obtain ⟨⟨⟨run, _⟩, ok⟩, mem⟩ := issue
+    rw [h.ready] at ok
+    exact ⟨by simp [h.reset, run], valid.mp mem, of_decide_eq_true ((Bool.and_eq_true _ _).mp ok).1, mask⟩
+
+def Locked (start : AXI.Responses.Inputs) (gap : List (Inputs × AXI.Responses.Inputs)) : Prop :=
+  ∀ x ∈ gap, (Store x.1 → sector x.1.addr ≠ sector start.address) ∧
+             (AXI.Responses.store x.2 → x.2.tag ≠ start.tag)
+
+theorem value_preserved {start gap} (lock : Locked start gap) (m : RAM) :
+    ((gap.map Prod.fst).foldl commit m) (sector start.address) = m (sector start.address) := by
+  induction gap generalizing m with
+  | nil => rfl
+  | cons x xs ih =>
+    have tail : Locked start xs := fun y hy => lock y (List.mem_cons_of_mem _ hy)
+    have none : ¬(Store x.1 ∧ sector start.address = sector x.1.addr) :=
+      fun h => (lock x (by simp)).1 h.1 h.2.symm
+    rw [List.map_cons, List.foldl_cons, ih tail, commit, if_neg none]
+
+-- An accepted read with two successful R handshakes. Intervening clocks
+-- may allocate, issue, acknowledge and retire other IDs in any order.
+structure ReadBurst (q : AXI.Memory.State) (i : AXI.Memory.Inputs)
+    (u : AXI.Memory.State) (o : AXI.Memory.Inputs) where
+  j : AXI.Memory.ID
+  s : AXI.Memory.State
+  a : AXI.Memory.Inputs
+  t : AXI.Memory.State
+  b : AXI.Memory.Inputs
+  past : AXI.Memory.Reachable q
+  run : i.reset = false
+  issue : AXI.Memory.startID q i j
+  read : i.io_wmask = 0#16
+  before : AXI.Memory.Interleaved j (AXI.Memory.step q i) s
+  arun : a.reset = false
+  afire : AXI.Memory.takeR s a j
+  first : a.io_r_bits_last = false
+  aok : a.io_r_bits_resp.getLsbD 1 = false
+  between : AXI.Memory.Interleaved j (AXI.Memory.step s a) t
+  brun : b.reset = false
+  bfire : AXI.Memory.takeR t b j
+  last : b.io_r_bits_last
+  bok : b.io_r_bits_resp.getLsbD 1 = false
+  held : AXI.Memory.Held j (AXI.Memory.step t b) u
+  reserved : AXI.Memory.Held j (AXI.Memory.step q i) u
+  release : AXI.Memory.releaseID u o j
+
+theorem refill_correct {s c r start q i u o t k response} (issued : Link s c r start q i)
+    (m : RAM) (gap : List (Inputs × AXI.Responses.Inputs)) (lock : Locked start gap)
+    (burst : ReadBurst q i u o)
+    (slave : burst.b.io_r_bits_data ++ burst.a.io_r_bits_data = m (sector i.io_address))
+    (recv : let arb := (gap.map Prod.snd).foldl AXI.Responses.step (AXI.Responses.step r start)
+            Link t k arb response u o) :
+    let arb := (gap.map Prod.snd).foldl AXI.Responses.step (AXI.Responses.step r start)
+    let current := (gap.map Prod.fst).foldl commit m
+    RefillOK current k ∧ k.fill = 1 ∧ sector k.returning = sector start.address ∧
+    AXI.Responses.resp_valid arb response ∧ AXI.Responses.resp_tag arb response = start.tag ∧
+    AXI.Responses.resp_data arb response = current (sector start.address) ∧
+    AXI.Responses.resp_error arb response = false := by
+  have safe := AXI.Memory.reachable_safe burst.past
+  have route := AXI.Memory.delivered safe burst.run burst.issue burst.reserved burst.release
+  obtain ⟨word, clean⟩ := AXI.Memory.read_from_issue safe burst.run burst.issue burst.read
+    burst.before burst.arun burst.afire burst.first burst.aok burst.between burst.brun
+    burst.bfire burst.last burst.bok burst.held burst.release
+  have sent := (command issued).mp ((Bool.and_eq_true _ _).mp burst.issue).1
+  have matchTag := recv.tag.trans (route.trans issued.requestTag)
+  have hold : ∀ k ∈ gap.map Prod.snd, AXI.Responses.store k → k.tag ≠ start.tag := by
+    intro k hk
+    obtain ⟨x,hx,rfl⟩ := List.mem_map.mp hk
+    exact (lock x hx).2
+  obtain ⟨atSector, fillIf⟩ := AXI.Responses.tagged_refill r start response _ sent hold matchTag
+  have finish := burst.release
+  simp [AXI.Memory.releaseID] at finish
+  have got := recv.response.trans finish.1.1
+  have take := recv.take.symm.trans finish.1.2
+  have ok := recv.memError.trans clean
+  obtain ⟨valid, tag, data, err, _⟩ := AXI.Responses.return_to_fabric _ _ got take
+  have fill := fillIf.mpr ⟨got, take, ok, issued.writeMask.symm.trans burst.read⟩
+  have addr : sector k.returning = sector start.address := by
+    rw [recv.refillAddress, atSector]
+    unfold sector
+    bv_decide
+  have correct := recv.memData.trans (word.trans slave)
+  rw [issued.address, ← value_preserved lock m] at correct
+  exact ⟨fun _ => by rw [addr]; exact recv.data.trans correct,
+    recv.refill.trans ((bool_on _).mpr fill), addr, valid, tag.trans matchTag,
+    data.trans correct, err.trans ok⟩
+
+theorem hit_response {s c r b q i m} (link : Link s c r b q i) (past : Reachable s m)
+    (ram : InRAM c.addr) (valid : c.valid = 1) (read : c.mask = 0) (localHit : (ports s c).memValid = 0)
+    (run : b.reset = false) (n : AXI.Responses.Inputs) (nr : n.reset = false) :
+    let arb := AXI.Responses.step r b
+    AXI.Responses.resp_valid arb n ∧ AXI.Responses.resp_tag arb n = b.tag ∧
+    AXI.Responses.resp_data arb n = m (sector c.addr) ∧ AXI.Responses.resp_error arb n = false ∧
+    AXI.Responses.mem_resp_ready arb n = false ∧ AXI.Responses.refill_valid arb n = false := by
+  obtain ⟨ready, ok, data⟩ := local_read past c ram valid read localHit
+  rw [link.valid, bool_on] at valid
+  simp at valid
+  have a : b.ready := by simp [link.ready, valid.2, ready]
+  have h : b.mem_valid = false := by simp [link.mem, localHit]
+  obtain ⟨v, tag, bits, error, rest⟩ := AXI.Responses.local_hit r b n run nr valid.1 a h
+  exact ⟨v, tag, bits.trans (link.hitData.trans data), by simp [error, link.error, ok], rest⟩
+
+
+-- The three machines run on the same clock. RAM represents the serialized
+-- byte image at command acceptance, with the reset image left arbitrary.
+structure Trace where
+  cache : Nat → State
+  ram : Nat → RAM
+  c : Nat → Inputs
+  mux : Nat → AXI.Responses.State
+  port : Nat → AXI.Responses.Inputs
+  mem : Nat → AXI.Memory.State
+  i : Nat → AXI.Memory.Inputs
+  cacheInit : ∃ s p, p.reset = 1 ∧ cache 0 = step s p
+  memInit : ∃ s p, p.reset = true ∧ mem 0 = AXI.Memory.step s p
+  cacheStep : ∀ t, cache (t+1) = step (cache t) (c t)
+  ramStep : ∀ t, ram (t+1) = commit (ram t) (c t)
+  muxStep : ∀ t, mux (t+1) = AXI.Responses.step (mux t) (port t)
+  memStep : ∀ t, mem (t+1) = AXI.Memory.step (mem t) (i t)
+  run : ∀ t, (port t).reset = false
+  link : ∀ t, Link (cache t) (c t) (mux t) (port t) (mem t) (i t)
+
+namespace Trace
+open AXI.Memory
+
+theorem running (x : Trace) (t : Nat) : (x.i t).reset = false :=
+  (x.link t).running.trans (x.run t)
+
+theorem memReached (x : Trace) (t : Nat) : AXI.Memory.Reachable (x.mem t) := by
+  induction t with
+  | zero =>
+    obtain ⟨s,p,hr,eq⟩ := x.memInit
+    rw [eq]
+    exact .reset _ _ hr
+  | succ t ih => rw [x.memStep]; exact .next _ _ ih
+
+-- Every live ID has an earlier push and has survived without release.
+-- This is derived from the register transitions, even for a wrapped ID.
+theorem origin (x : Trace) (t : Nat) (j : ID) (live : AXI.testBit (x.mem t).live j) :
+    ∃ a < t, startID (x.mem a) (x.i a) j ∧
+      ∀ n, a < n → n < t → releaseID (x.mem n) (x.i n) j = false := by
+  induction t with
+  | zero =>
+    obtain ⟨s,p,hr,eq⟩ := x.memInit
+    simp [eq,AXI.Memory.step,hr,AXI.putBit,AXI.testBit] at live
+  | succ t ih =>
+    rw [x.memStep, live_step _ _ _ (x.running _)] at live
+    simp at live
+    rcases live with ⟨_, new | old⟩
+    · exact ⟨t, by omega, new, fun n ha hb => by omega⟩
+    · obtain ⟨a,ha,sent,keep⟩ := ih old
+      refine ⟨a, by omega, sent, fun n hn hnt => ?_⟩
+      by_cases eq : n = t
+      · subst n; assumption
+      · exact keep n hn (by omega)
+
+theorem held (x : Trace) (j : ID) (a t : Nat) (le : a ≤ t)
+    (keep : ∀ n, a ≤ n → n < t → releaseID (x.mem n) (x.i n) j = false) :
+    Held j (x.mem a) (x.mem t) := by
+  induction le with
+  | refl => exact .refl _
+  | @step t h ih =>
+    rw [x.memStep]
+    exact .next _ _ _ (ih (fun n lo hi => keep n lo (by omega)))
+      (x.running t) (keep t h (by omega))
+
+theorem interleaved (x : Trace) (j : ID) (a t : Nat) (le : a ≤ t)
+    (keep : ∀ n, a ≤ n → n < t → takeR (x.mem n) (x.i n) j = false) :
+    Interleaved j (x.mem a) (x.mem t) := by
+  induction le with
+  | refl => exact .refl _
+  | @step t h ih =>
+    rw [x.memStep]
+    exact .next _ _ _ (ih (fun n lo hi => keep n lo (by omega)))
+      (x.running t) (keep t h (by omega))
+
+def segment (x : Trace) (a t : Nat) :=
+  (List.range' a (t-a)).map (fun n => (x.c n, x.port n))
+
+theorem segment_steps (x : Trace) (a t : Nat) (le : a ≤ t) :
+    let g := x.segment a t
+    (g.map Prod.fst).foldl commit (x.ram a) = x.ram t ∧
+    (g.map Prod.snd).foldl AXI.Responses.step (x.mux a) = x.mux t := by
+  unfold segment
+  induction le with
+  | refl => simp
+  | @step t h ih =>
+    change a ≤ t at h
+    dsimp only at ih ⊢
+    rw [show t+1-a = t-a+1 by omega, List.range'_concat, show a + 1 * (t-a) = t by omega]
+    simp only [List.map_append, List.map_cons, List.map_nil, List.foldl_append,
+      ih.1, ih.2, List.foldl_cons, List.foldl_nil, x.ramStep t, x.muxStep t, and_self]
+
+-- Contract at the boundary with the manager and external AXI slave.
+-- For a live command the manager holds the tag and, for a successful
+-- read, the sector. Successful slave reads have two legal R handshakes
+-- and return the image at issue. No assumption about cache data, the
+-- refill address, the result mux or the AXI arbiter is made.
+def ResponsesOK (x : Trace) : Prop :=
+  ∀ a t j, a < t → startID (x.mem a) (x.i a) j →
+    (∀ n, a < n → n < t → releaseID (x.mem n) (x.i n) j = false) →
+    releaseID (x.mem t) (x.i t) j →
+    (∀ n, a < n → n < t → AXI.Responses.store (x.port n) → (x.port n).tag ≠ (x.port a).tag) ∧
+    (io_resp_error (x.mem t) (x.i t) = false → (x.i a).io_wmask = 0 →
+      (∀ n, a < n → n < t → Store (x.c n) → sector (x.c n).addr ≠ sector (x.port a).address) ∧
+      ∃ l h, a < l ∧ l < h ∧ h < t ∧
+        (∀ n, a < n → n < l → takeR (x.mem n) (x.i n) j = false) ∧
+        takeR (x.mem l) (x.i l) j ∧ (x.i l).io_r_bits_last = false ∧
+        (x.i l).io_r_bits_resp.getLsbD 1 = false ∧
+        (∀ n, l < n → n < h → takeR (x.mem n) (x.i n) j = false) ∧
+        takeR (x.mem h) (x.i h) j ∧ (x.i h).io_r_bits_last ∧
+        (x.i h).io_r_bits_resp.getLsbD 1 = false ∧
+        (x.i h).io_r_bits_data ++ (x.i l).io_r_bits_data = x.ram a (sector (x.i a).io_address))
+
+set_option maxHeartbeats 1500000 in
+theorem retirement (x : Trace) (h : x.ResponsesOK) (a t : Nat) (j : ID)
+    (earlier : a < t) (sent : startID (x.mem a) (x.i a) j)
+    (reserved : ∀ n, a < n → n < t → releaseID (x.mem n) (x.i n) j = false)
+    (rel : releaseID (x.mem t) (x.i t) j) :
+    AXI.Responses.resp_valid (x.mux t) (x.port t) ∧
+    AXI.Responses.resp_tag (x.mux t) (x.port t) = (x.port a).tag ∧
+    ((x.c t).fill = 1 ↔ AXI.Responses.resp_error (x.mux t) (x.port t) = false ∧
+      (x.c a).mask = 0) ∧
+    ((x.c t).fill = 1 → RefillOK (x.ram t) (x.c t) ∧
+      AXI.Responses.resp_data (x.mux t) (x.port t) = x.ram a (sector (x.c a).addr)) := by
+  have recv := x.link t
+  have hand := rel
+  simp [releaseID] at hand
+  have v := recv.response.trans hand.1.1
+  have r := recv.take.symm.trans hand.1.2
+  obtain ⟨valid, rt, _, err, _⟩ := AXI.Responses.return_to_fabric _ _ v r
+  have issued := x.link a
+  have hold := x.held j (a+1) t earlier reserved
+  rw [x.memStep] at hold
+  have route := delivered (reachable_safe (x.memReached a)) (x.running _) sent hold rel
+  have linkTag := recv.tag.trans (route.trans issued.requestTag)
+  have push := (command issued).mp ((Bool.and_eq_true _ _).mp sent).1
+  obtain ⟨tags, data⟩ := h a t j earlier sent reserved rel
+  have indices {z} (inGap : z ∈ x.segment (a+1) t) :
+      ∃ n, a < n ∧ n < t ∧ z = (x.c n, x.port n) := by
+    obtain ⟨n,inRange,rfl⟩ := List.mem_map.mp inGap
+    rw [List.mem_range'_1] at inRange
+    exact ⟨n,by omega,by omega,rfl⟩
+  have sameTag : ∀ k ∈ (x.segment (a+1) t).map Prod.snd, AXI.Responses.store k → k.tag ≠ (x.port a).tag := by
+    intro k hk
+    obtain ⟨z,hz,rfl⟩ := List.mem_map.mp hk
+    obtain ⟨n,lo,hi,rfl⟩ := indices hz
+    exact tags n lo hi
+  obtain ⟨addr, enabled⟩ := AXI.Responses.tagged_refill (x.mux a) _ _ _ push sameTag linkTag
+  obtain ⟨ramEq,muxEq⟩ := x.segment_steps (a+1) t earlier
+  rw [x.muxStep] at muxEq
+  rw [muxEq] at addr enabled
+  refine ⟨valid, rt.trans linkTag, ?_, ?_⟩
+  · rw [recv.refill, bool_on, enabled, err, issued.mask]
+    simp [v,r]
+  intro fill
+  rw [recv.refill, bool_on] at fill
+  obtain ⟨_, _, ok, read⟩ := enabled.mp fill
+  have rd := issued.writeMask.trans read
+  have clear := recv.memError.symm.trans ok
+  obtain ⟨writes,l,hBeat,lo,mid,hi,before,low,first,aok,between,high,last,bok,slave⟩ := data clear rd
+  have pre := x.interleaved j (a+1) l lo before
+  have inter := x.interleaved j (l+1) hBeat mid between
+  have pending := x.held j (hBeat+1) t hi (fun n lb ub => reserved n (by omega) ub)
+  rw [x.memStep] at pre inter pending
+  let burst : ReadBurst (x.mem a) (x.i a) (x.mem t) (x.i t) :=
+    ⟨j, x.mem l, x.i l, x.mem hBeat, x.i hBeat, x.memReached a, x.running a, sent,
+      rd, pre, x.running l, low, first, aok, inter, x.running hBeat, high, last,
+      bok, pending, hold, rel⟩
+  have lock : Locked (x.port a) (x.segment (a+1) t) := by
+    intro z hz
+    obtain ⟨n,lb,ub,rfl⟩ := indices hz
+    exact ⟨writes n lb ub, tags n lb ub⟩
+  have result := refill_correct issued (x.ram a) _ lock burst slave
+    (t := x.cache t) (k := x.c t) (response := x.port t) (by rw [muxEq]; exact recv)
+  have unchanged : x.ram (a+1) = x.ram a := by
+    rw [x.ramStep]
+    funext k
+    rw [commit, if_neg (fun h => h.1.2.2.2.2 (issued.mask.trans read))]
+  rw [unchanged] at ramEq
+  have value := value_preserved lock (x.ram a)
+  have correct := result.1
+  have word := result.2.2.2.2.2.1
+  rw [ramEq] at correct
+  rw [muxEq, value] at word
+  rw [issued.addr]
+  exact ⟨correct, word⟩
+
+theorem fills (x : Trace) (h : x.ResponsesOK) (t : Nat) : RefillOK (x.ram t) (x.c t) := by
+  intro installed
+  have recv := x.link t
+  rw [recv.refill, bool_on] at installed
+  have hand := installed
+  simp [AXI.Responses.refill_valid] at hand
+  obtain ⟨⟨⟨v,r⟩,_⟩,_⟩ := hand
+  let j := ret (x.mem t) (x.i t)
+  have rel : releaseID (x.mem t) (x.i t) j := by
+    simp [releaseID, j, ← recv.response, recv.take, v, r]
+  have safe := reachable_safe (x.memReached t)
+  obtain ⟨a, earlier, sent, reserved⟩ := x.origin t j (safe.owned _ (release_guard _ _ j safe rel))
+  have fill := recv.refill.trans ((bool_on _).mpr installed)
+  exact ((x.retirement h a t j earlier sent reserved rel).2.2.2 fill).1 fill
+
+theorem miss_latest (x : Trace) (h : x.ResponsesOK) (a t : Nat) (j : ID)
+    (earlier : a < t) (sent : startID (x.mem a) (x.i a) j)
+    (reserved : ∀ n, a < n → n < t → releaseID (x.mem n) (x.i n) j = false)
+    (rel : releaseID (x.mem t) (x.i t) j) (rd : (x.c a).mask = 0) :
+    AXI.Responses.resp_valid (x.mux t) (x.port t) ∧
+    AXI.Responses.resp_tag (x.mux t) (x.port t) = (x.port a).tag ∧
+    (AXI.Responses.resp_error (x.mux t) (x.port t) = false →
+      AXI.Responses.resp_data (x.mux t) (x.port t) = x.ram a (sector (x.c a).addr)) := by
+  obtain ⟨valid, tag, fill, correct⟩ := x.retirement h a t j earlier sent reserved rel
+  exact ⟨valid, tag, fun ok => (correct (fill.mpr ⟨ok,rd⟩)).2⟩
+
+theorem reaches (x : Trace) (h : x.ResponsesOK) (t : Nat) :
+    Cache.Reachable (x.cache t) (x.ram t) := by
+  induction t with
+  | zero =>
+    obtain ⟨s,p,hr,eq⟩ := x.cacheInit
+    rw [eq]
+    exact .reset _ _ _ hr
+  | succ t ih =>
+    rw [x.cacheStep, x.ramStep]
+    exact .step _ ih (x.fills h t)
+
+theorem local_latest (x : Trace) (h : x.ResponsesOK) (t : Nat)
+    (ram : InRAM (x.c t).addr) (v : (x.c t).valid = 1) (rd : (x.c t).mask = 0)
+    (hit : (ports (x.cache t) (x.c t)).memValid = 0) :
+    AXI.Responses.resp_valid (x.mux (t+1)) (x.port (t+1)) ∧
+    AXI.Responses.resp_tag (x.mux (t+1)) (x.port (t+1)) = (x.port t).tag ∧
+    AXI.Responses.resp_data (x.mux (t+1)) (x.port (t+1)) = x.ram t (sector (x.c t).addr) ∧
+    AXI.Responses.resp_error (x.mux (t+1)) (x.port (t+1)) = false := by
+  rw [x.muxStep]
+  obtain ⟨valid,tag,data,ok,_⟩ := hit_response (x.link t) (x.reaches h t) ram v rd hit
+    (x.run t) _ (x.run (t+1))
+  exact ⟨valid,tag,data,ok⟩
+
+end Trace
+end NativeSystem.Cache

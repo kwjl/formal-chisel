@@ -1,0 +1,116 @@
+import Std
+
+namespace NativeSystem.Ingress
+
+@logic@
+
+abbrev Mask := BitVec @n@
+structure State where
+  a : Mask
+  c : Mask
+  turn : BitVec 1
+
+structure Bids where
+  a : Mask
+  c : Mask
+
+def pick (s : State) (b : Bids) (reset : BitVec 1 := 0) :=
+  arbHW s.a s.c s.turn b.a b.c reset
+
+def tick (s : State) (b : Bids) (reset : BitVec 1 := 0) : State :=
+  let x := pick s b reset
+  ⟨x.1, x.2.1, x.2.2.1⟩
+
+def win (s : State) (b : Bids) : Bids :=
+  let x := pick s b
+  ⟨x.2.2.2.1,x.2.2.2.2.1⟩
+
+def well (p : Mask) : Prop := p ||| (0-p) = p
+def One (t : Mask) : Prop := t ≠ 0 ∧ t &&& (t - 1) = 0
+def requests (a : Bool) (b : Bids) := if a then b.a else b.c
+
+-- Until our bit wins, its round-robin cursor approaches it, at most
+-- once wrapping around. A lost class contest decreases the low bit.
+def rank (a : Bool) (t : Mask) (s : State) : BitVec @width@ :=
+  let p := if a then s.a else s.c
+  let other := if a then ~~~s.turn else s.turn
+  BitVec.ofBool (p &&& t == 0) ++ p ++ other
+
+set_option maxHeartbeats 5000000
+set_option maxRecDepth 8192
+
+theorem progress_step (s : State) (b : Bids) (t : Mask) (a : Bool)
+    (h : One t) (ok : well (if a then s.a else s.c))
+    (pending : requests a b &&& t = t) (miss : requests a (win s b) ≠ t) :
+    rank a t (tick s b) < rank a t s := by
+  unfold One at h
+  unfold well at ok
+  unfold requests at pending miss
+  unfold win pick arbHW at miss
+  unfold rank tick pick arbHW
+  unfold Mask at *
+  bv_decide
+
+theorem exact_selection (s : State) (b : Bids) :
+    let w := win s b
+    let r := pick s b
+    let n := tick s b
+    (w.a ≠ 0 → One w.a ∧ w.a &&& b.a = w.a ∧ w.c = 0 ∧ r.2.2.2.2.2.1 = 1 ∧ r.2.2.2.2.2.2 = 0) ∧
+    (w.c ≠ 0 → One w.c ∧ w.c &&& b.c = w.c ∧ w.a = 0 ∧ r.2.2.2.2.2.1 = 1 ∧ r.2.2.2.2.2.2 = 1) ∧
+    (r.2.2.2.2.2.1 = 1 ↔ b.a ≠ 0 ∨ b.c ≠ 0) ∧
+    (r.2.2.2.2.2.1 = 1 → w.a ≠ 0 ∨ w.c ≠ 0) ∧
+    (well s.a → well n.a) ∧ (well s.c → well n.c) := by
+  cases b
+  unfold One well win tick pick arbHW
+  unfold Mask at *
+  bv_decide
+
+
+theorem initialized (s : State) (b : Bids) :
+    well (tick s b 1).a ∧ well (tick s b 1).c ∧ (tick s b 1).turn = 0 := by
+  unfold well tick pick arbHW Mask
+  bv_decide
+
+structure Run (s : Nat → State) (b : Nat → Bids) : Prop where
+  initial : well (s 0).a ∧ well (s 0).c
+  step : ∀ n, s (n+1) = tick (s n) (b n)
+
+theorem valid {s b} (run : Run s b) (n : Nat) : well (s n).a ∧ well (s n).c := by
+  induction n with
+  | zero => exact run.initial
+  | succ n ih =>
+    rw [run.step]
+    obtain ⟨_,_,_,_,ha,hc⟩ := exact_selection (s n) (b n)
+    exact ⟨ha ih.1, hc ih.2⟩
+
+theorem descending (f : Nat → Nat) (start : Nat)
+    (drops : ∀ n ≥ start, f (n+1) < f n) : False := by
+  have bound (k : Nat) : f (start+k) + k ≤ f start := by
+    induction k with
+    | zero => simp
+    | succ k ih =>
+      have lt := drops (start+k) (by omega)
+      change f (start + k + 1) + (k+1) ≤ f start
+      omega
+  have h := bound (f start + 1)
+  omega
+
+-- No assumption about the competing channel, the other clients or
+-- intermittently asserted higher-priority requests.
+theorem served {s b} (run : Run s b) (a : Bool) (t : Mask) (one : One t)
+    (start : Nat) (pending : ∀ n ≥ start, requests a (b n) &&& t = t) :
+    ∃ n ≥ start, requests a (win (s n) (b n)) = t := by
+  apply Classical.byContradiction
+  intro never
+  have drops (n : Nat) (hn : n ≥ start) :
+      (rank a t (s (n+1))).toNat < (rank a t (s n)).toNat := by
+    have ok : well (if a then (s n).a else (s n).c) := by
+      split
+      · exact (valid run n).1
+      · exact (valid run n).2
+    have miss : requests a (win (s n) (b n)) ≠ t := fun h => never ⟨n,hn,h⟩
+    rw [run.step]
+    exact progress_step _ _ t a one ok (pending n hn) miss
+  exact descending (fun n => (rank a t (s n)).toNat) start drops
+
+end NativeSystem.Ingress

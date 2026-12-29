@@ -1,0 +1,144 @@
+import Slot
+
+namespace NativeSystem.FabricRTL
+
+set_option maxHeartbeats 4000000
+set_option maxRecDepth 4096
+
+-- A local ordinal for all slot types. The remaining 2-bit distance
+-- counts even a wrap. Read/modify/write needs one extra issue pair.
+def remaining (s : Slot) : BitVec 6 :=
+  let dist := (s.last_q - s.beat_q).setWidth 6
+  let modify := s.atomic_op_q.getLsbD 5 = true ∧ s.write_op_q = 0
+  if s.state_q = 1 then 33 + dist
+  else if s.state_q = 2 then 32
+  else if s.state_q = 3 ∨ s.state_q = 4 then
+    7 + (dist <<< 1) + (if modify then 2 else 0) + (if s.state_q = 3 then 1 else 0)
+  else if s.state_q = 5 ∨ s.state_q = 6 then 2 + dist
+  else if s.state_q = 7 then 1 else 0
+
+-- COMPLETE can move to DELIVER without a handshake. Treat it as a
+-- separate rank so a request stuck in COMPLETE is continuously eligible.
+def rank (s : Slot) : BitVec 7 :=
+  remaining s ++ BitVec.ofBool (s.state_q == 5)
+
+def CaptureBeat (p : Pins) : Prop := p.take = 1 ∧ p.clean_reply = 0 ∧ p.chosen_entry = 1
+def Blocked (s : Slot) (p : Pins) : Prop :=
+  p.probes_pending = 1 ∨ p.inv_pending = 1 ∨ p.stalled = 1 ∨
+  (p.take = 1 ∧ p.is_c = 1 ∧ p.addr.extractLsb' 6 26 = s.base_q.extractLsb' 6 26)
+
+def Waiting (s : Slot) (p : Pins) : Prop :=
+  (s.state_q = 1 → ¬CaptureBeat p) ∧
+  (s.state_q = 2 → Blocked s p) ∧
+  (s.state_q = 3 → ¬Fire p) ∧
+  (s.state_q = 4 → ¬Returned p) ∧
+  (s.state_q = 5 → p.selected = 0) ∧
+  (s.state_q = 6 → ¬DFire p) ∧
+  (s.state_q = 7 → p.ack = 0)
+
+def Still (s : Slot) (p : Pins) (v : Slot) : Prop :=
+  v.state_q = s.state_q ∧ Waiting s p ∧ rank v = rank s
+
+-- Unconditional transition check over the extracted RTL, including
+-- continuation beats, dirty releases and early E acknowledgements.
+theorem decrease (s : Slot) (p : Pins) (legal : Legal s p) (hr : p.reset = 0) :
+    let v := tick s p
+    (s.state_q ≤ 7 → v.state_q ≤ 7) ∧
+    (v.state_q = 4 → s.state_q ≠ 4 → Fire p) ∧
+    (v.state_q = 6 → s.state_q ≠ 6 → p.selected = 1) ∧
+    (p.selected = 1 → v.state_q = 6 → ¬(p.d_accept = 1 ∧ s.beat_q = s.last_q)) ∧
+    (s.state_q ≠ 0 → s.state_q ≤ 7 →
+      (rank v < rank s ∨ Still s p v) ∧
+      (v.state_q = 4 → Returned p → s.state_q = 3) ∧
+      (s.state_q = 2 → v.state_q = 2 →
+        (v.probes_q = 1 → s.probes_q = 1) ∧ (v.invalidates_q = 1 → s.invalidates_q = 1)) ∧
+      (s.eviction_q = 1 → s.state_q ≠ 2 → v.state_q ≠ 2)) ∧
+    (s.state_q = 0 → v.eviction_q = 1 → v.state_q ≠ 2) := by
+  unfold Legal at legal
+  unfold Still rank remaining Waiting Blocked CaptureBeat Fire Returned DFire tick slotHW
+  bv_decide
+
+
+-- A minimum of a tail exists even if service times have no bound.
+theorem minimum (f : Nat → Nat) (t : Nat) :
+    ∃ k ≥ t, ∀ j ≥ t, f k ≤ f j := by
+  suffices ∀ m, (∃ j ≥ t, f j ≤ m) → ∃ k ≥ t, ∀ j ≥ t, f k ≤ f j from
+    this (f t) ⟨t,Nat.le_refl _,Nat.le_refl _⟩
+  intro m
+  induction m with
+  | zero =>
+    rintro ⟨k,hk,h⟩
+    exact ⟨k,hk,fun _ _ => Nat.le_trans h (Nat.zero_le _)⟩
+  | succ m ih =>
+    rintro ⟨k,hk,h⟩
+    by_cases smaller : ∃ j ≥ t, f j ≤ m
+    · exact ih smaller
+    · exact ⟨k,hk,fun j hj => Nat.le_trans h (Nat.lt_of_not_ge (fun w => smaller ⟨j,hj,w⟩))⟩
+
+structure Trace (s : Nat → Slot) (p : Nat → Pins) : Prop where
+  start : (s 0).state_q = 0
+  clock : ∀ n, s (n+1) = tick (s n) (p n)
+  legal : ∀ n, Legal (s n) (p n)
+  run : ∀ n, (p n).reset = 0
+
+variable {s : Nat → Slot} {p : Nat → Pins}
+
+theorem phase_ok (x : Trace s p) (t : Nat) : (s t).state_q ≤ 7 := by
+  induction t with
+  | zero => simp [x.start]
+  | succ n ih =>
+    rw [x.clock]
+    exact (decrease _ _ (x.legal n) (x.run n)).1 ih
+
+-- Any counterexample to retirement eventually stays in exactly one
+-- non-free phase without a handshake for the rest of the execution.
+theorem stuck (x : Trace s p) (t : Nat) (never : ∀ n ≥ t, (s n).state_q ≠ 0) :
+    ∃ k ≥ t, ∀ n ≥ k, (s n).state_q = (s k).state_q ∧ Waiting (s n) (p n) := by
+  obtain ⟨k,hk,low⟩ := minimum (fun n => (rank (s n)).toNat) t
+  have stable (n : Nat) (hn : k ≤ n)
+      (eq : (rank (s n)).toNat = (rank (s k)).toNat) :
+      Still (s n) (p n) (s (n+1)) := by
+    have step := (decrease _ _ (x.legal n) (x.run n)).2.2.2.2.1 (never _ (by omega)) (phase_ok x n)
+    rw [← x.clock] at step
+    apply step.1.resolve_left
+    intro lt
+    have h : (rank (s (n+1))).toNat < (rank (s n)).toNat := lt
+    rw [eq] at h
+    exact Nat.not_le.mpr h (low _ (by omega))
+  have sameTail (n : Nat) (hn : k ≤ n) :
+      (s n).state_q = (s k).state_q ∧ (rank (s n)).toNat = (rank (s k)).toNat := by
+    obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le hn
+    clear hn
+    induction d with
+    | zero => exact ⟨rfl,rfl⟩
+    | succ d ih =>
+      have z := stable (k+d) (by omega) ih.2
+      exact ⟨z.1.trans ih.1, (congrArg BitVec.toNat z.2.2).trans ih.2⟩
+  exact ⟨k,hk,fun n hn => ⟨(sameTail n hn).1,(stable n hn (sameTail n hn).2).2.1⟩⟩
+
+-- Get and AcquireBlock reads. A watched beat must move forward in
+-- memory order, then be delivered once in D order. A stall is a stutter.
+def Plain (s : Slot) : Prop :=
+  s.eviction_q = 0 ∧ s.write_op_q = 0 ∧ s.atomic_op_q = 0 ∧
+  s.response_q.getLsbD 0 = true ∧ s.beat_q ≤ s.last_q
+
+def Pending (s : Slot) (k : BitVec 2) : Prop := Plain s ∧ s.beat_q = k ∧ s.state_q = 4
+
+def Buffered (s : Slot) (k : BitVec 2) : Prop := Plain s ∧ k ≤ s.last_q ∧
+  (((s.state_q = 3 ∨ s.state_q = 4) ∧ k < s.beat_q) ∨
+    ((s.state_q = 5 ∨ s.state_q = 6) ∧ s.beat_q ≤ k))
+
+def Sent (s : Slot) (p : Pins) (k : BitVec 2) : Prop := DFire p ∧ s.beat_q = k
+
+theorem buffer_step (s : Slot) (p : Pins) (k : BitVec 2) (legal : Legal s p) (run : p.reset = 0) :
+    let v := tick s p
+    (Plain s → Fire p → Pending v s.beat_q) ∧
+    (Pending s k → (¬Returned p → Pending v k) ∧
+      (Returned p → Buffered v k ∧ (v.denied_q = 0 → p.resp_error = 0))) ∧
+    (Buffered s k → s.state_q ≠ 0 ∧ (s.state_q = 4 → s.beat_q ≠ k) ∧
+      (¬Sent s p k → Buffered v k ∧ (v.denied_q = 0 → s.denied_q = 0))) := by
+  unfold Legal at legal
+  unfold Pending Returned Buffered Plain Sent DFire Fire tick slotHW
+  bv_decide
+
+end NativeSystem.FabricRTL

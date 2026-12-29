@@ -23,7 +23,7 @@ def translate(sv, n):
     outputs = {"win": n, "hart": h, **bits("accept_a")}
     arb = cone(
         "chooseHW",
-        {"a_pool": n, "c_pool": n, "reset": 1},
+        {"a_pool": n, "c_pool": n, "reset": 1, "favor_a": 1},
         outputs,
         constants
         + select

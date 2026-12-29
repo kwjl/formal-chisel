@@ -173,6 +173,30 @@ theorem no_store {s : Slot} (miss : FailedSC s) :
       obtain ⟨_, b, l, ac, den, _⟩ := single
       obtain ⟨keep, ok, _, next⟩ := step.2 ⟨ac,b,l⟩ delivering
       exact ⟨keep, ok.trans den, .inr (next.resolve_left busy)⟩
+
+-- A full dirty ProbeAckData or ReleaseData. Watch any of the four
+-- payload cells, including a continuation received during collection.
+def Dirty (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2) : Prop :=
+  p.take = 1 ∧ p.clean_reply = 0 ∧ p.chosen_entry = 1 ∧ p.is_c = 1 ∧ p.enables = 0xffff ∧
+    ((p.continuation = 0 ∧ p.addr = base ∧ p.op.getLsbD 0 = true ∧ p.atomic = 0 ∧ p.sz = 6 ∧ k = 0) ∨
+     (p.continuation = 1 ∧ s.base_q = base ∧ s.write_op_q = 1 ∧ s.atomic_op_q = 0 ∧
+       s.last_q = 3 ∧ s.beat_q = k))
+
+def Writing (s : Slot) (base : BitVec 32) (k : BitVec 2) : Prop :=
+  s.base_q = base ∧ s.last_q = 3 ∧ s.write_op_q = 1 ∧ s.atomic_op_q = 0 ∧ s.eviction_q = 1 ∧
+  ((s.state_q = 1 ∧ k < s.beat_q) ∨ (s.state_q = 3 ∧ s.beat_q ≤ k) ∨
+   (s.state_q = 4 ∧ s.beat_q < k))
+
+theorem dirty_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
+    (old : BitVec 128 × BitVec 16) (legal : Legal s p) (run : p.reset = 0) :
+    (Dirty s p base k → Writing (tick s p) base k ∧ bank s p k old = (p.data, 0xffff)) ∧
+    (Writing s base k → s.state_q ≠ 0 ∧
+      (¬(Fire p ∧ s.beat_q = k) → Writing (tick s p) base k ∧ bank s p k old = old)) := by
+  unfold Legal at legal
+  simp only [Prod.ext_iff]
+  unfold Dirty Writing Fire bank tick slotHW
+  bv_decide
+
 end NativeSystem.FabricRTL
 
 namespace NativeSystem.FabricRTL

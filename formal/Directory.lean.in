@@ -25,10 +25,10 @@ def tag (addr : BitVec 32) := addr.extractLsb' 12 20
 def one (h : BitVec @h@) : BitVec @n@ := 1#@n@ <<< h
 
 set_option maxHeartbeats 2000000 in
-theorem accepted_onehot (a c : BitVec @n@)
-    (accepted : (chooseHW a c 0#1).2.2 = 1#1) :
-    (chooseHW a c 0#1).1 = one (chooseHW a c 0#1).2.1 ∧
-    one (chooseHW a c 0#1).2.1 ≠ 0#@n@ := by
+theorem accepted_onehot (a c : BitVec @n@) (turn : BitVec 1)
+    (accepted : (chooseHW a c 0#1 turn).2.2 = 1#1) :
+    (chooseHW a c 0#1 turn).1 = one (chooseHW a c 0#1 turn).2.1 ∧
+    one (chooseHW a c 0#1 turn).2.1 ≠ 0#@n@ := by
   unfold chooseHW one at *
   bv_decide
 
@@ -53,8 +53,8 @@ def tracks (a : BitVec 32) (h : BitVec @h@) (s : State) : Prop :=
 -- Subsequent non-reset clocks may write any other line, including a
 -- colliding tag at the same index. No bound on their number is needed.
 inductive SinceGrant (a : BitVec 32) (h : BitVec @h@) : State → Prop
-  | issued (s : State) (p : Grant) (aPool cPool : BitVec @n@)
-      (won : chooseHW aPool cPool 0#1 = (p.mask, p.src, 1#1))
+  | issued (s : State) (p : Grant) (aPool cPool : BitVec @n@) (turn : BitVec 1)
+      (won : chooseHW aPool cPool 0#1 turn = (p.mask, p.src, 1#1))
       (ok : installs p) (same : line p.addr = line a) (client : p.src = h) :
       SinceGrant a h (step (indexHW a) s p)
   | next {s : State} (past : SinceGrant a h s) (p : Grant)
@@ -69,8 +69,8 @@ theorem line_fields (a b : BitVec 32) :
 theorem tracked {a : BitVec 32} {h : BitVec @h@} {s : State}
     (past : SinceGrant a h s) : tracks a h s := by
   induction past with
-  | issued s p aPool cPool won ok same client =>
-    have mask := accepted_onehot aPool cPool (by rw [won])
+  | issued s p aPool cPool turn won ok same client =>
+    have mask := accepted_onehot aPool cPool turn (by rw [won])
     simp only [won, client] at mask
     obtain ⟨idx, tg⟩ := (line_fields p.addr a).mp same
     obtain ⟨alloc, hit, _⟩ := (step_correct _ s p).1 ok

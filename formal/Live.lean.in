@@ -1,0 +1,250 @@
+import Network
+
+namespace NativeSystem.FabricRTL
+set_option maxHeartbeats 3000000
+set_option maxRecDepth 4096
+
+-- Induction on a suffix, without assuming that the execution terminates.
+private theorem suffix (P : Nat → Prop) {k : Nat} (init : P k)
+    (keep : ∀ n ≥ k, P n → P (n+1)) : ∀ n ≥ k, P n := by
+  intro n le
+  obtain ⟨d,rfl⟩ := Nat.exists_eq_add_of_le le
+  clear le
+  induction d with
+  | zero => exact init
+  | succ d ih => exact keep (k+d) (Nat.le_add_right k d) ih
+
+private theorem finite {m : Nat} (P : Fin m → Nat → Prop)
+    (each : ∀ i, ∃ t, ∀ n ≥ t, P i n) : ∃ t, ∀ n ≥ t, ∀ i, P i n := by
+  induction m with
+  | zero => exact ⟨0,fun _ _ i => Fin.elim0 i⟩
+  | succ m ih =>
+    obtain ⟨a,first⟩ := each 0
+    obtain ⟨b,rest⟩ := ih (fun j => P j.succ) (fun j => each j.succ)
+    refine ⟨max a b,fun n hn i => ?_⟩
+    cases i using Fin.cases with
+    | zero => exact first n (by omega)
+    | succ j => exact rest n (by omega) j
+
+variable (z : Network) (fair : Fair z) (h : Client) (j : Id)
+include fair
+
+-- Trace a WAIT_MEM backwards to its handshake, then use the actual
+-- AR/AW/W rings, ID arbiter and hit mux to rule out infinite waiting.
+theorem no_mem_wait (t : Nat) (stuck : ∀ n ≥ t, (z.x h n j).state_q = 4) : False := by
+  have tr := scheduled z h j
+  have back (k : Nat) (wait : (z.x h k j).state_q = 4) :
+      ∃ i < k, Fire (z.u h i j) ∧ ∀ n, i < n → n ≤ k → (z.x h n j).state_q = 4 := by
+    induction k with
+    | zero => simp [(wired z h).start] at wait
+    | succ k ih =>
+      by_cases prev : (z.x h k j).state_q = 4
+      · obtain ⟨i,hi,f,b⟩ := ih prev
+        refine ⟨i, by omega, f, ?_⟩
+        intro n hn le
+        by_cases last : n = k+1
+        · exact last.symm ▸ wait
+        · exact b n hn (by omega)
+      · have next := (decrease _ _ (tr.legal k) (tr.run k)).2.1
+        rw [← (wired z h).clock] at next
+        exact ⟨k, by omega, next wait prev, fun n hn le => by
+          have : n = k+1 := by omega
+          exact this.symm ▸ wait⟩
+  obtain ⟨i,hi,f,b⟩ := back t (stuck t (Nat.le_refl t))
+  obtain ⟨v,r,tag⟩ := z.command h i j f
+  obtain ⟨n,lt,resp,ret⟩ := AXI.Memory.returns _ fair.memory z.link i ⟨v,r⟩
+  have wait (n : Nat) (hn : n > i) : (z.x h n j).state_q = 4 :=
+    if q : n ≤ t then b n hn q else stuck n (by omega)
+  have ph := wait n lt
+  have next := (decrease _ _ (tr.legal n) (tr.run n)).2.2.2.2.1
+    (by simp [ph]) (phase_ok tr n)
+  rw [← (wired z h).clock] at next
+  have earlier := next.2.1 (wait (n+1) (by omega)) (z.response h n j ph resp (ret.trans tag))
+  simp [ph] at earlier
+
+-- No non-snoop phase can persist forever, including a partially
+-- collected C release or a stalled, multi-beat D grant.
+theorem only_snoop (t : Nat) (never : ∀ n ≥ t, (z.x h n j).state_q ≠ 0) :
+    ∃ k ≥ t, ∀ n ≥ k, (z.x h n j).state_q = 2 ∧ Blocked (z.x h n j) (z.u h n j) := by
+  have tr := scheduled z h j
+  obtain ⟨k,hk,stable⟩ := stuck tr t never
+  have same (n : Nat) (hn : n ≥ k) := (stable n hn).1
+  have w (n : Nat) (hn : n ≥ k) := (stable n hn).2
+  have live := never k hk
+  have ok := phase_ok tr k
+  have cases : (z.x h k j).state_q = 1 ∨ (z.x h k j).state_q = 2 ∨
+      (z.x h k j).state_q = 3 ∨ (z.x h k j).state_q = 4 ∨
+      Ports.delivery (z.x h k j) ∨ (z.x h k j).state_q = 7 := by
+    unfold Ports.delivery
+    bv_decide
+  rcases cases with hc|hs|hm|hr|hd|he
+  · obtain ⟨n,hn,f⟩ := accept z (fair.collect h j k (fun n hn => (same n hn).trans hc))
+    exact False.elim ((w n hn).1 ((same n hn).trans hc) f)
+  · refine ⟨k,hk,fun n hn => ?_⟩
+    have ph := (same n hn).trans hs
+    exact ⟨ph,(w n hn).2.1 ph⟩
+  · have link := wired z h
+    obtain ⟨n,hn,sel,rdy⟩ := Ports.progress .m link.run (port_fair z fair h) k j
+      (fun n hn => (link.issuable n j).mpr ((same n hn).trans hm))
+    obtain ⟨v,m⟩ := (link.m_sel n j).mpr sel
+    exact False.elim ((w n hn).2.2.1 ((same n hn).trans hm) ⟨v,(link.ready n j).trans rdy,m⟩)
+  · exact False.elim (no_mem_wait z fair h j k (fun n hn => (same n hn).trans hr))
+  · obtain ⟨g,owner⟩ := z.owner k j
+    have link := wired z g
+    have phase (n : Nat) (hn : n ≥ k) := (z.phase g h n j).trans (same n hn)
+    have delivery (n : Nat) (hn : n ≥ k) : Ports.delivery (z.x g n j) := by
+      unfold Ports.delivery
+      rw [phase n hn]
+      exact hd
+    have owned := suffix (fun n => z.mine g n j) owner
+      (fun n hn => (link.owner n j (delivery n hn)).mpr)
+    have service : ∃ n ≥ k, Ports.served .d (z.q g n) (z.io g n) j := by
+      cases hd with
+      | inl first =>
+        exact Ports.progress .d link.run (port_fair z fair g) k j
+          (fun n hn => (link.requestD n j).mpr ⟨(phase n hn).trans first,owned n hn⟩)
+      | inr rest =>
+        exact Ports.finish .d link.run (port_fair z fair g) k j
+          (Ports.delivering link k j ((z.phase g h k j).trans rest) owner)
+    obtain ⟨n,hn,sel,ready,_⟩ := service
+    have seen := (z.dGate h g n j).trans ((link.d_sel n j (owned n hn) (delivery n hn)).mpr sel)
+    have fire := (z.dReady h g n j).trans ((link.d_ack n j (owned n hn) sel).trans ready)
+    rcases hd with first|rest
+    · have zero := (w n hn).2.2.2.2.1 ((same n hn).trans first)
+      simp [seen] at zero
+    · exact False.elim ((w n hn).2.2.2.2.2.1 ((same n hn).trans rest) ⟨seen,fire⟩)
+  · obtain ⟨n,hn,ack⟩ := fair.e h j k (fun n hn => (same n hn).trans he)
+    have zero := (w n hn).2.2.2.2.2.2 ((same n hn).trans he)
+    simp [ack] at zero
+
+-- Over any SNOOP suffix every mask bit is monotone. Its port cannot
+-- select a different slot forever, even if that slot is always busy.
+theorem drains (t : Nat) (hs : ∀ n ≥ t, (z.x h n j).state_q = 2) :
+    ∃ k ≥ t, ∀ n ≥ k, (z.u h n j).probes_pending ≠ 1 ∧ (z.u h n j).inv_pending ≠ 1 := by
+  have each (g : Client) : ∃ k, ∀ n ≥ k,
+      (z.x g n j).probes_q ≠ 1 ∧ (z.x g n j).invalidates_q ≠ 1 := by
+    have tr := scheduled z g j
+    have link := wired z g
+    have ph (n : Nat) (hn : n ≥ t) := (z.phase g h n j).trans (hs n hn)
+    have monotone (n : Nat) (hn : n ≥ t) := by
+      have step := (decrease _ _ (tr.legal n) (tr.run n)).2.2.2.2.1
+        (by simp [ph n hn]) (phase_ok tr n)
+      rw [← link.clock] at step
+      exact step.2.2.1 (ph n hn) (ph (n+1) (by omega))
+    have progress (n : Nat) (hn : n ≥ t) := by
+      have step := ((rules _ _).2 (tr.legal n)).2 (tr.run n)
+      rw [← link.clock] at step
+      exact step.1 (ph n hn)
+    have b : ∃ n ≥ t, (z.x g n j).probes_q ≠ 1 := by
+      apply Classical.byContradiction
+      intro stuck
+      have pending (n : Nat) (hn : n ≥ t) : (z.x g n j).probes_q = 1 :=
+        Classical.byContradiction (fun miss => stuck ⟨n,hn,miss⟩)
+      obtain ⟨n,hn,served⟩ := Ports.progress .b link.run (port_fair z fair g) t j
+        (fun n hn => z.bReq g n j (ph n hn) (pending n hn))
+      have zero := ((progress n hn).1 (pending n hn)).2.mpr (z.bClear g n j served)
+      simp [pending (n+1) (by omega)] at zero
+    have inv : ∃ n ≥ t, (z.x g n j).invalidates_q ≠ 1 := by
+      apply Classical.byContradiction
+      intro stuck
+      have pending (n : Nat) (hn : n ≥ t) : (z.x g n j).invalidates_q = 1 :=
+        Classical.byContradiction (fun miss => stuck ⟨n,hn,miss⟩)
+      obtain ⟨n,hn,served⟩ := Ports.progress .i link.run (port_fair z fair g) t j
+        (fun n hn => z.iReq g n j (ph n hn) (pending n hn))
+      have zero := ((progress n hn).2.1 (pending n hn)).2.mpr (z.iClear g n j served)
+      simp [pending (n+1) (by omega)] at zero
+    obtain ⟨a,ha,noB⟩ := b
+    obtain ⟨c,hc,noI⟩ := inv
+    have b0 := suffix (fun n => (z.x g n j).probes_q ≠ 1) noB
+      (fun n hn prev hit => prev ((monotone n (by omega)).1 hit))
+    have i0 := suffix (fun n => (z.x g n j).invalidates_q ≠ 1) noI
+      (fun n hn prev hit => prev ((monotone n (by omega)).2 hit))
+    exact ⟨max a c,fun n hn => ⟨b0 n (by omega),i0 n (by omega)⟩⟩
+  obtain ⟨k,all⟩ := finite _ each
+  refine ⟨max k t, by omega, fun n hn => ⟨?_,?_⟩⟩
+  · intro bit
+    obtain ⟨g,p⟩ := (z.probes h n j).mp bit
+    exact (all n (by omega) g).1 p
+  · intro bit
+    obtain ⟨g,p⟩ := (z.inv h n j).mp bit
+    exact (all n (by omega) g).2 p
+
+omit fair in
+theorem release_phase (n : Nat) (release : (z.x h n j).eviction_q = 1) :
+    (z.x h n j).state_q ≠ 2 := by
+  have w := wired z h
+  induction n with
+  | zero => simp [w.start]
+  | succ n ih =>
+    have tr := scheduled z h j
+    have step := decrease _ _ (tr.legal n) (tr.run n)
+    have keep := frame _ _ (tr.legal n)
+    rw [← w.clock] at step
+    unfold Frame at keep
+    rw [← w.clock] at keep
+    by_cases wasFree : (z.x h n j).state_q = 0
+    · exact step.2.2.2.2.2 wasFree release
+    · have ev := (keep.1 wasFree).2.symm.trans release
+      exact (step.2.2.2.2.1 wasFree (phase_ok tr n)).2.2.2 ev (ih ev)
+
+theorem release_drains (t : Nat) (ev : (z.x h t j).eviction_q = 1) :
+    ∃ n ≥ t, (z.x h n j).state_q = 0 := by
+  apply Classical.byContradiction
+  intro bad
+  have never (n : Nat) (hn : n ≥ t) : (z.x h n j).state_q ≠ 0 := fun free => bad ⟨n,hn,free⟩
+  obtain ⟨k,le,tail⟩ := only_snoop z fair h j t never
+  have persisted := suffix (fun n => (z.x h n j).eviction_q = 1) ev (by
+    intro n hn prev
+    rw [(wired z h).clock]
+    exact ((frame _ _ ((scheduled z h j).legal n)).1 (never n hn)).2.trans prev)
+  exact release_phase z h j k (persisted k le) (tail k (Nat.le_refl k)).1
+
+-- An accepted release can delay a snoop but cannot wait on that snoop.
+-- After the last racing C message every conflicting context drains.
+theorem retires (t : Nat) : ∃ n ≥ t, (z.x h n j).state_q = 0 := by
+  apply Classical.byContradiction
+  intro bad
+  have never (n : Nat) (hn : n ≥ t) : (z.x h n j).state_q ≠ 0 := fun free => bad ⟨n,hn,free⟩
+  obtain ⟨k,hk,tail⟩ := only_snoop z fair h j t never
+  obtain ⟨a,ha,clear⟩ := drains z fair h j k (fun n hn => (tail n hn).1)
+  obtain ⟨b,hb,quiet⟩ := fair.quiet h j a
+    (fun n hn => ⟨(tail n (by omega)).1,clear n hn⟩)
+  let clash := fun (i : Id) (n : Nat) => (z.x h n i).state_q ≠ 0 ∧
+    (z.x h n i).eviction_q = 1 ∧ line (z.x h n i).base_q = line (z.x h n j).base_q
+  have each (i : Id) : ∃ c, ∀ n ≥ c, ¬clash i n := by
+    have start : ∃ c ≥ b, ¬clash i c := by
+      by_cases now : clash i b
+      · obtain ⟨c,hc,free⟩ := release_drains z fair h i b now.2.1
+        exact ⟨c,hc,fun hit => hit.1 free⟩
+      · exact ⟨b,Nat.le_refl _,now⟩
+    obtain ⟨c,hc,no⟩ := start
+    refine ⟨c,suffix (fun n => ¬clash i n) no ?_⟩
+    intro n hn prev hit
+    have move (r : Id) : Frame (z.x h n r) (z.u h n r) (z.x h (n+1) r) := by
+      rw [(wired z h).clock]
+      exact frame _ _ ((scheduled z h r).legal n)
+    obtain ⟨busy,ev,eq⟩ := hit
+    rw [((move j).1 (never n (by omega))).1] at eq
+    by_cases old : (z.x h n i).state_q = 0
+    · obtain ⟨fresh,addr,chan⟩ := (move i).2.1 old busy
+      obtain ⟨take,src,base,_⟩ := (z.routing h n).signals i
+      obtain ⟨take',src',base',_⟩ := (z.routing h n).signals j
+      rw [addr,base,← base'] at eq
+      exact quiet n (by omega) ⟨take'.trans (take.symm.trans fresh.1),
+        src'.trans (src.symm.trans (chan.symm.trans ev)),eq⟩
+    · obtain ⟨addr,chan⟩ := (move i).1 old
+      rw [addr] at eq
+      exact prev ⟨old,chan.symm.trans ev,eq⟩
+  obtain ⟨c,none⟩ := finite (fun i : Fin (2^@ptr@) => fun n => ¬clash (BitVec.ofFin i) n)
+    (fun i => each (BitVec.ofFin i))
+  let n := max b c
+  have hn : n ≥ b := Nat.le_max_left _ _
+  obtain ⟨noB,noI⟩ := clear n (by omega)
+  rcases (tail n (by omega)).2 with pb|pi|stall|incoming
+  · exact noB pb
+  · exact noI pi
+  · obtain ⟨i,hit⟩ := z.stalled h n j stall
+    exact none n (Nat.le_max_right _ _) i.toFin hit
+  · exact quiet n hn incoming
+
+end NativeSystem.FabricRTL

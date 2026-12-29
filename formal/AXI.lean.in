@@ -89,20 +89,20 @@ theorem allocate_guard (s : State) (i : Inputs) (j : ID) (h : startID s i j) :
 theorem live_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).live j =
       (!releaseID s i j && (startID s i j || testBit s.live j)) := by
-  simp [step, hr, releaseID, startID]
+  simp [step_live, hr, releaseID, startID]
   bv_decide
 
 theorem done_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).done j =
       (!releaseID s i j && (takeB s i j || (takeR s i j && i.io_r_bits_last) || testBit s.done j)) := by
-  simp only [step, hr, releaseID, takeR, takeB, bit_write]
+  simp only [step_done, hr, releaseID, takeR, takeB, bit_write]
   bv_decide
 
 theorem reset_safe (s : State) (i : Inputs) (hr : i.reset = true) : Safe (step s i) := by
   constructor
   · intro j
-    simp [step, hr]
-  · simp [step, hr]
+    simp [step_live,step_done, hr]
+  · simp [step_held, hr]
 
 theorem remains_done (s : State) (i : Inputs) (j : ID) (hr : i.reset = false)
     (hd : testBit s.done j) (stays : releaseID s i j = false) :
@@ -126,13 +126,13 @@ theorem safe_step (s : State) (i : Inputs) (safe : Safe s) : Safe (step s i) := 
       · exact safe.owned j prev
     · cases valid : io_resp_valid s i with
       | false =>
-        rw [show (step s i).held = s.held by simp [step,hr,valid]]
+        rw [show (step s i).held = s.held by simp [step_held,hr,valid]]
         exact fun h => remains_done s i _ hr (safe.stalled h) (by simp [releaseID,valid])
       | true =>
         cases ready : i.io_resp_ready with
-        | true => simp [step,hr,valid,ready]
+        | true => simp [step_held,hr,valid,ready]
         | false =>
-          rw [show (step s i).held = winner s i by simp [step,hr,valid,ready]]
+          rw [show (step s i).held = winner s i by simp [step_held,hr,valid,ready]]
           exact fun _ => remains_done s i (ret s i) hr (selected s i safe valid).2
             (by simp [releaseID,ready])
 
@@ -149,7 +149,7 @@ theorem reachable_safe {s : State} (h : Reachable s) : Safe s := by
 
 theorem tag_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     (step s i).tag j = if startID s i j then i.io_tag else s.tag j := by
-  simp [step,hr,putMem,startID]
+  simp [step_tag,hr,putMem,startID]
 
 theorem tag_captured (s : State) (i : Inputs) (j : ID) (safe : Safe s)
     (hr : i.reset = false) (a : startID s i j) :
@@ -175,19 +175,19 @@ theorem data_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
       (if takeR s i j && testBit s.upper j then i.io_r_bits_data else s.high_data j) := by
   by_cases same : j = r s i
   · subst j
-    simp [step,hr,putMem,takeR]
-  · simp [step,hr,putMem,takeR,same]
+    simp [step_low_data,step_high_data,hr,putMem,takeR]
+  · simp [step_low_data,step_high_data,hr,putMem,takeR,same]
 
 theorem upper_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).upper j =
       (takeR s i j || (!startID s i j && testBit s.upper j)) := by
-  simp only [step,hr,bit_write,takeR,startID]
+  simp only [step_upper,hr,bit_write,takeR,startID]
   bv_decide
 
 theorem writing_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).writing j =
       (if startID s i j then i.io_wmask != 0 else testBit s.writing j) := by
-  simp [step,hr,startID]
+  simp [step_writing,hr,startID]
 
 theorem failure_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).failed j =
@@ -196,9 +196,9 @@ theorem failure_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
             (!startID s i j && testBit s.failed j)) := by
   by_cases same : j = r s i
   · subst j
-    simp only [step,hr,bit_write,takeR,takeB,startID]
+    simp only [step_failed,hr,bit_write,takeR,takeB,startID]
     bv_decide
-  · simp only [step,hr,bit_write,takeR,takeB,startID,beq_eq_false_iff_ne.mpr same]
+  · simp only [step_failed,hr,bit_write,takeR,takeB,startID,beq_eq_false_iff_ne.mpr same]
     bv_decide
 
 -- A finite, arbitrarily long trace with neither reset nor retirement of j.
@@ -307,7 +307,7 @@ theorem stall_stable (s : State) (i n : Inputs) (hs : Safe s) (valid : io_resp_v
     have hd := h.done
     rw [hzero] at hd
     simp [testBit] at hd
-  have held : (step s i).held = winner s i := by simp [step,run,valid,stall]
+  have held : (step s i).held = winner s i := by simp [step_held,run,valid,stall]
   have same : ret (step s i) n = ret s i := by
     rw [ret,winner,held]
     have hne : winner s i ≠ 0#@depth@ := nz
@@ -428,7 +428,6 @@ theorem assembled {s t u : State} {j : ID} {a b o : Inputs} (hs : Safe s)
   simp [releaseID] at release
   simp [io_resp_data,io_resp_error,←release.2,ready.status,ready.kind,ready.lo,ready.hi]
 
-
 -- A fresh read starts with both completion flags clear. No hidden
 -- well-formed-memory assumption about stale per-ID RAM fields is needed.
 theorem before_first {s t : State} {i : Inputs} {j : ID}
@@ -484,7 +483,7 @@ theorem cursors (s : State) (i : Inputs) (hr : i.reset = false) :
     t.aw_head = (if io_aw_valid s i && i.io_aw_ready then s.aw_head + 1 else s.aw_head) ∧
     t.w_head = (if io_w_valid s i && i.io_w_ready && s.second then s.w_head + 1 else s.w_head) ∧
     t.second = (if io_w_valid s i && i.io_w_ready then !s.second else s.second) := by
-  simp [step,hr]
+  simp [step_ar_head,step_aw_head,step_w_head,step_second,hr]
 
 theorem enqueue (s : State) (i : Inputs) (hr : i.reset = false) (accepted : push s i) :
     let t := step s i
@@ -494,7 +493,8 @@ theorem enqueue (s : State) (i : Inputs) (hr : i.reset = false) (accepted : push
     else
       t.writes (s.write_tail.extractLsb' 0 @ptr@) = slot s i ∧ t.write_tail = s.write_tail + 1 ∧
       t.read_tail = s.read_tail := by
-  by_cases write : i.io_wmask = 0#16 <;> simp [step,putMem,hr,accepted,write]
+  by_cases write : i.io_wmask = 0#16 <;>
+    simp [step_reads,step_writes,step_read_tail,step_write_tail,putMem,hr,accepted,write]
 
 theorem stable_payload {s t : State} {j : ID} (h : Held j s t) (live : testBit s.live j) :
     t.sector j = s.sector j ∧ t.payload j = s.payload j ∧ t.mask j = s.mask j := by
@@ -504,8 +504,8 @@ theorem stable_payload {s t : State} {j : ID} (h : Held j s t) (live : testBit s
     have no := no_reuse t i j (stable_tag path live).1
     by_cases same : j = slot t i
     · simp [startID,same] at no
-      simp [step,putMem,no,ih.1,ih.2.1,ih.2.2]
-    · simp [step,putMem,same,ih.1,ih.2.1,ih.2.2]
+      simp [step_sector,step_payload,step_mask,putMem,no,ih.1,ih.2.1,ih.2.2]
+    · simp [step_sector,step_payload,step_mask,putMem,same,ih.1,ih.2.1,ih.2.2]
 
 theorem addresses {s t : State} {i : Inputs} {j : ID} (out : Inputs) (hs : Safe s)
     (hr : i.reset = false) (accepted : startID s i j) (path : Held j (step s i) t) :
@@ -518,7 +518,7 @@ theorem addresses {s t : State} {i : Inputs} {j : ID} (out : Inputs) (hs : Safe 
   simp [startID] at accepted
   have saved : t.sector j = i.io_address.extractLsb' 4 28 := by
     rw [x]
-    simp [step,putMem,hr,accepted.1,accepted.2]
+    simp [step_sector,putMem,hr,accepted.1,accepted.2]
   constructor <;> intro head <;>
     simp [io_ar_bits_id,io_ar_bits_addr,io_aw_bits_id,io_aw_bits_addr,ar,aw,head,saved]
 
@@ -533,8 +533,7 @@ theorem write_lanes {s t : State} {i : Inputs} {j : ID} (out : Inputs) (hs : Saf
   rw [accepted.2] at head data mask
   cases next : t.second <;>
     simp [io_w_bits_last,io_w_bits_data,io_w_bits_strb,next,w,head,data,mask,
-      step,putMem,hr,accepted.1,write]
-
+      step_payload,step_mask,putMem,hr,accepted.1,write]
 
 -- Finite pigeonhole for an array of precisely as many slots as IDs.
 -- Swap the last image with n and restrict the permutation to [0,n).
@@ -611,12 +610,18 @@ theorem space {s : State} {q : Ring} {wr d : Bool} (ok : Ordered s wr d q)
   have all (x : ID) : queued q (atSlot x) := by
     unfold queued atSlot
     unfold ID Cursor at *
-    bv_decide
+    rw [BitVec.add_comm, BitVec.add_sub_cancel]
+    simp only [BitVec.lt_def,BitVec.toNat_setWidth,BitVec.toNat_ofNat] at full ⊢
+    have hx := x.isLt
+    omega
   have uniq (x y : ID) (same : key q (atSlot x) = key q (atSlot y)) : x = y := by
     have h := ok.unique _ _ (all x) (all y) same
     unfold atSlot at h
     unfold ID Cursor at *
-    bv_decide
+    rw [BitVec.add_comm q.head, BitVec.add_comm q.head] at h
+    have h' := congrArg (· - q.head) h
+    simp only [BitVec.add_sub_cancel] at h'
+    simpa using congrArg (BitVec.setWidth @ptr@) h'
   obtain ⟨x, eq⟩ := id_onto (fun k => key q (atSlot k)) uniq (slot s i)
   have live := (ok.pending _ (all x)).live
   rw [eq, fresh s i accept] at live
@@ -685,19 +690,22 @@ theorem rings_step (s : State) (i : Inputs) (hr : i.reset = false) :
     readQ (step s i) = advance (readQ s) (pushR s i) (popR s i) (slot s i) ∧
     addrQ (step s i) = advance (addrQ s) (pushW s i) (popA s i) (slot s i) ∧
     dataQ (step s i) = advance (dataQ s) (pushW s i) (popW s i) (slot s i) := by
-  simp [readQ,addrQ,dataQ,step,advance,pos,pushR,pushW,popR,popA,popW,hr]
+  simp [readQ,addrQ,dataQ,step_ar_head,step_aw_head,step_w_head,step_read_tail,
+    step_write_tail,step_reads,step_writes,advance,pos,pushR,pushW,popR,popA,popW,hr]
 
 structure Rings (s : State) : Prop where
   reads : Ordered s false false (readQ s)
   addresses : Ordered s true false (addrQ s)
   beats : Ordered s true true (dataQ s)
 
-theorem front {s : State} {wr d : Bool} {q : Ring} (ok : Ordered s wr d q)
-    (ne : q.head ≠ q.tail) : Pending s wr d (key q q.head) := by
-  apply ok.pending
+private theorem head_queued (q : Ring) (ne : q.head ≠ q.tail) : queued q q.head := by
   unfold queued
   unfold Cursor at *
   bv_decide
+
+theorem front {s : State} {wr d : Bool} {q : Ring} (ok : Ordered s wr d q)
+    (ne : q.head ≠ q.tail) : Pending s wr d (key q q.head) := by
+  exact ok.pending _ (head_queued q ne)
 
 theorem selected_heads {s : State} (i : Inputs) (ok : Rings s) :
     (io_ar_valid s i → Pending s false false (ar s i)) ∧
@@ -719,7 +727,7 @@ theorem marks_step (s : State) (i : Inputs) (j : ID) (d : Bool) (hr : i.reset = 
     let t := step s i
     testBit (if d then t.data_sent else t.addr_sent) j =
       (marked s i d j || (!startID s i j && testBit (if d then s.data_sent else s.addr_sent) j)) := by
-  cases d <;> simp [step,hr,marked,popR,popA,popW,startID] <;> unfold ID at * <;> bv_decide
+  cases d <;> simp [step_addr_sent,step_data_sent,hr,marked,popR,popA,popW,startID] <;> unfold ID at * <;> bv_decide
 
 theorem queued_new {s : State} {i : Inputs} (ok : Rings s) (safe : Safe s)
     (hr : i.reset = false) (wr d : Bool) (accept : push s i) (kind : (i.io_wmask != 0#16) = wr) :
@@ -792,10 +800,7 @@ theorem pending_keep {s : State} {i : Inputs} {wr d : Bool} {j : ID}
 theorem behind {s : State} {q : Ring} {wr d pop : Bool} {k : Cursor}
     (ok : Ordered s wr d q) (queuedK : queued q k) (other : pop → k ≠ q.head)
     (ne : q.head ≠ q.tail) (taken : pop) : key q k ≠ key q q.head := by
-  have h : queued q q.head := by
-    unfold queued
-    unfold Cursor at *
-    bv_decide
+  have h := head_queued q ne
   exact fun eq => other taken (ok.unique _ _ queuedK h eq)
 
 theorem rings_keep (s : State) (i : Inputs) (safe : Safe s) (hr : i.reset = false)
@@ -850,16 +855,14 @@ theorem rings_keep (s : State) (i : Inputs) (safe : Safe s) (hr : i.reset = fals
 theorem ordered_empty (s : State) (wr d : Bool) (q : Ring) (empty : q.head = q.tail) :
     Ordered s wr d q := by
   have no (k : Cursor) : ¬queued q k := by
-    unfold queued
-    unfold Cursor at *
-    bv_decide
+    simp [queued,empty]
   refine ⟨?_, fun k h => False.elim (no k h), fun k _ h => False.elim (no k h)⟩
-  unfold Cursor at *
-  bv_decide
+  simp [empty]
 
 theorem reachable_rings {s : State} (h : Reachable s) : Rings s := by
   have reset (t : State) (i : Inputs) (hr : i.reset = true) : Rings (step t i) := by
-    constructor <;> apply ordered_empty <;> simp [readQ,addrQ,dataQ,step,hr]
+    constructor <;> apply ordered_empty <;>
+      simp [readQ,addrQ,dataQ,step_ar_head,step_aw_head,step_w_head,step_read_tail,step_write_tail,hr]
   induction h with
   | reset t i hr => exact reset t i hr
   | next t i path ih =>
@@ -926,7 +929,7 @@ theorem accepted (s : State) (i : Inputs) (h : store i) :
     testBit (step s i).reading i.tag = decide (i.wmask = 0) := by
   simp [store] at h
   obtain ⟨⟨⟨hr,v⟩,a⟩,m⟩ := h
-  simp [step,putMem,bit_write,hr,v,a,m]
+  simp [step_sector,step_reading,putMem,bit_write,hr,v,a,m]
   rfl
 
 -- The fabric keeps a request tag reserved until completion. Arbitrary local
@@ -947,7 +950,7 @@ theorem retained (s : State) (tag : BitVec 4) (trace : List Inputs)
     simp only [List.foldl_cons]
     obtain ⟨a,b⟩ := ih (step s i) (fun k hk => hold k (List.mem_cons_of_mem i hk))
     rw [a,b]
-    simp only [step,putMem,bit_write,no]
+    simp only [step_sector,step_reading,putMem,bit_write,no]
     simp
 
 theorem return_to_fabric (s : State) (i : Inputs)
@@ -976,7 +979,8 @@ theorem local_hit (s : State) (i n : Inputs) (hr : i.reset = false) (nr : n.rese
     resp_valid (step s i) n ∧ resp_tag (step s i) n = i.tag ∧
     resp_data (step s i) n = i.rdata ∧ resp_error (step s i) n = i.error ∧
     mem_resp_ready (step s i) n = false ∧ refill_valid (step s i) n = false := by
-  simp [resp_valid,resp_tag,resp_data,resp_error,refill_valid,mem_resp_ready,step,hr,nr,v,a,hit]
+  simp [resp_valid,resp_tag,resp_data,resp_error,refill_valid,mem_resp_ready,
+    step_local_valid,step_local_data,step_local_error,step_local_tag,hr,nr,v,a,hit]
 
 -- The top gates ready with !pause. A simultaneous local and RAM reply
 -- therefore leaves the RAM channel ready on the next non-reset clock.
@@ -984,7 +988,7 @@ theorem collision (s : State) (i n : Inputs) (hit : s.local_valid) (ram : i.mem_
     (gated : pause s i → i.ready = false) (nr : n.reset = false) :
     pause s i ∧ mem_resp_ready s i = false ∧ mem_resp_ready (step s i) n := by
   have p : pause s i := by simp [pause,hit,ram]
-  cases hr : i.reset <;> simp [p,mem_resp_ready,step,gated p,nr,hit,hr]
+  cases hr : i.reset <;> simp [p,mem_resp_ready,step_local_valid,gated p,nr,hit,hr]
 
 end Responses
 
