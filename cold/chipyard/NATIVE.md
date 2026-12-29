@@ -142,9 +142,12 @@ and address windows. Vexii checks the uncached and coherent partitions,
 the internal clients' source ranges and the return route for every local
 source ID. Shared systems check the memory credit, tag and sink widths
 and snoop mask and include the [line and reservation model](../../formal/Nonblocking.lean).
-Ibex, CVA6 and Sodor also retain their scoped CPU
+Eight [fabric proof modules](../../formal/Fabric.md) now check the
+nonblocking RTL and compose the line, reservation, AMO and AXI safety
+properties. Their scheduler, client and memory assumptions apply to each
+configured product. Ibex, CVA6 and Sodor also retain their scoped CPU
 proofs. The source extraction, hardware linker and RTL matching are trusted.
-The proofs do not cover ISA execution or protocol correctness.
+ISA execution, complete protocol compliance and forward progress remain outside these proofs.
 
 The native system regression blocks Java launch and lowers all 16 systems
 through CIRCT HW. It checks all six Sodor programs and the CVA6 bridge,

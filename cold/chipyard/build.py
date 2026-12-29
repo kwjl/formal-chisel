@@ -41,12 +41,19 @@ def configurations(args):
     return list(dict.fromkeys(jobs))
 
 
-def lean(out, filename, code):
+def lean(out, filename, code, *, module=False):
     binary = ROOT / ".tools/lean/bin/lean"
     lean = os.getenv("LEAN") or (str(binary) if binary.exists() else "lean")
     path = out / filename
     path.write_text(code)
-    subprocess.run([lean, "-DwarningAsError=true", path], cwd=ROOT, check=True)
+    command = [lean, "-DwarningAsError=true"]
+    env = None
+    if module:
+        # Each proof graph gets a new, initially empty module path. Never
+        # import compiled declarations from another system or earlier run.
+        env = dict(os.environ, LEAN_PATH=str(out.resolve()))
+        command.extend(["--root=" + str(out.resolve()), "-o", path.with_suffix(".olean")])
+    subprocess.run([*command, path], cwd=ROOT, check=True, env=env)
 
 
 def native(core, n, out):
@@ -141,8 +148,7 @@ def main():
                     lean(out, "HartId.lean", check(out, core, n))
                 elif args.native_system:
                     import native_system
-                    top = native_system.build(out, core, n, SODOR)
-                    native_system.verify(out, core, n, lean)
+                    top = native_system.verified_build(out, core, n, SODOR, lean)
                 else:
                     top = native(core, n, out)
                 publish(out, dest, core, n, top, mode)

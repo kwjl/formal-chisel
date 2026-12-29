@@ -1,0 +1,106 @@
+namespace FabricRTL
+@definitions@
+set_option maxHeartbeats 4000000
+set_option maxRecDepth 4096
+
+def line (a : BitVec 32) := a.extractLsb' 6 26
+def Early (s : Slot) : Prop := s.state_q = 1 ∨ s.state_q = 2
+
+-- A and C may coexist only while A is collecting or draining snoops.
+def Safe (a b : Slot) : Prop :=
+  a.state_q = 0 ∨ b.state_q = 0 ∨ line a.base_q ≠ line b.base_q ∨
+  (a.eviction_q = 1 ∧ b.eviction_q = 0 ∧ Early b) ∨
+  (b.eviction_q = 1 ∧ a.eviction_q = 0 ∧ Early a)
+
+def Frame (s : Slot) (p : Pins) (n : Slot) : Prop :=
+  (s.state_q ≠ 0 → n.base_q = s.base_q ∧ n.eviction_q = s.eviction_q) ∧
+  (s.state_q = 0 → n.state_q ≠ 0 → Fresh p ∧ n.base_q = p.addr ∧ n.eviction_q = p.is_c) ∧
+  (Early s → s.eviction_q = 0 →
+    (p.stalled = 1 ∨ (p.take = 1 ∧ p.is_c = 1 ∧ line p.addr = line s.base_q)) →
+    Early n ∨ n.state_q = 0)
+
+def Probes (s : Slot) (p : Pins) (n : Slot) : Prop :=
+    (s.probes_q = 1 → n.state_q = 2 ∧
+      (n.probes_q = 0 ↔ p.take = 1 ∧ p.probe_hit = 1 ∧ p.cw = 1)) ∧
+    (s.invalidates_q = 1 → n.state_q = 2 ∧ (n.invalidates_q = 0 ↔ p.snooped = 1)) ∧
+    (p.stalled = 1 → n.state_q = 2) ∧
+    (s.atomic_op_q = 2 → s.exclusive_q = 0 → n.state_q = 2 ∨ n.state_q = 5)
+
+def Grant (p : Pins) (n : Slot) : Prop :=
+    n.state_q = 2 ∧ n.acquire_q = 1 ∧ n.acked_q = 0 ∧
+    (n.probes_q = 1 ↔ p.targets = 1 ∧ p.aw = 0) ∧ n.invalidates_q = p.WT
+
+def GrantAck (s : Slot) (p : Pins) (n : Slot) : Prop :=
+    (n.state_q = 0 ↔
+      (s.state_q = 7 ∧ p.ack = 1) ∨
+      (p.selected = 1 ∧ p.d_accept = 1 ∧ s.beat_q = s.last_q ∧ (s.acked_q = 1 ∨ p.ack = 1))) ∧
+    (s.state_q = 7 → p.ack = 0 → n.state_q = 7) ∧
+    n.acquire_q = 1 ∧ (n.acked_q = 1 ↔ s.acked_q = 1 ∨ p.ack = 1)
+
+theorem rules (s : Slot) (p : Pins) :
+    let n := tick s p
+    (p.reset = 1 → n.state_q = 0) ∧
+    (Legal s p → Frame s p n ∧ (p.reset = 0 →
+      (s.state_q = 2 → Probes s p n) ∧
+      (Fresh p → p.is_c = 0 ∧ (p.op = 6 ∨ p.op = 7) ∧ p.atomic = 0 →
+        p.corrupt = 0 ∧ p.addr.getLsbD 31 = true ∧ p.sz = 6 → Grant p n) ∧
+      (s.acquire_q = 1 → (s.state_q = 5 ∨ s.state_q = 6 ∨ s.state_q = 7) → GrantAck s p n))) := by
+  unfold Legal Frame Early Probes Grant GrantAck Fresh line tick slotHW
+  bv_decide
+
+theorem frame (s : Slot) (p : Pins) (h : Legal s p) : Frame s p (tick s p) :=
+  ((rules s p).2 h).1
+
+-- An actual winner must be eligible with the other conflicts removed.
+-- Keep the observed conflict, use maximal room, and disable continuations
+-- for fresh requests. The separate drain output concerns the first slot.
+def Against (a b : Slot) (p : Pins) : Prop :=
+  let check := admissionHW b.state_q b.eviction_q b.base_q p.addr p.addr
+    0 0 0 0 1 1 0 0 1 1 0 0 p.op
+  let drain := (admissionHW b.state_q b.eviction_q b.base_q a.base_q p.addr
+    0 0 0 0 1 1 0 0 1 1 0 0 p.op).2.2
+  (Fresh p → (p.is_c = 0 ∧ check.1 = 1) ∨ (p.is_c = 1 ∧ p.op ≠ 4 ∧ check.2.1 = 1)) ∧
+  (drain = 1 → p.stalled = 1)
+
+def Shared (a b : Slot) (p q : Pins) : Prop :=
+  p.take = q.take ∧ p.addr = q.addr ∧ p.is_c = q.is_c ∧ ¬(Fresh p ∧ Fresh q) ∧
+  Against a b p ∧ Against b a q
+
+theorem preserve (a b x y : Slot) (p q : Pins) (ha : Frame a p x) (hb : Frame b q y)
+    (h : Safe a b) (hs : Shared a b p q) : Safe x y := by
+  unfold Shared Against admissionHW at hs
+  unfold Frame at ha hb
+  unfold Safe at h ⊢
+  unfold Fresh at ha hb hs
+  unfold Early at ha hb h ⊢
+  unfold line at ha hb h ⊢
+  bv_decide
+
+inductive Reachable : Slot → Slot → Prop
+  | reset (s t : Slot) (p q : Pins) (hp : p.reset = 1) (hq : q.reset = 1) :
+      Reachable (tick s p) (tick t q)
+  | step {a b : Slot} (p q : Pins) (hist : Reachable a b)
+      (ha : Legal a p) (hb : Legal b q) (hs : Shared a b p q) :
+      Reachable (tick a p) (tick b q)
+
+theorem line_exclusion {a b : Slot} (hist : Reachable a b) : Safe a b := by
+  induction hist with
+  | reset s t p q hp _ => exact Or.inl ((rules s p).1 hp)
+  | step p q _ ha hb hs ih => exact preserve _ _ _ _ p q (frame _ _ ha) (frame _ _ hb) ih hs
+
+-- The projected eligibility test is necessary for a fresh win even when
+-- other slots, MMIO, same-source and same-hart atomic checks are active.
+theorem reduction (s : Slot) (addr : BitVec 32) (op : BitVec 3)
+    (hart src atm busy av cv room free otherA otherC : BitVec 1) :
+    let actual := admissionHW s.state_q s.eviction_q s.base_q addr addr
+      hart src atm busy av cv 0 0 room free otherA otherC op
+    let projected := admissionHW s.state_q s.eviction_q s.base_q addr addr
+      0 0 0 0 1 1 0 0 1 1 0 0 op
+    (actual.1 = 1 → projected.1 = 1 ∧
+      (s.state_q ≠ 0 → s.eviction_q = 0 → hart = 1 → atm = 1 → busy = 0)) ∧
+    (actual.2.1 = 1 → projected.2.1 = 1) := by
+  unfold admissionHW
+  bv_decide
+
+
+end FabricRTL

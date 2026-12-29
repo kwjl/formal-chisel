@@ -280,7 +280,11 @@ Each 64-byte line has four 16-byte data beats. Honor probes even when an
 A request is stalled. Echo the B source and aligned address on C. A dirty
 reply must deliver the complete line. Return the D sink on E. ROM and MMIO
 use uncached accesses. Use Get and PutFullData or PutPartialData for
-ordinary accesses. Manager-side ArithmeticData and LogicalData are unsupported.
+ordinary accesses. A dirty C reply or voluntary ReleaseData can progress
+while a conflicting A is collecting or snooping. Once A can issue to
+memory, the manager holds off a fresh same-line release until retirement.
+Clean ProbeAck can still return without a free transaction slot.
+Manager-side ArithmeticData and LogicalData are unsupported.
 
 The public `IbexTLC` preset adds a single unified write-back line to
 [WordIbex](WordIbex.sv). It acquires exclusive permission for RAM, writes
@@ -417,7 +421,12 @@ crossing or speculative response queue in this interface.
   SC consumption, reservation invalidation and masked updates. CVA6 adds
   sector coverage and collision suppression for a pending miss. See
   `Platform.lean` alongside `manifest.json`.
-  The source parser, extraction and link checks remain trusted. These
-  certificates do not prove ISA behavior, coherence, timing or arbitrary
-  vendor logic. The pinned Ibex wrapper leaves unused integrity pins open
+- Shared products also check [RTL transition proofs](../../formal/Fabric.md).
+  The composed theorems cover the previous owner's probe, exclusion of
+  same-line traffic during an AMO, AXI beat contents and unsuccessful SC
+  suppression through arbitrary stalls. They assume legal bus handshakes,
+  correct client invalidation and a participating external memory system.
+  The source parser, extraction and link checks remain trusted. ISA
+  execution, full cache behavior, liveness and vendor logic remain outside
+  this scope. The pinned Ibex wrapper leaves unused integrity pins open
   and CIRCT reports them during import.

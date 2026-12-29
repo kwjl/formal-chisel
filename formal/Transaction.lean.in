@@ -1,0 +1,78 @@
+namespace FabricRTL
+@definitions@
+set_option maxHeartbeats 4000000
+set_option maxRecDepth 4096
+
+-- Receive a well-formed, one-sector LR, SC or AMO on a WT port.
+def Request (p : Pins) : Prop :=
+  Fresh p ∧ p.reset = 0 ∧ p.is_c = 0 ∧ p.corrupt = 0 ∧ p.addr.getLsbD 31 = true ∧
+  (p.sz = 2 ∨ p.sz = 3) ∧ p.addr.extractLsb' 0 2 = 0 ∧ (p.sz = 3 → p.addr.getLsbD 2 = false) ∧
+  ((p.op = 4 ∧ (p.atomic = 1 ∨ (32 ≤ p.atomic ∧ p.atomic ≤ 39) ∨ p.atomic = 48)) ∨
+   ((p.op = 0 ∨ p.op = 1) ∧ p.atomic = 2))
+
+def Capture (p : Pins) (n : Slot) : Prop :=
+    n.state_q = 2 ∧ n.eviction_q = 0 ∧ n.denied_q = 0 ∧ n.acquire_q = 0 ∧
+    n.base_q = p.addr ∧ n.size_q = p.sz ∧ n.atomic_op_q = p.atomic ∧
+    n.payload_q = p.data ∧ n.mask_q = p.enables ∧ n.beat_q = 0 ∧ n.last_q = 0 ∧
+    (n.exclusive_q = 1 ↔ p.atomic = 1 ∨ (p.atomic = 2 ∧ p.sc_pass = 1)) ∧
+    (n.write_op_q = 1 ↔ p.atomic = 2) ∧
+    n.response_q = (if p.atomic = 2 then 0 else 1) ∧
+    (n.probes_q = 1 ↔ p.targets = 1 ∧ (p.atomic ≠ 2 ∨ p.sc_pass = 1)) ∧
+    (n.invalidates_q = 1 ↔ p.WT = 1 ∧ (p.atomic.getLsbD 5 = true ∨
+      (p.atomic = 2 ∧ p.sc_pass = 1)))
+
+def Single (s : Slot) : Prop :=
+  s.eviction_q = 0 ∧ s.beat_q = 0 ∧ s.last_q = 0 ∧ s.acquire_q = 0 ∧
+  s.denied_q = 0 ∧ (s.response_q = 0 ∨ s.response_q = 1)
+
+def Held (s n : Slot) : Prop :=
+  n.base_q = s.base_q ∧ n.size_q = s.size_q ∧ n.atomic_op_q = s.atomic_op_q ∧
+  n.exclusive_q = s.exclusive_q ∧ n.acquire_q = s.acquire_q ∧ n.response_q = s.response_q ∧
+  n.eviction_q = s.eviction_q ∧ n.mask_q = s.mask_q ∧ n.beat_q = 0 ∧ n.last_q = 0
+
+-- The specification permits arbitrary stalls, including memory traffic to
+-- other IDs, between any two steps. Only a successful AMO read turns into
+-- a second issue. A failed SC goes directly to completion without issuing.
+def Advance (s : Slot) (p : Pins) (n : Slot) : Prop :=
+  let readModify := s.atomic_op_q.getLsbD 5 = true ∧ s.write_op_q = 0
+  let reply := s.state_q = 4 ∧ p.resp_valid = 1 ∧ p.resp_match = 1
+  let retryWrite := reply ∧ p.resp_error = 0 ∧ readModify
+  let blocked := p.probes_pending = 1 ∨ p.inv_pending = 1 ∨ p.stalled = 1 ∨
+    (p.take = 1 ∧ p.is_c = 1 ∧ p.addr.extractLsb' 6 26 = s.base_q.extractLsb' 6 26)
+  Held s n ∧
+  (n.denied_q = 1 ↔ reply ∧ p.resp_error = 1) ∧
+  (n.write_op_q = 1 ↔ s.write_op_q = 1 ∨ retryWrite) ∧
+  n.payload_q = (if retryWrite then p.modified else s.payload_q) ∧
+  (s.state_q = 2 → n.state_q = (if blocked then 2 else
+    if s.atomic_op_q = 2 ∧ s.exclusive_q = 0 then 5 else 3)) ∧
+  (s.state_q = 3 → n.state_q = (if p.valid = 1 ∧ p.ready = 1 ∧ p.mem_sel = 1 then 4 else 3)) ∧
+  (s.state_q = 4 → n.state_q = (if retryWrite then 3 else if reply then 5 else 4))
+
+def Delivery (s n : Slot) (p : Pins) : Prop :=
+    Held s n ∧ n.denied_q = s.denied_q ∧
+    (n.state_q = 0 ↔ p.selected = 1 ∧ p.d_accept = 1) ∧
+    (n.state_q = 0 ∨ n.state_q = 5 ∨ n.state_q = 6)
+
+-- Normalize the shared next-state cone once for all phases.
+theorem transactions (s : Slot) (p : Pins) (h : Legal s p) (hr : p.reset = 0) :
+    let n := tick s p
+    (Request p → Capture p n) ∧
+    (Single s → (s.state_q = 2 ∨ s.state_q = 3 ∨ s.state_q = 4) → Advance s p n) ∧
+    (s.acquire_q = 0 ∧ s.beat_q = 0 ∧ s.last_q = 0 →
+      (s.state_q = 5 ∨ s.state_q = 6) → Delivery s n p) := by
+  unfold Legal at h
+  unfold Request Fresh Capture Single Advance Delivery Held tick slotHW
+  bv_decide
+
+theorem sector_io (s : Slot) (old data : BitVec 128) (valid matched active : BitVec 1) :
+    let x := sectorHW old data 0 valid matched s.write_op_q s.payload_q s.mask_q
+      s.base_q 0 s.response_q s.denied_q active s.exclusive_q
+    x.1 = (if valid = 1 ∧ matched = 1 ∧ s.write_op_q = 0 then data else old) ∧
+    x.2.1 = s.payload_q ∧ x.2.2.1 = (if s.write_op_q = 1 then s.mask_q else 0) ∧
+    x.2.2.2.1 = s.base_q ∧
+    x.2.2.2.2.1 = (if s.response_q.getLsbD 0 = true ∧ s.denied_q = 0 then old else 0) ∧
+    (x.2.2.2.2.2 = 1 ↔ active = 1 ∧ s.exclusive_q = 1 ∧ s.denied_q = 0) := by
+  unfold sectorHW
+  bv_decide
+
+end FabricRTL

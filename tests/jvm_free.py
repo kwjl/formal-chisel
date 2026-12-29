@@ -29,6 +29,7 @@ def main():
             shutil.copytree(ROOT / name, work / name)
         (work / "cold/chipyard").mkdir()
         for name in ("build.py", "sources.py", "generator.py", "cpu_adapters.py", "native_tree.py", "native_system.py", "Fabric.scala",
+                     "comb_proof.py", "fabric_proof.py", "atomic_proof.py", "axi_proof.py", "directory_proof.py",
                      "ibex.py", "WordIbex.sv", "NativeWordTL.sv", "TLCIbex.sv", "system.lock", "vexii_sources.py",
                      "CoherentCVA6.sv", "NativeMemory.sv", "NativeResponses.sv", "NativeFabric.sv",
                      "cva6.py", "AxiCVA6.sv", "NativeAXI4TL.sv",
@@ -41,6 +42,11 @@ def main():
             path = ROOT / ".tools" / package
             if path.is_dir():
                 (work / ".tools" / package).symlink_to(path)
+        # The proof extractor uses only CIRCT's native SystemVerilog frontend.
+        frontend = Path(".tools/circt/bin/circt-verilog")
+        if (ROOT / frontend).is_file():
+            (work / frontend).parent.mkdir(parents=True)
+            (work / frontend).symlink_to(ROOT / frontend)
         # This tree contains only source archives extracted without Maven.
         for name in ("rocket-chip", "boom", "hardfloat", "chisel"):
             src = Path(".tools/upstream") / name / ("hardfloat/src" if name == "hardfloat" else "src")
@@ -113,6 +119,9 @@ def main():
         system = work / "build/chipyard/native-systems/boom-64"
         if not (system / "Platform.lean").is_file() or not (system / "NativeSystem.sv").is_file():
             raise SystemExit("Missing native platform or Lean proof")
+        for proof in ("Atomic", "Composition", "Directory", "Fabric", "Memory", "Monitor", "Slot", "Transaction"):
+            if not (system / (proof + ".lean")).is_file():
+                raise SystemExit(f"Missing {proof} proof for BOOM-64")
         subprocess.run(["python3", "cold/chipyard/build.py", "--native-system",
                         "--cores", "boom3", "shuttle", "shuttle3", "vexii"],
                        cwd=work, env=env, check=True)

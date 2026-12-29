@@ -1,0 +1,118 @@
+namespace FabricRTL
+@definitions@
+set_option maxHeartbeats 2000000
+set_option maxRecDepth 4096
+
+structure Reservation where
+  valid : BitVec 1
+  addr : BitVec 32
+  size : BitVec 4
+
+-- One cycle observed by one hart. For another initiator, "peer" is its
+-- reservation at this same edge. Reads use old Q even if both ports fire.
+structure Event where
+  reset : BitVec 1
+  take : BitVec 1
+  continuation : BitVec 1
+  clean : BitVec 1
+  own : BitVec 1
+  isC : BitVec 1
+  op : BitVec 3
+  atomic : BitVec 6
+  addr : BitVec 32
+  size : BitVec 4
+  valid : BitVec 1
+  matched : BitVec 1
+  error : BitVec 1
+  localReply : BitVec 1
+  replyOp : BitVec 6
+  replyAddr : BitVec 32
+  replySize : BitVec 4
+  peer : Reservation
+
+def source (m : Reservation) (e : Event) := if e.own = 1 then m else e.peer
+
+def edge (m : Reservation) (e : Event) :=
+  let r := source m e
+  monitorHW m.valid m.addr m.size e.reset e.take e.continuation e.clean e.own e.isC
+    e.op e.atomic e.addr e.size e.valid e.matched e.error e.localReply e.replyOp
+    e.replyAddr e.replySize r.valid r.addr r.size
+
+def clock (m : Reservation) (e : Event) : Reservation :=
+  let x := edge m e
+  ⟨x.1, x.2.1, x.2.2.1⟩
+
+def Pass (m : Reservation) (e : Event) : Prop := (edge m e).2.2.2.1 = 1
+def Holds (m : Reservation) (a : BitVec 32) (z : BitVec 4) : Prop :=
+  m.valid = 1 ∧ m.addr = a ∧ m.size = z
+
+def Start (e : Event) : Prop := e.take = 1 ∧ e.continuation = 0 ∧ e.clean = 0
+def SetLR (e : Event) : Prop :=
+  e.valid = 1 ∧ e.matched = 1 ∧ e.error = 0 ∧ e.localReply = 1 ∧ e.replyOp = 1
+
+-- SC always consumes the issuer's reservation. A failed SC by a peer
+-- is not a store. A grant transfers write permission, even before data.
+def Clears (e : Event) (a : BitVec 32) : Prop :=
+  Start e ∧ ((e.own = 1 ∧ (e.atomic = 1 ∨ e.atomic = 2)) ∨
+  (a.extractLsb' 6 26 = e.addr.extractLsb' 6 26 ∧
+    ((e.isC = 1 ∧ e.op.getLsbD 0 = true) ∨
+     (e.isC = 0 ∧ (e.op = 0 ∨ e.op = 1 ∨ e.op = 6 ∨ e.op = 7 ∨ e.atomic.getLsbD 5 = true) ∧
+       (e.atomic ≠ 2 ∨ Holds e.peer e.addr e.size)))))
+
+theorem next (m : Reservation) (e : Event) (a : BitVec 32) (z : BitVec 4) :
+    Holds (clock m e) a z ↔ e.reset = 0 ∧
+      ((SetLR e ∧ e.replyAddr = a ∧ e.replySize = z) ∨
+       (¬SetLR e ∧ ¬Clears e a ∧ Holds m a z)) := by
+  unfold Clears Start SetLR Holds clock edge source monitorHW
+  bv_decide
+
+-- History is newest first. The reference predicate uses only accepted
+-- requests and tagged responses. It contains no monitor state.
+def Unbroken (a : BitVec 32) (z : BitVec 4) : List Event → Prop
+  | [] => False
+  | e :: es => e.reset = 0 ∧
+      ((SetLR e ∧ e.replyAddr = a ∧ e.replySize = z) ∨
+       (¬SetLR e ∧ ¬Clears e a ∧ Unbroken a z es))
+
+def run (m : Reservation) (rst : Event) : List Event → Reservation
+  | [] => clock m rst
+  | e :: es => clock (run m rst es) e
+
+theorem history (m : Reservation) (rst : Event) (hr : rst.reset = 1)
+    (a : BitVec 32) (z : BitVec 4) (events : List Event) :
+    Holds (run m rst events) a z ↔ Unbroken a z events := by
+  induction events with
+  | nil => simp [run, next, hr, Unbroken]
+  | cons e es ih => rw [run, next, ih, Unbroken]
+
+theorem pass_iff (m : Reservation) (e : Event) (h : e.own = 1) :
+    Pass m e ↔ Holds m e.addr e.size := by
+  unfold Pass Holds edge source monitorHW
+  bv_decide
+
+theorem sc_history (m : Reservation) (rst : Event) (hr : rst.reset = 1)
+    (events : List Event) (e : Event) (h : e.own = 1) :
+    Pass (run m rst events) e ↔ Unbroken e.addr e.size events := by
+  rw [pass_iff _ _ h, history _ _ hr]
+
+-- The issue conflict check excludes a simultaneous same-hart LR reply.
+theorem consume_sc (m : Reservation) (e : Event) (h : Start e)
+    (hsc : e.atomic = 2) (ho : e.own = 1) (hx : ¬SetLR e) :
+    (clock m e).valid = 0 := by
+  unfold Start at h
+  unfold SetLR at hx
+  unfold clock edge source monitorHW
+  bv_decide
+
+theorem successful_peer_sc (m : Reservation) (e : Event) (h : Start e)
+    (hsc : e.atomic = 2 ∧ e.isC = 0 ∧ (e.op = 0 ∨ e.op = 1))
+    (ho : e.own = 0) (hs : Pass m e) (hx : ¬SetLR e)
+    (hl : m.addr.extractLsb' 6 26 = e.addr.extractLsb' 6 26) :
+    (clock m e).valid = 0 := by
+  unfold Start at h
+  unfold SetLR at hx
+  unfold Pass edge source monitorHW at hs
+  unfold clock edge source monitorHW
+  bv_decide
+
+end FabricRTL

@@ -1,0 +1,230 @@
+import Fabric
+import Transaction
+import Monitor
+import Atomic
+import Directory
+import Memory
+
+namespace NativeSystem.FabricRTL
+set_option maxHeartbeats 4000000
+set_option maxRecDepth 4096
+
+-- Bridge the directory's vector lookup and one projected probe bit.
+theorem owner_probed {a : BitVec 32} {h : BitVec @h@} {d : Directory.State}
+    (s : Slot) (p : Pins) (past : Directory.SinceGrant a h d)
+    (same : Directory.line p.addr = Directory.line a)
+    (port : p.targets = if Directory.targets p.addr d &&& Directory.one h = 0#@n@ then 0 else 1)
+    (other : p.aw = 0) (hs : Legal s p) (hr : p.reset = 0) (hf : Fresh p)
+    (ha : p.is_c = 0 ∧ (p.op = 6 ∨ p.op = 7) ∧ p.atomic = 0)
+    (hv : p.corrupt = 0 ∧ p.addr.getLsbD 31 = true ∧ p.sz = 6) :
+    (tick s p).probes_q = 1 := by
+  obtain ⟨_, nz, owns⟩ := Directory.includes_owner past p.addr same
+  rw [owns, if_neg nz] at port
+  exact ((((rules s p).2 hs).2 hr).2.1 hf ha hv).2.2.2.1.mpr ⟨port, other⟩
+
+def Reading (s : Slot) : Prop :=
+  Single s ∧ s.state_q = 4 ∧ s.write_op_q = 0 ∧ s.atomic_op_q.getLsbD 5 = true ∧
+  s.response_q = 1 ∧ (s.size_q = 2 ∨ s.size_q = 3) ∧ s.base_q.extractLsb' 0 2 = 0 ∧
+  (s.size_q = 3 → s.base_q.getLsbD 2 = false)
+
+-- Start on the successful read response and continue up to the write
+-- response. Other slots may issue and complete in every intervening cycle.
+inductive WriteWindow (initial : Slot) (value : BitVec 128) : Slot → Prop
+  | read (p : Pins) (hs : Reading initial) (hl : Legal initial p) (hr : p.reset = 0)
+      (reply : p.resp_valid = 1 ∧ p.resp_match = 1 ∧ p.resp_error = 0)
+      (alu : p.modified = value) : WriteWindow initial value (tick initial p)
+  | wait {s : Slot} (p : Pins) (before : WriteWindow initial value s)
+      (hl : Legal s p) (hr : p.reset = 0)
+      (stall : ¬(s.state_q = 4 ∧ p.resp_valid = 1 ∧ p.resp_match = 1)) :
+      WriteWindow initial value (tick s p)
+
+def Issuing (i s : Slot) (v : BitVec 128) : Prop :=
+  Reading i ∧ Single s ∧ Held i s ∧ (s.state_q = 3 ∨ s.state_q = 4) ∧
+  s.write_op_q = 1 ∧ s.payload_q = v
+
+private theorem notOne (b : BitVec 1) (h : b ≠ 1) : b = 0 := by bv_decide
+
+private theorem single_next {x y : Slot} (hs : Single x) (keep : Held x y)
+    (ok : y.denied_q = 0) : Single y := by
+  obtain ⟨_, _, _, _, acq, resp, ev, _, beat, last⟩ := keep
+  obtain ⟨ev0, _, _, acq0, _, r⟩ := hs
+  exact ⟨ev.trans ev0, beat, last, acq.trans acq0, ok, resp.symm ▸ r⟩
+
+theorem window {i s : Slot} {v : BitVec 128} (hw : WriteWindow i v s) : Issuing i s v := by
+  induction hw with
+  | read p hs hl hr reply alu =>
+    have ha := (transactions _ _ hl hr).2.1 hs.1 (.inr (.inr hs.2.1))
+    generalize tick i p = n at *
+    obtain ⟨keep, denied, wr, data, _, _, advance⟩ := ha
+    obtain ⟨valid, matched, ok⟩ := reply
+    have clean := notOne n.denied_q (fun h => absurd (denied.mp h).2 (by simp [ok]))
+    refine ⟨hs, single_next hs.1 keep clean, keep, .inl ?_, wr.mpr (.inr ?_), ?_⟩
+    · simpa [valid, matched, ok, hs.2.1, hs.2.2.1, hs.2.2.2.1] using advance hs.2.1
+    · exact ⟨⟨hs.2.1, valid, matched⟩, ok, hs.2.2.2.1, hs.2.2.1⟩
+    · simpa [valid, matched, ok, hs.2.1, hs.2.2.1, hs.2.2.2.1, alu] using data
+  | @wait s p _ hl hr stall ih =>
+    have ha := (transactions _ _ hl hr).2.1 ih.2.1 (.inr ih.2.2.2.1)
+    generalize tick s p = n at *
+    obtain ⟨keep, denied, wr, data, _, issue, wait⟩ := ha
+    obtain ⟨rd, prev, past, phase, write, value⟩ := ih
+    refine ⟨rd, single_next prev keep (notOne _ (fun h => stall (denied.mp h).1)),
+      ?_, ?_, wr.mpr (.inl write), ?_⟩
+    · obtain ⟨a,b,c,d,e,f,g,h,beat,last⟩ := keep
+      obtain ⟨a',b',c',d',e',f',g',h',_⟩ := past
+      exact ⟨a.trans a', b.trans b', c.trans c', d.trans d', e.trans e', f.trans f',
+        g.trans g', h.trans h', beat, last⟩
+    · cases phase with
+      | inl issued => rw [issue issued]; split <;> simp
+      | inr pending => right; simpa only [stall, false_and, if_false] using wait pending
+    · simpa only [stall, false_and, if_false, value] using data
+
+-- The selected memory port exposes the right value and original mask.
+-- No live slot can touch the line. A write reply preserves the old result.
+theorem atomicity {i s peer : Slot} (old : BitVec 128)
+    (hw : WriteWindow i (AtomicRTL.modified old i.payload_q i.base_q i.size_q i.atomic_op_q) s)
+    (reachable : Reachable s peer) :
+    let pins := sectorHW old 0 0 1 1 s.write_op_q s.payload_q s.mask_q s.base_q 0
+      s.response_q s.denied_q 1 s.exclusive_q
+    (peer.state_q = 0 ∨ line peer.base_q ≠ line i.base_q) ∧
+    pins.1 = old ∧ pins.2.2.1 = i.mask_q ∧ pins.2.2.2.1 = i.base_q ∧
+    AtomicRTL.masked old pins.2.1 i.base_q i.size_q =
+      AtomicRTL.architectural old i.payload_q i.base_q i.size_q i.atomic_op_q := by
+  have inv := window hw
+  have reading := inv.1
+  have lock := line_exclusion reachable
+  have io := sector_io s old 0 1 1 1
+  obtain ⟨_, _, _, _, _, sz, align⟩ := reading
+  have effect := AtomicRTL.modified_correct old i.payload_q i.base_q i.size_q i.atomic_op_q sz align
+  obtain ⟨_, single, held, phase, wr, data⟩ := inv
+  obtain ⟨addr, _, _, _, _, _, _, mask, _⟩ := held
+  simp only [wr, data, mask, addr, if_true] at io ⊢
+  refine ⟨?_, io.1, io.2.2.1, io.2.2.2.1, ?_⟩
+  · have ev := single.1
+    rcases phase with h | h <;> simp [Safe, Early, h, ev, addr] at lock <;>
+      exact lock.imp_right Ne.symm
+  · rw [io.2.1, effect]
+
+-- The first accepted write goes to WAIT_MEM and no other issue can
+-- occur until its response. Even a failed write terminates the AMO.
+theorem write_once {i s : Slot} {v : BitVec 128} (hw : WriteWindow i v s)
+    (p : Pins) (hl : Legal s p) (hr : p.reset = 0) :
+    let n := tick s p
+    (p.valid = 1 → p.ready = 1 → p.mem_sel = 1 → n.state_q = 4) ∧
+    (s.state_q = 4 → p.resp_valid = 1 → p.resp_match = 1 →
+      n.state_q = 5 ∧ (n.denied_q = 1 ↔ p.resp_error = 1)) := by
+  obtain ⟨_, single, _, phase, wr, _⟩ := window hw
+  obtain ⟨_, denied, _, _, _, issue, wait⟩ := (transactions _ _ hl hr).2.1 single (.inr phase)
+  constructor
+  · intro valid ready selected
+    simpa [valid, ready, selected] using issue (hl.2.1 valid selected)
+  · intro state valid matched
+    exact ⟨by simpa [wr, state, valid, matched] using wait state,
+           by simpa [state, valid, matched] using denied⟩
+
+theorem sc_from_history (initial : Reservation) (rst e : Event) (history : List Event)
+    (s : Slot) (p : Pins) (reset : rst.reset = 1) (own : e.own = 1)
+    (ha : e.addr = p.addr) (hz : e.size = p.sz)
+    (port : p.sc_pass = (edge (run initial rst history) e).2.2.2.1)
+    (hs : Legal s p) (req : Request p) (sc : p.atomic = 2) :
+    (tick s p).exclusive_q = 1 ↔ Unbroken p.addr p.sz history := by
+  have cap := (transactions _ _ hs req.2.1).1 req
+  have hit := sc_history initial rst reset history e own
+  unfold Pass at hit
+  rw [ha, hz, ← port] at hit
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, ex, _⟩ := cap
+  rw [ex, ← hit, sc]
+  simp
+
+inductive FailedSC : Slot → Prop
+  | start (s : Slot) (p : Pins) (hs : Legal s p) (req : Request p)
+      (sc : p.atomic = 2) (miss : p.sc_pass = 0) : FailedSC (tick s p)
+  | wait {s : Slot} (p : Pins) (before : FailedSC s) (hl : Legal s p)
+      (hr : p.reset = 0) (busy : (tick s p).state_q ≠ 0) : FailedSC (tick s p)
+
+-- Even under indefinite D or snoop stalls, a failed SC cannot issue a
+-- memory command, raise EXOKAY or report an access error.
+theorem no_store {s : Slot} (miss : FailedSC s) :
+    Single s ∧ s.atomic_op_q = 2 ∧ s.exclusive_q = 0 ∧
+    (s.state_q = 2 ∨ s.state_q = 5 ∨ s.state_q = 6) := by
+  induction miss with
+  | start s p hs req sc fail =>
+    have cap := (transactions _ _ hs req.2.1).1 req
+    generalize tick s p = n at *
+    obtain ⟨st, ev, den, ac, _, _, op, _, _, b, l, ex, _, r, _⟩ := cap
+    refine ⟨⟨ev,b,l,ac,den,.inl ?_⟩, op.trans sc, notOne _ ?_, .inl st⟩
+    · simpa [sc] using r
+    · intro x
+      have impossible := ex.mp x
+      simp [sc, fail] at impossible
+  | @wait s p _ hl hr busy ih =>
+    have step := (transactions _ _ hl hr).2
+    generalize tick s p = n at *
+    obtain ⟨single, sc, miss, phase⟩ := ih
+    suffices Held s n ∧ n.denied_q = 0 ∧ (n.state_q = 2 ∨ n.state_q = 5 ∨ n.state_q = 6) by
+      obtain ⟨keep, ok, still⟩ := this
+      exact ⟨single_next single keep ok, keep.2.2.1.trans sc, keep.2.2.2.1.trans miss, still⟩
+    cases phase with
+    | inl snoop =>
+      obtain ⟨keep, denied, _, _, advance, _⟩ := step.1 single (.inl snoop)
+      refine ⟨keep, notOne _ (fun x => absurd (denied.mp x).1.1 (by simp [snoop])), ?_⟩
+      rw [advance snoop, if_pos (And.intro sc miss)]
+      split <;> simp
+    | inr delivering =>
+      obtain ⟨_, b, l, ac, den, _⟩ := single
+      obtain ⟨keep, ok, _, next⟩ := step.2 ⟨ac,b,l⟩ delivering
+      exact ⟨keep, ok.trans den, .inr (next.resolve_left busy)⟩
+end NativeSystem.FabricRTL
+
+namespace NativeSystem.FabricRTL
+set_option maxHeartbeats 2000000
+open AXI.Memory
+
+-- Tie both halves of an interleaved AXI read to the issued slot's old
+-- value. At this boundary the mux is selected by its valid/ready handshake.
+theorem captured_read {q s t u : State} {j : ID} {i a b o : Inputs} (hs : AXI.Memory.Safe q)
+    (run : i.reset = false) (issue : startID q i j) (read : i.io_wmask = 0#16)
+    (heldID : AXI.Memory.Held j (step q i) u)
+    (path : Interleaved j (step q i) s) (arun : a.reset = false) (afire : takeR s a j)
+    (first : a.io_r_bits_last = false) (aok : a.io_r_bits_resp.getLsbD 1 = false)
+    (between : Interleaved j (step s a) t)
+    (brun : b.reset = false) (bfire : takeR t b j)
+    (last : b.io_r_bits_last) (bok : b.io_r_bits_resp.getLsbD 1 = false)
+    (held : AXI.Memory.Held j (step t b) u) (release : releaseID u o j)
+    (mux : AXI.Responses.State) (pins : AXI.Responses.Inputs)
+    (v : pins.mem_resp_valid) (ready : AXI.Responses.mem_resp_ready mux pins)
+    (tag : pins.mem_resp_tag = io_resp_tag u o) (data : pins.mem_resp_data = io_resp_data u o)
+    (err : pins.mem_resp_error = io_resp_error u o)
+    (slot : Slot) (rd : Reading slot) (prior : BitVec 128) :
+    let value := AXI.Responses.resp_data mux pins
+    AXI.Responses.resp_tag mux pins = i.io_tag ∧ AXI.Responses.resp_error mux pins = false ∧
+    (sectorHW prior value 0 1 1 slot.write_op_q slot.payload_q slot.mask_q slot.base_q 0
+       slot.response_q slot.denied_q 0 slot.exclusive_q).1 = b.io_r_bits_data ++ a.io_r_bits_data := by
+  have route := delivered hs run issue heldID release
+  obtain ⟨val, ok⟩ := read_from_issue hs run issue read path arun afire first aok between brun bfire last bok held release
+  obtain ⟨_, slotTag, bits, error, _⟩ := AXI.Responses.return_to_fabric mux pins v ready
+  have io := (sector_io slot prior (AXI.Responses.resp_data mux pins) 1 1 0).1
+  refine ⟨slotTag.trans (tag.trans route), error.trans (err.trans ok), ?_⟩
+  exact io.trans ((if_pos ⟨rfl, rfl, rd.2.2.1⟩).trans (bits.trans (data.trans val)))
+
+-- The write half of the RMW uses the same lane enables and new data
+-- despite arbitrary queue interleavings before either W beat.
+theorem atomic_beats {init current : Slot} (old : BitVec 128)
+    (hw : WriteWindow init
+      (AtomicRTL.modified old init.payload_q init.base_q init.size_q init.atomic_op_q) current)
+    {s t : State} {i : Inputs} {j : ID} (out : Inputs) (hs : AXI.Memory.Safe s)
+    (hr : i.reset = false) (accepted : startID s i j) (path : AXI.Memory.Held j (step s i) t)
+    (write : i.io_wmask ≠ 0#16) (head : t.writes (t.w_head.extractLsb' 0 @ptr@) = j)
+    (port : let pins := sectorHW old 0 0 0 0 current.write_op_q current.payload_q current.mask_q
+                 current.base_q 0 current.response_q current.denied_q 0 current.exclusive_q
+            i.io_wdata = pins.2.1 ∧ i.io_wmask = pins.2.2.1) :
+    let data := AtomicRTL.modified old init.payload_q init.base_q init.size_q init.atomic_op_q
+    io_w_bits_data t out = data.extractLsb' (if t.second then 64 else 0) 64 ∧
+    io_w_bits_strb t out = init.mask_q.extractLsb' (if t.second then 8 else 0) 8 := by
+  obtain ⟨_, beats, strobes⟩ := write_lanes out hs hr accepted path write head
+  obtain ⟨_, _, held, _, wr, val⟩ := window hw
+  obtain ⟨_, _, _, _, _, _, _, mask, _⟩ := held
+  have io := sector_io current old 0 0 0 0
+  rw [port.1, io.2.1, val] at beats
+  rw [port.2, io.2.2.1, if_pos wr, mask] at strobes
+  exact ⟨beats, strobes⟩
+end NativeSystem.FabricRTL

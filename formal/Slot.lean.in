@@ -1,0 +1,23 @@
+namespace FabricRTL
+@definitions@
+
+set_option maxHeartbeats 4000000
+set_option maxRecDepth 4096
+
+-- One arbitrary snoop target and one arbitrary slot. These inputs are cuts
+-- at the crossbar, priority encoder, and vector OR boundaries.
+def Legal (s : Slot) (p : Pins) : Prop :=
+  (p.take = 1 → p.clean_reply = 0 → p.chosen_entry = 1 →
+    (p.continuation = 0 ∧ s.state_q = 0) ∨
+    (p.continuation = 1 ∧ s.state_q = 1 ∧ s.eviction_q = p.is_c)) ∧
+  (p.valid = 1 → p.mem_sel = 1 → s.state_q = 3) ∧
+  (p.selected = 1 → s.state_q = 5 ∨ s.state_q = 6) ∧
+  (p.ack = 1 → s.state_q = 5 ∨ s.state_q = 6 ∨ s.state_q = 7) ∧
+  (s.probes_q = 1 → p.probes_pending = 1) ∧
+  (s.invalidates_q = 1 → p.inv_pending = 1)
+
+def Fresh (p : Pins) : Prop :=
+  p.take = 1 ∧ p.chosen_entry = 1 ∧ p.continuation = 0 ∧ p.clean_reply = 0
+
+
+end FabricRTL

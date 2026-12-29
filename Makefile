@@ -95,7 +95,15 @@ protocol-products: hybrid-tools
 	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/tlc-axi.yaml
 	$(FC) elaborate build/generators/protocols.fcgen --spec examples/products/protocols64.yaml
 
-verify-protocol-adapters: protocol-products
+.PHONY: verify-fabric-proofs
+verify-fabric-proofs:
+	python3 tests/test_fabric_verification.py
+	python3 tests/test_bench_system.py
+	python3 tests/atomic_proof.py
+	python3 tests/axi_proof_rtl.py
+	python3 tests/fabric_proof_rtl.py
+
+verify-protocol-adapters: protocol-products verify-fabric-proofs
 	python3 tests/axi4_tl.py
 	python3 tests/memory_nb.py
 	python3 tests/fabric_nb.py

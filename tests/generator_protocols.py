@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from generator_adapters import FC, ROOT, data, native_system, write
+from generator_adapters import FC, ROOT, check_fabric_proofs, data, native_system, write
 
 ARCHIVE = ROOT / "build/generators/protocols.fcgen"
 PRODUCTS = ROOT / "build/products"
@@ -34,7 +34,7 @@ def public():
         out = PRODUCTS / name
         assert data(out / "product.json")["generator"]["sha256"] == info["sha256"]
         manifest = data(out / "manifest.json")
-        assert manifest["top"] == "NativeSystem" and manifest["lean"] == ["Platform.lean"]
+        check_fabric_proofs(out)
         for f, digest in manifest["sha256"].items():
             assert hashlib.sha256((out / f).read_bytes()).hexdigest() == digest
         fabric = data(out / "fabric.json")

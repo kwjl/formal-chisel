@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 from core_skills import run
-from generator_adapters import HERE, data, ibex, write
+from generator_adapters import HERE, check_fabric_proofs, data, ibex, write
 
 
 def delivery(root, core, desc, *units):
@@ -39,7 +39,7 @@ def check_product(product, families, order, depth):
     sv = (product / "NativeSystem.sv").read_text()
     cfg = data(product / "cde.json")["resolved"]
     params = {p["tileParams"]["tileId"]: p["tileParams"] for p in cfg["tiles"]}
-    assert data(product / "manifest.json")["lean"] == ["Platform.lean"]
+    check_fabric_proofs(product)
     proof = (product / "Platform.lean").read_text()
     for name in ("port_contract", "coherent_clients", "axi_clients", "source_tags", "axi_strobes"):
         assert f"theorem {name}" in proof

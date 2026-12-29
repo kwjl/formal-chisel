@@ -459,15 +459,18 @@ theorem tile_sources : Platform.Separate {width} [(0, {boundary["endSourceId"]})
     return top
 
 
-def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, product=None):
+def _tiles(core, count, product):
     if product:
-        if scala_tile:
-            raise ValueError("Cannot mix a generator library with the JVM frontend")
-        tiles = product.tiles
-    elif core == "mixed":
-        tiles = ["rocket"] * (count - count // 2) + ["boom"] * (count // 2)
-    else:
-        tiles = [core] * count
+        return product.tiles
+    if core == "mixed":
+        return ["rocket"] * (count - count // 2) + ["boom"] * (count // 2)
+    return [core] * count
+
+
+def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, product=None):
+    if product and scala_tile:
+        raise ValueError("Cannot mix a generator library with the JVM frontend")
+    tiles = _tiles(core, count, product)
     assets = product.assets if product else HERE
     write_tree(out, tiles, product.memory if product else 0x10000000,
                product.peripheral if product else None, adapters=product.adapters if product else None)
@@ -696,21 +699,104 @@ theorem addresses_separate : Platform.Separate 32 addresses :=
 """
 
 
-def verify(out, core, count, lean, *, product=None):
-    tiles = product.tiles if product else [core] * count
-    if not product and core == "mixed":
-        tiles = ["rocket"] * (count - count // 2) + ["boom"] * (count // 2)
+FABRIC_PROOFS = {"Atomic.lean", "Directory.lean", "Fabric.lean", "Memory.lean",
+                 "Monitor.lean", "Transaction.lean", "Slot.lean", "Composition.lean"}
+
+
+def _fabric_inputs(folder, tiles, depth, adapters):
+    # The independent transition proofs depend only on these primitives and
+    # the CDE topology. Include the AXI bridge only if instantiated.
+    names = ["NativeFabric.sv", "NativeMemory.sv", "NativeResponses.sv"]
+    if "NativeAXI4TL.sv" in cpu.bridges(adapters):
+        names.append("NativeAXI4TL.sv")
+    return {name: (folder / name).read_bytes() for name in names} | {
+        "fabric.json": json.dumps({"tiles": tiles, "transactions": depth}).encode()
+    }
+
+
+def _linked_fabric(out):
+    bus = json.loads((out / "fabric.json").read_text())
+    if "transactions" not in bus:
+        if (out / "NativeFabric.sv").exists():
+            raise ValueError("Missing transaction depth for NativeFabric")
+        return None
+    inputs = _fabric_inputs(out, bus["tiles"], bus["transactions"], bus.get("adapters", {}))
+    linked = (out / "filelist.f").read_text().splitlines()
+    if (any(linked.count(name) != 1 for name in inputs if name.endswith(".sv")) or
+            ("NativeAXI4TL.sv" in linked) != ("NativeAXI4TL.sv" in inputs)):
+        raise ValueError("Fabric proof inputs must be linked exactly once")
+    return inputs
+
+
+def _prove_fabric(inputs, lean):
+    from fabric_proof import certificates
+
+    # Check a private copy so a parallel wrapper writer cannot race extraction.
+    # No generated certificate or Lean result is reused across builds.
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        for name, data in inputs.items():
+            (folder / name).write_bytes(data)
+        proofs = certificates(folder)
+        if not FABRIC_PROOFS <= proofs.keys():
+            raise ValueError("Missing fabric proof obligations")
+        def check(name):
+            lean(folder, name, proofs[name], module=True)
+
+        # Only the two manager proofs share the Slot definitions. Other
+        # cones can be checked while the common module is being built.
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            common = pool.submit(check, "Slot.lean")
+            jobs = [pool.submit(check, name) for name in
+                    ("Memory.lean", "Directory.lean", "Atomic.lean", "Monitor.lean")]
+            common.result()
+            jobs.extend(pool.submit(check, name) for name in ("Transaction.lean", "Fabric.lean"))
+            for job in jobs:
+                job.result()
+        check("Composition.lean")
+        return {name: (folder / name).read_bytes() for name in proofs}
+
+
+def verified_build(out, core, count, sodor, lean, *, upstream=UPSTREAM, scala_tile=False, product=None):
+    """Check fabric RTL concurrently with both native and reference elaboration."""
+    assets = product.assets if product else HERE
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = None
+        if (product or core in TILE_NAMES or core == "mixed") and (assets / "NativeFabric.sv").is_file():
+            inputs = _fabric_inputs(assets, _tiles(core, count, product), product.transactions if product else 8,
+                                    product.adapters if product else {})
+            pending = inputs, pool.submit(_prove_fabric, inputs, lean)
+        top = build(out, core, count, sodor, upstream=upstream, scala_tile=scala_tile, product=product)
+        verify(out, core, count, lean, product=product, _pending=pending)
+    return top
+
+
+def verify(out, core, count, lean, *, product=None, _pending=None):
+    tiles = _tiles(core, count, product)
     proof = (certificate(out, tiles, product.memory, product.lines, product.order, product.adapters)
              if product else certificate(out, tiles))
     if product and product.peripheral:
         proof += product.proof.removeprefix("import Std")
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        # A separate verify() call always checks fresh RTL, even when the
+        # directory already contains proof files from an earlier publication.
+        if _pending is None:
+            inputs = _linked_fabric(out)
+            if inputs is not None:
+                _pending = inputs, pool.submit(_prove_fabric, inputs, lean)
         job = pool.submit(lean, out, "Platform.lean", proof)
         # Adapter certificates already import the complete linked design
         # to read the actual Moore module types before checking Lean.
         if not product or not product.adapters:
             check_rtl(out, "NativeSystem")
         job.result()
+        if _pending is not None:
+            inputs, checked = _pending
+            proofs = checked.result()
+            if _linked_fabric(out) != inputs:
+                raise ValueError("Linked fabric differs from the Lean proof inputs")
+            for name, data in proofs.items():
+                (out / name).write_bytes(data)
     if core.startswith("sodor"):
         import sodor
         lean(out, "TrapAddress.lean", sodor.proof(out))

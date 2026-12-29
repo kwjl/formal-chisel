@@ -1,0 +1,112 @@
+"""Exercise build/verification scheduling without elaborating a CPU."""
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from threading import Event
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cold/chipyard"))
+import native_system as system
+
+
+class VerificationTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.out = Path(folder.name)
+        self.started = Event()
+        self.checked = []
+
+        def certificates(src):
+            self.checked.append((src / "NativeFabric.sv").read_bytes())
+            self.started.set()
+            return {name: name for name in system.FABRIC_PROOFS}
+
+        def build(out, *args, **kwargs):
+            self.assertTrue(
+                self.started.wait(5), "fabric checks did not overlap elaboration"
+            )
+            inputs = system._fabric_inputs(system.HERE, ["rocket", "boom"], 8, {})
+            for name, data in inputs.items():
+                (out / name).write_bytes(data)
+            files = [name for name in inputs if name.endswith(".sv")]
+            (out / "filelist.f").write_text("\n".join(files) + "\n")
+            return "NativeSystem"
+
+        for target in (
+            patch("fabric_proof.certificates", certificates, create=True),
+            patch.object(system, "certificate", return_value="platform"),
+            patch.object(system, "build", build),
+            patch.object(system, "check_rtl"),
+        ):
+            target.start()
+            self.addCleanup(target.stop)
+
+    @staticmethod
+    def lean(out, name, code, *, module=False):
+        (out / name).write_text(code)
+
+    def test_fresh_checks(self):
+        system.verified_build(self.out, "mixed", 2, {}, self.lean)
+        self.assertEqual(
+            {p.name for p in self.out.glob("*.lean")},
+            system.FABRIC_PROOFS | {"Platform.lean"},
+        )
+        self.assertEqual(len(self.checked), 1)
+        (self.out / "NativeFabric.sv").write_bytes(b"modified")
+        system.verify(self.out, "mixed", 2, self.lean)
+        self.assertEqual(self.checked[1:], [b"modified"])
+
+    def test_changed_while_checking(self):
+        for name, data in (
+            ("NativeMemory.sv", "modified"),
+            (
+                "fabric.json",
+                json.dumps({"tiles": ["boom", "rocket"], "transactions": 8}),
+            ),
+            (
+                "fabric.json",
+                json.dumps({"tiles": ["rocket", "boom"], "transactions": 4}),
+            ),
+            ("filelist.f", "NativeFabric.sv\n"),
+        ):
+
+            def mutate(out, top, name=name, data=data):
+                (out / name).write_text(data)
+
+            with self.subTest(name=name), patch.object(system, "check_rtl", mutate):
+                self.started.clear()
+                with self.assertRaisesRegex(ValueError, "proof inputs"):
+                    system.verified_build(self.out, "mixed", 2, {}, self.lean)
+                self.assertFalse((self.out / "Atomic.lean").exists())
+
+    def test_missing_obligation(self):
+        system.verified_build(self.out, "mixed", 2, {}, self.lean)
+        with (
+            patch("fabric_proof.certificates", return_value={}),
+            self.assertRaisesRegex(ValueError, "Missing fabric proof"),
+        ):
+            system.verify(self.out, "mixed", 2, self.lean)
+
+    def test_failing_obligation(self):
+        def reject(out, name, code, *, module=False):
+            if name == "Monitor.lean":
+                raise RuntimeError("invalid monitor")
+            self.lean(out, name, code)
+
+        with self.assertRaisesRegex(RuntimeError, "invalid monitor"):
+            system.verified_build(self.out, "mixed", 2, {}, reject)
+        self.assertFalse((self.out / "Atomic.lean").exists())
+
+    def test_no_fabric(self):
+        (self.out / "fabric.json").write_text("{}")
+        system.verify(self.out, "boom", 1, self.lean)
+        self.assertFalse(self.checked)
+        self.assertEqual([p.name for p in self.out.glob("*.lean")], ["Platform.lean"])
+
+
+if __name__ == "__main__":
+    unittest.main()

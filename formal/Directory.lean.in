@@ -1,0 +1,116 @@
+namespace Directory
+@cones@
+
+-- State is the projection at a single arbitrary row, together with the
+-- global allocated vector. All inputs to other addresses remain arbitrary.
+structure State where
+  known : BitVec 1
+  tag : BitVec 20
+  owner : BitVec @h@
+  allocated : BitVec @n@
+
+structure Grant where
+  addr : BitVec 32
+  mask : BitVec @n@
+  src : BitVec @h@
+  fresh : BitVec 1
+  grant : BitVec 1
+  invalid : BitVec 1
+
+def installs (p : Grant) : Prop :=
+  p.fresh = 1#1 ∧ p.grant = 1#1 ∧ p.invalid = 0#1
+
+def line (addr : BitVec 32) := addr.extractLsb' 6 26
+def tag (addr : BitVec 32) := addr.extractLsb' 12 20
+def one (h : BitVec @h@) : BitVec @n@ := 1#@n@ <<< h
+
+set_option maxHeartbeats 2000000 in
+theorem accepted_onehot (a c : BitVec @n@)
+    (accepted : (chooseHW a c 0#1).2.2 = 1#1) :
+    (chooseHW a c 0#1).1 = one (chooseHW a c 0#1).2.1 ∧
+    one (chooseHW a c 0#1).2.1 ≠ 0#@n@ := by
+  unfold chooseHW one at *
+  bv_decide
+
+def step (row : BitVec 6) (s : State) (p : Grant) : State :=
+  let v := updateHW row p.addr p.mask p.src p.fresh p.grant p.invalid s.known s.tag s.owner s.allocated
+  ⟨v.1, v.2.1, v.2.2.1, v.2.2.2⟩
+
+theorem step_correct (row : BitVec 6) (s : State) (p : Grant) :
+    let t := step row s p
+    (installs p → t.allocated = s.allocated ||| p.mask ∧
+      (row = indexHW p.addr → t.known = 1#1 ∧ t.tag = tag p.addr ∧ t.owner = p.src) ∧
+      (row ≠ indexHW p.addr → t.known = s.known ∧ t.tag = s.tag ∧ t.owner = s.owner)) ∧
+    (¬installs p → t.known = s.known ∧ t.tag = s.tag ∧ t.owner = s.owner ∧ t.allocated = s.allocated) := by
+  simp only [step, updateHW, indexHW, tag, installs]
+  bv_decide
+
+def tracks (a : BitVec 32) (h : BitVec @h@) (s : State) : Prop :=
+  one h ≠ 0#@n@ ∧ (s.allocated &&& one h) = one h ∧
+  (s.known = 1#1 → s.tag = tag a → s.owner = h)
+
+-- The first step is a valid grant with its actual arbiter outputs.
+-- Subsequent non-reset clocks may write any other line, including a
+-- colliding tag at the same index. No bound on their number is needed.
+inductive SinceGrant (a : BitVec 32) (h : BitVec @h@) : State → Prop
+  | issued (s : State) (p : Grant) (aPool cPool : BitVec @n@)
+      (won : chooseHW aPool cPool 0#1 = (p.mask, p.src, 1#1))
+      (ok : installs p) (same : line p.addr = line a) (client : p.src = h) :
+      SinceGrant a h (step (indexHW a) s p)
+  | next {s : State} (past : SinceGrant a h s) (p : Grant)
+      (other : installs p → line p.addr ≠ line a) :
+      SinceGrant a h (step (indexHW a) s p)
+
+theorem line_fields (a b : BitVec 32) :
+    line a = line b ↔ indexHW a = indexHW b ∧ tag a = tag b := by
+  unfold line indexHW tag
+  bv_decide
+
+theorem tracked {a : BitVec 32} {h : BitVec @h@} {s : State}
+    (past : SinceGrant a h s) : tracks a h s := by
+  induction past with
+  | issued s p aPool cPool won ok same client =>
+    have mask := accepted_onehot aPool cPool (by rw [won])
+    simp only [won, client] at mask
+    obtain ⟨idx, tg⟩ := (line_fields p.addr a).mp same
+    obtain ⟨alloc, hit, _⟩ := (step_correct _ s p).1 ok
+    obtain ⟨_, _, owner⟩ := hit idx.symm
+    refine ⟨mask.2, ?_, fun _ _ => owner.trans client⟩
+    rw [alloc, mask.1]
+    unfold one
+    bv_decide
+  | @next s past p other ih =>
+    obtain ⟨a0, keep, prior⟩ := ih
+    have next := step_correct (indexHW a) s p
+    refine ⟨a0, ?_, ?_⟩
+    · by_cases ok : installs p
+      · rw [(next.1 ok).1]
+        unfold one at *
+        bv_decide
+      · rw [(next.2 ok).2.2.2]
+        exact keep
+    · by_cases ok : installs p
+      · by_cases idx : indexHW a = indexHW p.addr
+        · obtain ⟨_, tg, _⟩ := (next.1 ok).2.1 idx
+          exact fun _ same => False.elim (other ok ((line_fields _ _).mpr ⟨idx.symm, tg.symm.trans same⟩))
+        · obtain ⟨k, t, o⟩ := (next.1 ok).2.2 idx
+          rw [k, t, o]
+          exact prior
+      · obtain ⟨k, t, o, _⟩ := next.2 ok
+        rw [k, t, o]
+        exact prior
+
+def targets (a : BitVec 32) (s : State) :=
+  lookupHW a s.known s.tag s.owner s.allocated
+
+theorem includes_owner {a : BitVec 32} {h : BitVec @h@} {s : State}
+    (past : SinceGrant a h s) (lookup : BitVec 32) (same : line lookup = line a) :
+    indexHW lookup = indexHW a ∧ one h ≠ 0#@n@ ∧
+    (targets lookup s &&& one h) = one h := by
+  obtain ⟨idx, tg⟩ := (line_fields _ _).mp same
+  obtain ⟨nz, alloc, owner⟩ := tracked past
+  refine ⟨idx, nz, ?_⟩
+  unfold targets lookupHW one tag at *
+  bv_decide
+
+end Directory

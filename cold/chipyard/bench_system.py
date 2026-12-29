@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from build import lean, publish
-from native_system import ROOT, build, verify
+from native_system import FABRIC_PROOFS, ROOT, verified_build
 
 sys.path.insert(0, str(ROOT / "cold"))
 import prepare
@@ -53,15 +53,13 @@ def worker(out, scala):
     ready = time.perf_counter()
     rtl = out / "new"
     rtl.mkdir()
-    build(rtl, "boom", 64, {}, upstream=sources, scala_tile=scala)
-    emitted = time.perf_counter()
-    verify(rtl, "boom", 64, lean)
+    verified_build(rtl, "boom", 64, {}, lean, upstream=sources, scala_tile=scala)
     verified = time.perf_counter()
     publish(rtl, out / "result", "boom", 64, "NativeSystem", "native-systems")
 
     (out / "phases.json").write_text(json.dumps({
-        "prepare": ready - start, "generate_and_lower": emitted - ready,
-        "rtl_import_and_lean": verified - emitted, "publish": time.perf_counter() - verified,
+        "prepare": ready - start, "generate_lower_verify": verified - ready,
+        "publish": time.perf_counter() - verified,
     }))
 
 
@@ -90,19 +88,27 @@ def sample(out, mode, archive=None):
                 raise RuntimeError("Cold generator archives differ")
         else:
             shutil.copyfile(out / "cold.fcgen", archive)
-    result = out / "result"
+    digest = system_digest(out / "result")
+    print(f"{mode} {elapsed:.3f} s", flush=True)
+    return elapsed, digest, json.loads((out / "phases.json").read_text())
+
+
+def system_digest(result):
     info = json.loads((result / "manifest.json").read_text())
     # Include every RTL byte, file order, configuration graph, proof, ROM and DTB.
     # Frontend-specific generator reports deliberately have different formats.
+    proofs = sorted(path.name for path in result.glob("*.lean"))
+    if proofs != sorted(info["lean"]) or not (FABRIC_PROOFS | {"Platform.lean"}) <= set(proofs):
+        raise RuntimeError("Incomplete Lean proof set or mismatch with platform manifest")
+    proofs.remove("Platform.lean")  # Preserve the original digest order.
     fingerprint = hashlib.sha256()
     for name in [*info["rtl"], "filelist.f", "bootrom.bin", "fabric.json", "system.dtb",
-                 "system.dts", "Platform.lean"]:
+                 "system.dts", "Platform.lean", *proofs]:
         value = hashlib.sha256((result / name).read_bytes())
         if value.hexdigest() != info["sha256"][name]:
             raise RuntimeError("Manifest does not match " + name)
         fingerprint.update(name.encode() + b"\0" + value.digest())
-    print(f"{mode} {elapsed:.3f} s", flush=True)
-    return elapsed, fingerprint.hexdigest(), json.loads((out / "phases.json").read_text())
+    return fingerprint.hexdigest()
 
 
 def main():
@@ -158,7 +164,8 @@ def compare(args, archive):
                 scope=("Native includes source extraction, fc compile-generator and fc elaborate. "
                        "Scala recompiles and elaborates the tile on the same native platform. "
                        "Reuse runs fc elaborate against the first archive separately after each pair. "
-                       "All include linked import, Lean and publication. Installed compilers excluded."),
+                       "All include linked import, fresh platform and RTL Lean checks and publication. "
+                       "Installed compilers excluded."),
             )
         print(json.dumps(report), flush=True)
         args.out.write_text(json.dumps(report, indent=2) + "\n")

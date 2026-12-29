@@ -450,8 +450,7 @@ def elaborate(archive, spec, dest):
             product = Product(options, assets, out)
             count = len(product.tiles)
             core = product.tiles[0] if len(set(product.tiles)) == 1 else "mixed"
-            top = system.build(out, core, count, {}, product=product)
-            system.verify(out, core, count, lean, product=product)
+            top = system.verified_build(out, core, count, {}, lean, product=product)
         else:
             core, count = top, 0
             emit_module(work, assets, out, top, options)

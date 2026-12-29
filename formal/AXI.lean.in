@@ -1,0 +1,991 @@
+namespace AXI
+
+def testBit {w p : Nat} (x : BitVec w) (j : BitVec p) : Bool := (x >>> j).getLsbD 0
+
+def putBit {w p : Nat} (x : BitVec w) (en : Bool) (j : BitVec p) (d : Bool) : BitVec w :=
+  if en then
+    if d then x ||| (1#w <<< j) else x &&& ~~~(1#w <<< j)
+  else x
+
+def putMem {p w : Nat} (x : BitVec p → BitVec w) (en : Bool) (j : BitVec p) (d : BitVec w)
+    (k : BitVec p) : BitVec w :=
+  if en && (k == j) then d else x k
+
+namespace Memory
+@NativeMemory@
+
+abbrev ID := BitVec @ptr@
+
+-- The hardware has one packed completion and liveness bit per ID.
+@[simp] theorem bit_write (m : BitVec @depth@) (en d : Bool) (j k : ID) :
+    testBit (putBit m en k d) j =
+      (if en && (j == k) then d else testBit m j) := by
+  unfold testBit putBit
+  unfold ID at *
+  bv_decide
+
+theorem fresh (s : State) (i : Inputs) (pushes : push s i) :
+    testBit s.live (slot s i) = false := by
+  unfold push io_ready available at pushes
+  unfold testBit slot available index_of
+  bv_decide
+
+structure Safe (s : State) : Prop where
+  owned : ∀ j : ID, testBit s.done j → testBit s.live j
+  stalled : s.held ≠ 0 → testBit s.done (index_of s.held)
+
+theorem selected (s : State) (i : Inputs) (safe : Safe s) (valid : io_resp_valid s i) :
+    winner s i ≠ 0 ∧ testBit s.done (ret s i) := by
+  have h := safe.stalled
+  unfold io_resp_valid at valid
+  unfold ret winner candidates eligible
+  unfold testBit index_of at h ⊢
+  bv_decide
+
+def takeR (s : State) (i : Inputs) (j : ID) :=
+  i.io_r_valid && match_r s i && (j == r s i)
+
+def takeB (s : State) (i : Inputs) (j : ID) :=
+  i.io_b_valid && match_b s i && (j == b s i)
+
+def releaseID (s : State) (i : Inputs) (j : ID) :=
+  io_resp_valid s i && i.io_resp_ready && (j == ret s i)
+
+def startID (s : State) (i : Inputs) (j : ID) :=
+  push s i && (j == slot s i)
+
+theorem read_guard (s : State) (i : Inputs) (j : ID) (h : takeR s i j) :
+    i.io_r_bits_id = j.setWidth 4 ∧ testBit s.live j ∧ !testBit s.writing j ∧
+    testBit s.addr_sent j ∧ !testBit s.done j := by
+  simp [takeR, match_r] at h
+  rcases h with ⟨⟨_, ⟨⟨⟨⟨a,l⟩,w⟩,ad⟩,d⟩⟩,rfl⟩
+  simp [a,l,w,ad,d]
+
+theorem write_guard (s : State) (i : Inputs) (j : ID) (h : takeB s i j) :
+    i.io_b_bits_id = j.setWidth 4 ∧ testBit s.live j ∧ testBit s.writing j ∧
+    testBit s.addr_sent j ∧ testBit s.data_sent j ∧ !testBit s.done j := by
+  simp [takeB, match_b] at h
+  rcases h with ⟨⟨_, ⟨⟨⟨⟨⟨a,l⟩,w⟩,ad⟩,da⟩,d⟩⟩,rfl⟩
+  simp [a,l,w,ad,da,d]
+
+theorem no_collision (s : State) (i : Inputs) (j : ID) :
+    ¬ (takeR s i j ∧ takeB s i j) := by
+  rintro ⟨hr,hb⟩
+  have w := (read_guard s i j hr).2.2.1
+  simp [(write_guard s i j hb).2.2.1] at w
+
+theorem release_guard (s : State) (i : Inputs) (j : ID) (safe : Safe s) (h : releaseID s i j) :
+    testBit s.done j := by
+  simp [releaseID] at h
+  rw [h.2]
+  exact (selected s i safe h.1.1).2
+
+theorem allocate_guard (s : State) (i : Inputs) (j : ID) (h : startID s i j) :
+    testBit s.live j = false := by
+  simp [startID] at h
+  rw [h.2]
+  exact fresh s i h.1
+
+theorem live_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
+    testBit (step s i).live j =
+      (!releaseID s i j && (startID s i j || testBit s.live j)) := by
+  simp [step, hr, releaseID, startID]
+  bv_decide
+
+theorem done_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
+    testBit (step s i).done j =
+      (!releaseID s i j && (takeB s i j || (takeR s i j && i.io_r_bits_last) || testBit s.done j)) := by
+  simp only [step, hr, releaseID, takeR, takeB, bit_write]
+  bv_decide
+
+theorem reset_safe (s : State) (i : Inputs) (hr : i.reset = true) : Safe (step s i) := by
+  constructor
+  · intro j
+    simp [step, hr]
+  · simp [step, hr]
+
+theorem remains_done (s : State) (i : Inputs) (j : ID) (hr : i.reset = false)
+    (hd : testBit s.done j) (stays : releaseID s i j = false) :
+    testBit (step s i).done j := by
+  rw [done_step s i j hr]
+  simp [stays,hd]
+
+theorem safe_step (s : State) (i : Inputs) (safe : Safe s) : Safe (step s i) := by
+  cases hr : i.reset with
+  | true => exact reset_safe s i hr
+  | false =>
+    constructor
+    · intro j hd
+      rw [done_step s i j hr] at hd
+      rw [live_step s i j hr]
+      simp only [Bool.and_eq_true, Bool.or_eq_true] at hd ⊢
+      refine ⟨hd.1, Or.inr ?_⟩
+      rcases hd.2 with (hb | ⟨hRead,_⟩) | prev
+      · exact (write_guard s i j hb).2.1
+      · exact (read_guard s i j hRead).2.1
+      · exact safe.owned j prev
+    · cases valid : io_resp_valid s i with
+      | false =>
+        rw [show (step s i).held = s.held by simp [step,hr,valid]]
+        exact fun h => remains_done s i _ hr (safe.stalled h) (by simp [releaseID,valid])
+      | true =>
+        cases ready : i.io_resp_ready with
+        | true => simp [step,hr,valid,ready]
+        | false =>
+          rw [show (step s i).held = winner s i by simp [step,hr,valid,ready]]
+          exact fun _ => remains_done s i (ret s i) hr (selected s i safe valid).2
+            (by simp [releaseID,ready])
+
+-- Reachability starts at the first reset edge. Neither initial RAM contents
+-- nor the relative timing of the five independent AXI channels is restricted.
+inductive Reachable : State → Prop
+  | reset (s : State) (i : Inputs) (hr : i.reset = true) : Reachable (step s i)
+  | next (s : State) (i : Inputs) (h : Reachable s) : Reachable (step s i)
+
+theorem reachable_safe {s : State} (h : Reachable s) : Safe s := by
+  induction h with
+  | reset s i hr => exact reset_safe s i hr
+  | next s i _ ih => exact safe_step s i ih
+
+theorem tag_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
+    (step s i).tag j = if startID s i j then i.io_tag else s.tag j := by
+  simp [step,hr,putMem,startID]
+
+theorem tag_captured (s : State) (i : Inputs) (j : ID) (safe : Safe s)
+    (hr : i.reset = false) (a : startID s i j) :
+    testBit (step s i).live j ∧ (step s i).tag j = i.io_tag := by
+  have no : releaseID s i j = false := by
+    apply Bool.eq_false_iff.mpr
+    intro h
+    have live := safe.owned j (release_guard s i j safe h)
+    simp [allocate_guard s i j a] at live
+  rw [live_step s i j hr, tag_step s i j hr]
+  simp [a,no]
+
+theorem no_reuse (s : State) (i : Inputs) (j : ID) (live : testBit s.live j) :
+    startID s i j = false := by
+  apply Bool.eq_false_iff.mpr
+  intro h
+  simp [allocate_guard s i j h] at live
+
+theorem data_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
+    (step s i).low_data j =
+      (if takeR s i j && !testBit s.upper j then i.io_r_bits_data else s.low_data j) ∧
+    (step s i).high_data j =
+      (if takeR s i j && testBit s.upper j then i.io_r_bits_data else s.high_data j) := by
+  by_cases same : j = r s i
+  · subst j
+    simp [step,hr,putMem,takeR]
+  · simp [step,hr,putMem,takeR,same]
+
+theorem upper_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
+    testBit (step s i).upper j =
+      (takeR s i j || (!startID s i j && testBit s.upper j)) := by
+  simp only [step,hr,bit_write,takeR,startID]
+  bv_decide
+
+theorem writing_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
+    testBit (step s i).writing j =
+      (if startID s i j then i.io_wmask != 0 else testBit s.writing j) := by
+  simp [step,hr,startID]
+
+theorem failure_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
+    testBit (step s i).failed j =
+      (if takeB s i j then i.io_b_bits_resp.getLsbD 1
+       else (takeR s i j && (i.io_r_bits_resp.getLsbD 1 || (i.io_r_bits_last != testBit s.upper j))) ||
+            (!startID s i j && testBit s.failed j)) := by
+  by_cases same : j = r s i
+  · subst j
+    simp only [step,hr,bit_write,takeR,takeB,startID]
+    bv_decide
+  · simp only [step,hr,bit_write,takeR,takeB,startID,beq_eq_false_iff_ne.mpr same]
+    bv_decide
+
+-- A finite, arbitrarily long trace with neither reset nor retirement of j.
+-- All other IDs may be allocated, completed and retired in any order.
+inductive Held (j : ID) : State → State → Prop
+  | refl (s : State) : Held j s s
+  | next (s t : State) (i : Inputs) (path : Held j s t) (hr : i.reset = false)
+      (keep : releaseID t i j = false) : Held j s (step t i)
+
+theorem stable_tag {s t : State} {j : ID} (h : Held j s t) (live : testBit s.live j) :
+    testBit t.live j ∧ t.tag j = s.tag j ∧ testBit t.writing j = testBit s.writing j := by
+  induction h with
+  | refl => exact ⟨live,rfl,rfl⟩
+  | next t i _ hr keep ih =>
+    obtain ⟨held,tag,kind⟩ := ih
+    rw [live_step t i j hr, tag_step t i j hr, writing_step t i j hr]
+    simp [no_reuse t i j held,keep,held,tag,kind]
+
+theorem delivered {s t : State} {i o : Inputs} {j : ID} (hs : Safe s) (hr : i.reset = false)
+    (allocate : startID s i j) (hold : Held j (step s i) t) (finish : releaseID t o j) :
+    io_resp_tag t o = i.io_tag := by
+  obtain ⟨live,tag⟩ := tag_captured s i j hs hr allocate
+  have h := stable_tag hold live
+  simp [releaseID] at finish
+  unfold io_resp_tag
+  rw [←finish.2,h.2.1,tag]
+
+theorem released (s : State) (i : Inputs) (j : ID) (hr : i.reset = false)
+    (take : releaseID s i j) :
+    testBit (step s i).live j = false ∧ testBit (step s i).done j = false := by
+  rw [live_step s i j hr, done_step s i j hr]
+  simp [take]
+
+theorem not_released {s : State} {i : Inputs} {j : ID}
+    (hs : Safe s) (pending : testBit s.done j = false) : releaseID s i j = false := by
+  apply Bool.eq_false_iff.mpr
+  intro h
+  have x := release_guard s i j hs h
+  simp [pending] at x
+
+theorem finish_write {s : State} {i : Inputs} {j : ID}
+    (hs : Safe s) (hr : i.reset = false) (take : takeB s i j) :
+    testBit (step s i).done j ∧
+    testBit (step s i).failed j = i.io_b_bits_resp.getLsbD 1 := by
+  have pending := (write_guard s i j take).2.2.2.2.2
+  have stay := not_released (i := i) hs (by simpa using pending)
+  rw [done_step s i j hr, failure_step s i j hr]
+  simp [stay,take]
+
+-- A completed entry cannot be changed by either AXI channel while its
+-- response waits for the platform. This also covers arbitrary manager stalls.
+structure Result (s : State) (j : ID) (tag : BitVec 4) (err write : Bool)
+    (low high : BitVec 64) : Prop where
+  done : testBit s.done j
+  owner : s.tag j = tag
+  status : testBit s.failed j = err
+  kind : testBit s.writing j = write
+  lo : s.low_data j = low
+  hi : s.high_data j = high
+
+theorem result_held {s t : State} {j : ID} {tag : BitVec 4} {err write : Bool}
+    {low high : BitVec 64} (hs : Safe s) (h : Held j s t)
+    (value : Result s j tag err write low high) : Result t j tag err write low high := by
+  suffices Safe t ∧ Result t j tag err write low high from this.2
+  induction h with
+  | refl => exact ⟨hs,value⟩
+  | next t i _ hr keep ih =>
+    obtain ⟨safe,v⟩ := ih
+    have nr : takeR t i j = false := by
+      apply Bool.eq_false_iff.mpr
+      intro h
+      have x := (read_guard t i j h).2.2.2.2
+      simp [v.done] at x
+    have nb : takeB t i j = false := by
+      apply Bool.eq_false_iff.mpr
+      intro h
+      have x := (write_guard t i j h).2.2.2.2.2
+      simp [v.done] at x
+    have na := no_reuse t i j (safe.owned j v.done)
+    refine ⟨safe_step t i safe, remains_done t i j hr v.done keep, ?_, ?_, ?_, ?_, ?_⟩
+    · rw [tag_step t i j hr]
+      simp [na,v.owner]
+    · rw [failure_step t i j hr]
+      simp [nr,nb,na,v.status]
+    · rw [writing_step t i j hr]
+      simp [na,v.kind]
+    · rw [(data_step t i j hr).1]
+      simp [nr,v.lo]
+    · rw [(data_step t i j hr).2]
+      simp [nr,v.hi]
+
+theorem stall_stable (s : State) (i n : Inputs) (hs : Safe s) (valid : io_resp_valid s i)
+    (stall : i.io_resp_ready = false) (hr : n.reset = false) :
+    let t := step s i
+    io_resp_valid t n ∧ io_resp_tag t n = io_resp_tag s i ∧
+    io_resp_data t n = io_resp_data s i ∧ io_resp_error t n = io_resp_error s i := by
+  have run : i.reset = false := by
+    simp [io_resp_valid] at valid
+    exact valid.1
+  obtain ⟨nz,done⟩ := selected s i hs valid
+  have hold : Held (ret s i) s (step s i) :=
+    .next s s i (.refl s) run (by simp [releaseID,stall])
+  have h := result_held hs hold ⟨done,rfl,rfl,rfl,rfl,rfl⟩
+  have filled : (step s i).done ≠ 0 := by
+    intro hzero
+    have hd := h.done
+    rw [hzero] at hd
+    simp [testBit] at hd
+  have held : (step s i).held = winner s i := by simp [step,run,valid,stall]
+  have same : ret (step s i) n = ret s i := by
+    rw [ret,winner,held]
+    have hne : winner s i ≠ 0#@depth@ := nz
+    simp [hne]
+    rfl
+  dsimp only
+  simp [io_resp_valid,hr,io_resp_tag,io_resp_data,io_resp_error,same,
+    h.owner,h.status,h.kind,h.lo,h.hi]
+  exact filled
+
+-- A good first beat owns exactly the low half of its per-ID assembly buffer.
+structure ReadBuffer (s : State) (j : ID) (data : BitVec 64) (firstDone : Bool) : Prop where
+  live : testBit s.live j
+  pending : testBit s.done j = false
+  read : testBit s.writing j = false
+  clean : testBit s.failed j = false
+  upper : testBit s.upper j = firstDone
+  lo : s.low_data j = data
+
+abbrev Half (s : State) (j : ID) (data : BitVec 64) := ReadBuffer s j data true
+
+theorem read_first {s : State} {i : Inputs} {j : ID}
+    (hs : Safe s) (hr : i.reset = false) (take : takeR s i j)
+    (first : testBit s.upper j = false) (clean : testBit s.failed j = false)
+    (last : i.io_r_bits_last = false) (ok : i.io_r_bits_resp.getLsbD 1 = false) :
+    Half (step s i) j i.io_r_bits_data := by
+  obtain ⟨_,live,read,_,pending⟩ := read_guard s i j take
+  have stay := not_released (i := i) (j := j) hs (by simpa using pending)
+  have nb := Bool.eq_false_iff.mpr (fun hb => no_collision s i j ⟨take,hb⟩)
+  have na := no_reuse s i j live
+  simp at read pending
+  constructor
+  · rw [live_step s i j hr]
+    simp [stay,live]
+  · rw [done_step s i j hr]
+    simp [last,nb,pending]
+  · rw [writing_step s i j hr]
+    simp [na,read]
+  · rw [failure_step s i j hr]
+    simp at ok
+    simp [na,nb,first,last,clean,ok]
+  · rw [upper_step s i j hr]
+    simp [take]
+  · rw [(data_step s i j hr).1]
+    simp [take,first]
+
+-- The interval between R beats for one ID can contain arbitrary traffic
+-- on other IDs, including B and R on the same edge.
+inductive Interleaved (j : ID) : State → State → Prop
+  | refl (s : State) : Interleaved j s s
+  | next (s t : State) (i : Inputs) (path : Interleaved j s t) (hr : i.reset = false)
+      (other : takeR t i j = false) : Interleaved j s (step t i)
+
+theorem half_preserved {firstDone : Bool} {s t : State} {j : ID} {data : BitVec 64}
+    (hs : Safe s) (path : Interleaved j s t) (beat : ReadBuffer s j data firstDone) :
+    Safe t ∧ ReadBuffer t j data firstDone := by
+  induction path with
+  | refl => exact ⟨hs,beat⟩
+  | next t i _ hr other ih =>
+    obtain ⟨safe,v⟩ := ih
+    have stay := not_released (i := i) safe v.pending
+    have na := no_reuse t i j v.live
+    have nb : takeB t i j = false := by
+      apply Bool.eq_false_iff.mpr
+      intro h
+      have x := (write_guard t i j h).2.2.1
+      simp [v.read] at x
+    refine ⟨safe_step t i safe, ?_⟩
+    constructor
+    · rw [live_step t i j hr]
+      simp [stay,v.live]
+    · rw [done_step t i j hr]
+      simp [other,nb,v.pending]
+    · rw [writing_step t i j hr]
+      simp [na,v.read]
+    · rw [failure_step t i j hr]
+      simp [na,nb,other,v.clean]
+    · rw [upper_step t i j hr]
+      simp [na,other,v.upper]
+    · rw [(data_step t i j hr).1]
+      simp [other,v.lo]
+
+theorem read_last {s : State} {i : Inputs} {j : ID} {low : BitVec 64}
+    (hs : Safe s) (hr : i.reset = false) (half : Half s j low) (take : takeR s i j)
+    (last : i.io_r_bits_last) (ok : i.io_r_bits_resp.getLsbD 1 = false) :
+    Result (step s i) j (s.tag j) false false low i.io_r_bits_data := by
+  have stay := not_released (i := i) hs half.pending
+  have nb := Bool.eq_false_iff.mpr (fun hb => no_collision s i j ⟨take,hb⟩)
+  have na := no_reuse s i j half.live
+  constructor
+  · rw [done_step s i j hr]
+    simp [stay,take,last]
+  · rw [tag_step s i j hr]
+    simp [na]
+  · rw [failure_step s i j hr]
+    simp at ok
+    simp [na,nb,half.upper,last,half.clean,ok]
+  · rw [writing_step s i j hr]
+    simp [na,half.read]
+  · rw [(data_step s i j hr).1]
+    simp [half.upper,half.lo]
+  · rw [(data_step s i j hr).2]
+    simp [take,half.upper]
+
+theorem assembled {s t u : State} {j : ID} {a b o : Inputs} (hs : Safe s)
+    (arun : a.reset = false) (afire : takeR s a j)
+    (start : testBit s.upper j = false) (clean : testBit s.failed j = false)
+    (first : a.io_r_bits_last = false) (aok : a.io_r_bits_resp.getLsbD 1 = false)
+    (between : Interleaved j (step s a) t)
+    (brun : b.reset = false) (bfire : takeR t b j)
+    (last : b.io_r_bits_last) (bok : b.io_r_bits_resp.getLsbD 1 = false)
+    (held : Held j (step t b) u) (release : releaseID u o j) :
+    io_resp_data u o = (b.io_r_bits_data ++ a.io_r_bits_data) ∧ io_resp_error u o = false := by
+  have lo := read_first hs arun afire start clean first aok
+  obtain ⟨ht,half⟩ := half_preserved (safe_step s a hs) between lo
+  have hi := read_last ht brun half bfire last bok
+  have ready := result_held (safe_step t b ht) held hi
+  simp [releaseID] at release
+  simp [io_resp_data,io_resp_error,←release.2,ready.status,ready.kind,ready.lo,ready.hi]
+
+
+-- A fresh read starts with both completion flags clear. No hidden
+-- well-formed-memory assumption about stale per-ID RAM fields is needed.
+theorem before_first {s t : State} {i : Inputs} {j : ID}
+    (hs : Safe s) (hr : i.reset = false) (a : startID s i j)
+    (read : i.io_wmask = 0#16) (traffic : Interleaved j (step s i) t) :
+    Safe t ∧ ReadBuffer t j (s.low_data j) false := by
+  apply half_preserved (safe_step s i hs) traffic
+  have free := allocate_guard s i j a
+  have nr : takeR s i j = false := by
+    apply Bool.eq_false_iff.mpr
+    intro h
+    have := (read_guard s i j h).2.1
+    simp [free] at this
+  have nb : takeB s i j = false := by
+    apply Bool.eq_false_iff.mpr
+    intro h
+    have := (write_guard s i j h).2.1
+    simp [free] at this
+  have nd : testBit s.done j = false := by
+    apply Bool.eq_false_iff.mpr
+    intro h
+    have := hs.owned j h
+    simp [free] at this
+  refine ⟨(tag_captured s i j hs hr a).1, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [done_step s i j hr]
+    simp [nr,nb,nd]
+  · rw [writing_step s i j hr]
+    simp [a,read]
+  · rw [failure_step s i j hr]
+    simp [nr,nb,a]
+  · rw [upper_step s i j hr]
+    simp [nr,a]
+  · rw [(data_step s i j hr).1]
+    simp [nr]
+
+theorem read_from_issue {q s t u : State} {j : ID} {i a b o : Inputs} (hs : Safe q)
+    (run : i.reset = false) (issue : startID q i j) (read : i.io_wmask = 0#16)
+    (prior : Interleaved j (step q i) s) (arun : a.reset = false) (afire : takeR s a j)
+    (first : a.io_r_bits_last = false) (aok : a.io_r_bits_resp.getLsbD 1 = false)
+    (between : Interleaved j (step s a) t)
+    (brun : b.reset = false) (bfire : takeR t b j)
+    (last : b.io_r_bits_last) (bok : b.io_r_bits_resp.getLsbD 1 = false)
+    (held : Held j (step t b) u) (release : releaseID u o j) :
+    io_resp_data u o = (b.io_r_bits_data ++ a.io_r_bits_data) ∧ io_resp_error u o = false := by
+  obtain ⟨safe, start⟩ := before_first hs run issue read prior
+  exact assembled safe arun afire start.upper start.clean first aok between brun bfire last bok held release
+
+-- The two independent write cursors see the same FIFO, and W advances
+-- by one slot only after both 64-bit transfers have been accepted.
+theorem cursors (s : State) (i : Inputs) (hr : i.reset = false) :
+    let t := step s i
+    t.ar_head = (if io_ar_valid s i && i.io_ar_ready then s.ar_head + 1 else s.ar_head) ∧
+    t.aw_head = (if io_aw_valid s i && i.io_aw_ready then s.aw_head + 1 else s.aw_head) ∧
+    t.w_head = (if io_w_valid s i && i.io_w_ready && s.second then s.w_head + 1 else s.w_head) ∧
+    t.second = (if io_w_valid s i && i.io_w_ready then !s.second else s.second) := by
+  simp [step,hr]
+
+theorem enqueue (s : State) (i : Inputs) (hr : i.reset = false) (accepted : push s i) :
+    let t := step s i
+    if i.io_wmask = 0#16 then
+      t.reads (s.read_tail.extractLsb' 0 @ptr@) = slot s i ∧ t.read_tail = s.read_tail + 1 ∧
+      t.write_tail = s.write_tail
+    else
+      t.writes (s.write_tail.extractLsb' 0 @ptr@) = slot s i ∧ t.write_tail = s.write_tail + 1 ∧
+      t.read_tail = s.read_tail := by
+  by_cases write : i.io_wmask = 0#16 <;> simp [step,putMem,hr,accepted,write]
+
+theorem stable_payload {s t : State} {j : ID} (h : Held j s t) (live : testBit s.live j) :
+    t.sector j = s.sector j ∧ t.payload j = s.payload j ∧ t.mask j = s.mask j := by
+  induction h with
+  | refl => exact ⟨rfl,rfl,rfl⟩
+  | next t i path hr _ ih =>
+    have no := no_reuse t i j (stable_tag path live).1
+    by_cases same : j = slot t i
+    · simp [startID,same] at no
+      simp [step,putMem,no,ih.1,ih.2.1,ih.2.2]
+    · simp [step,putMem,same,ih.1,ih.2.1,ih.2.2]
+
+theorem addresses {s t : State} {i : Inputs} {j : ID} (out : Inputs) (hs : Safe s)
+    (hr : i.reset = false) (accepted : startID s i j) (path : Held j (step s i) t) :
+    let addr := i.io_address.extractLsb' 4 28 ++ 0#4
+    (t.reads (t.ar_head.extractLsb' 0 @ptr@) = j →
+      io_ar_bits_id t out = j.setWidth 4 ∧ io_ar_bits_addr t out = addr) ∧
+    (t.writes (t.aw_head.extractLsb' 0 @ptr@) = j →
+      io_aw_bits_id t out = j.setWidth 4 ∧ io_aw_bits_addr t out = addr) := by
+  have x := (stable_payload path (tag_captured s i j hs hr accepted).1).1
+  simp [startID] at accepted
+  have saved : t.sector j = i.io_address.extractLsb' 4 28 := by
+    rw [x]
+    simp [step,putMem,hr,accepted.1,accepted.2]
+  constructor <;> intro head <;>
+    simp [io_ar_bits_id,io_ar_bits_addr,io_aw_bits_id,io_aw_bits_addr,ar,aw,head,saved]
+
+theorem write_lanes {s t : State} {i : Inputs} {j : ID} (out : Inputs) (hs : Safe s)
+    (hr : i.reset = false) (accepted : startID s i j) (path : Held j (step s i) t)
+    (write : i.io_wmask ≠ 0#16) (head : t.writes (t.w_head.extractLsb' 0 @ptr@) = j) :
+    io_w_bits_last t out = t.second ∧
+    io_w_bits_data t out = i.io_wdata.extractLsb' (if t.second then 64 else 0) 64 ∧
+    io_w_bits_strb t out = i.io_wmask.extractLsb' (if t.second then 8 else 0) 8 := by
+  obtain ⟨_,data,mask⟩ := stable_payload path (tag_captured s i j hs hr accepted).1
+  simp [startID] at accepted
+  rw [accepted.2] at head data mask
+  cases next : t.second <;>
+    simp [io_w_bits_last,io_w_bits_data,io_w_bits_strb,next,w,head,data,mask,
+      step,putMem,hr,accepted.1,write]
+
+
+-- Finite pigeonhole for an array of precisely as many slots as IDs.
+-- Swap the last image with n and restrict the permutation to [0,n).
+private theorem onto (n : Nat) (f : Nat → Nat)
+    (bounded : ∀ i < n, f i < n)
+    (unique : ∀ i < n, ∀ j < n, f i = f j → i = j) (v : Nat) (hv : v < n) :
+    ∃ i, i < n ∧ f i = v := by
+  induction n generalizing f v with
+  | zero => omega
+  | succ n ih =>
+    let g := fun j => if f j = n then f n else f j
+    have notLast (i : Nat) (hi : i < n) : f i ≠ f n :=
+      fun eq => Nat.ne_of_lt hi (unique _ (by omega) _ (by omega) eq)
+    have small (i : Nat) (hi : i < n) : g i < n := by
+      have := bounded i (by omega)
+      have := bounded n (by omega)
+      have := notLast i hi
+      unfold g
+      split <;> omega
+    have inj (i : Nat) (hi : i < n) (j : Nat) (hj : j < n) (eq : g i = g j) : i = j := by
+      apply unique _ (by omega) _ (by omega)
+      have := notLast i hi
+      have := notLast j hj
+      unfold g at eq
+      split at eq <;> split at eq <;> omega
+    by_cases done : f n = v
+    · exact ⟨n, by omega, done⟩
+    by_cases last : v = n
+    · have := bounded n (by omega)
+      obtain ⟨i, hi, eq⟩ := ih g small inj (f n) (by omega)
+      have := notLast i hi
+      unfold g at eq
+      exact ⟨i, by omega, by split at eq <;> omega⟩
+    · obtain ⟨i, hi, eq⟩ := ih g small inj v (by omega)
+      unfold g at eq
+      exact ⟨i, by omega, by split at eq <;> omega⟩
+
+private theorem id_onto (f : ID → ID)
+    (inj : ∀ a b, f a = f b → a = b) (j : ID) : ∃ k, f k = j := by
+  let g := fun i => (f (BitVec.ofNat @ptr@ i)).toNat
+  have unique (a : Nat) (ha : a < 2^@ptr@) (b : Nat) (hb : b < 2^@ptr@) (e : g a = g b) : a = b := by
+    have h := inj (BitVec.ofNat @ptr@ a) (BitVec.ofNat @ptr@ b) (BitVec.eq_of_toNat_eq e)
+    simpa [BitVec.toNat_ofNat,Nat.mod_eq_of_lt ha,Nat.mod_eq_of_lt hb] using congrArg BitVec.toNat h
+  obtain ⟨k, _, eq⟩ := onto (2^@ptr@) g (fun _ _ => BitVec.isLt _) unique j.toNat j.isLt
+  exact ⟨BitVec.ofNat @ptr@ k, BitVec.eq_of_toNat_eq eq⟩
+
+abbrev Cursor := BitVec @cursor@
+structure Ring where
+  head : Cursor
+  tail : Cursor
+  ids : ID → ID
+
+def pos (c : Cursor) := c.extractLsb' 0 @ptr@
+def queued (q : Ring) (k : Cursor) := k - q.head < q.tail - q.head
+def key (q : Ring) (k : Cursor) := q.ids (pos k)
+
+structure Pending (s : State) (write data : Bool) (j : ID) : Prop where
+  live : testBit s.live j
+  kind : testBit s.writing j = write
+  waiting : testBit s.done j = false
+  unsent : testBit (if data then s.data_sent else s.addr_sent) j = false
+
+structure Ordered (s : State) (write data : Bool) (q : Ring) : Prop where
+  size : q.tail - q.head ≤ @depth@#@cursor@
+  pending : ∀ k, queued q k → Pending s write data (key q k)
+  unique : ∀ k l, queued q k → queued q l → key q k = key q l → k = l
+
+theorem space {s : State} {q : Ring} {wr d : Bool} (ok : Ordered s wr d q)
+    (i : Inputs) (accept : push s i) : q.tail - q.head < @depth@#@cursor@ := by
+  apply Classical.byContradiction
+  intro full
+  have cap := ok.size
+  let atSlot := fun x : ID => q.head + x.setWidth @cursor@
+  have all (x : ID) : queued q (atSlot x) := by
+    unfold queued atSlot
+    unfold ID Cursor at *
+    bv_decide
+  have uniq (x y : ID) (same : key q (atSlot x) = key q (atSlot y)) : x = y := by
+    have h := ok.unique _ _ (all x) (all y) same
+    unfold atSlot at h
+    unfold ID Cursor at *
+    bv_decide
+  obtain ⟨x, eq⟩ := id_onto (fun k => key q (atSlot k)) uniq (slot s i)
+  have live := (ok.pending _ (all x)).live
+  rw [eq, fresh s i accept] at live
+  contradiction
+
+def advance (q : Ring) (add pop : Bool) (j : ID) : Ring :=
+  ⟨if pop then q.head + 1 else q.head, if add then q.tail + 1 else q.tail,
+    putMem q.ids add (pos q.tail) j⟩
+
+-- The pointers carry a wrap bit. Every surviving cursor retains its ID
+-- even across wrap and simultaneous enqueue/dequeue.
+theorem ring_arithmetic (q : Ring) (add pop : Bool) (j : ID)
+    (cap : q.tail - q.head ≤ @depth@#@cursor@)
+    (room : add → q.tail - q.head < @depth@#@cursor@)
+    (nonempty : pop → q.head ≠ q.tail) :
+    let r := advance q add pop j
+    r.tail - r.head ≤ @depth@#@cursor@ ∧
+    ∀ k, queued r k →
+      (add ∧ k = q.tail ∧ key r k = j) ∨
+      (queued q k ∧ (pop → k ≠ q.head) ∧ key r k = key q k) := by
+  simp only [advance,queued,key,putMem,pos]
+  unfold Cursor ID at *
+  constructor
+  · bv_decide
+  · intro k hk
+    bv_decide
+
+theorem advance_ordered {s t : State} {wr d : Bool} {q : Ring} (ok : Ordered s wr d q)
+    (i : Inputs) (add pop : Bool) (nonempty : pop → q.head ≠ q.tail)
+    (accepted : add → push s i)
+    (init : add → Pending t wr d (slot s i))
+    (keep : ∀ k, queued q k → (pop → k ≠ q.head) → Pending t wr d (key q k)) :
+    Ordered t wr d (advance q add pop (slot s i)) := by
+  have room := fun a => space ok i (accepted a)
+  obtain ⟨size, entry⟩ := ring_arithmetic q add pop (slot s i) ok.size room nonempty
+  have free (a : add) (k : Cursor) (hk : queued q k) : slot s i ≠ key q k := by
+    intro eq
+    have h := fresh s i (accepted a)
+    rw [eq, (ok.pending k hk).live] at h
+    contradiction
+  refine ⟨size, ?_, ?_⟩
+  · intro k hk
+    rcases entry k hk with ⟨a, _, e⟩ | ⟨prev,other,e⟩
+    · rw [e]
+      exact init a
+    · rw [e]
+      exact keep k prev other
+  · intro k l hk hl eq
+    rcases entry k hk with ⟨a, tail, ek⟩ | ⟨pk,_,ek⟩ <;>
+      rcases entry l hl with ⟨b, tail', el⟩ | ⟨pl,_,el⟩ <;> rw [ek,el] at eq
+    · exact tail.trans tail'.symm
+    · exact False.elim (free a l pl eq)
+    · exact False.elim (free b k pk eq.symm)
+    · exact ok.unique k l pk pl eq
+
+def readQ (s : State) : Ring := ⟨s.ar_head, s.read_tail, s.reads⟩
+def addrQ (s : State) : Ring := ⟨s.aw_head, s.write_tail, s.writes⟩
+def dataQ (s : State) : Ring := ⟨s.w_head, s.write_tail, s.writes⟩
+def pushR (s : State) (i : Inputs) := push s i && !(i.io_wmask != 0#16)
+def pushW (s : State) (i : Inputs) := push s i && (i.io_wmask != 0#16)
+def popR (s : State) (i : Inputs) := io_ar_valid s i && i.io_ar_ready
+def popA (s : State) (i : Inputs) := io_aw_valid s i && i.io_aw_ready
+def popW (s : State) (i : Inputs) := io_w_valid s i && i.io_w_ready && s.second
+
+theorem rings_step (s : State) (i : Inputs) (hr : i.reset = false) :
+    readQ (step s i) = advance (readQ s) (pushR s i) (popR s i) (slot s i) ∧
+    addrQ (step s i) = advance (addrQ s) (pushW s i) (popA s i) (slot s i) ∧
+    dataQ (step s i) = advance (dataQ s) (pushW s i) (popW s i) (slot s i) := by
+  simp [readQ,addrQ,dataQ,step,advance,pos,pushR,pushW,popR,popA,popW,hr]
+
+structure Rings (s : State) : Prop where
+  reads : Ordered s false false (readQ s)
+  addresses : Ordered s true false (addrQ s)
+  beats : Ordered s true true (dataQ s)
+
+theorem front {s : State} {wr d : Bool} {q : Ring} (ok : Ordered s wr d q)
+    (ne : q.head ≠ q.tail) : Pending s wr d (key q q.head) := by
+  apply ok.pending
+  unfold queued
+  unfold Cursor at *
+  bv_decide
+
+theorem selected_heads {s : State} (i : Inputs) (ok : Rings s) :
+    (io_ar_valid s i → Pending s false false (ar s i)) ∧
+    (io_aw_valid s i → Pending s true false (aw s i)) ∧
+    (io_w_valid s i → Pending s true true (w s i)) := by
+  refine ⟨fun h => front ok.reads ?_, fun h => front ok.addresses ?_, fun h => front ok.beats ?_⟩
+  · simp [io_ar_valid] at h
+    exact h.2
+  · simp [io_aw_valid] at h
+    exact h.2
+  · simp [io_w_valid] at h
+    exact h.2
+
+def marked (s : State) (i : Inputs) (d : Bool) (j : ID) :=
+  if d then popW s i && (j == w s i)
+  else (popR s i && (j == ar s i)) || (popA s i && (j == aw s i))
+
+theorem marks_step (s : State) (i : Inputs) (j : ID) (d : Bool) (hr : i.reset = false) :
+    let t := step s i
+    testBit (if d then t.data_sent else t.addr_sent) j =
+      (marked s i d j || (!startID s i j && testBit (if d then s.data_sent else s.addr_sent) j)) := by
+  cases d <;> simp [step,hr,marked,popR,popA,popW,startID] <;> unfold ID at * <;> bv_decide
+
+theorem queued_new {s : State} {i : Inputs} (ok : Rings s) (safe : Safe s)
+    (hr : i.reset = false) (wr d : Bool) (accept : push s i) (kind : (i.io_wmask != 0#16) = wr) :
+    Pending (step s i) wr d (slot s i) := by
+  let j := slot s i
+  have live : testBit s.live j = false := fresh s i accept
+  have start : startID s i j := by simp [startID,j,accept]
+  have notDone : testBit s.done j = false := by
+    apply Bool.eq_false_iff.mpr
+    intro h
+    have := safe.owned j h
+    simp [live] at this
+  have nr : takeR s i j = false := by
+    apply Bool.eq_false_iff.mpr
+    intro h
+    have := (read_guard s i j h).2.1
+    simp [live] at this
+  have nb : takeB s i j = false := by
+    apply Bool.eq_false_iff.mpr
+    intro h
+    have := (write_guard s i j h).2.1
+    simp [live] at this
+  obtain ⟨reads, addrs, writes⟩ := selected_heads i ok
+  have other (k : ID) (h : testBit s.live k) : j ≠ k := by
+    intro e
+    rw [e,h] at live
+    contradiction
+  have clear : marked s i d j = false := by
+    apply Bool.eq_false_iff.mpr
+    cases d <;> simp [marked,popW,popR,popA]
+    · exact ⟨fun a _ => other _ (reads a).live, fun a _ => other _ (addrs a).live⟩
+    · exact fun a _ _ => other _ (writes a).live
+  refine ⟨(tag_captured s i j safe hr start).1, ?_, ?_, ?_⟩
+  · rw [writing_step s i j hr]
+    simp [start,kind]
+  · rw [done_step s i j hr]
+    simp [notDone,nr,nb]
+  · rw [marks_step s i j d hr]
+    simp [start,clear]
+
+theorem pending_keep {s : State} {i : Inputs} {wr d : Bool} {j : ID}
+    (safe : Safe s) (hr : i.reset = false) (p : Pending s wr d j) (mode : d → wr)
+    (no : marked s i d j = false) : Pending (step s i) wr d j := by
+  have nr : takeR s i j = false := by
+    apply Bool.eq_false_iff.mpr
+    intro h
+    obtain ⟨_,_,kind,addr,_⟩ := read_guard s i j h
+    have unsent := p.unsent
+    cases e : d
+    · simp [e,addr] at unsent
+    · simp [p.kind,mode e] at kind
+  have nb : takeB s i j = false := by
+    apply Bool.eq_false_iff.mpr
+    intro h
+    obtain ⟨_,_,_,addr,data,_⟩ := write_guard s i j h
+    have unsent := p.unsent
+    cases e : d <;> simp [e,addr,data] at unsent
+  have na := no_reuse s i j p.live
+  have stay := not_released (i := i) safe p.waiting
+  constructor
+  · rw [live_step s i j hr]
+    simp [stay,p.live]
+  · rw [writing_step s i j hr]
+    simp [na,p.kind]
+  · rw [done_step s i j hr]
+    simp [nr,nb,p.waiting]
+  · rw [marks_step s i j d hr]
+    simp [no,na,p.unsent]
+
+theorem behind {s : State} {q : Ring} {wr d pop : Bool} {k : Cursor}
+    (ok : Ordered s wr d q) (queuedK : queued q k) (other : pop → k ≠ q.head)
+    (ne : q.head ≠ q.tail) (taken : pop) : key q k ≠ key q q.head := by
+  have h : queued q q.head := by
+    unfold queued
+    unfold Cursor at *
+    bv_decide
+  exact fun eq => other taken (ok.unique _ _ queuedK h eq)
+
+theorem rings_keep (s : State) (i : Inputs) (safe : Safe s) (hr : i.reset = false)
+    (ok : Rings s) : Rings (step s i) := by
+  obtain ⟨read,addr,data⟩ := rings_step s i hr
+  obtain ⟨reads,addrs,_⟩ := selected_heads i ok
+  have rne : popR s i → s.ar_head ≠ s.read_tail := by simp [popR,io_ar_valid]; exact fun _ ne _ => ne
+  have ane : popA s i → s.aw_head ≠ s.write_tail := by simp [popA,io_aw_valid]; exact fun _ ne _ => ne
+  have dne : popW s i → s.w_head ≠ s.write_tail := by simp [popW,io_w_valid]; exact fun _ ne _ _ => ne
+  have ra : pushR s i → push s i := fun a => (Bool.and_eq_true_iff.mp a).1
+  have wa : pushW s i → push s i := fun a => (Bool.and_eq_true_iff.mp a).1
+  have newW (d : Bool) (a : pushW s i) :=
+    queued_new ok safe hr true d (wa a) (Bool.and_eq_true_iff.mp a).2
+  constructor
+  · rw [read]
+    refine advance_ordered ok.reads i _ _ rne ra ?_ ?_
+    · intro a
+      exact queued_new ok safe hr false false (ra a) (by simpa using (Bool.and_eq_true_iff.mp a).2)
+    · intro k hk other
+      have p := ok.reads.pending k hk
+      refine pending_keep safe hr p (by simp) ?_
+      apply Bool.eq_false_iff.mpr
+      intro m
+      simp [marked] at m
+      rcases m with ⟨taken,eq⟩ | ⟨taken,eq⟩
+      · exact behind ok.reads hk other (rne taken) taken eq
+      · have h := p.kind
+        rw [eq,(addrs (Bool.and_eq_true_iff.mp taken).1).kind] at h
+        contradiction
+  · rw [addr]
+    refine advance_ordered ok.addresses i _ _ ane wa (newW false) ?_
+    intro k hk other
+    have p := ok.addresses.pending k hk
+    refine pending_keep safe hr p (by simp) ?_
+    apply Bool.eq_false_iff.mpr
+    intro m
+    simp [marked] at m
+    rcases m with ⟨taken,eq⟩ | ⟨taken,eq⟩
+    · have h := p.kind
+      rw [eq,(reads (Bool.and_eq_true_iff.mp taken).1).kind] at h
+      contradiction
+    · exact behind ok.addresses hk other (ane taken) taken eq
+  · rw [data]
+    refine advance_ordered ok.beats i _ _ dne wa (newW true) ?_
+    intro k hk other
+    refine pending_keep safe hr (ok.beats.pending k hk) (by simp) ?_
+    apply Bool.eq_false_iff.mpr
+    intro m
+    simp [marked] at m
+    exact behind ok.beats hk other (dne m.1) m.1 m.2
+
+theorem ordered_empty (s : State) (wr d : Bool) (q : Ring) (empty : q.head = q.tail) :
+    Ordered s wr d q := by
+  have no (k : Cursor) : ¬queued q k := by
+    unfold queued
+    unfold Cursor at *
+    bv_decide
+  refine ⟨?_, fun k h => False.elim (no k h), fun k _ h => False.elim (no k h)⟩
+  unfold Cursor at *
+  bv_decide
+
+theorem reachable_rings {s : State} (h : Reachable s) : Rings s := by
+  have reset (t : State) (i : Inputs) (hr : i.reset = true) : Rings (step t i) := by
+    constructor <;> apply ordered_empty <;> simp [readQ,addrQ,dataQ,step,hr]
+  induction h with
+  | reset t i hr => exact reset t i hr
+  | next t i path ih =>
+    cases hr : i.reset
+    · exact rings_keep t i (reachable_safe path) hr ih
+    · exact reset t i hr
+
+theorem same_front {s : State} {q : Ring} {wr d : Bool} {i : Inputs}
+    (ok : Ordered s wr d q) (add pop : Bool) (accept : add → push s i)
+    (valid : q.head ≠ q.tail) (held : pop = false) :
+    let r := advance q add pop (slot s i)
+    r.head ≠ r.tail ∧ key r r.head = key q q.head := by
+  have cap := ok.size
+  have room := fun a => space ok i (accept a)
+  simp only [advance,held,key,pos,putMem]
+  unfold Cursor ID at *
+  bv_decide
+
+-- A stalled beat or a first transfer keeps exactly this W entry at the
+-- head. A manager push (including a write) and any other channel may fire.
+theorem write_pair {s : State} (i n : Inputs) (path : Reachable s)
+    (valid : io_w_valid s i) (nr : n.reset = false) (hold : popW s i = false) :
+    let t := step s i
+    io_w_valid t n ∧ w t n = w s i ∧ t.payload (w t n) = s.payload (w s i) ∧
+    t.mask (w t n) = s.mask (w s i) ∧
+    io_w_bits_last t n = (if i.io_w_ready then true else io_w_bits_last s i) := by
+  have ok := reachable_rings path
+  have head := (selected_heads i ok).2.2 valid
+  have v := valid
+  simp [io_w_valid] at v
+  have stay := not_released (i := i) (reachable_safe path) head.waiting
+  have fed : Held (w s i) s (step s i) := .next _ _ _ (.refl _) v.1 stay
+  obtain ⟨_, payload, mask⟩ := stable_payload fed head.live
+  have keep := same_front ok.beats (pushW s i) (popW s i)
+    (fun a => (Bool.and_eq_true_iff.mp a).1) v.2 hold
+  rw [← (rings_step s i v.1).2.2] at keep
+  have same : w (step s i) n = w s i := keep.2
+  have live : (step s i).w_head ≠ (step s i).write_tail := keep.1
+  dsimp only
+  rw [same,payload,mask]
+  refine ⟨by simp [io_w_valid,nr,live], rfl, rfl, rfl, ?_⟩
+  unfold io_w_bits_last
+  rw [(cursors s i v.1).2.2.2]
+  cases ready : i.io_w_ready
+  · simp
+  · simp [popW,ready,valid] at hold
+    simp [valid,hold]
+
+end Memory
+
+namespace Responses
+@NativeResponses@
+
+theorem bit_write (m : BitVec 16) (en d : Bool) (j k : BitVec 4) :
+    testBit (putBit m en k d) j =
+      (if en && (j == k) then d else testBit m j) := by
+  unfold testBit putBit
+  bv_decide
+
+def store (i : Inputs) : Bool := !i.reset && i.valid && i.ready && i.mem_valid
+
+theorem accepted (s : State) (i : Inputs) (h : store i) :
+    (step s i).sector i.tag = i.address.extractLsb' 4 28 ∧
+    testBit (step s i).reading i.tag = decide (i.wmask = 0) := by
+  simp [store] at h
+  obtain ⟨⟨⟨hr,v⟩,a⟩,m⟩ := h
+  simp [step,putMem,bit_write,hr,v,a,m]
+  rfl
+
+-- The fabric keeps a request tag reserved until completion. Arbitrary local
+-- hits and RAM accesses on other tags cannot clobber the saved sector.
+theorem retained (s : State) (tag : BitVec 4) (trace : List Inputs)
+    (hold : ∀ k ∈ trace, store k → k.tag ≠ tag) :
+    (trace.foldl step s).sector tag = s.sector tag ∧
+    testBit (trace.foldl step s).reading tag = testBit s.reading tag := by
+  induction trace generalizing s with
+  | nil => exact ⟨rfl,rfl⟩
+  | cons i is ih =>
+    have no : ((!i.reset) && (i.valid && i.ready) && i.mem_valid && (tag == i.tag)) = false := by
+      apply Bool.eq_false_iff.mpr
+      intro h
+      simp [Bool.and_assoc] at h
+      obtain ⟨hr,v,a,m,eq⟩ := h
+      exact hold i (by simp) (by simp [store,hr,v,a,m]) eq.symm
+    simp only [List.foldl_cons]
+    obtain ⟨a,b⟩ := ih (step s i) (fun k hk => hold k (List.mem_cons_of_mem i hk))
+    rw [a,b]
+    simp only [step,putMem,bit_write,no]
+    simp
+
+theorem return_to_fabric (s : State) (i : Inputs)
+    (h : i.mem_resp_valid) (ready : mem_resp_ready s i) :
+    resp_valid s i ∧ resp_tag s i = i.mem_resp_tag ∧ resp_data s i = i.mem_resp_data ∧
+    resp_error s i = i.mem_resp_error ∧
+    refill_valid s i = (!i.mem_resp_error && testBit s.reading i.mem_resp_tag) := by
+  have ok := ready
+  simp [mem_resp_ready] at ok
+  simp [resp_valid,resp_tag,resp_data,resp_error,refill_valid,ok.1,ok.2,h,ready]
+
+theorem tagged_refill (s : State) (issue response : Inputs) (trace : List Inputs)
+    (sent : store issue) (hold : ∀ k ∈ trace, store k → k.tag ≠ issue.tag)
+    (matchTag : response.mem_resp_tag = issue.tag) :
+    let t := trace.foldl step (step s issue)
+    refill_address t response = (issue.address.extractLsb' 4 28 ++ 0#4) ∧
+    (refill_valid t response ↔ response.mem_resp_valid ∧ mem_resp_ready t response ∧
+       response.mem_resp_error = false ∧ issue.wmask = 0) := by
+  obtain ⟨a,b⟩ := accepted s issue sent
+  obtain ⟨c,d⟩ := retained (step s issue) issue.tag trace hold
+  dsimp only
+  simp [refill_address,refill_valid,matchTag,c,d,a,b,and_assoc]
+
+theorem local_hit (s : State) (i n : Inputs) (hr : i.reset = false) (nr : n.reset = false)
+    (v : i.valid) (a : i.ready) (hit : i.mem_valid = false) :
+    resp_valid (step s i) n ∧ resp_tag (step s i) n = i.tag ∧
+    resp_data (step s i) n = i.rdata ∧ resp_error (step s i) n = i.error ∧
+    mem_resp_ready (step s i) n = false ∧ refill_valid (step s i) n = false := by
+  simp [resp_valid,resp_tag,resp_data,resp_error,refill_valid,mem_resp_ready,step,hr,nr,v,a,hit]
+
+-- The top gates ready with !pause. A simultaneous local and RAM reply
+-- therefore leaves the RAM channel ready on the next non-reset clock.
+theorem collision (s : State) (i n : Inputs) (hit : s.local_valid) (ram : i.mem_resp_valid)
+    (gated : pause s i → i.ready = false) (nr : n.reset = false) :
+    pause s i ∧ mem_resp_ready s i = false ∧ mem_resp_ready (step s i) n := by
+  have p : pause s i := by simp [pause,hit,ram]
+  cases hr : i.reset <;> simp [p,mem_resp_ready,step,gated p,nr,hit,hr]
+
+end Responses
+
+end AXI

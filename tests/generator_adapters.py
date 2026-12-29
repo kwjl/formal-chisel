@@ -30,6 +30,24 @@ def write(path, obj):
     path.write_text(json.dumps(obj))
 
 
+def check_fabric_proofs(product):
+    manifest = data(product / "manifest.json")
+    assert manifest["top"] == "NativeSystem"
+    assert {"Platform.lean", "Directory.lean", "Fabric.lean", "Monitor.lean",
+            "Transaction.lean", "Atomic.lean", "Memory.lean", "Slot.lean", "Composition.lean"} <= set(manifest["lean"])
+    for name in manifest["lean"]:
+        assert hashlib.sha256((product / name).read_bytes()).hexdigest() == manifest["sha256"][name]
+    composition = (product / "Composition.lean").read_text()
+    for name in ("owner_probed", "atomicity", "write_once", "captured_read", "atomic_beats",
+                 "sc_from_history", "no_store"):
+        assert f"theorem {name}" in composition
+    assert not list(product.glob("*.olean"))
+    atomic = (product / "Atomic.lean").read_text()
+    assert "theorem modified_correct" in atomic
+    for name in ("request_correct", "reply_correct"):
+        assert (f"theorem {name}" in atomic) == ("NativeAXI4TL.sv" in manifest["rtl"])
+
+
 def public(root):
     denied = root / "bin"
     denied.mkdir()
@@ -89,7 +107,7 @@ def public(root):
             product,
         )
         m = data(product / "manifest.json")
-        assert m["top"] == "NativeSystem" and m["lean"] == ["Platform.lean"]
+        check_fabric_proofs(product)
         for f, digest in m["sha256"].items():
             assert hashlib.sha256((product / f).read_bytes()).hexdigest() == digest
         fabric = data(product / "fabric.json")
