@@ -70,7 +70,7 @@ private theorem created (a : Address) (w : Write) (h : live a (w.coh ++ w.tag)) 
   unfold live at h
   bv_decide
 
-private theorem origin (e : Event) (a : Address) (r : Row) (k : BitVec 3)
+theorem origin (e : Event) (a : Address) (r : Row) (k : BitVec 3)
     (hit : live a (cell (update e a r) k)) : live a (cell r k) ∨ insert e a := by
   have eq := (metadata_step e.m e.p r (index a) e.ridx e.reset e.rd e.cnt k).2.2.2.2.2.2
   unfold update port at hit

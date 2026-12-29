@@ -109,19 +109,7 @@ private theorem maskBit (v : BitVec @n@) (i : BitVec @h@) :
     BitVec.ofBool ((v >>> i).getLsbD 0) =
       if v &&& Directory.one i = 0#@n@ then 0 else 1 := by
   unfold Directory.one
-  bv_decide
-
-private theorem releaseSource (r : Router) (i : BitVec @h@)
-    (win : BitVec.ofBool ((r.winner.c >>> i).getLsbD 0) = 1) :
-    i = r.choice.2.1 := by
-  have high (v : BitVec @n@) (j : BitVec @h@)
-      (bit : BitVec.ofBool ((v >>> i).getLsbD 0) = 1)
-      (one : v ≠ 0 → v = Directory.one j) : i = j := by
-    unfold Directory.one at one
-    bv_decide
-  apply high _ _ win
-  rw [r.winning.2.2]
-  exact (Directory.accepted_onehot r.aPool r.cPool r.arb.turn).2
+  slot_decide
 
 private theorem hartEq (a b : Client) (eq : BitVec.ofNat @h@ a.val = BitVec.ofNat @h@ b.val) :
     a = b := by
@@ -129,6 +117,17 @@ private theorem hartEq (a b : Client) (eq : BitVec.ofNat @h@ a.val = BitVec.ofNa
   simp only [BitVec.toNat_ofNat] at x
   unfold Client at *
   omega
+
+-- Both A grants and C replies use the same encoded source and
+-- one-hot decoder. Check the selected bit once for both paths.
+theorem winnerSource (f p : Client) (v : BitVec @n@) (win : readBit v f = 1)
+    (one : v ≠ 0 → v = Directory.one (BitVec.ofNat @h@ p.val)) : p = f := by
+  have high (mask : BitVec @n@) (i j : BitVec @h@)
+      (bit : BitVec.ofBool ((mask >>> i).getLsbD 0) = 1)
+      (ok : mask ≠ 0 → mask = Directory.one j) : i = j := by
+    unfold Directory.one at ok
+    slot_decide
+  exact (hartEq f p (high _ _ _ win one)).symm
 
 structure Circuit (ram : AXI.Memory.Trace) where
   route : Nat → Router
@@ -158,7 +157,9 @@ structure Circuit (ram : AXI.Memory.Trace) where
   ingress : Ingress.Run (fun n => (route n).arb) (fun n => (route n).bids)
   routing : ∀ h n, Routed (route n) (observe slots probe invMask h n) (u h n)
   run : ∀ h, Ports.Run (q h) (io h)
-  initial : ∀ h, (q h 0).mem_busy = 0 ∧ (q h 0).d_active_q = 0
+  -- Start on the edge after reset. All scheduler registers, including
+  -- B selection and sent flags, are computed by the port transition.
+  startup : ∀ h, ∃ (s : Ports.State) (p : Ports.Pins), p.reset = 1 ∧ q h 0 = Ports.step s p
   start : ∀ j, (slots 0 j).state_q = 0
   reset : ∀ h n j, (u h n j).reset = 0
   clock : ∀ h n j, observe slots probe invMask h (n+1) j =
@@ -179,6 +180,16 @@ structure Circuit (ram : AXI.Memory.Trace) where
     (cell n) (ram.mux n) (ram.port n) (ram.i n)
   probes : ∀ h n j, (u h n j).probes_pending = 1 ↔ ∃ g, probe g n j = 1
   inv : ∀ h n j, (u h n j).inv_pending = 1 ↔ ∃ g, invMask g n j = 1
+
+theorem Circuit.idle {ram : AXI.Memory.Trace} (c : Circuit ram) (h : Client) (ch : Ports.Channel) :
+    Ports.busy ch (c.q h 0) = 0 := by
+  obtain ⟨s,p,rst,eq⟩ := c.startup h
+  rw [eq]
+  exact Ports.reset_busy ch s p rst
+
+theorem Circuit.initial {ram : AXI.Memory.Trace} (c : Circuit ram) (h : Client) :
+    (c.q h 0).mem_busy = 0 ∧ (c.q h 0).d_active_q = 0 :=
+  ⟨c.idle h .m,c.idle h .d⟩
 
 structure Network where
   ram : AXI.Memory.Trace
@@ -337,17 +348,26 @@ theorem bReq (h : Client) (n : Nat) (j : Id) (ph : (z.x h n j).state_q = 2)
     (bit : (z.x h n j).probes_q = 1) : Ports.pressed (z.io h n).b_req j :=
   (z.trace.nets h n j).b.mpr ((z.gates h n j).2.2.1.mpr ⟨ph,bit⟩)
 
+theorem bRequested (h : Client) (n : Nat) (j : Id) (bid : Ports.pressed (z.io h n).b_req j) :
+    (z.x h n j).state_q = 2 ∧ (z.x h n j).probes_q = 1 :=
+  (z.gates h n j).2.2.1.mp ((z.trace.nets h n j).b.mp bid)
+
 theorem iReq (h : Client) (n : Nat) (j : Id) (ph : (z.x h n j).state_q = 2)
     (bit : (z.x h n j).invalidates_q = 1) : Ports.pressed (z.io h n).i_req j :=
   (z.trace.nets h n j).i.mpr ((z.gates h n j).2.2.2.1.mpr ⟨ph,bit⟩)
+
+theorem cSource (h : Client) (n : Nat) (j : Id) (win : (z.u h n j).cw = 1) :
+    z.trace.src n = h := by
+  have bit := (z.trace.winners h n j).2.symm.trans win
+  apply winnerSource h _ _ bit
+  rw [z.trace.sourceCode,(z.route n).winning.2.2]
+  exact (Directory.accepted_onehot _ _ _).2
 
 theorem bClear (h : Client) (n : Nat) (j : Id) (b : Ports.served .b (z.q h n) (z.io h n) j) :
     (z.u h n j).take = 1 ∧ (z.u h n j).probe_hit = 1 ∧ (z.u h n j).cw = 1 := by
   obtain ⟨⟨act,slot⟩,⟨take,ack,cw,same⟩,ready⟩ := b
   have w := z.trace.nets h n j
-  have win := (z.trace.winners h n j).2.symm.trans (w.winner.trans cw)
-  have source : z.trace.src n = h := hartEq _ _
-    ((z.trace.sourceCode n).trans (releaseSource (z.route n) _ win).symm)
+  have source := z.cSource h n j (w.winner.trans cw)
   have hit := z.trace.probeHit h n j
   rw [source] at hit
   exact ⟨w.take.trans take,hit.trans ((z.fires h n j).1.mpr ⟨ack,same,act,slot,ready⟩),
@@ -481,5 +501,49 @@ theorem port_fair (fair : Fair z) (h : Client) : Ports.Fair (z.q h) (z.io h) := 
   intro t _
   obtain ⟨n,hn,r⟩ := AXI.Memory.unpaused_ready z.ram fair.memory z.link t
   exact ⟨n,hn,z.ready h n r⟩
+
+theorem event_before {a b : Nat} (le : a ≤ b) (P event : Nat → Prop)
+    (start : P a) (step : ∀ n, a ≤ n → n < b → P n → ¬event n → P (n+1))
+    (finish : ¬P b) : ∃ n, a ≤ n ∧ n < b ∧ event n := by
+  apply Classical.byContradiction
+  intro none
+  apply finish
+  suffices ∀ k, a ≤ k → k ≤ b → P k from this b le (by omega)
+  intro k
+  induction k with
+  | zero => intro h _; rw [show 0 = a from by omega]; exact start
+  | succ k ih =>
+    intro h hi
+    by_cases eq : k+1 = a
+    · rwa [eq]
+    · exact step k (by omega) hi (ih (by omega) (by omega)) (fun e => none ⟨k,by omega,hi,e⟩)
+
+def Recall (p : Pins) := p.take = 1 ∧ p.probe_hit = 1 ∧ p.cw = 1
+
+-- Every delivery is preceded by the required owner response and WT
+-- invalidations. This safety lemma needs no progress or readiness premise.
+theorem drained_before (z : Network) (h : Client) (j : Id) (a b : Nat) (le : a ≤ b)
+    (start : (z.x h a j).state_q = 2) (finish : (z.x h b j).state_q ≠ 2) :
+    ((z.x h a j).probes_q = 1 → ∃ n, a ≤ n ∧ n < b ∧ Recall (z.u h n j)) ∧
+    ((z.x h a j).invalidates_q = 1 → ∃ n, a ≤ n ∧ n < b ∧ (z.u h n j).snooped = 1) := by
+  have tr := scheduled z h j
+  have next (n : Nat) (s : (z.x h n j).state_q = 2) :
+      Probes (z.x h n j) (z.u h n j) (z.x h (n+1) j) := by
+    rw [tr.clock]
+    exact (((rules _ _).2 (tr.legal n)).2 (tr.run n)).1 s
+  have bit (v : BitVec 1) (nz : v ≠ 0) : v = 1 := by bv_decide
+  constructor
+  · intro init
+    refine event_before le (fun n => (z.x h n j).state_q = 2 ∧ (z.x h n j).probes_q = 1)
+      _ ⟨start,init⟩ ?_ (fun p => finish p.1)
+    rintro n _ _ ⟨s,p⟩ no
+    obtain ⟨keep,iff⟩ := (next n s).1 p
+    exact ⟨keep,bit _ (fun zero => no (iff.mp zero))⟩
+  · intro init
+    refine event_before le (fun n => (z.x h n j).state_q = 2 ∧ (z.x h n j).invalidates_q = 1)
+      _ ⟨start,init⟩ ?_ (fun p => finish p.1)
+    rintro n _ _ ⟨s,p⟩ no
+    obtain ⟨keep,iff⟩ := (next n s).2.1 p
+    exact ⟨keep,bit _ (fun zero => no (iff.mp zero))⟩
 
 end NativeSystem.FabricRTL

@@ -1,6 +1,7 @@
 import Buffers
 import Replay
 
+noncomputable section
 namespace NativeSystem.Grants
 open Buffers Replay
 set_option maxRecDepth 4096

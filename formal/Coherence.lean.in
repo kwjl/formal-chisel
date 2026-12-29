@@ -8,50 +8,6 @@ namespace NativeSystem.FabricRTL
 set_option maxHeartbeats 4000000
 set_option maxRecDepth 4096
 
-private theorem before {a b : Nat} (le : a ≤ b) (P event : Nat → Prop)
-    (start : P a) (step : ∀ n, a ≤ n → n < b → P n → ¬event n → P (n+1))
-    (finish : ¬P b) : ∃ n, a ≤ n ∧ n < b ∧ event n := by
-  apply Classical.byContradiction
-  intro none
-  apply finish
-  suffices ∀ k, a ≤ k → k ≤ b → P k from this b le (by omega)
-  intro k
-  induction k with
-  | zero => intro h _; rw [show 0 = a from by omega]; exact start
-  | succ k ih =>
-    intro h hi
-    by_cases eq : k+1 = a
-    · rwa [eq]
-    · exact step k (by omega) hi (ih (by omega) (by omega)) (fun e => none ⟨k,by omega,hi,e⟩)
-
-def Recall (p : Pins) := p.take = 1 ∧ p.probe_hit = 1 ∧ p.cw = 1
-
--- Every delivery is preceded by the required owner response and WT
--- invalidations. This safety lemma needs no progress or readiness premise.
-theorem drained_before (z : Network) (h : Client) (j : Id) (a b : Nat) (le : a ≤ b)
-    (start : (z.x h a j).state_q = 2) (finish : (z.x h b j).state_q ≠ 2) :
-    ((z.x h a j).probes_q = 1 → ∃ n, a ≤ n ∧ n < b ∧ Recall (z.u h n j)) ∧
-    ((z.x h a j).invalidates_q = 1 → ∃ n, a ≤ n ∧ n < b ∧ (z.u h n j).snooped = 1) := by
-  have tr := scheduled z h j
-  have next (n : Nat) (s : (z.x h n j).state_q = 2) :
-      Probes (z.x h n j) (z.u h n j) (z.x h (n+1) j) := by
-    rw [tr.clock]
-    exact (((rules _ _).2 (tr.legal n)).2 (tr.run n)).1 s
-  have bit (v : BitVec 1) (nz : v ≠ 0) : v = 1 := by bv_decide
-  constructor
-  · intro init
-    refine before le (fun n => (z.x h n j).state_q = 2 ∧ (z.x h n j).probes_q = 1)
-      _ ⟨start,init⟩ ?_ (fun p => finish p.1)
-    rintro n _ _ ⟨s,p⟩ no
-    obtain ⟨keep,iff⟩ := (next n s).1 p
-    exact ⟨keep,bit _ (fun zero => no (iff.mp zero))⟩
-  · intro init
-    refine before le (fun n => (z.x h n j).state_q = 2 ∧ (z.x h n j).invalidates_q = 1)
-      _ ⟨start,init⟩ ?_ (fun p => finish p.1)
-    rintro n _ _ ⟨s,p⟩ no
-    obtain ⟨keep,iff⟩ := (next n s).2.1 p
-    exact ⟨keep,bit _ (fun zero => no (iff.mp zero))⟩
-
 theorem handoff (z : Network) (fair : Fair z) (h : Client) (j : Id) (t : Nat)
     (s : Nat) (lt : s < t)
     (grant : Directory.installs (allocation (z.route s) (z.u h s j)))
@@ -85,12 +41,12 @@ theorem handoff (z : Network) (fair : Fair z) (h : Client) (j : Id) (t : Nat)
     simp only [idle,done,if_true] at bound
     omega
   have nonzero : (z.x h (t+1) j).state_q ≠ 0 := by simp [grant.1]
-  obtain ⟨e,he,lt,last⟩ := before first
+  obtain ⟨e,he,lt,last⟩ := event_before first
     (fun n => (z.x h n j).state_q ≠ 0 ∧ (z.x h n j).state_q ≠ 7 ∧ (z.x h n j).eviction_q = 0)
     (fun n => LastD (z.x h n j) (z.u h n j)) ⟨nonzero, by simp [grant.1], ev⟩
     (fun n _ _ p no => by dsimp only; rw [tr.clock]; exact ((step n).2 p.1 p.2.2).1 p.2.1 no)
     (fun p => p.1 done)
-  have ack := before first (fun n => (z.x h n j).state_q ≠ 0 ∧ (z.x h n j).eviction_q = 0 ∧
+  have ack := event_before first (fun n => (z.x h n j).state_q ≠ 0 ∧ (z.x h n j).eviction_q = 0 ∧
     (z.x h n j).acquire_q = 1 ∧ (z.x h n j).acked_q = 0) (fun n => (z.u h n j).ack = 1)
     ⟨nonzero,ev,grant.2.1,grant.2.2.1⟩
     (fun n _ _ p no => by dsimp only; rw [tr.clock]; exact ((step n).2 p.1 p.2.1).2 p.2.2.1 p.2.2.2 no)
@@ -252,7 +208,7 @@ private theorem read_from_A_aux (z : Network) (x : Cache.Trace) (bus : z.ram = x
     unfold P
     rw [tr.clock]
     exact ((step n).2 p).2 (fun ⟨v,ready,sel,beat⟩ => no ⟨p,⟨v,ready,sel⟩,beat⟩)
-  obtain ⟨t,after,_,s,fire,beat⟩ := before le P (fun n => P n ∧ issue n) init next
+  obtain ⟨t,after,_,s,fire,beat⟩ := event_before le P (fun n => P n ∧ issue n) init next
     (fun q => ((step r).2 q).1 idle)
   obtain ⟨addr,ev,wr,op,resp,ok,_⟩ := s
   have loc := z.address h t j fire
@@ -324,7 +280,7 @@ private theorem write_from_C_aux (z : Network) (x : Cache.Trace) (bus : z.ram = 
     · rw [eq]
       exact next n (p n lo (by omega)) (fun e => no ⟨p,e.2⟩)
     · exact p m hm (by omega)
-  obtain ⟨t,gt,_,held,fire,beat⟩ := before le Q (fun n => Q n ∧ sent n) first
+  obtain ⟨t,gt,_,held,fire,beat⟩ := event_before le Q (fun n => Q n ∧ sent n) first
     keep (fun q => ((step r).2 (q r le (by omega)).1).1 idle)
   obtain ⟨wr,cell⟩ := held t gt (by omega)
   obtain ⟨value,bytes,loc⟩ := z.out h t j fire

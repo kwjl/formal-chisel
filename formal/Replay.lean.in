@@ -18,6 +18,20 @@ def safe (s : MState) (i : MInputs) :=
   owner s ∧ (quiet s → i._rpq_io_empty = 1) ∧
     (i._rpq_io_deq_valid = 1 → writes i._rpq_io_deq_bits_uop_mem_cmd → intent s.req_uop_mem_cmd)
 
+-- The request retains the line throughout the refill / replay interval.
+-- State 14 is the first point that can hand off an E acknowledgement.
+def active (s : MState) := 3 ≤ s.state ∧ s.state ≤ 13
+def localHit (s : MState) (i : MInputs) :=
+  s.state = 0 ∧ i.io_req_pri_val = 1 ∧ i.io_req_tag_match = 1 ∧ i.io_req_old_meta_coh_state ≠ 0
+
+def movement (s : MState) (i : MInputs) (n : MState) (o : MOutputs) :=
+    (o.finish = 1 → s.state = 14) ∧
+    (s.state = 2 ∨ active s → o.n_req_addr = i.req_addr) ∧
+    (active n →
+      (active s ∧ (12 ≤ s.state → 12 ≤ n.state)) ∨
+      (s.state = 2 ∧ o.done = 1 ∧ i.io_mem_grant_valid = 1) ∨
+      (localHit s i ∧ n.state = 12 ∧ o.n_req_addr = i.io_req_addr))
+
 -- Check reset and steady-state behavior together, sharing one translation
 -- of the MSHR register equations and their bit-vector decision problem.
 def obligations (s : MState) (i : MInputs) :=
@@ -32,13 +46,14 @@ def obligations (s : MState) (i : MInputs) :=
     (o.store = 1 → o.hit = 1 ∧ 2 ≤ s.new_coh_state) ∧
     (2 ≤ n.new_coh_state → 2 ≤ s.new_coh_state ∨ o.done = 1 ∨
       (s.state = 0 ∧ i.io_req_pri_val = 1 ∧ i.io_req_tag_match = 1 ∧
-       2 ≤ i.io_req_old_meta_coh_state))
+       2 ≤ i.io_req_old_meta_coh_state)) ∧
+    movement s i n o
 
 theorem control (s : MState) (i : MInputs) :
     (i.reset = 1 → (mStep s i).state = 0) ∧
     (safe s i → i.reset = 0 → (i.io_mem_grant_valid = 1 → i.io_mem_grant_bits_param = 0) →
       obligations s i) := by
-  dsimp only [obligations, safe, owner, quiet, intent, writes, mStep, mOut]
+  dsimp only [obligations, movement, localHit, active, safe, owner, quiet, intent, writes, mStep, mOut]
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 -- The circular queue contains 15 entries, plus the output register.
@@ -191,6 +206,7 @@ theorem authority (x : Nat → Cycle) (w : ∀ t, wired (x t))
     | zero => exact initialized _ _ (w 0) (d 0) rst
     | succ n ih => exact step _ _ ih (w _) (d _) (run n) (grant _)
   rw [(d (t+1)).1]
-  exact ((control (x (t+1)).m (x (t+1)).i).2 (current _ (ok t) (w _)) (run t) (grant _)).2.2.2.2
+  have h := ((control (x (t+1)).m (x (t+1)).i).2 (current _ (ok t) (w _)) (run t) (grant _)).2.2.2.2
+  exact ⟨h.1,h.2.1,h.2.2.1⟩
 
 end NativeSystem.Replay

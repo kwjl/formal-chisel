@@ -27,7 +27,7 @@ def check(n: int, tmp: Path):
     print(result.splitlines()[0])
 
 
-def handoff(out, bus, bounds):
+def handoff(out, bus, bounds, bench="chipyard_coherence_boot.sv"):
     import native_system as system
 
     bus["transactions"] = 8
@@ -35,7 +35,7 @@ def handoff(out, bus, bounds):
     subprocess.run(["iverilog", "-g2012", "-s", "test", "-DRANDOMIZE_REG_INIT",
                     "-DRANDOMIZE_MEM_INIT", "-DRANDOM=32'h0", "-o", "pair",
                     *(system.TILE_NAMES[k] + ".sv" for k in bounds), "NativeFabric.sv",
-                    ROOT / "tests/chipyard_coherence_boot.sv"], cwd=out, check=True)
+                    ROOT / "tests" / bench], cwd=out, check=True)
     result = subprocess.run(["vvp", "pair"], cwd=out, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, timeout=120)
     passed = [line for line in result.stdout.splitlines() if line.startswith("PASS handoff")]
@@ -59,6 +59,8 @@ def homogeneous(tmp: Path, kind: str):
         bounds = system.compile_tile(kind, 2, work, out, system.UPSTREAM, False, profile="icarus")
         bus = system.negotiate(out, [kind] * 2, [bounds["endSourceId"]] * 2)
     handoff(out, bus, {kind: bounds})
+    if kind == "boom":
+        handoff(out, bus, {kind: bounds}, "boom_competing.sv")
     return bounds
 
 
@@ -81,10 +83,14 @@ def boot(tmp: Path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--boot", action="store_true", help="also compile and simulate CPU pairs")
+    simulations = parser.add_mutually_exclusive_group()
+    simulations.add_argument("--boot", action="store_true", help="also compile and simulate CPU pairs")
+    simulations.add_argument("--boom", action="store_true", help="also simulate both Large BOOM v4 handoffs")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         for harts in (1, 2, 3, 64):
             check(harts, Path(tmp))
         if args.boot:
             boot(Path(tmp))
+        if args.boom:
+            homogeneous(Path(tmp), "boom")

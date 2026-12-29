@@ -1,0 +1,474 @@
+import Std
+namespace NativeSystem.Hazard
+set_option maxHeartbeats 2000000
+set_option maxRecDepth 4096
+@logic@
+abbrev SetId := BitVec 6
+abbrev Lane := BitVec 2
+abbrev Bank := Lane → HState
+
+def sameSet (k : SetId) (s : HState) := s.req_addr.extractLsb' 6 6 = k
+
+-- Receipt of a GrantData for the 64-byte AcquireBlock. A hart may be
+-- stalled at any beat. The counter, completion and grantack are flops.
+def Grant (s : HState) (i : HInputs) :=
+  s.state = 2 → i.io_mem_grant_valid = 1 →
+    i.io_mem_grant_bits_opcode = 5 ∧ i.io_mem_grant_bits_size = 6
+
+def legal (s : HState) :=
+  s.state ≤ 15 ∧ (14 ≤ s.state → s.finish_to_prefetch = 0) ∧
+  (s.r_counter ≠ 0 → s.state = 2 ∧ s.grant_had_data = 1) ∧
+  (s.state = 3 → s.grantack_valid = 1)
+
+-- Includes an acquire in flight, responses still arriving, and a
+-- completed grant waiting in meta-read for this probe to finish.
+def held (k : SetId) (s : HState) :=
+  sameSet k s → s.state ≤ 3 ∨ (s.state = 4 ∧ s.grantack_valid = 1) ∨ 14 ≤ s.state
+
+def fired (s : HState) (i : HInputs) := (hOut s i).write = 1 ∧ i.io_meta_write_ready = 1
+
+theorem advance (s : HState) (i : HInputs) (k : SetId) :
+    let n := hStep s i
+    (i.reset = 1 → legal n) ∧
+    (i.reset = 0 → Grant s i → legal s →
+      legal n ∧
+      (held k s → i.io_prober_state_valid = 1 →
+        i.io_prober_state_bits.extractLsb' 6 6 = k →
+        (i.io_req_pri_val = 1 → i.io_req_addr.extractLsb' 6 6 ≠ k) →
+        held k n) ∧
+      (fired s i → sameSet k s → sameSet k n ∧ n.meta_hazard = 1 ∧
+        (n.state = 9 ∨ n.state = 14)) ∧
+      (sameSet k s → s.meta_hazard = 1 → (s.state = 9 ∨ s.state = 14) →
+        sameSet k n ∧ n.meta_hazard = 2 ∧ n.state ≠ 0)) := by
+  dsimp only [legal, held, sameSet, fired, Grant, hStep, hOut]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+inductive Reachable : HState → Prop
+  | reset (s : HState) (i : HInputs) (rst : i.reset = 1) : Reachable (hStep s i)
+  | tick {s : HState} (prev : Reachable s) (i : HInputs) (rst : i.reset = 0)
+      (grant : Grant s i) : Reachable (hStep s i)
+
+theorem Reachable.valid {s : HState} (reachable : Reachable s) : legal s := by
+  induction reachable with
+  | reset s i rst => exact (advance s i 0).1 rst
+  | tick _ i rst grant ih => exact ((advance _ i 0).2 rst grant ih).1
+
+def enabled (s : HState) (i : HInputs) (k : SetId) :=
+  (hOut s i).valid = 1 → (hOut s i).idx = k → (hOut s i).ready = 1
+
+theorem permit (s : HState) (i : HInputs) (k : SetId) (ready : enabled s i k) :
+    held k s ∧ (sameSet k s → s.state ≠ 0 → s.meta_hazard = 0) := by
+  dsimp only [enabled, hOut] at ready
+  dsimp only [held, sameSet]
+  bv_decide -structures -fixedInt -enums
+
+theorem excludes (s : HState) (i : HInputs) (k : SetId) (h : held k s) (hit : sameSet k s) :
+    s.state ≠ 7 ∧ s.state ≠ 11 ∧ s.state ≠ 12 ∧ s.state ≠ 13 ∧ (hOut s i).write = 0 := by
+  have q := h hit
+  dsimp only [hOut]
+  bv_decide -structures -fixedInt -enums
+
+-- A store to this row at either preceding edge would veto this lookup.
+theorem before_read (x : HState) (a b c : HInputs) (k : SetId)
+    (valid : legal x) (ra : a.reset = 0) (rb : b.reset = 0)
+    (ga : Grant x a) (gb : Grant (hStep x a) b)
+    (ready : enabled (hStep (hStep x a) b) c k) :
+    ¬(fired x a ∧ sameSet k x) ∧ ¬(fired (hStep x a) b ∧ sameSet k (hStep x a)) := by
+  obtain ⟨next,_,wa,_⟩ := (advance x a k).2 ra ga valid
+  obtain ⟨_,_,wb,hold⟩ := (advance _ b k).2 rb gb next
+  have gate := (permit _ _ _ ready).2
+  constructor
+  · rintro ⟨go,hit⟩
+    obtain ⟨p,h,q⟩ := wa go hit
+    obtain ⟨j,m,ne⟩ := hold p h q
+    exact absurd (m.symm.trans (gate j ne)) (by decide)
+  · rintro ⟨go,hit⟩
+    obtain ⟨p,h,q⟩ := wb go hit
+    have ne : (hStep (hStep x a) b).state ≠ 0 := by
+      rcases q with q|q <;> rw [q] <;> decide
+    exact absurd (h.symm.trans (gate p ne)) (by decide)
+
+structure Stage where
+  kind : BitVec 3
+  valid : BitVec 1
+  addr : BitVec 40
+  hit : BitVec 1
+  victim : BitVec 1
+  wb : BitVec 1
+  exception : BitVec 1
+  ldq : BitVec 1
+  cmd : BitVec 5
+  alloc : BitVec 2
+  sdq : BitVec 1
+
+-- The request's S1 address, S1 nack and S2 request fields come from
+-- adjacent clock edges. A probe at S2 can never allocate on that edge.
+def launch (d : Stage) (idx : SetId) (ready : BitVec 1) :=
+  requestHW d.kind d.valid d.addr idx ready d.hit d.victim d.wb d.exception d.ldq d.cmd
+
+theorem suppress (d : Stage) (idx : SetId) (ready : BitVec 1) :
+    let r := launch d idx ready
+    r.2.1 = d.addr ∧
+    (d.kind = 1 → d.valid = 1 → r.1 = 1 ∧ r.2.2 = 0) ∧
+    (ready = 0 → d.addr.extractLsb' 6 6 = idx → r.2.2 = 0) := by
+  dsimp only [launch, requestHW]
+  bv_decide -structures -fixedInt -enums
+
+abbrev Bids := BitVec 1 × BitVec 1 × BitVec 1 × BitVec 1 × BitVec 1
+def file (req : BitVec 1) (addr : BitVec 40) (probe : BitVec 1) (slot : Lane) (sdq : BitVec 1)
+    (o : Lane → HOutputs) :=
+  fileHW req addr probe slot sdq
+    (o 0).valid (o 0).idx (o 0).ready (o 1).valid (o 1).idx (o 1).ready
+    (o 2).valid (o 2).idx (o 2).ready (o 3).valid (o 3).idx (o 3).ready
+
+def pri (f : Bids) (j : Lane) :=
+  if j = 0 then f.2.1 else if j = 1 then f.2.2.1 else if j = 2 then f.2.2.2.1 else f.2.2.2.2
+
+theorem interlock (req : BitVec 1) (addr : BitVec 40) (probe : BitVec 1) (slot : Lane)
+    (sdq : BitVec 1) (o : Lane → HOutputs) (j : Lane) :
+    let b := file req addr probe slot sdq o
+    (b.1 = 1 → probe = 1 → (o j).valid = 1 → (o j).idx = addr.extractLsb' 6 6 →
+      (o j).ready = 1) ∧
+    (pri b j = 1 → req = 1 ∧ j = slot ∧
+      ((o j).valid = 1 → (o j).idx ≠ addr.extractLsb' 6 6)) := by
+  have idx : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 := by bv_decide
+  dsimp only [file, fileHW, pri]
+  rcases idx with h|h|h|h <;> rw [h] <;> bv_decide -structures -fixedInt -enums
+
+-- S0 issue, S1 probe comparison and S2 gates. Keep each cycle's kill
+-- sources independent. The tag match is unrestricted, including old hits
+-- already in the pipeline when the probe takes the port.
+structure Access where
+  issue : BitVec 1
+  enabled : BitVec 1
+  reset : BitVec 1
+  replay : BitVec 1
+  wb : BitVec 1
+  probe : BitVec 1
+  miss : BitVec 1
+  mispredict : BitVec 16
+  mask : BitVec 16
+  ex0 : BitVec 1
+  ld0 : BitVec 1
+  fault0 : BitVec 1
+  st0 : BitVec 1
+  reissue : BitVec 5
+  prev : BitVec 1
+  kill : BitVec 1
+  mispredict1 : BitVec 16
+  mask1 : BitVec 16
+  ex1 : BitVec 1
+  ld1 : BitVec 1
+  fault1 : BitVec 1
+  st1 : BitVec 1
+  addr : BitVec 40
+  hit : BitVec 1
+  victim : BitVec 1
+  conflict : BitVec 1
+  ready : BitVec 1
+  scFail : BitVec 1
+  ex2 : BitVec 1
+  ld2 : BitVec 1
+  cmd : BitVec 5
+
+def first (d : Access) :=
+  firstHW d.issue d.enabled d.reset d.replay d.wb d.probe d.miss
+    d.mispredict d.mask d.ex0 d.ld0 d.fault0 d.st0 d.reissue d.prev
+
+def kind (d : Access) := (first d).2.1
+
+def gates (d : Access) (idx : SetId) (rdy : BitVec 1) :=
+  let x := first d
+  let y := secondHW x.1 x.2.1 x.2.2 d.kill d.mispredict1 d.mask1
+    d.ex1 d.ld1 d.fault1 d.st1 d.addr idx rdy
+  accessHW y.1 y.2.1 y.2.2.1 y.2.2.2.1 y.2.2.2.2.1 y.2.2.2.2.2
+    d.hit d.victim d.conflict d.ready d.scFail d.ex2 d.ld2 d.cmd
+
+theorem gated (d : Access) (idx : SetId) (same : d.addr.extractLsb' 6 6 = idx)
+    (ordinary : kind d = 4) :
+    gates d idx 0 = (0#1,0#1,0#1,0#1) := by
+  dsimp only [kind,first,firstHW] at ordinary
+  simp only [gates,first,firstHW,secondHW,accessHW,Prod.mk.injEq]
+  bv_decide -structures -fixedInt -enums
+
+end NativeSystem.Hazard
+-- module Hazard
+import HazardBits
+import Private
+namespace NativeSystem.Hazard
+open Probe Permission Private
+set_option maxHeartbeats 1500000
+set_option maxRecDepth 4096
+-- One cycle in the four-MSHR file, the probe unit and the tag array.
+-- Coh and way are arbitrary. A competing writer cannot invalidate the
+-- argument by selecting any particular coherence state or way mask.
+structure Frame where
+  x : Bank
+  d : Lane → HInputs
+  stage : Stage
+  prevIdx : SetId
+  prevReady : BitVec 1
+  coh : Lane → BitVec 2
+  way : Lane → BitVec 8
+  rd : BitVec 1
+  ridx : SetId
+  cnt : BitVec 7
+
+def Frame.req (f : Frame) := launch f.stage f.prevIdx f.prevReady
+def Frame.bids (f : Frame) :=
+  file f.req.2.2 f.req.2.1 f.req.1 f.stage.alloc f.stage.sdq (fun j => hOut (f.x j) (f.d j))
+
+def Frame.writer (f : Frame) (j : Lane) : Write :=
+  let x := f.x j
+  let w := installHW x.state (f.coh j) x.req_addr (f.way j)
+  ⟨w.1,w.2.1,w.2.2.1,w.2.2.2.1,w.2.2.2.2⟩
+
+def select (a b c d : Write) (r : BitVec 1) :=
+  selectHW a.valid a.idx a.way a.coh a.tag b.valid b.idx b.way b.coh b.tag
+    c.valid c.idx c.way c.coh c.tag d.valid d.idx d.way d.coh d.tag r
+
+def Frame.bus (f : Frame) := select (f.writer 0) (f.writer 1) (f.writer 2)
+  (f.writer 3) (BitVec.ofBool (f.cnt.getLsbD 6))
+
+def Frame.win (f : Frame) : Write :=
+  let w := f.bus.2.2.2.2
+  ⟨w.1,w.2.1,w.2.2.1,w.2.2.2.1,w.2.2.2.2⟩
+
+def Frame.writeReady (f : Frame) (j : Lane) :=
+  if j = 0 then f.bus.1 else if j = 1 then f.bus.2.1 else
+  if j = 2 then f.bus.2.2.1 else f.bus.2.2.2.1
+
+def Frame.event (f : Frame) (p : PState) (i : PInputs) :=
+  probeEvent p i f.win f.rd f.ridx f.cnt
+
+structure Nets (f : Frame) (p : PState) (i : PInputs) : Prop where
+  reset : ∀ j, (f.d j).reset = i.reset
+  ready : i.io_mshr_rdy = f.bids.1
+  allocate : ∀ j, (f.d j).io_req_pri_val = pri f.bids j
+  addr : ∀ j, (f.d j).io_req_addr = f.req.2.1
+  busy : ∀ j, (f.d j).io_prober_state_valid = (pOut p i).io_state_valid
+  bits : ∀ j, (f.d j).io_prober_state_bits = (pOut p i).io_state_bits
+  write : ∀ j, (f.d j).io_meta_write_ready = f.writeReady j
+
+-- Edge 0 is the successful S2 probe lookup. Edge n+1 is the first
+-- accepted probe metadata write or a no-copy ProbeAck. The stream can
+-- contain any number of grants, stalls, refills and other-set writes.
+structure Window (a : Address) (row old : Row) where
+  n : Nat
+  frames : Nat → Frame
+  p : Nat → PState
+  i : Nat → PInputs
+  meta : Nat → Row
+  r : BitVec 8
+  wb : BitVec 8
+  m : BitVec 8
+  addr : (p 0).req_address = a
+  capN : cap (p 0)
+  lookup : looked (p 0) (i 0)
+  stage : (frames 0).stage.kind = 1 ∧ (frames 0).stage.valid = 1 ∧
+    (frames 0).stage.addr.extractLsb' 6 6 = index a
+  first : p 1 = pStep (p 0) (sample (p 0) (i 0) row r wb m)
+  clock : ∀ t, p (t+2) = pStep (p (t+1)) (i (t+1))
+  running : ∀ t, (i t).reset = 0
+  active : ∀ t, t < n → ¬Probe.revoke (p (t+1)) (i (t+1)) ∧
+    ¬(ack (p (t+1)) (i (t+1)) ∧ (p (t+1)).way_en = 0)
+  closed : Probe.revoke (p (n+1)) (i (n+1)) ∨
+    (ack (p (n+1)) (i (n+1)) ∧ (p (n+1)).way_en = 0)
+  reachable : ∀ j, Reachable ((frames 0).x j)
+  nets : ∀ t, t ≤ n+1 → Nets (frames t) (p t) (i t)
+  stageIdx : ∀ t, t ≤ n → (frames (t+1)).prevIdx = (pOut (p t) (i t)).io_meta_write_bits_idx
+  stageReady : ∀ t, t ≤ n → (frames (t+1)).prevReady = (pOut (p t) (i t)).io_req_ready
+  advance : ∀ t, t ≤ n → ∀ j, (frames (t+1)).x j = hStep ((frames t).x j) ((frames t).d j)
+  beats : ∀ t, t ≤ n → ∀ j, Grant ((frames t).x j) ((frames t).d j)
+  initialRow : meta 0 = row
+  finalRow : meta (n+1) = old
+  update : ∀ t, t ≤ n → meta (t+1) = Private.update ((frames t).event (p t) (i t)) a (meta t)
+  accept : ∀ t, t ≤ n+1 → (i t).io_meta_write_ready =
+    (port ((frames t).event (p t) (i t)) a (meta t)).2.2.1
+
+variable {a : Address} {row old : Row} (w : Window a row old)
+def Window.initial := (w.frames 0).x
+def Window.after :=
+  Private.update ((w.frames (w.n+1)).event (w.p (w.n+1)) (w.i (w.n+1))) a old
+
+private theorem prober (p : PState) (i : PInputs) (active : p.state ≠ 0) :
+    let o := pOut p i
+    o.io_state_valid = 1 ∧ o.io_state_bits.extractLsb' 6 6 = index p.req_address ∧
+    o.io_meta_write_bits_idx = index p.req_address ∧ o.io_req_ready = 0 := by
+  dsimp only [pOut,index]
+  bv_decide -structures -fixedInt -enums
+
+private theorem retained (t : Nat) (lt : t ≤ w.n+1) :
+    (w.p t).req_address = a ∧ cap (w.p t) ∧ (w.p t).state ≠ 0 := by
+  cases t with
+  | zero => exact ⟨w.addr,w.capN,by rw [w.lookup.1]; decide⟩
+  | succ t =>
+    have start := captured (w.p 0) (w.i 0) row w.r w.wb w.m w.lookup (w.running 0)
+    dsimp only at start
+    rw [←w.first] at start
+    obtain ⟨state,orig,_⟩ := start
+    have firstCap : cap (w.p 1) := ⟨orig.2.2.1.trans w.capN.1,orig.2.2.2.trans w.capN.2⟩
+    obtain ⟨saved,_,_,sent,ph,_⟩ :=
+      history (fun n => w.p (n+1)) (fun n => w.i (n+1)) w.clock (fun n => w.running (n+1))
+        0 t (Nat.zero_le _) ⟨firstCap,state⟩ (fun u _ h => w.active u (by omega))
+    refine ⟨saved.1.trans (orig.1.trans w.addr),ph.1,?_⟩
+    have active (p : PState) (h : phase p sent) : p.state ≠ 0 := by
+      dsimp only [phase,dirty,cap] at h
+      bv_decide -structures -fixedInt -enums
+    exact active _ ph
+
+theorem lookup_ready (j : Lane) :
+    enabled (w.initial j) ((w.frames 0).d j) (index a) := by
+  let f := w.frames 0
+  obtain ⟨k,v,idx⟩ := w.stage
+  have q := suppress f.stage f.prevIdx f.prevReady
+  have sameIdx : f.req.2.1.extractLsb' 6 6 = index a :=
+    (congrArg (fun x : BitVec 40 => x.extractLsb' 6 6) q.1).trans idx
+  have ok : f.bids.1 = 1 := (w.nets 0 (by omega)).ready.symm.trans w.lookup.2.1
+  have gate := interlock f.req.2.2 f.req.2.1 f.req.1 f.stage.alloc f.stage.sdq
+    (fun l => hOut (f.x l) (f.d l)) j
+  exact fun valid hit => gate.1 ok (q.2.1 k v).1 valid (hit.trans sameIdx.symm)
+
+theorem blocked (j : Lane) (hit : (w.initial j).req_addr.extractLsb' 6 6 = index a) :
+    (w.initial j).state ≠ 12 ∧ (w.initial j).state ≠ 13 := by
+  have ready := lookup_ready w j
+  have h := excludes _ ((w.frames 0).d j) _ (permit _ _ _ ready).1 hit
+  exact ⟨h.2.2.1,h.2.2.2.1⟩
+
+private theorem nack (t : Nat) (lt : t ≤ w.n) (j : Lane)
+    (valid : ((w.frames t).d j).io_req_pri_val = 1) :
+    ((w.frames t).d j).io_req_addr.extractLsb' 6 6 ≠ index a := by
+  let f := w.frames t
+  have pins := w.nets t (by omega)
+  have fire : f.req.2.2 = 1 :=
+    ((interlock f.req.2.2 f.req.2.1 f.req.1 f.stage.alloc f.stage.sdq
+      (fun l => hOut (f.x l) (f.d l)) j).2 ((pins.allocate j).symm.trans valid)).1
+  have q := suppress f.stage f.prevIdx f.prevReady
+  rw [pins.addr]
+  intro conflict
+  have sameIdx : f.stage.addr.extractLsb' 6 6 = index a :=
+    (congrArg (fun x : BitVec 40 => x.extractLsb' 6 6) q.1.symm).trans conflict
+  have stopped : f.req.2.2 = 0 := by
+    cases t with
+    | zero => exact (q.2.1 w.stage.1 w.stage.2.1).2
+    | succ t =>
+      obtain ⟨addr,_,busy⟩ := retained w t (by omega)
+      have gate := prober (w.p t) (w.i t) busy
+      exact q.2.2 ((w.stageReady t (by omega)).trans gate.2.2.2)
+        (sameIdx.trans ((w.stageIdx t (by omega)).trans
+          (gate.2.2.1.trans (congrArg index addr))).symm)
+  exact absurd (fire.symm.trans stopped) (by decide)
+
+theorem guarded (t : Nat) (lt : t ≤ w.n+1) (j : Lane) :
+    legal ((w.frames t).x j) ∧ held (index a) ((w.frames t).x j) := by
+  induction t with
+  | zero => exact ⟨(w.reachable j).valid,(permit _ _ _ (lookup_ready w j)).1⟩
+  | succ t ih =>
+    have le : t ≤ w.n := by omega
+    obtain ⟨good,prev⟩ := ih (by omega)
+    have net := w.nets t (by omega)
+    have rst := (net.reset j).trans (w.running t)
+    obtain ⟨next,carry,_⟩ := (advance _ _ (index a)).2 rst (w.beats t le j) good
+    obtain ⟨addr,_,on⟩ := retained w t (by omega)
+    have p := prober (w.p t) (w.i t) on
+    rw [w.advance t le j]
+    refine ⟨next,carry prev ((net.busy j).trans p.1) ?_ (nack w t le j)⟩
+    rw [net.bits,p.2.1,addr]
+
+theorem excluded (t : Nat) (lt : t ≤ w.n+1) (j : Lane)
+    (hit : ((w.frames t).x j).req_addr.extractLsb' 6 6 = index a) :
+    let x := (w.frames t).x j
+    x.state ≠ 7 ∧ x.state ≠ 11 ∧ x.state ≠ 12 ∧ x.state ≠ 13 :=
+  let h := excludes _ ((w.frames t).d j) _ (guarded w t lt j).2 hit
+  ⟨h.1,h.2.1,h.2.2.1,h.2.2.2.1⟩
+
+-- The actual priority arbitration can admit arbitrary competing updates
+-- from the four writers, but no winner can cover this set.
+theorem selected_writer (f : Frame) : ∃ j, f.win = f.writer j := by
+  let a := f.writer 0
+  let b := f.writer 1
+  let c := f.writer 2
+  let d := f.writer 3
+  unfold Frame.win Frame.bus select
+  rw [Permission.priority]
+  by_cases fa : a.valid = 1
+  · rw [if_pos fa]
+    exact ⟨0,rfl⟩
+  rw [if_neg fa]
+  by_cases fb : b.valid = 1
+  · rw [if_pos fb]
+    exact ⟨1,rfl⟩
+  rw [if_neg fb]
+  by_cases fc : c.valid = 1
+  · rw [if_pos fc]
+    exact ⟨2,rfl⟩
+  rw [if_neg fc]
+  exact ⟨3,rfl⟩
+
+theorem conflict (t : Nat) (lt : t ≤ w.n+1) :
+    ¬insert ((w.frames t).event (w.p t) (w.i t)) a := by
+  rintro ⟨_,k,stored|⟨_,stored⟩⟩
+  · have fire : (w.frames t).win.valid = 1 := stored.1
+    have idx : (w.frames t).win.idx = index a := stored.2.1
+    obtain ⟨j,pick⟩ := selected_writer (w.frames t)
+    rw [pick] at fire idx
+    dsimp only [Frame.writer] at fire idx
+    rw [install] at fire idx
+    obtain ⟨not7,_,_,not13⟩ := excluded w t lt j idx
+    simp only [beq_eq_false_iff_ne.mpr not7,beq_eq_false_iff_ne.mpr not13,
+      Bool.or_false] at fire
+    exact absurd fire (by decide)
+  · have cleared := (toN (w.p t) (w.i t) (retained w t lt).2.1).2.2.2.1
+    exact stored.2.2.2.1 cleared
+
+include w in
+theorem no_install : UntilInstall a row old := by
+  have later (t : Nat) (lt : t ≤ w.n+1) : UntilInstall a row (w.meta t) := by
+    induction t with
+    | zero => rw [w.initialRow]; exact .now
+    | succ t ih =>
+      rw [w.update t (by omega)]
+      exact .tick (ih (by omega)) _ (conflict w t (by omega))
+  have h := later (w.n+1) (Nat.le_refl _)
+  rw [w.finalRow] at h
+  exact h
+
+theorem revoke : Covered a 0 w.after := by
+  let f := w.frames (w.n+1)
+  rcases w.closed with done|miss
+  · have accept := w.accept (w.n+1) (Nat.le_refl _)
+    rw [w.finalRow] at accept
+    have ready := accept.symm.trans done.2
+    have later := no_install w
+    unfold Window.after
+    have final := revoke_history (w.p 0) (w.i 0) row old w.r w.wb w.m w.capN w.lookup (w.running 0)
+      (fun t => w.p (t+1)) (fun t => w.i (t+1)) w.first w.clock
+      (fun t => w.running (t+1)) w.n w.active
+    rw [w.addr] at final
+    exact final later f.win f.rd f.ridx f.cnt done.1 ready
+  · have start := captured (w.p 0) (w.i 0) row w.r w.wb w.m w.lookup (w.running 0)
+    dsimp only at start
+    rw [←w.first] at start
+    obtain ⟨state,orig,copies⟩ := start
+    have firstCap : cap (w.p 1) := ⟨orig.2.2.1.trans w.capN.1,orig.2.2.2.trans w.capN.2⟩
+    obtain ⟨_,kept,_⟩ :=
+      history (fun n => w.p (n+1)) (fun n => w.i (n+1)) w.clock (fun n => w.running (n+1))
+        0 w.n (Nat.zero_le _) ⟨firstCap,state⟩ (fun u _ h => w.active u h)
+    have zero : (w.p 1).way_en = 0 := kept.symm.trans miss.2
+    rw [orig.1,w.addr,zero] at copies
+    exact holds copies (.tick (no_install w) _ (conflict w _ (Nat.le_refl _)))
+
+def access (p : PState) (i : PInputs) (d : Access) :=
+  let o := pOut p i
+  gates d o.io_meta_write_bits_idx o.io_req_ready
+
+-- LSU load response, store acknowledgement, S3 write, MSHR request.
+theorem no_read (p : PState) (i : PInputs) (d : Access) (active : p.state ≠ 0)
+    (same : d.addr.extractLsb' 6 6 = index p.req_address) (ordinary : kind d = 4) :
+    access p i d = (0#1,0#1,0#1,0#1) := by
+  have p0 := prober p i active
+  dsimp only [access]
+  rw [p0.2.2.1,p0.2.2.2]
+  exact gated d _ same ordinary
+
+end NativeSystem.Hazard

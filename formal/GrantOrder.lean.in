@@ -1,0 +1,463 @@
+import Network
+import Composition
+import Transfer
+
+namespace NativeSystem.FabricRTL.GrantOrder
+set_option maxHeartbeats 3000000
+set_option maxRecDepth 4096
+
+-- The issue edge is the successful A arbitration, before any data
+-- transfer. Directory admission is tested using its extracted decoder.
+structure Issued (z : Network) (h : Client) (j : Id) (t : Nat) (a : BitVec 32) : Prop where
+  src : z.trace.src t = h
+  addr : line (z.u h t j).addr = line a
+  fresh : Fresh (z.u h t j)
+  install : Directory.installs (allocation (z.route t) (z.u h t j))
+
+def InFlight (z : Network) (h : Client) (j : Id) (t d : Nat) :=
+  t < d ∧ ∀ n, t < n → n ≤ d → (z.x h n j).state_q ≠ 0
+
+-- Any accepted D beat belonging to the transaction. The continuous
+-- interval excludes a later use of the same slot after retirement.
+structure Delivered (z : Network) (h : Client) (j : Id) (t d : Nat) (a : BitVec 32) : Prop where
+  issued : Issued z h j t a
+  active : InFlight z h j t d
+  fire : DFire (z.u h d j)
+
+structure Recalled (z : Network) (h : Client) (j : Id) (n : Nat) (a : BitVec 32) : Prop where
+  event : Recall (z.u h n j)
+  src : z.trace.src n = h
+  addr : line (z.u h n j).addr = line a
+  served : Ports.served .b (z.q h n) (z.io h n) j
+
+variable {z : Network} {h g : Client} {j k : Id} {t u d e : Nat} {a : BitVec 32}
+
+-- Agreement between the directory's admission logic and the selected
+-- slot's acquired and denied registers. This lets the proof change
+-- client projections even when invalidity is computed from raw inputs.
+private theorem valid (r : Router) (s : Slot) (p : Pins)
+    (fresh : Fresh p) (acq : p.is_c = 0) (legal : Legal s p) (rst : p.reset = 0) :
+    Directory.installs (allocation r p) ↔
+      (tick s p).acquire_q = 1 ∧ (tick s p).denied_q = 0 := by
+  have free : s.state_q = 0 := by
+    rcases legal.1 fresh.1 fresh.2.2.2 fresh.2.1 with ⟨_,yes⟩|⟨no,_⟩
+    · exact yes
+    · simp [fresh.2.2.1] at no
+  clear legal
+  unfold Fresh at fresh
+  dsimp only [Directory.installs, allocation, Ports.installHW, tick, slotHW]
+  slot_decide
+
+theorem fields (r : Router) (p : Pins) (ok : Directory.installs (allocation r p)) :
+    p.take = 1 ∧ p.continuation = 0 ∧ p.clean_reply = 0 ∧
+    (p.is_c = 0 ∧ (p.op = 6 ∨ p.op = 7) ∧ p.atomic = 0) ∧
+    p.corrupt = 0 ∧ p.addr.getLsbD 31 = true ∧ p.sz = 6 := by
+  dsimp only [Directory.installs, allocation, Ports.installHW] at ok
+  slot_decide
+
+theorem Issued.entry (old : Issued z h j t a) : (z.route t).entry.1 = j :=
+  ((z.routing h t).selected j).mp old.fresh.2.1
+
+private theorem project (oldFresh : Fresh (z.u h t j))
+    (oldValid : Directory.installs (allocation (z.route t) (z.u h t j)))
+    (oldLine : line (z.u h t j).addr = line a) (f : Client) :
+    line (z.u f t j).addr = line a ∧ Fresh (z.u f t j) ∧
+    Directory.installs (allocation (z.route t) (z.u f t j)) := by
+  obtain ⟨take,c,addr,_,cont⟩ := (z.routing h t).signals j
+  obtain ⟨take',c',addr',_,cont'⟩ := (z.routing f t).signals j
+  have chan := c.symm.trans (installed _ _ oldValid).2
+  have fresh : Fresh (z.u f t j) := by
+    refine ⟨take'.trans (take.symm.trans oldFresh.1),
+      ((z.routing f t).selected j).mpr (((z.routing h t).selected j).mp oldFresh.2.1),
+      cont'.trans (cont.symm.trans oldFresh.2.2.1),?_⟩
+    obtain ⟨same,_,eq,_⟩ := (z.routing f t).decoder j
+    rw [eq]
+    unfold Router.decode
+    rw [chan]
+    simp [Ports.decodeHW]
+  refine ⟨(congrArg line (addr'.trans addr.symm)).trans oldLine,fresh,?_⟩
+  have tr := scheduled z h j
+  have tr' := scheduled z f j
+  have shared := (valid _ _ _ oldFresh (installed _ _ oldValid).2
+    (tr.legal t) (tr.run t)).mp oldValid
+  rw [←tr.clock] at shared
+  apply (valid _ _ _ fresh (c'.trans chan) (tr'.legal t) (tr'.run t)).mpr
+  rw [←tr'.clock]
+  exact shared
+
+private theorem reservation (old : Issued z h j t a) (f : Client) :
+    Grant (z.u f t j) (z.x f (t+1) j) := by
+  obtain ⟨_,fresh,ok⟩ := project old.fresh old.install old.addr f
+  obtain ⟨_,_,_,ha,hv⟩ := fields _ _ ok
+  have tr := scheduled z f j
+  rw [tr.clock]
+  exact (((rules _ _).2 (tr.legal t)).2 (tr.run t)).2.1 fresh ha hv
+
+private theorem locked (old : Issued z h j t a) (held : InFlight z h j t d) :
+    line (z.x h d j).base_q = line a := by
+  have tr := scheduled z h j
+  induction d with
+  | zero => exact absurd held.1 (Nat.not_lt_zero _)
+  | succ n ih =>
+    have fr := frame _ _ (tr.legal n)
+    rw [←tr.clock] at fr
+    by_cases eq : t = n
+    · subst n
+      rcases (tr.legal t).1 old.fresh.1 old.fresh.2.2.2 old.fresh.2.1 with ⟨_,idle⟩|⟨bad,_⟩
+      · rw [(fr.2.1 idle (held.2 _ held.1 (Nat.le_refl _))).2.1]
+        exact old.addr
+      · simp [old.fresh.2.2.1] at bad
+    · have gt := held.1
+      rw [(fr.1 (held.2 n (by omega) (by omega))).1]
+      exact ih ⟨by omega,fun q l r => held.2 q l (by omega)⟩
+
+private theorem conflict (s : Slot) (p : Pins) (a0 : p.is_c = 0)
+    (check : ((p.is_c = 0 ∧ (admissionHW s.state_q s.eviction_q s.base_q p.addr p.addr
+          0 0 0 0 1 1 0 0 1 1 0 0 p.op).1 = 1) ∨
+      (p.is_c = 1 ∧ p.op ≠ 4 ∧ (admissionHW s.state_q s.eviction_q s.base_q p.addr p.addr
+          0 0 0 0 1 1 0 0 1 1 0 0 p.op).2.1 = 1)))
+    (busy : s.state_q ≠ 0) : line p.addr ≠ line s.base_q := by
+  unfold admissionHW at check
+  unfold line
+  slot_decide
+
+theorem no_admission (old : Issued z h j t a) (held : InFlight z h j t d)
+    (fresh : Fresh (z.u g d k)) (acq : (z.u g d k).is_c = 0) :
+    line (z.u g d k).addr ≠ line a := by
+  have guard := (authorized (z.routing g d) k j fresh).2
+  have no := conflict _ _ acq guard (held.2 d held.1 (Nat.le_refl _))
+  exact fun same => no (same.trans (locked old held).symm)
+
+private theorem first (P : Nat → Prop) (lt : t < u) (last : P u) :
+    ∃ r, t < r ∧ r ≤ u ∧ P r ∧ ∀ m, t < m → m < r → ¬P m := by
+  classical
+  obtain ⟨r,gt,low⟩ := minimum (fun m => if P m then m else u+1) (t+1)
+  have le := low u lt
+  rw [if_pos last] at le
+  have ok : P r := by split at le <;> first | assumption | omega
+  rw [if_pos ok] at le
+  refine ⟨r,gt,le,ok,?_⟩
+  intro m l r no
+  have min := low m l
+  rw [if_pos ok,if_pos no] at min
+  omega
+
+open Classical in
+private theorem update (z : Network) (h : Client) (n : Nat) (j : Id) :
+    z.trace.hart (n+1) j = if Fresh (z.u h n j) then z.trace.src n else z.trace.hart n j := by
+  have link := z.routing h n
+  obtain ⟨same,_,eq,_⟩ := link.decoder j
+  obtain ⟨take,_,_,_,cont⟩ := link.signals j
+  have facts := (z.route n).facts (z.trace.slots n j) j 0
+  have iff : ((z.route n).decode (z.trace.slots n j) j 0).2.2.2.2.2.1 = 1 ↔
+      Fresh (z.u h n j) := by
+    unfold Router.decode
+    rw [facts.2.2.2.2.2.1, facts.2.2.2.2.1]
+    unfold Fresh
+    rw [take,cont,eq,link.selected]
+    exact ⟨fun ⟨a,b,c,d⟩ => ⟨a,c,d,b⟩, fun ⟨a,b,c,d⟩ => ⟨a,d,b,c⟩⟩
+  rw [z.trace.ownerClock]
+  by_cases yes : Fresh (z.u h n j)
+  · rw [if_pos yes,if_pos (iff.mpr yes)]
+  · rw [if_neg yes,if_neg (fun h => yes (iff.mp h))]
+
+theorem owner (old : Issued z h j t a) (held : InFlight z h j t d) :
+    z.trace.hart d j = h := by
+  induction d with
+  | zero => exact absurd held.1 (Nat.not_lt_zero _)
+  | succ n ih =>
+    rw [update z h]
+    by_cases eq : t = n
+    · subst n
+      rw [if_pos old.fresh,old.src]
+    have lt : t < n := by have := held.1; omega
+    have no : ¬ Fresh (z.u h n j) := by
+      intro f
+      rcases (scheduled z h j).legal n |>.1 f.1 f.2.2.2 f.2.1 with ⟨_,idle⟩|⟨bad,_⟩
+      · exact held.2 n lt (by omega) idle
+      · simp [f.2.2.1] at bad
+    rw [if_neg no]
+    exact ih ⟨lt,fun m l r => held.2 m l (by omega)⟩
+
+theorem Delivered.port (beat : Delivered z h j t d a) :
+    Ports.selected .d (z.q h d) (z.io h d) j ∧ (z.io h d).d_ready = 1 := by
+  have w := wired z h
+  have own := owner beat.issued beat.active
+  have selected := (w.d_sel d j own (w.gate d j beat.fire.1)).mp beat.fire.1
+  exact ⟨selected,(w.d_ack d j own selected).symm.trans beat.fire.2⟩
+
+structure Retired (z : Network) (h : Client) (j : Id) (t r : Nat) (a : BitVec 32) : Prop where
+  free : (z.x h r j).state_q = 0
+  active : ∀ m, t < m → m < r → (z.x h m j).state_q ≠ 0
+  last : ∃ d, d < r ∧ Delivered z h j t d a ∧ LastD (z.x h d j) (z.u h d j)
+  ack : ∃ e, t < e ∧ e < r ∧ (z.u h e j).ack = 1 ∧ (z.trace.e h e).fire = 1 ∧
+    (z.trace.e h e).bad = 0 ∧ (z.trace.e h e).sink = j.setWidth 4
+
+-- A second winning request for this line forces retirement. In particular
+-- no assumption that a stalled previous owner eventually retires is needed.
+theorem serial (old : Issued z h j t a) (new : Issued z g k u a) (lt : t < u) :
+    ∃ r, t < r ∧ r ≤ u ∧ Retired z h j t r a := by
+  have idle : ∃ r, t < r ∧ r ≤ u ∧ (z.x h r j).state_q = 0 := by
+    apply Classical.byContradiction
+    intro none
+    exact no_admission old ⟨lt,fun m l r zero => none ⟨m,l,r,zero⟩⟩
+      new.fresh (installed _ _ new.install).2 new.addr
+  obtain ⟨x,l,le,idle⟩ := idle
+  obtain ⟨r,gt,upto,free,active⟩ := first (fun m => (z.x h m j).state_q = 0) l idle
+  have tr := scheduled z h j
+  have grant := reservation old h
+  have step (n : Nat) := grant_steps _ _ (tr.legal n) (tr.run n)
+  have ev := (step t).1 old.fresh (installed _ _ old.install).2
+  rw [← tr.clock] at ev
+  have busy : (z.x h (t+1) j).state_q ≠ 0 := by simp [grant.1]
+  refine ⟨r,gt,by omega,free,active,?_,?_⟩
+  · obtain ⟨d,lo,hi,last⟩ := event_before gt
+      (fun n => (z.x h n j).state_q ≠ 0 ∧ (z.x h n j).state_q ≠ 7 ∧ (z.x h n j).eviction_q = 0)
+      (fun n => LastD (z.x h n j) (z.u h n j)) ⟨busy,by simp [grant.1],ev⟩
+      (fun n _ _ p no => by dsimp only; rw [tr.clock]; exact ((step n).2 p.1 p.2.2).1 p.2.1 no)
+      (fun p => p.1 free)
+    exact ⟨d,hi,⟨old,⟨lo,fun m l r => active m l (by omega)⟩,last.1⟩,last⟩
+  · obtain ⟨e,lo,hi,ack⟩ := event_before gt
+      (fun n => (z.x h n j).state_q ≠ 0 ∧ (z.x h n j).eviction_q = 0 ∧
+        (z.x h n j).acquire_q = 1 ∧ (z.x h n j).acked_q = 0)
+      (fun n => (z.u h n j).ack = 1) ⟨busy,ev,grant.2.1,grant.2.2.1⟩
+      (fun n _ _ p no => by dsimp only; rw [tr.clock]; exact ((step n).2 p.1 p.2.1).2 p.2.2.1 p.2.2.2 no)
+      (fun p => p.1 free)
+    have env := z.trace.nets h e j
+    have pin := env.ack.symm.trans ack
+    unfold gateBus at pin
+    rw [owner old ⟨lo,fun m l r => active m l (by omega)⟩] at pin
+    refine ⟨e,lo,hi,ack,?_⟩
+    exact ((Ports.gates _ _ _ _ _ _ _ _ _ _ _ _).2.2.2.2.2.2.2.2.mp pin).2
+
+theorem Delivered.before (beat : Delivered z h j t d a) (new : Issued z g k u a)
+    (lt : t < u) : d < u := by
+  obtain ⟨r,start,le,ret⟩ := serial beat.issued new lt
+  by_cases done : d < u
+  · exact done
+  exact False.elim (beat.active.2 r start (by omega) ret.free)
+
+theorem Delivered.same_hart (old : Delivered z h j t d a) (new : Delivered z g k u d a) :
+    h = g := by
+  by_cases l : t < u
+  · have := old.before new.issued l
+    have := new.active.1
+    omega
+  by_cases r : u < t
+  · have := new.before old.issued r
+    have := old.active.1
+    omega
+  have eq : t = u := by omega
+  subst u
+  exact old.issued.src.symm.trans new.issued.src
+
+private theorem excludes (gnt : Issued z g k u a) (other : h ≠ g) :
+    (z.u h u k).aw = 0 := by
+  have r := (z.route u).winning
+  have want := installed _ _ gnt.install
+  have signal := (z.routing g u).signals k
+  have high := r.2.1.mpr ⟨signal.1.symm.trans want.1,signal.2.1.symm.trans want.2⟩
+  have one := (Directory.accepted_onehot (z.route u).aPool (z.route u).cPool
+    (z.route u).arb.turn).1 high
+  have bit (b : BitVec 1) (no : b ≠ 1) : b = 0 := by decide +revert
+  apply bit
+  intro aw
+  have win := (z.trace.winners h u k).1.symm.trans aw
+  have chosen : z.trace.src u = h := by
+    apply winnerSource h _ _ win
+    intro _
+    rw [z.trace.sourceCode]
+    exact r.1.symm.trans one.1
+  exact other (chosen.symm.trans gnt.src)
+
+private theorem service (sent : Recall (z.u h d k)) :
+    Ports.served .b (z.q h d) (z.io h d) k := by
+  have src := z.cSource h d k sent.2.2
+  have hit := (z.trace.probeHit h d k).symm.trans sent.2.1
+  rw [src] at hit
+  unfold handshake at hit
+  obtain ⟨ack,eq,onB,slot,saw⟩ := (Ports.handshake _ _ _ _ _ _ _ _ _ _ _ _
+    (z.trace.run h d).1).1.mp hit
+  have w := z.trace.nets h d k
+  exact ⟨⟨onB,slot⟩,⟨w.take.symm.trans sent.1,ack,w.winner.symm.trans sent.2.2,eq⟩,saw⟩
+
+private theorem match_line (b : Ports.served .b (z.q h d) (z.io h d) k) :
+    line (z.u h d k).addr = line (z.x h d k).base_q := by
+  have eq := b.2.1.2.2.2
+  rw [z.trace.lineMatch,b.1.2] at eq
+  have one (b : Bool) (yes : BitVec.ofBool b = 1) : b := by cases b <;> simp at yes ⊢
+  rw [((z.routing h d).signals k).2.2.1]
+  exact beq_iff_eq.mp (one _ eq)
+
+private theorem recall (old : Issued z g k u a) (active : InFlight z g k u d)
+    (sent : Recall (z.u h d k)) : Recalled z h k d a := by
+  have done := service sent
+  exact ⟨sent,z.cSource h d k sent.2.2,(match_line done).trans (locked (h := g) old active),done⟩
+
+private def request (z : Network) (h : Client) (n : Nat) :=
+  allocation (z.route n) (z.u h n (z.route n).entry.1)
+
+private def conflictAt (z : Network) (h : Client) (a : BitVec 32) (n : Nat) :=
+  Directory.installs (request z h n) ∧ line (request z h n).addr = line a ∧ h ≠ z.trace.src n
+
+private theorem conflict_issued (ev : conflictAt z h a t) :
+    Issued z (z.trace.src t) (z.route t).entry.1 t a := by
+  let r := z.route t
+  let j := r.entry.1
+  have good : Directory.installs (allocation r (z.u h t j)) := ev.1
+  obtain ⟨take,cont,clean,_⟩ := fields _ _ good
+  have fresh : Fresh (z.u h t j) := ⟨take,((z.routing h t).selected j).mpr rfl,cont,clean⟩
+  have addr : line (z.u h t j).addr = line a := ev.2.1
+  obtain ⟨x,y,z⟩ := project fresh good addr (z.trace.src t)
+  exact ⟨rfl,x,y,z⟩
+
+-- Reacquisition by the same hart refreshes the directory witness. The
+-- interval is otherwise arbitrary, including aliases and unrelated slots.
+private theorem tracking (old : Issued z h j t a) (lt : t < u)
+    (none : ∀ n, t < n → n < u → ¬ conflictAt z h a n) :
+    Directory.SinceGrant a (BitVec.ofNat @h@ h.val) (z.directory u (Directory.indexHW a)) := by
+  induction u with
+  | zero => omega
+  | succ n ih =>
+    by_cases eq : t = n
+    · subst n
+      exact z.prior h j t _ lt old.install old.addr old.src (fun m l r => by omega)
+    have gt : t < n := by omega
+    let r := z.route n
+    let k := r.entry.1
+    by_cases same : Directory.installs (request z h n) ∧ line (request z h n).addr = line a
+    · have src : z.trace.src n = h := by
+        apply Classical.byContradiction
+        exact fun ne => none n gt (by omega) ⟨same.1,same.2,Ne.symm ne⟩
+      exact z.prior h k n _ (Nat.lt_succ_self _) same.1 same.2 src (fun m l r => by omega)
+    · rw [show z.directory (n+1) (Directory.indexHW a) = _ from z.trace.directoryClock h n k _]
+      exact .next (ih gt (fun m l r => none m l (by omega))) _ (fun inst eq => same ⟨inst,eq⟩)
+
+private theorem handover (old : Issued z h j t a) (beat : Delivered z g k u e a)
+    (lt : t < u) (other : h ≠ g) (none : ∀ n, t < n → n < u → ¬ conflictAt z h a n) :
+    ∃ b, u < b ∧ b < e ∧ Recalled z h k b a := by
+  have tr := scheduled z h k
+  have new := beat.issued
+  obtain ⟨same,fresh,inst⟩ := project new.fresh new.install new.addr h
+  obtain ⟨_,_,_,ha,hv⟩ := fields _ _ inst
+  have probes := owner_probed _ _ (tracking old lt none) same (z.targets h u k same)
+    (excludes new other) (tr.legal u) (tr.run u) fresh ha hv
+  rw [←tr.clock] at probes
+  have finish : (z.x h e k).state_q ≠ 2 := by
+    have sel := (z.dGate h g e k).trans beat.fire.1
+    rcases (tr.legal e).2.2.1 sel with eq|eq <;> simp [eq]
+  have ready := (reservation new h).1
+  obtain ⟨b,lo,hi,event⟩ := (drained_before z h k _ _ beat.active.1 ready finish).1 probes
+  exact ⟨b,lo,hi,recall new ⟨lo,fun m l r => beat.active.2 m l (by omega)⟩ event⟩
+
+-- The first different-hart admission after the old transaction may be
+-- neither endpoint. Find its D beat from the next same-line admission
+-- when necessary. That beat cannot fire until the old owner has replied.
+theorem crossing (old : Delivered z h j t d a) (new : Delivered z g k u e a)
+    (other : h ≠ g) (lt : d < e) :
+    ∃ r b i f, d < r ∧ r < b ∧ b < e ∧ h ≠ f ∧ Issued z f i r a ∧ InFlight z f i r b ∧ Recalled z h i b a := by
+  have gt : t < u := by
+    by_cases l : u < t
+    · have := new.before old.issued l
+      have := old.active.1
+      omega
+    by_cases eq : u = t
+    · subst u
+      exact False.elim (other (old.issued.src.symm.trans new.issued.src))
+    omega
+  have final : conflictAt z h a u := by
+    obtain ⟨addr,_,inst⟩ := project new.issued.fresh new.issued.install new.issued.addr h
+    unfold conflictAt request
+    rw [new.issued.entry,new.issued.src]
+    exact ⟨inst,addr,other⟩
+  obtain ⟨r,l,le,event,none⟩ := first (conflictAt z h a) gt final
+  have grant := conflict_issued event
+  have delivered : ∃ m, m ≤ e ∧ Delivered z (z.trace.src r) (z.route r).entry.1 r m a := by
+    by_cases eq : r = u
+    · subst r
+      rw [new.issued.entry,new.issued.src]
+      exact ⟨e,Nat.le_refl _,new⟩
+    obtain ⟨q,_,upper,ret⟩ := serial grant new.issued (by omega)
+    obtain ⟨m,hi,done,_⟩ := ret.last
+    have := new.active.1
+    exact ⟨m,by omega,done⟩
+  obtain ⟨m,hi,beat⟩ := delivered
+  obtain ⟨b,lo,bound,response⟩ := handover old.issued beat l event.2.2 none
+  exact ⟨r,b,_,_,old.before grant l,lo,by omega,event.2.2,grant,
+    ⟨lo,fun n a b => beat.active.2 n a (by omega)⟩,response⟩
+
+-- A B grant remains tied to a pending target until this client's C
+-- reply wins. The scheduler may stay busy for arbitrarily many cycles.
+theorem pending (sel : Ports.selected .b (z.q h d) (z.io h d) j) :
+    (z.x h d j).state_q = 2 ∧ (z.x h d j).probes_q = 1 := by
+  apply Ports.eligible .b (z.trace.run h) (z.trace.idle h .b)
+    (fun n k => (z.x h n k).state_q = 2 ∧ (z.x h n k).probes_q = 1)
+    (z.bRequested h) _ d j sel
+  intro n k _ input no
+  have tr := scheduled z h k
+  obtain ⟨hold,drop⟩ := ((((rules _ _).2 (tr.legal n)).2 (tr.run n)).1 input.1).1 input.2
+  have nz (v : BitVec 1) (off : v ≠ 0) : v = 1 := by decide +revert
+  rw [tr.clock]
+  exact ⟨hold,nz _ (fun low => no (service (drop.mp low)))⟩
+
+structure BFire (z : Network) (h : Client) (j : Id) (n : Nat) (a : BitVec 32) : Prop where
+  selected : Ports.selected .b (z.q h n) (z.io h n) j
+  valid : (Ports.ports (z.q h n) (z.io h n)).2.2.2.2.2.2.2.1 = 1
+  ready : (z.io h n).b_ready = 1
+  addr : line (z.x h n j).base_q = line a
+  target : (z.x h n j).probes_q = 1
+
+private theorem sent_step (q : Ports.State) (i : Ports.Pins)
+    (run : i.reset = 0) (active : (Ports.step q i).b_active_q = 1)
+    (sent : (Ports.step q i).b_sent_q = 1) :
+    q.b_active_q = 1 ∧ (Ports.step q i).b_slot_q = q.b_slot_q ∧
+    (q.b_sent_q = 1 ∨ i.b_ready = 1) := by
+  have prev : q.b_active_q = 1 := by
+    dsimp only [Ports.step, Ports.ports, Ports.portHW] at active sent
+    slot_decide
+  obtain ⟨_,_,_,record,port,_⟩ := (Ports.rules q i 0).2 run
+  exact ⟨prev,(port.1 prev).2.1,(record prev).mp sent⟩
+
+-- Trace b_sent backwards to the actual B handshake. A new admission
+-- uses a FREE slot, so a stale handshake from an older use cannot count.
+theorem Recalled.probed (reply : Recalled z h j d a) (issued : Issued z g j t a) (lt : t < d) :
+    ∃ n, t < n ∧ n ≤ d ∧ BFire z h j n a := by
+  have free : (z.x h t j).state_q = 0 := by
+    have f := issued.fresh
+    rcases (scheduled z g j).legal t |>.1 f.1 f.2.2.2 f.2.1 with ⟨_,idle⟩|⟨bad,_⟩
+    · exact idle
+    · simp [f.2.2.1] at bad
+  suffices ∀ n, t < n → Ports.selected .b (z.q h n) (z.io h n) j →
+      line (z.x h n j).base_q = line a → ((z.q h n).b_sent_q = 1 ∨ (z.io h n).b_ready = 1) →
+      ∃ m, t < m ∧ m ≤ n ∧ BFire z h j m a from
+    this d lt reply.served.1 ((match_line reply.served).symm.trans reply.addr) reply.served.2.2
+  intro n
+  induction n with
+  | zero => intro l; omega
+  | succ n ih =>
+    intro l pick addr seen
+    by_cases sent : (z.q h (n+1)).b_sent_q = 1
+    · obtain ⟨rst,clock⟩ := z.trace.run h n
+      change z.q h (n+1) = _ at clock
+      have act := pick.1
+      have slot := pick.2
+      rw [clock] at act sent slot
+      obtain ⟨busy,hold,earlier⟩ := sent_step _ _ rst act sent
+      have prev : Ports.selected .b (z.q h n) (z.io h n) j := ⟨busy,hold.symm.trans slot⟩
+      have snoop := (pending prev).1
+      have gt : t < n := by
+        by_cases eq : t = n
+        · subst n
+          simp [free] at snoop
+        omega
+      have tr := scheduled z h j
+      have stable := (frame _ _ (tr.legal n)).1 (by simp [snoop])
+      rw [tr.clock,stable.1] at addr
+      obtain ⟨m,lo,hi,event⟩ := ih gt prev addr earlier
+      exact ⟨m,lo,by omega,event⟩
+    have off (v : BitVec 1) (no : v ≠ 1) : v = 0 := by decide +revert
+    have enable := ((Ports.rules (z.q h (n+1)) _ j).2 (z.trace.run h (n+1)).1).1
+    exact ⟨n+1,l,Nat.le_refl _,pick,enable.mpr ⟨pick.1,off _ sent⟩,
+      seen.resolve_left sent,addr,(pending pick).2⟩
+
+end NativeSystem.FabricRTL.GrantOrder

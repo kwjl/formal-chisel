@@ -1,0 +1,196 @@
+import Grants
+import Private
+
+noncomputable section
+namespace NativeSystem.Flights
+open Replay Permission
+set_option maxRecDepth 4096
+set_option maxHeartbeats 1800000
+
+abbrev Address := BitVec 32
+abbrev Lane := BitVec 2
+
+-- One projection per MSHR. The four instances share the same logic.
+-- Time zero is the first normal cycle, after a reset and the tag sweep.
+structure UnitTrace where
+  seed : Grants.State
+  stream : Nat → Grants.Signals
+  addr : ∀ t, (Grants.cycle seed stream (t+2)).i.req_addr =
+    let x := Grants.cycle seed stream (t+1)
+    (mOut x.m x.i).n_req_addr
+
+namespace UnitTrace
+variable (u : UnitTrace)
+def x (t : Nat) := Grants.cycle u.seed u.stream (t+1)
+abbrev s (t : Nat) := (u.x t).m
+abbrev i (t : Nat) := (u.x t).i
+abbrev o (t : Nat) := mOut (u.s t) (u.i t)
+
+-- Only bits 31:6 participate in the external physical block number.
+def same (a : Address) (t : Nat) :=
+  (u.i t).req_addr.extractLsb' 6 6 = Private.index a ∧
+  (u.i t).req_addr.extractLsb' 12 20 = Private.tag a
+
+def busy (a : Address) (t : Nat) := u.same a t ∧ active (u.s t)
+def finish (t : Nat) := (u.o t).finish = 1 ∧ (u.i t).io_mem_finish_ready = 1
+def received (a : Address) (t : Nat) :=
+  u.same a t ∧ (u.s t).state = 2 ∧ (u.o t).done = 1 ∧ (u.i t).io_mem_grant_valid = 1
+
+def promote (a : Address) (t : Nat) :=
+  localHit (u.s t) (u.i t) ∧
+  (u.i t).io_req_addr.extractLsb' 6 6 = Private.index a ∧
+  (u.i t).io_req_addr.extractLsb' 12 20 = Private.tag a
+
+theorem step (t : Nat) : movement (u.s t) (u.i t) (u.s (t+1)) (u.o t) := by
+  have ok : invariant (u.x t) := by
+    induction t with
+    | zero => exact initialized _ _ (Grants.connections _ _ _) (Grants.clocks _ _ 0) rfl
+    | succ t ih =>
+      exact Replay.step _ _ ih (Grants.connections _ _ _) (Grants.clocks _ _ (t+1))
+        rfl (Grants.caps_reached _ _ t)
+  have safe := current (u.x t) ok (Grants.connections _ _ _)
+  exact ((control _ _).2 safe rfl (Grants.caps_reached _ _ t)).2.2.2.2.2.2.2
+
+private theorem notFinish (s : MState) (live : active s) : s.state ≠ 14 := by
+  unfold active at live
+  bv_decide -structures
+
+-- A refill can be paused arbitrarily long before committing. An internal
+-- tag hit can bypass refill but cannot go back to a pre-replay phase.
+theorem source (a : Address) (t : Nat) (h : u.busy a t) :
+    (∃ k, k < t ∧ u.received a k ∧ ∀ n, k ≤ n → n ≤ t → ¬u.finish n) ∨
+    (∃ k, k < t ∧ u.promote a k ∧ ∀ n, k < n → n ≤ t →
+      u.same a n ∧ ((u.s n).state = 12 ∨ (u.s n).state = 13)) := by
+  have phase (s : MState) (live : active s) (late : 12 ≤ s.state) :
+      s.state = 12 ∨ s.state = 13 := by
+    unfold active at live
+    bv_decide -structures
+  induction t with
+  | zero =>
+    have reset : (u.s 0).state = 0 :=
+      (control (Grants.cycle u.seed u.stream 0).m (Grants.cycle u.seed u.stream 0).i).1 rfl
+    exact absurd (reset ▸ h.2.1 : (3#5) ≤ 0) (by decide)
+  | succ t ih =>
+    have m := u.step t
+    have tail : ¬u.finish (t+1) := fun e => notFinish _ h.2 ((u.step _).1 e.1)
+    have prev (p : (u.s t).state = 2 ∨ active (u.s t)) : u.same a t := by
+      have eq : (u.i (t+1)).req_addr = (u.i t).req_addr := (u.addr t).trans (m.2.1 p)
+      have g := h.1
+      unfold same at g
+      rwa [eq] at g
+    rcases m.2.2 h.2 with keep|grant|hit
+    · rcases ih ⟨prev (.inr keep.1),keep.1⟩ with ⟨k,early,got,all⟩|⟨k,early,got,all⟩
+      · left
+        refine ⟨k,by omega,got,fun n l r => ?_⟩
+        by_cases now : n = t+1
+        · exact now.symm ▸ tail
+        exact all n l (by omega)
+      · right
+        refine ⟨k,by omega,got,fun n l r => ?_⟩
+        by_cases now : n = t+1
+        · subst n
+          apply And.intro h.1
+          apply phase _ h.2 (keep.2 _)
+          rcases (all t early (Nat.le_refl _)).2 with z|z <;> rw [z] <;> decide
+        exact all n l (by omega)
+    · left
+      refine ⟨t,by omega,⟨prev (.inl grant.1),grant⟩,fun n l r => ?_⟩
+      rcases show n = t ∨ n = t+1 by omega with rfl|rfl
+      · exact fun e => absurd (grant.1.symm.trans (m.1 e.1)) (by decide)
+      · exact tail
+    · right
+      refine ⟨t,by omega,⟨hit.1,?_⟩,fun n l r => ?_⟩
+      · have eq : (u.i (t+1)).req_addr = (u.i t).io_req_addr := (u.addr t).trans hit.2.2
+        have g := h.1
+        unfold same at g
+        rwa [eq] at g
+      · rw [show n = t+1 by omega]
+        exact ⟨h.1,.inl hit.2.1⟩
+end UnitTrace
+
+def write (x : Cycle) (ways : BitVec 8) : Write :=
+  let y := installHW x.m.state x.m.new_coh_state x.i.req_addr ways
+  ⟨y.1,y.2.1,y.2.2.1,y.2.2.2.1,y.2.2.2.2⟩
+
+def mux (a b c d : Write) : Write :=
+  let y := selectHW a.valid a.idx a.way a.coh a.tag b.valid b.idx b.way b.coh b.tag
+    c.valid c.idx c.way c.coh c.tag d.valid d.idx d.way d.coh d.tag 1
+  let w := y.2.2.2.2
+  ⟨w.1,w.2.1,w.2.2.1,w.2.2.2.1,w.2.2.2.2⟩
+
+theorem winner (w : Lane → Write) :
+    ∃ j, mux (w 0) (w 1) (w 2) (w 3) = w j := by
+  unfold mux
+  rw [priority]
+  split <;> first | exact ⟨0,rfl⟩ | skip
+  split <;> first | exact ⟨1,rfl⟩ | skip
+  split
+  · exact ⟨2,rfl⟩
+  · exact ⟨3,rfl⟩
+
+-- An arbitrary watched set, not an exclusive cache encoding. Each way may
+-- independently start out arbitrary before the hardware reset sweep.
+structure Bank (a : Address) where
+  unit : Lane → UnitTrace
+  ways : Nat → Lane → BitVec 8
+  row : Nat → Private.Row
+  event : Nat → Private.Event
+  sweep : Sweep (Private.index a) 64 (row 0)
+  clock : ∀ t, row (t+1) = Private.update (event t) a (row t)
+  writers : ∀ t, let w := fun j => write ((unit j).x t) (ways t j)
+                 (event t).m = mux (w 0) (w 1) (w 2) (w 3)
+  cap : ∀ t, ∃ p i, Probe.cap p ∧ (event t).p = Private.writePins (Probe.pOut p i)
+
+namespace Bank
+variable {a : Address} (b : Bank a)
+
+def present (k : BitVec 3) (t : Nat) := Private.live a (cell (b.row t) k)
+
+theorem created (t : Nat) (ins : Private.insert (b.event t) a) :
+    ∃ j, (b.unit j).busy a t ∧ ((b.unit j).s t).state = 13 := by
+  obtain ⟨_,k,hw|hw⟩ := ins
+  · let w := fun j => write ((b.unit j).x t) (b.ways t j)
+    obtain ⟨j,eq⟩ := winner w
+    have fir : (b.event t).m = w j := (b.writers t).trans eq
+    obtain ⟨valid,idx,_,nonzero,tag⟩ := hw
+    rw [fir] at valid idx nonzero tag
+    unfold w write at valid idx nonzero tag
+    rw [install] at valid idx nonzero tag
+    dsimp only at valid idx nonzero tag
+    have phase : ((b.unit j).s t).state = 13 := by
+      apply Classical.byContradiction
+      intro bad
+      rw [if_neg bad] at nonzero
+      contradiction
+    exact ⟨j,⟨⟨idx,tag⟩,by unfold active; rw [phase]; decide⟩,phase⟩
+  · obtain ⟨p,i,cap,link⟩ := b.cap t
+    have no : (b.event t).p.coh = 0 := by
+      rw [link]
+      exact (Probe.toN p i cap).2.2.2.1
+    exact absurd no hw.2.2.2.2.1
+
+-- For each still-live copy find an installation with no subsequent gap. This is
+-- an unbounded history, even for a series of competing writes to one way.
+theorem last (k : BitVec 3) (t : Nat) (hit : b.present k t) :
+    ∃ u j, u < t ∧ (b.unit j).busy a u ∧ ((b.unit j).s u).state = 13 ∧
+      ∀ n, u < n → n ≤ t → b.present k n := by
+  induction t with
+  | zero =>
+    unfold present Private.live at hit
+    rw [cleared b.sweep] at hit
+    exact absurd rfl hit.1
+  | succ t ih =>
+    have after := hit
+    unfold present at after
+    rw [b.clock] at after
+    rcases Private.origin _ _ _ _ after with prev|ins
+    · obtain ⟨u,j,l,p,q,alive⟩ := ih prev
+      refine ⟨u,j,by omega,p,q,fun n lo hi => ?_⟩
+      by_cases now : n = t+1
+      · exact now.symm ▸ hit
+      exact alive n lo (by omega)
+    · obtain ⟨j,p,q⟩ := b.created t ins
+      exact ⟨t,j,by omega,p,q,fun n lo hi => (show n = t+1 by omega).symm ▸ hit⟩
+
+end Bank
+end NativeSystem.Flights

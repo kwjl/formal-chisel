@@ -1,0 +1,274 @@
+import ProbeClock
+import GrantOrder
+import Transit
+
+noncomputable section
+namespace NativeSystem.Global
+open FabricRTL FabricRTL.GrantOrder Flights
+set_option maxRecDepth 4096
+set_option maxHeartbeats 1500000
+
+-- Identify a grant by admission cycle and slot. The cycle is a proof
+-- label to distinguish reuse, not an extra wire.
+abbrev Label := Nat × Id
+abbrev Reply := Nat × Id × Lane
+variable {z : Network} {h g : Client} {a : Address}
+
+private theorem shape_step (x : Slot) (p : Pins) (ok : Legal x p) (rst : p.reset = 0) :
+    let n := tick x p
+    (Fresh p → p.is_c = 0 → p.op = 6 → p.sz = 6 → n.response_q = 5 ∧ n.size_q = 6) ∧
+    (x.state_q ≠ 0 → x.response_q = 5 → x.size_q = 6 → n.response_q = 5 ∧ n.size_q = 6) := by
+  unfold Legal at ok
+  unfold Fresh tick slotHW
+  slot_decide
+
+theorem grant_shape {j : Id} {t d : Nat} (sent : Delivered z h j t d a)
+    (block : (z.u h t j).op = 6) : (z.x h d j).response_q = 5 ∧ (z.x h d j).size_q = 6 := by
+  have tr := scheduled z h j
+  have step (n : Nat) := shape_step _ _ (tr.legal n) (tr.run n)
+  have data := fields _ _ sent.issued.install
+  suffices ∀ n, t < n → n ≤ d → (z.x h n j).response_q = 5 ∧ (z.x h n j).size_q = 6 from
+    this d sent.active.1 (Nat.le_refl _)
+  intro n
+  induction n with
+  | zero => omega
+  | succ n ih =>
+    intro l r
+    rw [tr.clock]
+    by_cases start : n = t
+    · subst n
+      exact (step _).1 sent.issued.fresh data.2.2.2.1.1 block data.2.2.2.2.2.2
+    obtain ⟨op,sz⟩ := ih (by omega) (by omega)
+    exact (step n).2 (sent.active.2 n (by omega) (by omega)) op sz
+
+variable (c : Cache a)
+-- Per-line projection of each TLBuffer pair. None is unrelated traffic.
+-- Links preserves transaction identities at the cuts between the FIFO,
+-- manager, LSU and MSHR projections. It puts no restriction on how many
+-- requests conflict, the arbitration order, or the length of a stall.
+structure Links (z : Network) (h : Client) (c : Cache a) where
+  b : Transit.Route (Option Label)
+  cport : Transit.Route (Option Label)
+  d : Transit.Route (Option Reply)
+  e : Transit.Route (Option Label)
+  -- Projection for every valid D grant on these cacheable MSHRs, even
+  -- those for lines other than the one watched by this proof.
+  beat : ∀ k m, ((c.frame k).x m).state = 2 → ((c.frame k).d m).io_mem_grant_valid = 1 →
+    ∃ a' j s n, n ≤ k ∧ Delivered z h j s n a' ∧ (z.u h s j).op = 6 ∧
+      ((c.frame k).d m).io_mem_grant_bits_opcode = (z.x h n j).response_q ∧
+      ((c.frame k).d m).io_mem_grant_bits_size = (z.x h n j).size_q
+  hit : ∀ m k, (c.unit m).promote a k → ∃ u, k = u+1 ∧ Nonempty (Primary c u)
+  grant : ∀ m k, (c.unit m).received a k →
+    ∃ t j, d.downstream.pop k (some (t,j,m))
+  source : ∀ t j m n, d.upstream.push n (some (t,j,m)) →
+    Delivered z h j t n a ∧ (z.u h t j).op = 6
+  response : ∀ t j m k n, d.downstream.pop k (some (t,j,m)) →
+    d.upstream.push n (some (t,j,m)) →
+    ((c.unit m).i k).io_mem_grant_bits_opcode = (z.x h n j).response_q ∧
+    ((c.unit m).i k).io_mem_grant_bits_size = (z.x h n j).size_q
+  -- An E for this slot incarnation answers its matching D.
+  sink : ∀ t j r n, Retired z h j t r a → t < n → n < r →
+    (z.u h n j).ack = 1 → e.downstream.pop n (some (t,j))
+  reply : ∀ t j m k n, d.downstream.pop k (some (t,j,m)) →
+    e.upstream.push n (some (t,j)) → k ≤ n ∧ (c.unit m).finish n
+  ack : ∀ t j f n, Issued z f j t a → InFlight z f j t n → Recalled z h j n a →
+    cport.downstream.pop n (some (t,j))
+  probe : ∀ t j n, cport.upstream.push n (some (t,j)) →
+    ∃ u l, u ≤ l ∧ l ≤ n ∧ b.downstream.pop u (some (t,j)) ∧ Nonempty (Sampling c l)
+  recall : ∀ t j n, b.upstream.push n (some (t,j)) → t < n ∧ BFire z h j n a
+
+variable {c}
+namespace Links
+variable (x : Links z h c)
+include x
+
+theorem shape (t : Nat) (m : Lane) :
+    Hazard.Grant ((c.frame t).x m) ((c.frame t).d m) := by
+  intro st v
+  obtain ⟨a',j,s,d,_,sent,block,op,sz⟩ := x.beat t m st v
+  have good := grant_shape sent block
+  exact ⟨op.trans good.1,sz.trans good.2⟩
+
+theorem received {m k} (got : (c.unit m).received a k) :
+    ((c.unit m).i k).io_mem_grant_bits_opcode = 5 ∧
+    ((c.unit m).i k).io_mem_grant_bits_size = 6 := by
+  obtain ⟨t,j,pop⟩ := x.grant m k got
+  obtain ⟨n,_,push⟩ := x.d.origin pop
+  obtain ⟨sent,block⟩ := x.source _ _ _ _ push
+  obtain ⟨op,sz⟩ := x.response _ _ _ _ _ pop push
+  obtain ⟨code,size⟩ := grant_shape sent block
+  exact ⟨op.trans code,sz.trans size⟩
+
+-- A later admission forces the previous transaction to have returned
+-- E through both FIFOs. In particular it cannot bypass an active refill.
+theorem outstanding {m k n} (got : (c.unit m).received a k)
+    (no : ∀ v, k ≤ v → v ≤ n → ¬(c.unit m).finish v) :
+    ∃ t j d, Delivered z h j t d a ∧ d < k ∧
+      ∀ f i r, d < r → Issued z f i r a → n < r := by
+  obtain ⟨t,j,pop⟩ := x.grant m k got
+  obtain ⟨d,lt,push⟩ := x.d.origin pop
+  have old := (x.source _ _ _ _ push).1
+  refine ⟨t,j,d,old,by omega,?_⟩
+  intro f i r later issued
+  obtain ⟨u,_,before,ret⟩ := serial old.issued issued (Nat.lt_trans old.active.1 later)
+  obtain ⟨e,lo,hi,ack,_⟩ := ret.ack
+  obtain ⟨v,delay,send⟩ := x.e.origin (x.sink _ _ _ _ ret lo hi ack)
+  obtain ⟨arrived,finish⟩ := x.reply _ _ _ _ _ pop send
+  have := no v arrived
+  by_cases p : v ≤ n
+  · exact (this p finish).elim
+  omega
+
+theorem sampled {r j f b} (req : Issued z f j r a) (lt : InFlight z f j r b) (ack : Recalled z h j b a) :
+    ∃ l, r < l ∧ l < b ∧ Nonempty (Sampling c l) := by
+  obtain ⟨n,delay,send⟩ := x.cport.origin (x.ack _ _ _ _ req lt ack)
+  obtain ⟨u,l,lo,hi,pop,cut⟩ := x.probe _ _ _ send
+  obtain ⟨t,early,push⟩ := x.b.origin pop
+  obtain ⟨beg,_⟩ := x.recall _ _ _ push
+  exact ⟨l,by omega,by omega,cut⟩
+end Links
+
+-- Strengthen the invariant with the next probe's sample time. This
+-- survives a same-hart clean-to-dirty promotion without another grant.
+def Authorized (z : Network) (h : Client) (c : Cache a) (t bound : Nat) :=
+  ∃ s j d, Delivered z h j s d a ∧ d ≤ t ∧
+    ∀ f i r l, d < r → Issued z f i r a → r < l → Sampling c l → bound < l
+
+namespace Links
+variable (x : Links z h c)
+include x
+
+private theorem busy {t : Nat}
+    (past : ∀ u, u < t → Usable c u → Authorized z h c u (u+1))
+    (m : Lane) (live : (c.unit m).busy a t) : Authorized z h c t t := by
+  rcases (c.unit m).source a t live with ⟨k,lt,got,held⟩|⟨k,lt,hit,held⟩
+  · obtain ⟨s,j,d,delivery,early,before⟩ := x.outstanding got held
+    exact ⟨s,j,d,delivery,by omega, fun f i r _ after next comp _ =>
+      Nat.lt_trans (before f i r after next) comp⟩
+  · obtain ⟨u,eq,⟨p⟩⟩ := x.hit _ _ hit
+    obtain ⟨s,j,d,delivery,early,before⟩ := past u (by omega) (primary c p (eq ▸ hit : (c.unit m).promote a (u+1)))
+    refine ⟨s,j,d,delivery,by omega,?_⟩
+    intro f i r l after next comp q
+    have first := before f i r l after next comp q
+    apply Nat.lt_of_not_le
+    intro le
+    obtain ⟨same,phase⟩ := held l (by omega) le
+    exact phase.elim (exclude c q m same).1 (exclude c q m same).2
+
+private theorem usable {t : Nat} (hit : Usable c t) : Authorized z h c t (t+1) := by
+  induction t using Nat.strongRecOn with
+  | ind t ih =>
+    obtain ⟨rd,k,valid⟩ := hit
+    obtain ⟨u,m,lt,live,_,kept⟩ := c.last k t valid
+    obtain ⟨s,j,d,grant,early,before⟩ :=
+      x.busy (fun v lo => ih v (Nat.lt_trans lo lt)) m live
+    refine ⟨s,j,d,grant,by omega,?_⟩
+    intro f i r l after next comp q
+    have started := before f i r l after next comp q
+    apply Nat.lt_of_not_le
+    intro le
+    obtain ⟨e,lo,hi,cleared⟩ := closed x.shape q le rd
+    have active := kept (e+1) (by omega) (by omega)
+    unfold Bank.present at active
+    have falseBit := cleared k active
+    unfold Permission.selected at falseBit
+    simp at falseBit
+
+-- Queued or partially delivered D is also a claim until the slot retires.
+-- Active includes drain, line commit, replay and stalled metadata writers.
+def Claim (z : Network) (h : Client) (c : Cache a) (t : Nat) :=
+  Usable c t ∨ (∃ m, (c.unit m).busy a t) ∨
+  ∃ s j d, Delivered z h j s d a ∧ d ≤ t ∧ InFlight z h j s t
+
+theorem authority {t : Nat} (use : Claim z h c t) : Authorized z h c t t := by
+  rcases use with hit|⟨m,live⟩|⟨s,j,d,old,lt,held⟩
+  · obtain ⟨s,j,d,g,l,b⟩ := x.usable hit
+    exact ⟨s,j,d,g,l,fun f i r l a b' c d => Nat.lt_trans (Nat.lt_succ_self t) (b f i r l a b' c d)⟩
+  · exact x.busy (fun _ _ => x.usable) m live
+  · refine ⟨s,j,d,old,lt,?_⟩
+    intro f i r l later req comp _
+    obtain ⟨u,lo,hi,ret⟩ := serial old.issued req (Nat.lt_trans old.active.1 later)
+    exact Nat.lt_of_not_le (fun le => held.2 u lo (by omega) ret.free)
+
+theorem latest {t} (use : Claim z h c t) :
+    ∃ s j d, Delivered z h j s d a ∧ d ≤ t ∧
+      ∀ g i r e, Delivered z g i r e a → d ≤ e → e ≤ t → g = h := by
+  obtain ⟨s,j,d,old,le,bound⟩ := x.authority use
+  refine ⟨s,j,d,old,le,?_⟩
+  intro g i r e new lo hi
+  by_cases eq : d = e
+  · subst e
+    exact new.same_hart old
+  apply Classical.byContradiction
+  intro diff
+  obtain ⟨v,b,k,f,after,_,lt,_,issued,active,ack⟩ :=
+    crossing old new (Ne.symm diff) (by omega)
+  obtain ⟨l,start,finish,⟨cut⟩⟩ := x.sampled issued active ack
+  have := bound f k v l after issued start cut
+  omega
+
+-- Cover the interval *before* the new grant too. Once this hart replies
+-- to another hart's snoop it has no authority for the entire remaining
+-- transaction, even when memory or the D port stalls indefinitely.
+theorem recalled {t r n j} (ne : h ≠ g) (req : Issued z g j r a)
+    (flight : InFlight z g j r t) (start : r < n) (le : n ≤ t)
+    (ack : Recalled z h j n a) : ¬Claim z h c t := by
+  intro use
+  obtain ⟨s,i,d,old,early,bound⟩ := x.authority use
+  have order : s < r := by
+    rcases Nat.lt_trichotomy s r with before|same|after
+    · exact before
+    · subst s
+      exact absurd (old.issued.src.symm.trans req.src) ne
+    · obtain ⟨v,lo,hi,ret⟩ := serial req old.issued after
+      have := old.active.1
+      exact absurd ret.free (flight.2 v lo (by omega))
+  obtain ⟨l,lo,hi,⟨q⟩⟩ :=
+    x.sampled req ⟨start,fun m a b => flight.2 m a (Nat.le_trans b le)⟩ ack
+  exact absurd (bound g j r l (old.before req order) req lo q)
+    (Nat.not_lt_of_ge (Nat.le_trans (Nat.le_of_lt hi) le))
+
+end Links
+
+-- Global single-writer / single-readable-owner safety. This manager
+-- always grants toT. A raw tag behind an active prober is not authority.
+theorem coherence {other : Cache a} {t : Nat} (x : Links z h c) (y : Links z g other)
+    (left : Links.Claim z h c t) (right : Links.Claim z g other t) : h = g := by
+  obtain ⟨_,_,d,old,le,last⟩ := x.latest left
+  obtain ⟨_,_,e,new,hi,final⟩ := y.latest right
+  rcases Nat.le_total d e with early|early
+  · exact (last _ _ _ _ new early hi).symm
+  · exact final _ _ _ _ old early le
+
+-- A raw stale tag can remain behind the S1 nack comparator during a
+-- handoff. Even then the other hart cannot respond, promote or store.
+theorem competing {other : Cache a} {t : Nat} (x : Links z h c) (y : Links z g other)
+    (ne : h ≠ g) (use : Links.Claim z h c t) :
+    ¬Private.insert (other.event t) a ∧
+    (∀ m, ¬(other.unit m).busy a t) ∧
+    (∀ k, other.present k t → ∀ d : Hazard.Access,
+      d.addr.extractLsb' 6 6 = Private.index a → Hazard.kind d = 4 →
+      Hazard.access (other.p t) (other.pi t) d = (0#1,0#1,0#1,0#1)) := by
+  have no (use' : Links.Claim z g other t) := ne (coherence x y use use')
+  have idle (m) (active : (other.unit m).busy a t) : False :=
+    no (.inr (.inl ⟨m,active⟩))
+  refine ⟨?_,idle,?_⟩
+  · intro ins
+    obtain ⟨m,busy,_⟩ := other.created t ins
+    exact idle m busy
+  intro k valid d addr kind
+  have shut : ¬Open other t := fun rd => no (.inl ⟨rd,k,valid⟩)
+  have eq : other.idx t = Private.index a :=
+    Classical.byContradiction (fun diff => shut (.inr diff))
+  have zero : other.ready t = 0 := Classical.byContradiction (fun diff => shut (.inl diff))
+  change Hazard.gates d (other.idx t) (other.ready t) = _
+  rw [zero]
+  exact Hazard.gated _ _ (addr.trans eq.symm) kind
+
+theorem exclusive_install {other : Cache a} {t : Nat} (x : Links z h c) (y : Links z g other)
+    (left : Private.insert (c.event t) a) (right : Private.insert (other.event t) a) : h = g := by
+  obtain ⟨m,p,_⟩ := c.created t left
+  obtain ⟨n,q,_⟩ := other.created t right
+  exact coherence x y (.inr (.inl ⟨m,p⟩)) (.inr (.inl ⟨n,q⟩))
+
+end NativeSystem.Global

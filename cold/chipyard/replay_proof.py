@@ -33,6 +33,7 @@ def mshr(ms):
         "io_prober_state_valid": 1,
         "io_prober_state_bits": 40,
         "req_addr": 40,
+        "io_req_addr": 40,
         "io_req_uop_mem_cmd": 5,
         "io_req_tag_match": 1,
         "io_req_old_meta_coh_state": 2,
@@ -66,12 +67,16 @@ def mshr(ms):
         "grantack_valid": 1,
     }
     outputs = {"enq": 1, "deq": 1, "done": 1, "secondary": 1, "hit": 1, "store": 1}
+    outputs.update(n_req_addr=40, finish=1)
     body = (
         writers(ms, regs)
+        + "\n"
+        + writers(ms, {"req_addr": 40})
         + """
 assign enq=rpq_io_enq_valid;
 assign deq=rpq_io_deq_ready;
 assign done=refill_done;
+assign finish=io_mem_finish_valid;
 assign secondary=io_req_sec_rdy_0;
 assign hit=is_hit;
 assign store=_GEN_31;

@@ -1,0 +1,77 @@
+import Buffers
+
+namespace NativeSystem.Transit
+open Buffers
+variable {α : Type}
+
+-- α may carry a verification-only transaction identity beside the payload.
+-- The RAM enables and address equations are independent of payload width.
+structure Input (α : Type) where
+  valid : Bool
+  data : α
+  ready : Bool
+
+structure Stage (α : Type) where
+  start : Queue α
+  input : Nat → Input α
+
+namespace Stage
+variable (s : Stage α)
+
+def q : Nat → Queue α
+  | 0 => (edge s.start true false false (s.input 0).data).next
+  | n+1 => (edge (q n) false (s.input n).valid (s.input n).ready (s.input n).data).next
+
+def out (n : Nat) := edge (s.q n) false (s.input n).valid (s.input n).ready (s.input n).data
+
+def push (n : Nat) (v : α) :=
+  (s.input n).valid = true ∧ (s.out n).accept = true ∧ (s.input n).data = v
+
+def pop (n : Nat) (v : α) :=
+  (s.out n).valid = true ∧ (s.input n).ready = true ∧ (s.out n).data = v
+
+private theorem origin (n : Nat) (v : α) (seen : v ∈ items (s.q n)) :
+    ∃ k, k < n ∧ s.push k v := by
+  induction n with
+  | zero =>
+    rw [q,flush] at seen
+    contradiction
+  | succ n ih =>
+    have step := (fifo (s.q n) (s.input n).valid (s.input n).ready (s.input n).data).2.2
+    rw [q,step] at seen
+    rcases List.mem_append.mp seen with old|new
+    · have keep : v ∈ items (s.q n) := by
+        split at old
+        · exact List.mem_of_mem_tail old
+        · exact old
+      obtain ⟨k,lt,h⟩ := ih keep
+      exact ⟨k,Nat.lt_succ_of_lt lt,h⟩
+    · split at new
+      next both =>
+        obtain ⟨a,b⟩ := Bool.and_eq_true _ _ |>.mp both
+        exact ⟨n,Nat.lt_succ_self _,b,a,(List.mem_singleton.mp new).symm⟩
+      next => contradiction
+
+theorem earlier (n : Nat) (v : α) (seen : s.pop n v) : ∃ k, k < n ∧ s.push k v := by
+  have head := (fifo (s.q n) (s.input n).valid (s.input n).ready (s.input n).data).2.1
+  change (if (s.out n).valid then some (s.out n).data else none) = _ at head
+  rw [seen.1,if_pos rfl,seen.2.2] at head
+  exact s.origin n v (List.mem_of_mem_head? head.symm)
+
+end Stage
+
+-- The inner port may suppress foreign D beats. An enqueue on that
+-- port always comes from a transfer at the outer port, including when
+-- an independent requester applies backpressure.
+structure Route (α : Type) where
+  upstream : Stage α
+  downstream : Stage α
+  link : ∀ n v, downstream.push n v → upstream.pop n v
+
+theorem Route.origin (p : Route α) {n : Nat} {v : α} (got : p.downstream.pop n v) :
+    ∃ t, t+2 ≤ n ∧ p.upstream.push t v := by
+  obtain ⟨k,lt,push⟩ := p.downstream.earlier n v got
+  obtain ⟨t,before,origin⟩ := p.upstream.earlier k v (p.link k v push)
+  exact ⟨t,by omega,origin⟩
+
+end NativeSystem.Transit

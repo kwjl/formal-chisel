@@ -26,8 +26,9 @@ class VerificationTest(unittest.TestCase):
             self.started.set()
             return {name: name for name in system.FABRIC_PROOFS}
 
-        def cache_certificates(src):
+        def cache_certificates(src, *, extracted):
             self.caches.append((src / "NativePlatform.sv").read_bytes())
+            extracted("Permission.lean", "Permission.lean")
             return {name: name for name in system.cache_proofs(["boom"])}
 
         def build(out, *args, **kwargs):
@@ -124,6 +125,33 @@ class VerificationTest(unittest.TestCase):
         ):
             system.verified_build(self.out, "mixed", 2, {}, self.lean)
         self.assertFalse((self.out / "Coherence.lean").exists())
+
+    def test_overlap_from_same_snapshot(self):
+        started = Event()
+        calls = []
+
+        def check(out, name, code, *, module=False):
+            if name == "Permission.lean":
+                calls.append(code)
+                started.set()
+            self.lean(out, name, code)
+
+        def cache(src, *, extracted):
+            extracted("Permission.lean", "Permission.lean")
+            self.assertTrue(started.wait(5), "Lean waited for unrelated extractors")
+            return {k: k for k in system.cache_proofs(["boom"])}
+
+        with patch("fabric_proof.cache_certificates", cache):
+            system.verified_build(self.out, "mixed", 2, {}, check)
+        self.assertEqual(calls, ["Permission.lean"])
+
+        def changed(src, *, extracted):
+            return cache(src, extracted=extracted) | {"Permission.lean": "replaced"}
+
+        with patch("fabric_proof.cache_certificates", changed), self.assertRaisesRegex(
+            ValueError, "Changed cache proof"
+        ):
+            system.verified_build(self.out, "mixed", 2, {}, check)
 
     def test_failing_obligation(self):
         def reject(out, name, code, *, module=False):

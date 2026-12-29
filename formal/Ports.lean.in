@@ -8,6 +8,11 @@ abbrev Mask := BitVec @depth@
 set_option maxHeartbeats 3000000
 set_option maxRecDepth 4096
 
+-- These cones are already scalar BitVec and Bool expressions. Keep the
+-- SAT certificate check and skip record expansion and redundant rewrites.
+scoped macro "port_decide" : tactic =>
+  `(tactic| bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening)
+
 def pressed (mask : Mask) (i : Index) : Prop := (mask >>> i).getLsbD 0 = true
 
 -- Exact pointwise predicates, including the COMPLETE-only request mask,
@@ -25,7 +30,7 @@ theorem gates (phase : BitVec 4) (probe inv own iFire active eFire bad : BitVec 
     (g.2.2.2.2.2.2.2.2 = 1 ↔ (phase = 5 ∨ phase = 6 ∨ phase = 7) ∧
       eFire = 1 ∧ bad = 0 ∧ sink = t.setWidth 4) := by
   unfold gatesHW Index at *
-  bv_decide
+  port_decide
 
 -- Prove all index comparisons at the actual transaction width. Checking
 -- the complete response tag is necessary when DEPTH is less than 16.
@@ -42,7 +47,7 @@ theorem decode (phase : BitVec 4) (evict hart take isC cont : BitVec 1)
     d.2.2.2.2.2.2.2.1 = m.setWidth 4 ∧
     (d.2.2.2.2.2.2.2.2 = 1 ↔ phase = 4 ∧ tag = t.setWidth 4) := by
   unfold decodeHW Index at *
-  bv_decide
+  port_decide
 
 theorem handshake (ba sent ia da reset br ir dr ack same : BitVec 1) (b j : Index) :
     let c := crossHW ba sent ia da reset br ir dr ack same b j
@@ -51,7 +56,7 @@ theorem handshake (ba sent ia da reset br ir dr ack same : BitVec 1) (b j : Inde
     (c.2.1 = 1 ↔ ia = 1 ∧ ir = 1) ∧
     (da = 1 → c.2.2 = dr) := by
   unfold crossHW Index at *
-  bv_decide
+  port_decide
 
 theorem entry_ok (collecting free : Mask) :
     let e := entryHW collecting free
@@ -59,7 +64,7 @@ theorem entry_ok (collecting free : Mask) :
     (e.2 = 0 → free ≠ 0 → pressed free e.1) := by
   unfold pressed entryHW
   unfold Mask Index at *
-  bv_decide
+  port_decide
 
 theorem choose (mask : Mask) (start j : Index) :
     let sel := rotateHW mask start
@@ -67,7 +72,7 @@ theorem choose (mask : Mask) (start j : Index) :
     (pressed mask j → mask ≠ 0 ∧ (sel = j ∨ j - (sel+1) < j - start)) := by
   unfold pressed rotateHW
   unfold Mask Index at *
-  bv_decide
+  port_decide
 
 structure State where
   b_slot_q : Index
@@ -190,7 +195,7 @@ theorem rules (s : State) (p : Pins) (j : Index) :
   simp only [selected, busy, requests, previous, done, reply]
   unfold step ports memory portHW memoryHW rotateHW
   unfold Mask Index at *
-  bv_decide
+  port_decide
 
 def Run (s : Nat → State) (p : Nat → Pins) : Prop :=
   ∀ n, (p n).reset = 0 ∧ s (n+1) = step (s n) (p n)
@@ -209,8 +214,8 @@ theorem reset_busy (c : Channel) (s : State) (p : Pins) (hr : p.reset = 1) :
   obtain ⟨hb, hi, hd, hm⟩ := (rules s p 0).1 hr
   cases c <;> assumption
 
-private theorem ne_zero {b : BitVec 1} (h : b ≠ 0) : b = 1 := by bv_decide
-private theorem ne_one {b : BitVec 1} (h : b ≠ 1) : b = 0 := by bv_decide
+private theorem ne_zero {b : BitVec 1} (h : b ≠ 0) : b = 1 := by port_decide
+private theorem ne_one {b : BitVec 1} (h : b ≠ 1) : b = 0 := by port_decide
 
 theorem selects (c : Channel) (run : Run s p) (n : Nat) (j : Index)
     (free : busy c (s n) = 0) (sel : selected c (s n) (p n) j) :
@@ -317,7 +322,7 @@ private theorem d_stalls_end (run : Run s p) (fair : Fair s p) (t : Nat)
     obtain ⟨hl, hb⟩ := fair.beats n (stuck n le) no
     unfold done at no
     simp only [r, hl, hb]
-    bv_decide
+    port_decide
   apply no_descent (fun n => t ≤ n) (fun n => (r n).toNat) t (Nat.le_refl _)
   intro start hs
   obtain ⟨n, hn, ready⟩ := fair.d start (fun k hk => stuck k (Nat.le_trans hs hk))

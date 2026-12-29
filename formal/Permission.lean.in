@@ -5,6 +5,11 @@ namespace NativeSystem.Permission
 set_option maxRecDepth 4096
 set_option maxHeartbeats 2000000
 
+-- These cones are already scalar BitVec and Bool expressions. Keep the
+-- SAT certificate check and skip record expansion and redundant rewrites.
+scoped macro "tag_decide" : tactic =>
+  `(tactic| bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening)
+
 -- CONES
 
 structure Write where
@@ -37,7 +42,7 @@ theorem priority (a b c d : Write) (r : BitVec 1) :
        r &&& ~~~(a.valid ||| b.valid ||| c.valid), w.valid, w.idx, w.way, w.coh, w.tag) := by
   cases a; cases b; cases c; cases d
   dsimp only
-  split <;> (try split) <;> (try split) <;> simp only [selectHW, Prod.mk.injEq] <;> bv_decide
+  split <;> (try split) <;> (try split) <;> simp only [selectHW, Prod.mk.injEq] <;> tag_decide
 
 /-- Concurrent requests and reset sweep are included. readAddr matters only when
 readValid is asserted. In that case the memory holds and the registered read
@@ -61,7 +66,7 @@ theorem metadata_step (m p : Write) (old : BitVec 176) (row ridx : BitVec 6)
        else if p.valid = 1 ∧ row = p.idx ∧ selected p.way k then p.coh ++ p.tag
        else cell old k) := by
   unfold step metadataHW cell selected
-  bv_decide
+  tag_decide
 
 /-- Any trace through the reset sweep. The first row contents are arbitrary,
 including X values resolved either way in the two-state projection. -/
@@ -75,15 +80,15 @@ inductive Sweep (row : BitVec 6) : BitVec 7 → BitVec 176 → Prop
 theorem swept {row cnt old} (h : Sweep row cnt old) (k : BitVec 3) :
     cnt ≤ 64 ∧ (row.setWidth 7 < cnt → cell old k = 0) := by
   induction h with
-  | start => bv_decide
+  | start => tag_decide
   | @tick cnt old m p rd ridx active _ ih =>
     have spec := metadata_step m p old row ridx 0 rd cnt k
     rw [spec.1, spec.2.2.2.2.2.2]
     clear spec
-    bv_decide
+    tag_decide
 
 theorem cleared {row old} (h : Sweep row 64 old) (k : BitVec 3) :
-    cell old k = 0 := (swept h k).2 (by bv_decide)
+    cell old k = 0 := (swept h k).2 (by tag_decide)
 
 theorem probe_installs (m p : Write) (old : BitVec 176) (k : BitVec 3)
     (reset rd : BitVec 1) (ridx : BitVec 6) (cnt : BitVec 7)
@@ -99,7 +104,7 @@ theorem install (st : BitVec 5) (coh : BitVec 2) (addr : BitVec 40) (way : BitVe
       (BitVec.ofBool (st == 7 || st == 13), addr.extractLsb' 6 6, way,
        if st = 13 then coh else 0, addr.extractLsb' 12 20) := by
   simp only [installHW, Prod.mk.injEq]
-  bv_decide
+  tag_decide
 
 def writes (cmd : BitVec 5) : Bool :=
   cmd == 1 || cmd == 17 || cmd == 7 || cmd == 4 || (8 ≤ cmd && cmd ≤ 15)
@@ -130,7 +135,7 @@ theorem grant_authority (reset valid same pri sec secReady clear replay deq : Bi
       (pri = 1 ∧ same = 1 ∧ 2 ≤ prev ∧ (st = 0 ∨ st = 17)) ∨
       (st = 12 ∧ replay = 1 ∧ deq = 1 ∧ writes replayCmd)) := by
   unfold grantHW onGrant intent writes
-  bv_decide
+  tag_decide
 
 /-- The accepted read address, the single-port RAM index, and the S1
 request type agree even in the presence of all other requesters. -/
@@ -145,7 +150,7 @@ theorem read_request (ready replay probe wb data miss lsu resp data1 data2 : Bit
       ready = 1 ∧ r.2.2.1 = 1 ∧ r.2.2.2.1 = b.extractLsb' 6 6 ∧
       r.2.2.2.2.1 = 4 ∧ r.2.2.2.2.2 = b) := by
   unfold readHW
-  bv_decide
+  tag_decide
 
 /-- Every way of a normal lookup or probe compares a non-invalid cell
 against the full physical tag. No uniqueness assumption is needed for
@@ -160,7 +165,7 @@ theorem lookup (r : BitVec 176) (addr : BitVec 40) (kind k : BitVec 3)
     (v.1 = 0 → v.2.2 = 0) ∧
     (v.1 = 1#8 <<< k → v.2.2 = line.extractLsb' 20 2) := by
   unfold lookupHW selected cell
-  bv_decide
+  tag_decide
 
 def allows (q : BitVec 2) (cmd : BitVec 5) : Bool :=
   if writes cmd then q == 3 else if intent cmd then 2 ≤ q else q != 0
@@ -173,6 +178,6 @@ theorem normal_gates (ways : BitVec 8) (q : BitVec 2) (cmd : BitVec 5)
     v.2.1 = BitVec.ofBool (valid == 1 && hit && writes cmd && scFail == 0 && nack == 0) ∧
     (v.2.2 = 1 → hit ∧ respond = 1 ∧ nackHit = 0) := by
   unfold gatesHW allows intent writes
-  bv_decide
+  tag_decide
 
 end NativeSystem.Permission

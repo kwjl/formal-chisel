@@ -1,5 +1,10 @@
 namespace AXI
 
+-- These cones are already scalar BitVec and Bool expressions. Keep the
+-- SAT certificate check and skip record expansion and redundant rewrites.
+scoped macro "axi_decide" : tactic =>
+  `(tactic| bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening)
+
 def testBit {w p : Nat} (x : BitVec w) (j : BitVec p) : Bool := (x >>> j).getLsbD 0
 
 def putBit {w p : Nat} (x : BitVec w) (en : Bool) (j : BitVec p) (d : Bool) : BitVec w :=
@@ -22,13 +27,13 @@ abbrev ID := BitVec @ptr@
       (if en && (j == k) then d else testBit m j) := by
   unfold testBit putBit
   unfold ID at *
-  bv_decide
+  axi_decide
 
 theorem fresh (s : State) (i : Inputs) (pushes : push s i) :
     testBit s.live (slot s i) = false := by
   unfold push io_ready available at pushes
   unfold testBit slot available index_of
-  bv_decide
+  axi_decide
 
 structure Safe (s : State) : Prop where
   owned : ∀ j : ID, testBit s.done j → testBit s.live j
@@ -40,7 +45,7 @@ theorem selected (s : State) (i : Inputs) (safe : Safe s) (valid : io_resp_valid
   unfold io_resp_valid at valid
   unfold ret winner candidates eligible
   unfold testBit index_of at h ⊢
-  bv_decide
+  axi_decide
 
 def takeR (s : State) (i : Inputs) (j : ID) :=
   i.io_r_valid && match_r s i && (j == r s i)
@@ -90,13 +95,13 @@ theorem live_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).live j =
       (!releaseID s i j && (startID s i j || testBit s.live j)) := by
   simp [step_live, hr, releaseID, startID]
-  bv_decide
+  axi_decide
 
 theorem done_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).done j =
       (!releaseID s i j && (takeB s i j || (takeR s i j && i.io_r_bits_last) || testBit s.done j)) := by
   simp only [step_done, hr, releaseID, takeR, takeB, bit_write]
-  bv_decide
+  axi_decide
 
 theorem reset_safe (s : State) (i : Inputs) (hr : i.reset = true) : Safe (step s i) := by
   constructor
@@ -182,7 +187,7 @@ theorem upper_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).upper j =
       (takeR s i j || (!startID s i j && testBit s.upper j)) := by
   simp only [step_upper,hr,bit_write,takeR,startID]
-  bv_decide
+  axi_decide
 
 theorem writing_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).writing j =
@@ -197,9 +202,9 @@ theorem failure_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
   by_cases same : j = r s i
   · subst j
     simp only [step_failed,hr,bit_write,takeR,takeB,startID]
-    bv_decide
+    axi_decide
   · simp only [step_failed,hr,bit_write,takeR,takeB,startID,beq_eq_false_iff_ne.mpr same]
-    bv_decide
+    axi_decide
 
 -- A finite, arbitrarily long trace with neither reset nor retirement of j.
 -- All other IDs may be allocated, completed and retired in any order.
@@ -645,9 +650,9 @@ theorem ring_arithmetic (q : Ring) (add pop : Bool) (j : ID)
   simp only [advance,queued,key,putMem,pos]
   unfold Cursor ID at *
   constructor
-  · bv_decide
+  · axi_decide
   · intro k hk
-    bv_decide
+    axi_decide
 
 theorem advance_ordered {s t : State} {wr d : Bool} {q : Ring} (ok : Ordered s wr d q)
     (i : Inputs) (add pop : Bool) (nonempty : pop → q.head ≠ q.tail)
@@ -701,7 +706,7 @@ structure Rings (s : State) : Prop where
 private theorem head_queued (q : Ring) (ne : q.head ≠ q.tail) : queued q q.head := by
   unfold queued
   unfold Cursor at *
-  bv_decide
+  axi_decide
 
 theorem front {s : State} {wr d : Bool} {q : Ring} (ok : Ordered s wr d q)
     (ne : q.head ≠ q.tail) : Pending s wr d (key q q.head) := by
@@ -727,7 +732,7 @@ theorem marks_step (s : State) (i : Inputs) (j : ID) (d : Bool) (hr : i.reset = 
     let t := step s i
     testBit (if d then t.data_sent else t.addr_sent) j =
       (marked s i d j || (!startID s i j && testBit (if d then s.data_sent else s.addr_sent) j)) := by
-  cases d <;> simp [step_addr_sent,step_data_sent,hr,marked,popR,popA,popW,startID] <;> unfold ID at * <;> bv_decide
+  cases d <;> simp [step_addr_sent,step_data_sent,hr,marked,popR,popA,popW,startID] <;> unfold ID at * <;> axi_decide
 
 theorem queued_new {s : State} {i : Inputs} (ok : Rings s) (safe : Safe s)
     (hr : i.reset = false) (wr d : Bool) (accept : push s i) (kind : (i.io_wmask != 0#16) = wr) :
@@ -879,7 +884,7 @@ theorem same_front {s : State} {q : Ring} {wr d : Bool} {i : Inputs}
   have room := fun a => space ok i (accept a)
   simp only [advance,held,key,pos,putMem]
   unfold Cursor ID at *
-  bv_decide
+  axi_decide
 
 -- A stalled beat or a first transfer keeps exactly this W entry at the
 -- head. A manager push (including a write) and any other channel may fire.
@@ -920,7 +925,7 @@ theorem bit_write (m : BitVec 16) (en d : Bool) (j k : BitVec 4) :
     testBit (putBit m en k d) j =
       (if en && (j == k) then d else testBit m j) := by
   unfold testBit putBit
-  bv_decide
+  axi_decide
 
 def store (i : Inputs) : Bool := !i.reset && i.valid && i.ready && i.mem_valid
 

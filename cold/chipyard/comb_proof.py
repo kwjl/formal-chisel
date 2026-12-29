@@ -24,42 +24,56 @@ INFIX = {
     "concat": "++",
 }
 
+BOOL_INFIX = {"and": "&&", "or": "||", "xor": "^^"}
 
-def _expr(rhs, values):
-    """Translate a single non-region HW/comb instruction using its resolved widths."""
+
+def _expr(rhs, values, bits):
+    """Return an expression and whether it uses Lean Bool internally.
+
+    Keeping one-bit control cones in Bool avoids repeatedly normalizing
+    BitVec.ofBool, one-bit arithmetic and propositional mux conditions.
+    The public ports and all wider operators still use the HW bit widths.
+    """
     rhs = re.sub(r' \{sv\.namehint = "[A-Za-z0-9_.$-]+"\}', "", rhs)
     if m := re.fullmatch(r"hw\.constant (-?\d+) : i(\d+)", rhs):
         v, w = map(int, m.groups())
-        return f"BitVec.ofNat {w} {v % (1 << w)}"
+        return f"BitVec.ofNat {w} {v % (1 << w)}", False
     if rhs in ("hw.constant true", "hw.constant false"):
-        return "1#1" if rhs.endswith("true") else "0#1"
+        return rhs.split()[1], True
     if m := re.fullmatch(r"comb\.extract (\S+) from (\d+) : \(i\d+\) -> i(\d+)", rhs):
-        return f"BitVec.extractLsb' {m[2]} {m[3]} {values[m[1]]}"
+        if m[3] == "1":
+            return f"BitVec.getLsbD {values[m[1]]} {m[2]}", True
+        return f"BitVec.extractLsb' {m[2]} {m[3]} {values[m[1]]}", False
     if m := re.fullmatch(r"comb\.replicate (\S+) : \(i(\d+)\) -> i(\d+)", rhs):
         n, rem = divmod(int(m[3]), int(m[2]))
         if rem:
             raise ValueError("invalid comb.replicate width")
-        return f"BitVec.replicate {n} {values[m[1]]}"
+        return f"BitVec.replicate {n} {values[m[1]]}", False
     if m := re.fullmatch(r"comb\.icmp (?:bin )?(\w+) (\S+), (\S+) : i\d+", rhs):
         pred, x, y = m[1], values[m[2]], values[m[3]]
         if pred in ("eq", "ceq", "ne", "cne"):
             op = "==" if pred in ("eq", "ceq") else "!="
-            return f"BitVec.ofBool ({x} {op} {y})"
+            return f"{x} {op} {y}", True
         if re.fullmatch("[su][lg][te]", pred):
             if pred[1] == "g":
                 x, y = y, x
-            return f"BitVec.ofBool (BitVec.{pred.replace('g', 'l')} {x} {y})"
-    if m := re.fullmatch(r"comb\.(\w+) (?:bin )?([%\w, .$-]+) : i\d+(?:, i\d+)*", rhs):
+            return f"BitVec.{pred.replace('g', 'l')} {x} {y}", True
+    if m := re.fullmatch(r"comb\.(\w+) (?:bin )?([%\w, .$-]+) : (i\d+(?:, i\d+)*)", rhs):
         op = m[1]
-        args = [values[x] for x in m[2].split(", ")]
+        wires = m[2].split(", ")
+        scalar = m[3] == "i1"
+        if scalar and op in BOOL_INFIX:
+            return (" " + BOOL_INFIX[op] + " ").join(bits[x] for x in wires), True
         if op == "mux":
-            cond, x, y = args
-            return f"if {cond} = 1#1 then {x} else {y}"
+            cond, x, y = wires
+            branch = bits if scalar else values
+            return f"bif {bits[cond]} then {branch[x]} else {branch[y]}", scalar
+        args = [values[x] for x in wires]
         if op == "shrs":
             x, y = args
-            return f"BitVec.sshiftRight' {x} {y}"
+            return f"BitVec.sshiftRight' {x} {y}", False
         if op in INFIX:
-            return (" " + INFIX[op] + " ").join(args)
+            return (" " + INFIX[op] + " ").join(args), False
     raise ValueError(f"unsupported operation in combinational proof: {rhs}")
 
 
@@ -92,6 +106,7 @@ def extract(sv: str, top: str, inputs: dict[str, int], outputs: dict[str, int], 
     result = " × ".join(f"BitVec {w}" for w in outputs.values())
     body = [f"def {name} {args} : {result} :="]
     values = {f"%{k}": f"i{i}" for i, k in enumerate(inputs)}
+    bits = {f"%{k}": f"(BitVec.getLsbD i{i} 0)" for i, (k, w) in enumerate(inputs.items()) if w == 1}
     # Inline single-use nodes. Reducing the number of nested let bindings
     # substantially shortens Lean normalization while preserving shared DAGs.
     uses = Counter(re.findall(r"%[\w.$-]+", "\n".join(lines[2:-2])))
@@ -100,12 +115,20 @@ def extract(sv: str, top: str, inputs: dict[str, int], outputs: dict[str, int], 
             lhs, rhs = line.split(" = ", 1)
             if not lhs.startswith("%") or lhs in values:
                 raise ValueError(f"invalid combinational binding {lhs}")
-            expr = _expr(rhs, values)
+            expr, boolean = _expr(rhs, values, bits)
             if uses[lhs] == 2 and len(expr) < 240:
-                values[lhs] = f"({expr})"
+                ref = f"({expr})"
             else:
                 body.append(f"  let v{i} := {expr}")
-                values[lhs] = f"v{i}"
+                ref = f"v{i}"
+            if boolean:
+                bits[lhs] = ref
+                values[lhs] = f"(BitVec.ofBool {ref})"
+            else:
+                values[lhs] = ref
+                # Other i1 instructions such as arithmetic wrap modulo 2.
+                if rhs.endswith((" : i1", " -> i1")):
+                    bits[lhs] = f"(BitVec.getLsbD {ref} 0)"
         output, sig = lines[-3].split(" : ")
         if not output.startswith("hw.output ") or sig != ", ".join(f"i{w}" for w in ports["out"].values()):
             raise ValueError(f"invalid output for {top}")

@@ -1,0 +1,153 @@
+import Data
+namespace NativeSystem.Refill
+set_option maxRecDepth 4096
+set_option maxHeartbeats 2000000
+
+@logic@
+
+abbrev K := BitVec 2
+abbrev Beat := BitVec 128
+structure Line where
+  count : BitVec 8
+  d0 : Beat
+  d1 : Beat
+  d2 : Beat
+  d3 : Beat
+
+def Line.get (x : Line) (k : K) :=
+  if k = 0 then x.d0 else if k = 1 then x.d1 else if k = 2 then x.d2 else x.d3
+
+structure Input where
+  state : BitVec 5
+  valid : BitVec 1
+  opcode : BitVec 3
+  size : BitVec 4
+  data : Beat
+  addr : BitVec 40
+  ways : BitVec 8
+  sector : K
+  replay : BitVec 40
+
+structure Offer where
+  valid : BitVec 1
+  ways : BitVec 8
+  addr : BitVec 12
+  data : Beat
+
+def apply (x : Line) (i : Input) (rst : BitVec 1) :=
+  let (c,a,b,d,e,v,addr,ways,data) := lineHW i.state rst x.count i.valid i.opcode i.size i.data
+    i.addr i.ways i.sector i.replay x.d0 x.d1 x.d2 x.d3
+  (Line.mk c a b d e, Offer.mk v ways addr data)
+
+def fire (i : Input) := i.state = 2 ∧ i.valid = 1
+
+theorem bank (x : Line) (i : Input) (k : K) :
+    let y := apply x i 0
+    (apply x i 1).1.count = 0 ∧
+    (¬fire i → y.1.count = x.count ∧ y.1.get k = x.get k) ∧
+    (fire i → i.opcode = 5 → i.size = 6 →
+      y.1.count = (if x.count = 0 then 3 else x.count - 1) ∧
+      y.1.get k = (if k = -x.count.extractLsb' 0 2 then i.data else x.get k)) ∧
+    (i.state = 11 → y.2.valid = 1 ∧ y.2.addr = i.addr.extractLsb' 6 6 ++ i.sector ++ 0#4 ∧
+      y.2.ways = i.ways ∧ y.2.data = x.get i.sector) := by
+  dsimp only [apply,fire,Line.get,lineHW]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+
+def arb (a b c d : Offer) (r : BitVec 1) :=
+  let (p,q,s,t,v,w,i,x) := arbHW a.valid a.ways a.addr a.data b.valid b.ways b.addr b.data
+    c.valid c.ways c.addr c.data d.valid d.ways d.addr d.data r
+  ((fun j : K => if j = 0 then p else if j = 1 then q else if j = 2 then s else t),
+    Offer.mk v w i x)
+
+theorem winner (a b c d : Offer) (r : BitVec 1) (j : K) :
+    let y := arb a b c d r
+    let selected := if j = 0 then a else if j = 1 then b else if j = 2 then c else d
+    y.1 j = 1 → selected.valid = 1 → r = 1 ∧ y.2 = selected := by
+  cases a; cases b; cases c; cases d
+  dsimp only [arb,arbHW]
+  rcases show j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 by bv_decide with h|h|h|h <;>
+    rw [h] <;> simp [Offer.mk.injEq] <;> bv_decide
+
+-- Unbounded stalls and arbitrary competing traffic. The four events are
+-- handshakes, not necessarily consecutive clock ticks.
+inductive Burst (data : K → Beat) : Nat → Line → Prop
+  | initial (x : Line) (i : Input) : Burst data 0 (apply x i 1).1
+  | idle {n x} (p : Burst data n x) (i : Input) (stall : ¬fire i) :
+      Burst data n (apply x i 0).1
+  | beat {n x} (p : Burst data n x) (i : Input) (lt : n < 4) (go : fire i)
+      (op : i.opcode = 5) (size : i.size = 6) (value : i.data = data (BitVec.ofNat 2 n)) :
+      Burst data (n+1) (apply x i 0).1
+
+private theorem partition (x : BitVec 8) (n : Nat) (k : K) (lt : n < 4)
+    (cnt : x = (-(BitVec.ofNat 2 n)).setWidth 8) :
+    (if x = 0 then 3 else x-1) = (-(BitVec.ofNat 2 (n+1))).setWidth 8 ∧
+    (k = -x.extractLsb' 0 2 ↔ k.toNat = n) := by
+  rcases show n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3 by omega with h|h|h|h <;>
+    subst n <;> subst x <;> revert k <;> decide
+
+theorem captured {data : K → Beat} {x : Line} {n : Nat} (p : Burst data n x) (k : K) :
+    x.count = (-(BitVec.ofNat 2 n)).setWidth 8 ∧ (k.toNat < n → x.get k = data k) := by
+  induction p with
+  | initial x i => exact ⟨(bank x i k).1,fun lt => by omega⟩
+  | idle p i stall ih =>
+    obtain ⟨c,d⟩ := (bank _ i k).2.1 stall
+    exact ⟨c.trans ih.1,fun h => d.trans (ih.2 h)⟩
+  | @beat n x p i lt go op size v ih =>
+    obtain ⟨c,d⟩ := (bank x i k).2.2.1 go op size
+    obtain ⟨step,same⟩ := partition _ n k lt ih.1
+    refine ⟨c.trans step,?_⟩
+    intro hi
+    rw [d]
+    split
+    next eq =>
+      rw [v,← same.mp eq]
+      simp
+    next ne =>
+      have diff := mt same.mpr ne
+      exact ih.2 (by omega)
+
+-- A single selected lane and arbitrary competitors. Both valid and ready
+-- are required, so a simultaneous S3 store cannot be counted as a refill.
+def combine (requests : K → Offer) (w : Data.Writes) :=
+  arb (requests 0) (requests 1) (requests 2) (requests 3) (~~~w.store)
+
+def bus (requests : K → Offer) (w : Data.Writes) : Data.Writes :=
+  let o := (combine requests w).2
+  {w with refill := o.valid, fillWays := o.ways, fillAddr := o.addr, fillData := o.data}
+
+structure Commit (data : K → Beat) (addr : BitVec 32) (k : K) (way : Data.Way) where
+  line : Line
+  burst : Burst data 4 line
+  i : Input
+  issuing : i.state = 11
+  sector : i.sector = k
+  index : i.addr.extractLsb' 6 6 = addr.extractLsb' 6 6
+  selected : Data.selected i.ways way
+  lane : K
+  requests : K → Offer
+  link : requests lane = (apply line i 0).2
+  s3 : Data.Writes
+  accepted : (combine requests s3).1 lane = 1
+
+def row (addr : BitVec 32) (k : K) : Data.Row := addr.extractLsb' 6 6 ++ k
+
+theorem committed {data addr k way} (x : Commit data addr k way) (m : Data.Memory) :
+    Data.tick m (bus x.requests x.s3) way (row addr k) = data k := by
+  obtain ⟨v,a,w,d⟩ := (bank x.line x.i k).2.2.2 x.issuing
+  have q := winner (x.requests 0) (x.requests 1) (x.requests 2) (x.requests 3) _ _ x.accepted
+  have choose (j : K) : (if j = 0 then x.requests 0 else if j = 1 then x.requests 1
+      else if j = 2 then x.requests 2 else x.requests 3) = x.requests j := by
+    rcases show j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 by bv_decide with h|h|h|h <;> rw [h] <;> rfl
+  rw [choose,x.link] at q
+  obtain ⟨free,win⟩ := q v
+  have zero (b : BitVec 1) (h : ~~~b = 1) : b = 0 := by bv_decide
+  have hw := (Data.write_step (bus x.requests x.s3) way (row addr k) (m way (row addr k))).2
+  unfold Data.tick
+  rw [hw]
+  have get := (captured x.burst k).2 (by omega)
+  have sector (i : BitVec 6) (k : K) : (i ++ k ++ 0#4).extractLsb' 4 8 = i ++ k := by bv_decide
+  dsimp only [Data.applyWrite,bus,combine,row]
+  rw [win,v,a,w,d,x.index,x.sector,get,sector,zero _ free]
+  simp [x.selected]
+
+end NativeSystem.Refill

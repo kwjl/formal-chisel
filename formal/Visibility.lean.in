@@ -1,0 +1,64 @@
+import Coherence
+import Refill
+import Eviction
+import Transit
+
+namespace NativeSystem.Visibility
+open FabricRTL Data
+set_option maxRecDepth 4096
+set_option maxHeartbeats 1800000
+
+-- Mark each packet with its input clock as a ghost field. It is written
+-- and read with the payload. The output payload is not constrained here.
+structure Wire (driver : Nat → Beat) where
+  path : Transit.Route (Nat × Beat)
+  launch : ∀ n v, path.upstream.push n v → v = (n,driver n)
+
+theorem transmitted {f : Nat → Beat} (w : Wire f) {a b : Nat} {v : Beat}
+    (recv : w.path.downstream.pop b (a,v)) : a+2 ≤ b ∧ v = f a := by
+  obtain ⟨n,time,push⟩ := w.path.origin recv
+  obtain ⟨stamp,word⟩ := Prod.mk.inj (w.launch n _ push)
+  subst n
+  exact ⟨time,word⟩
+
+def output (sys : System) (h : Client) (j : Id) (k : Refill.K) (d : Nat) :=
+  delivered (sys.net.x h d j) (sys.net.result d j k)
+
+-- A successful dirty handoff from the outgoing private data array to
+-- the incoming one. C and D may stall for unrelated durations. The two
+-- FIFO time stamps identify which release and which D beat are observed.
+theorem handoff (sys : System) (wire : Coupled sys.net) (slave : Slave sys.l2)
+    (fair : Fair sys.net) (h : Client) (i j : Id) (different : i ≠ j)
+    (a c : Nat) (k : Refill.K)
+    (req : ReadRequest (sys.net.u h a j) k)
+    (dirty : Dirty (sys.net.x h c i) (sys.net.u h c i) (sys.net.u h a j).addr k)
+    (waiting : ∀ n, a < n → n ≤ c → (sys.net.x h n j).state_q = 2)
+    (ram : Cache.InRAM ((sys.net.u h a j).addr + (k.setWidth 32 <<< 4)))
+    (s : Eviction.State) (inputs : Nat → Eviction.Inputs)
+    (base : s.p.req_address = (sys.net.u h a j).addr)
+    (old : Way) (send : Nat) (sent : Eviction.Sent s inputs old k.toNat send)
+    (link : Wire (fun n => (Eviction.output s inputs n).auto_out_c_bits_data))
+    (recv : link.path.downstream.pop c (send,(sys.net.u h c i).data)) :
+    ∃ t w r d, t+2 < send ∧ send+2 ≤ c ∧ c < w ∧ w < r ∧ r < d ∧
+      Cache.Store (sys.l2.c w) ∧ Sent (sys.net.x h d j) (sys.net.u h d j) k ∧
+      (Eviction.run s inputs (t+1)).ram old (Refill.row s.p.req_address k) =
+        (sys.net.u h c i).data ∧
+      ((∀ n, w < n → n < r → Cache.Store (sys.l2.c n) →
+        Cache.sector (sys.l2.c n).addr ≠ Cache.sector (sys.l2.c w).addr) →
+        (sys.net.x h d j).denied_q = 0 →
+        ∀ (bus : Wire (output sys h j k)) u (data : Refill.K → Beat), bus.path.downstream.pop u (d,data k) →
+        ∀ way (install : Refill.Commit data s.p.req_address k way) (mem : Memory),
+          Data.tick mem (Refill.bus install.requests install.s3) way (Refill.row (sys.net.u h a j).addr k) =
+            (Eviction.run s inputs (t+1)).ram old (Refill.row s.p.req_address k)) := by
+  obtain ⟨_,_,_,_,_,_,_,t,earlier,_,value⟩ := sent
+  rw [BitVec.ofNat_toNat] at value
+  obtain ⟨latency,payload⟩ := transmitted link recv
+  obtain ⟨w,r,d,lo,mid,hi,store,_,reply,read⟩ :=
+    dirty_handoff sys wire slave fair h i j different a c k req dirty waiting ram
+  have data := value.symm.trans payload.symm
+  refine ⟨t,w,r,d,earlier,latency,lo,mid,hi,store,reply,data,?_⟩
+  intro clean ok bus u words popped way fill mem
+  rw [← base, Refill.committed]
+  exact (transmitted bus popped).2.trans ((read clean ok).trans data.symm)
+
+end NativeSystem.Visibility

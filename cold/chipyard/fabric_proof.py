@@ -10,7 +10,7 @@ the resulting combinational cones before comb_proof translates them to Lean.
 import hashlib
 import json
 import re
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from comb_proof import extract
@@ -503,6 +503,7 @@ def certificates(out):
             "Routing",
             "Progress",
             "Network",
+            "GrantOrder",
             "Live",
             "AXILive",
         )
@@ -536,8 +537,8 @@ def certificates(out):
     return proofs
 
 
-def cache_certificates(out):
-    """Extract the final cache after the configured platform has been lowered."""
+def cache_certificates(out, *, extracted=None):
+    """Report independent cones as they finish, from one snapshot of the linked RTL."""
     import cache_proof
     import wiring_proof
 
@@ -548,13 +549,16 @@ def cache_certificates(out):
     if "boom" in bus["tiles"]:
         import buffers_proof
         import data_proof
+        import hazard_proof
         import permission_proof
         import probe_proof
+        import refill_proof
         import replay_proof
         jobs.update({
             "Permission.lean": permission_proof.certificate,
             "Data.lean": data_proof.certificate,
             "Replay.lean": replay_proof.certificate,
+            "Refill.lean": refill_proof.certificate,
             "Eviction.lean": lambda _: (FORMAL / "Eviction.lean.in").read_text(),
             "Buffers.lean": buffers_proof.certificate,
             "Xbar.lean": buffers_proof.crossbar,
@@ -562,9 +566,20 @@ def cache_certificates(out):
             "Private.lean": lambda _: (FORMAL / "Private.lean.in").read_text(),
         })
     with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-        results = {name: pool.submit(f, out) for name, f in jobs.items()}
-        proofs = probe_proof.modules(out) if "boom" in bus["tiles"] else {}
-        proofs.update({name: job.result() for name, job in results.items()})
+        results = {pool.submit(f, out): name for name, f in jobs.items()}
+        proofs = {}
+        if "boom" in bus["tiles"]:
+            results[pool.submit(hazard_proof.modules, out)] = None
+            results[pool.submit(probe_proof.modules, out)] = None
+            for name in ("Flights.lean", "Transit.lean", "ProbeClock.lean", "Global.lean", "Visibility.lean"):
+                proofs[name] = (FORMAL / (name + ".in")).read_text()
+        for job in as_completed(results):
+            name = results[job]
+            group = job.result() if name is None else {name: job.result()}
+            if extracted:
+                for key, code in group.items():
+                    extracted(key, code)
+            proofs.update(group)
     return proofs | {
         name + ".lean": (FORMAL / (name + ".lean.in"))
         .read_text()

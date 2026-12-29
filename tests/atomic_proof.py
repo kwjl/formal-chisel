@@ -64,6 +64,27 @@ example (a b : BitVec 8) : ports a b = (BitVec.ofBool (b.ult a), a-b) := by
   unfold ports
   bv_decide
 """
+    # One-bit Boolean intermediates feed both a wide mux and a packed
+    # output. Compare them to the original bit-vector circuit for all inputs.
+    fragment += extract(
+        """module Logic(input [3:0] a, b, input en, c, output [3:0] y, output [1:0] flags);
+           wire take = (en & a[2]) | ((a > b) ^ c);
+           assign y = take ? a : b;
+           assign flags = {take ? a[0] : b[0], take};
+           endmodule""",
+        "Logic",
+        {"a": 4, "b": 4, "en": 1, "c": 1},
+        {"y": 4, "flags": 2},
+        "selectHW",
+    )
+    fragment += """
+example (a b : BitVec 4) (en c : BitVec 1) :
+    let take := (en &&& a.extractLsb' 2 1) ||| (BitVec.ofBool (b.ult a) ^^^ c)
+    let y := if take = 1 then a else b
+    selectHW a b en c = (y, y.extractLsb' 0 1 ++ take) := by
+  simp only [selectHW, Prod.mk.injEq]
+  bv_decide
+"""
     expect_rejection(
         extract,
         "module T(input c, d, output reg q); always @(posedge c) q <= d; endmodule",

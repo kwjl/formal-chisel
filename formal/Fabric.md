@@ -1,12 +1,69 @@
 # Lean 4 checks for the nonblocking Chipyard fabric
 
-A system using `NativeFabric` publishes **24 checked Lean sources**.
-One covers the platform, 17 cover the manager and memory path, and six
-cover the shared cache and its connections. Large BOOM v4 adds 12 for
-the private DCache and TileLink path, giving **36 for BOOM-64**. Linking
+A system using `NativeFabric` publishes **25 checked Lean sources**.
+One covers the platform, 18 cover the manager and memory path, and six
+cover the shared cache and its connections. Large BOOM v4 adds 20 for
+the private DCache and TileLink path, giving **45 for BOOM-64**. Linking
 `NativeAXI4TL.sv` adds `Bridge.lean` independently. Lean checks two-state
 projections of the configured RTL. These include safety through stalls
 and conditional progress under the client and memory contracts below.
+
+## Global ownership across concurrent Large BOOM v4 harts
+
+[Global.coherence](Global.lean.in) proves **at most one effective owner**
+of any physical cache line at any cycle. The manager grants exclusive
+permission even for reads. The theorem quantifies over any two harts on
+one manager trace. Each hart has its own four MSHRs, eight ways, probe
+controller and buffered traffic. It requires the clock, transaction and
+sample connections listed [below](#assumptions-and-limits). It does not
+require fairness, a serial workload or a bound on stalls.
+
+An ownership claim is any of the following.
+
+* A matching, valid tag with the S1 probe interlock open for its set.
+* A matching MSHR in phases 3 through 13, including refill, replay and a
+  stalled metadata writer. A request still waiting for permission may
+  compete without owning the line.
+* A grant with at least one accepted manager D beat and a continuously
+  occupied slot through the watched cycle. This includes partial grants
+  and beats still in the buffers.
+
+The proof works backwards from any such claim.
+
+1. [Flights](Flights.lean.in) uses the reset sweep and metadata arbiter
+   to find an actual installation for each live way, with no subsequent
+   gap in validity. A busy MSHR got a completed grant or promoted a local
+   tag hit. The latter case recurses on an earlier usable tag. Competing
+   writers may update the set at any cycle.
+2. [GrantOrder](GrantOrder.lean.in) identifies a transaction by its slot
+   and admission cycle. A later successful acquisition of that line forces
+   the first to retire with a final D transfer and an E acknowledgement.
+   `crossing` shows that a D transfer to a different hart requires a
+   response from the old owner in between. The proof tolerates intervening
+   transactions, directory collisions and slot reuse.
+3. [Transit](Transit.lean.in) traces each observed output through both
+   TLBuffers. `Links.outstanding` uses E and the MSHR finish logic to
+   exclude another acquisition while a received grant is still in use.
+   `Links.sampled` places the matching probe lookup after admission and
+   before the manager accepts the C reply.
+4. [ProbeClock](ProbeClock.lean.in) and [Hazard](Hazard.lean.in) derive
+   the same-set interlock from the MSHR, LSU and probe transitions. Given
+   a successful probe sample and a later open S1, the controller must
+   have completed the probe. No competing writer could have installed
+   the line in that window. All matching ways are absent at completion.
+   A local hit promotion cannot straddle the successful sample.
+5. `Links.latest` finds a D grant to the claimant and proves every later
+   D grant for the line through the watched cycle went to that same hart.
+   Ordering the witnesses of two claimants gives `coherence`.
+
+`exclusive_install` rules out simultaneous valid same-line installations
+by distinct harts. `competing` excludes an installation or active MSHR on
+a different hart while one holds a claim. If a stale tag remains there,
+the S1 interlock suppresses the ordinary LSU load response, store
+acknowledgement, S3 write and new primary request. `Links.recalled`
+also covers the gap before a new grant. After the old hart answers the
+other hart's probe it cannot reclaim the line while that transaction
+stays live, even if D never arrives.
 
 ## Follow a read through the fabric
 
@@ -83,10 +140,17 @@ metadata on primary allocation. The induction watches every possible slot
 in the 15-entry replay queue and its output register, including branch kills.
 Source selection and kill masks can suppress arbitrary transfers.
 
-These are local results. The manager proof starts with the C beat accepted
-at the manager. Proving that every private response reaches that input in
-the same global history still requires linking all outstanding transactions
-through the crossbar, both buffer stages and the other harts.
+[Visibility.handoff](Visibility.lean.in) connects a **particular dirty
+sector** across private caches. Starting with `Eviction.Sent` and a
+matching C reception, it orders the old SRAM read, private C send, manager
+C receipt, RAM store, read and D transfer. For a successful transfer with
+no intervening same-sector store, a matching D reception and a selected
+refill commit, the new private SRAM contains the original sector.
+[Refill](Refill.lean.in) checks all four ordered GrantData beats through
+the receive counter and line buffer, allowing gaps. It follows the
+selected refill through arbitration against other lanes and the S3 store.
+The statement is conditional on the matching transfers and commit. It
+does not infer them from ownership or guarantee a refill will occur.
 
 ## Generate and replay
 
@@ -98,7 +162,7 @@ The two-hart CVA6 example includes the optional AXI bridge.
 make protocol-products
 make verify-private-cache
 cat build/products/cva6_smp/fabric.json
-cat build/products/boom64/Eviction.lean
+cat build/products/boom64/Global.lean
 ```
 
 To recheck the published proofs, start at the repo root with Lean 4.19.0
@@ -115,10 +179,11 @@ from pathlib import Path
 manifest = json.loads(Path("manifest.json").read_text())
 modules = """Platform Slot Directory Monitor Atomic Memory Fabric Transaction
              Composition Transfer Ingress Ports Selection Routing Progress AXILive
-             Network Live Cache CacheLink Wiring CacheLive Isolation Coherence""".split()
+             Network GrantOrder Live Cache CacheLink Wiring CacheLive Isolation Coherence""".split()
 if "boom" in json.loads(Path("fabric.json").read_text())["tiles"]:
     modules.extend("""Buffers Xbar Permission Data Replay ProbeBase ProbeUnit
-                      Probe Writeback Private Eviction Grants""".split())
+                      Probe Writeback Private Eviction Grants HazardBits Hazard
+                      Flights Transit Refill ProbeClock Global Visibility""".split())
 if "NativeAXI4TL.sv" in Path("filelist.f").read_text().splitlines():
     modules.append("Bridge")
 files = [name + ".lean" for name in modules]
@@ -134,8 +199,22 @@ with tempfile.TemporaryDirectory() as work:
              "-o", Path(work) / src.with_suffix(".olean"), src.resolve()],
             env=dict(os.environ, LEAN_PATH=work), check=True,
         )
+    if "Global" in modules:
+        audit = Path(work) / "Audit.lean"
+        names = ["Global.coherence", "Global.exclusive_install", "Global.competing",
+                 "Global.Links.latest", "Global.Links.recalled", "FabricRTL.GrantOrder.crossing",
+                 "Hazard.revoke", "Visibility.handoff", "Refill.committed"]
+        audit.write_text("import Global\nimport Visibility\n" +
+                         "".join(f"#print axioms NativeSystem.{n}\n" for n in names))
+        subprocess.run(["lean", audit], env=dict(os.environ, LEAN_PATH=work), check=True)
 PYTHON
 ```
+
+On BOOM-64 these nine declarations report only `propext`,
+`Classical.choice`, `Quot.sound` and `Lean.ofReduceBool`. The last one
+reflects the native certificate checks used by `bv_decide`. The audit
+reports axioms. The theorem parameters, including the explicit `Links`
+obligations, are visible in the generated sources.
 
 See [generator usage](../cold/chipyard/GENERATORS.md) and the
 [CPU contract](../cold/chipyard/CPU_ADAPTERS.md) for other configurations.
@@ -151,6 +230,10 @@ See [generator usage](../cold/chipyard/GENERATORS.md) and the
 | [ProbeBase, ProbeUnit, Probe, Writeback](Probe.lean.in) | The resolved combinational connections, state machines, C arbitration, dirty response count and provenance of each buffered sector. |
 | [Data](Data.lean.in), [Eviction](Eviction.lean.in) | Eight 256-row banks of 128 bits, aligned store merge, forwarding, refill priority and writeback data from SRAM through C handshakes to invalidation. |
 | [Replay](Replay.lean.in), [Grants](Grants.lean.in) | Reset induction over queue occupancy and MSHR permission changes, manager B and D constants, and authority to replay a store. |
+| [GrantOrder](GrantOrder.lean.in), [Transit](Transit.lean.in) | Grant serialization and recall across changing owners, B/D/E handshakes and transfer origins across two FIFO stages. |
+| [Flights](Flights.lean.in), [HazardBits and Hazard](Hazard.lean.in), [ProbeClock](ProbeClock.lean.in) | Origins of installations, refill and hit-promotion phases, blocked writers, successful probe windows and LSU suppression. |
+| [Global](Global.lean.in) | Single effective owner over arbitrary concurrent histories satisfying the transaction links. Includes in-flight grants, the post-recall interval and competing installations. |
+| [Refill](Refill.lean.in), [Visibility](Visibility.lean.in) | Ordered D burst assembly and dirty-sector equality from an old SRAM read to a matching new SRAM write. |
 | [Ingress](Ingress.lean.in), [Routing](Routing.lean.in) | The A/C turn bit and per-channel priority masks select one eligible client. `served` proves a continuously eligible bit wins even under contention. `entry` and `shared` derive slot admission and pairwise constraints from the winner, free and collecting masks and conflict reductions. |
 | [Ports](Ports.lean.in), [Selection](Selection.lean.in) | Rotating B, invalidation, D and memory selectors hold stalled grants. `issue_phase` and `d_phase` establish selected slot eligibility across stalls, including D from COMPLETE through DELIVER. `progress` accounts for multibeat delivery and the memory bypass. |
 | [Slot](Slot.lean.in), [Fabric](Fabric.lean.in), [Directory](Directory.lean.in) | Slot transitions, snoop clearing and line exclusion. Two live A transactions cannot own one line. A same-line C writeback can overlap A only during collection or snoop. Directory lookup retains the prior grant target across arbitrary collisions until another grant for that line. |
@@ -188,7 +271,8 @@ failed writes or faulty devices.
    [bridge](../cold/chipyard/bridge_proof.py) extractors use the actual
    winner logic and register updates. `circt-verilog --ir-hw` lowers
    the combinational projections. The [importer](../cold/chipyard/comb_proof.py)
-   translates supported HW/comb operations to Lean bit vectors.
+   translates supported HW/comb operations to Lean bit vectors, using
+   Bool internally for one-bit control logic.
 3. [Cache extraction](../cold/chipyard/cache_proof.py) checks the emitted
    SRAM wrapper, asynchronous lookup and clocked writers. It projects one
    arbitrary column of the packed valid bits, retains the write index and
@@ -208,6 +292,8 @@ failed writes or faulty devices.
 5. The [buffer](../cold/chipyard/buffers_proof.py),
    [metadata](../cold/chipyard/permission_proof.py),
    [probe](../cold/chipyard/probe_proof.py),
+   [interlock](../cold/chipyard/hazard_proof.py),
+   [refill](../cold/chipyard/refill_proof.py),
    [RAM](../cold/chipyard/data_proof.py) and
    [replay](../cold/chipyard/replay_proof.py) extractors specialize the
    BOOM v4 module definitions once for all harts sharing the tile. They
@@ -230,14 +316,25 @@ failed writes or faulty devices.
   handoff, tag and address routing and pairwise exclusion. `Coupled` now
   requires only aligned request traffic. Equivalence of every SystemVerilog
   driver to this relation remains open.
-* **Private data.** The local BOOM v4 proof permits arbitrary external
-  LSU operands and refill writes. It uses a one-hot dirty hit, no intervening
-  same-tag installation, and a completed metadata handshake. It does not
-  show that every request reaches this point, that all installations carry
-  current data and permission, or that every replay belongs to the current
-  ownership epoch. The inner D path drops denied and corrupt indications.
-  Successful transfers are required. A global single-writer and latest-data
-  theorem over all concurrent private caches remains open.
+* **Private ownership.** [Cache](ProbeClock.lean.in) relates the private
+  clock and signal projections after reset and the tag sweep.
+  [Links](Global.lean.in) requires the transaction identities at the cuts
+  between the manager, buffers and private controllers. D must match the
+  acquisition and MSHR lane, E must answer the corresponding D from that
+  lane, and a probe reply must match a buffered B and a successful toN
+  lookup of the right line. The lookup uses the tag row observed at S2.
+  A promoted hit needs the preceding S1 tag sample. Timing through the
+  FIFOs and the exclusion of competing installations are proved. Deriving
+  every matching and sampling condition from a single execution of the
+  generated netlist remains open.
+* **Private data.** The standalone dirty-probe lemma uses a one-hot dirty
+  hit, a completed metadata handshake and a window without a matching
+  installation. The global ownership proof derives this exclusion for
+  the linked probe window. Sector visibility needs successful transfers,
+  a reader held in SNOOP through dirty acceptance, the memory contract
+  and the matching receive and commit events. The inner D path drops
+  denied and corrupt indications. Latest data for every CPU load, every
+  replay and every installation across arbitrary histories remains open.
 * **Client progress.** On a reset-free suffix, held B, invalidation and D
   transfers eventually see ready, waiting grants receive E, and pending
   probe replies or collection beats eventually present a persistent
@@ -259,7 +356,31 @@ failed writes or faulty devices.
   are outside the claims.
 
 Run `make verify-private-cache` for BOOM-64 and mutations of the linked
-wrapper, D grant, FIFO, crossbar, MSHR, data RAM, permission and probe logic.
+wrapper, D grant, FIFO, crossbar, MSHR, data RAM, permission, probe interlock
+and refill logic. The [two-hart RTL test](../tests/boom_competing.sv) in
+`make check-chipyard-native-systems` alternates writers for eight turns.
+It checks the sender and all 60 dirty beats for two lines that alias in
+the directory and L1 set, observes concurrent acquisitions by different
+harts and checks that hart 0 reads back eight. Run just the fabric
+and BOOM simulations with `python3 tests/chipyard_coherence.py --boom`.
+
+The passing stress program unrolls its four turns per hart and keeps
+the polling branches and RTL assertions enabled. During development,
+a version with an outer loop tripped BOOM's fetch prediction check
+`f3_bpd_resp.pc === f3_fetch_bundle.pc` at `frontend.scala:727` under
+Icarus. The cause remains unresolved. To reproduce that run with the same
+memory stalls, replace the program rows at 0x80000000 through 0x80000040
+with these five 128-bit hexadecimal words and return zero for the later
+instruction rows.
+
+```text
+00001337_ffc28293_00002297_f1402573
+fea59ee3_0002a583_00800793_00628333
+00b32023_00b2a023_00158593_02f5d063
+0000006f_fea7d0e3_00250513_0330000f
+00000013_ff5ff06f_00b6a023_020006b7
+```
+
 The [wiring regression](../tests/wiring_proof.py) requires Lean to reject
 well-typed changes including a swapped memory response, shifted payload,
 wrong source partition and changed grant permission. It separately checks

@@ -101,6 +101,8 @@ verify-private-cache: hybrid-tools
 	$(FC) elaborate build/generators/chipyard.fcgen --spec examples/products/boom64.yaml
 	python3 tests/wiring_proof.py
 	python3 tests/replay_proof.py
+	python3 tests/hazard_proof.py
+	python3 tests/refill_proof.py
 	python3 tests/data_proof.py
 	python3 tests/permission_proof.py
 	python3 tests/probe_proof.py

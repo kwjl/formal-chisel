@@ -36,7 +36,10 @@ int main(int argc, char **argv) {
     sources.AddNewSourceBuffer(std::move(*buffer), llvm::SMLoc());
   }
 
-  mlir::MLIRContext ctx;
+  // Single-unit Slang import builds the Moore graph on one thread.
+  // Avoid synchronized MLIR uniquing and a competing verifier thread
+  // pool while the Lean workers are checking the same linked design.
+  mlir::MLIRContext ctx(mlir::MLIRContext::Threading::DISABLED);
   mlir::SourceMgrDiagnosticHandler diagnostics(sources, &ctx);
   mlir::DefaultTimingManager tm;
   tm.setEnabled(false);

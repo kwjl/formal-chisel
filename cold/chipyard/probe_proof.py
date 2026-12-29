@@ -103,8 +103,12 @@ def emit(stem, regs, inputs, outputs, body):
         expr = "\n".join(reversed(live)) + "\n  ⟨" + ", ".join(values) + "⟩\n"
         expr = re.sub(r"\bi(\d+)\b", lambda m: args[int(m[1])], expr)
         pin = "i" if "i." in expr else "_i"
+        # The large MSHR cones are unfolded in the proof, never evaluated
+        # as Lean programs. Keep their definitions transparent to the kernel
+        # and avoid compiling a second executable version during each build.
+        decl = "noncomputable def" if stem == "M" else "def"
         logic += (
-            f"\ndef {stem.lower() + name} (s : {stem}State) ({pin} : {stem}Inputs) : {stem}{kind} :=\n"
+            f"\n{decl} {stem.lower() + name} (s : {stem}State) ({pin} : {stem}Inputs) : {stem}{kind} :=\n"
             + expr
         )
     return logic

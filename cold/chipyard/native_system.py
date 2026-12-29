@@ -724,12 +724,14 @@ theorem addresses_separate : Platform.Separate 32 addresses :=
 FABRIC_PROOFS = {"Atomic.lean", "Directory.lean", "Fabric.lean", "Memory.lean",
                  "Monitor.lean", "Transaction.lean", "Slot.lean", "Composition.lean",
                  "Ports.lean", "Ingress.lean", "Selection.lean", "Transfer.lean", "Progress.lean", "Routing.lean",
-                 "AXILive.lean", "Network.lean", "Live.lean"}
+                 "AXILive.lean", "Network.lean", "Live.lean", "GrantOrder.lean"}
 CACHE_PROOFS = {"Cache.lean", "CacheLink.lean", "CacheLive.lean", "Wiring.lean", "Isolation.lean", "Coherence.lean"}
 
 BOOM_PROOFS = {"Permission.lean", "Probe.lean", "ProbeBase.lean", "ProbeUnit.lean",
                "Grants.lean", "Replay.lean", "Data.lean", "Eviction.lean",
-               "Writeback.lean", "Private.lean", "Buffers.lean", "Xbar.lean"}
+               "Writeback.lean", "Private.lean", "Buffers.lean", "Xbar.lean",
+               "HazardBits.lean", "Hazard.lean", "Flights.lean", "Transit.lean", "ProbeClock.lean", "Global.lean",
+               "Refill.lean", "Visibility.lean"}
 
 
 def cache_proofs(tiles):
@@ -791,11 +793,23 @@ def _prove_fabric(inputs, lean, platform=None):
         # Start long roots and the heads of dependent chains first, including
         # the private-cache work that arrives after tile lowering.
         first = {"Replay.lean", "Permission.lean", "ProbeBase.lean", "Cache.lean",
-                 "Memory.lean", "Slot.lean", "Network.lean"}
+                 "Memory.lean", "Slot.lean", "Network.lean", "HazardBits.lean"}
+
+        def ready(code):
+            return all(dep == "Std" or dep + ".lean" in done for dep in re.findall(r"^import (\w+)", code, re.M))
+
+        def extracted(name, code):
+            # Start the long private proofs while the wrapper and other
+            # cones are still being extracted. Only this thread edits jobs.
+            if name in first and ready(code):
+                if name in proofs:
+                    raise ValueError(f"Duplicate Lean module {name}")
+                proofs[name] = code
+                jobs[pool.submit(lean, folder, name, code, module=True)] = name
+
         while todo or jobs:
             for name in sorted(todo, key=lambda k: (k not in first, k)):
-                imports = re.findall(r"^import (\w+)", proofs[name], re.M)
-                if all(dep == "Std" or dep + ".lean" in done for dep in imports):
+                if ready(proofs[name]):
                     jobs[pool.submit(lean, folder, name, proofs[name], module=True)] = name
                     todo.remove(name)
             if not jobs:
@@ -806,11 +820,13 @@ def _prove_fabric(inputs, lean, platform=None):
                 if job is platform:
                     for key, data in result.items():
                         (folder / key).write_bytes(data)
-                    cache = cache_certificates(folder)
+                    cache = cache_certificates(folder, extracted=extracted)
                     if cache.keys() != cache_proofs(json.loads(inputs["fabric.json"])["tiles"]):
                         raise ValueError("Missing cache proof obligations")
+                    if any(cache[k] != proofs[k] for k in cache.keys() & proofs.keys()):
+                        raise ValueError("Changed cache proof during extraction")
+                    todo.update(cache.keys() - proofs.keys())
                     proofs.update(cache)
-                    todo.update(cache)
                 else:
                     done.add(name)
         return {name: (folder / name).read_bytes() for name in proofs}

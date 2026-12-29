@@ -1,0 +1,205 @@
+import Flights
+import Hazard
+import Network
+
+noncomputable section
+namespace NativeSystem.Global
+open FabricRTL Flights
+set_option maxRecDepth 4096
+set_option maxHeartbeats 1500000
+variable {a : Address}
+
+-- One clock for the prober, the two MSHR projections and the tag row.
+-- Only raw register and port equations are shared between projections.
+structure Cache (a : Address) extends Bank a where
+  frame : Nat → Hazard.Frame
+  p : Nat → Probe.PState
+  pi : Nat → Probe.PInputs
+  run : ∀ t, (pi t).reset = 0
+  probe : ∀ t, p (t+1) = Probe.pStep (p t) (pi t)
+  wires : ∀ t, Hazard.Nets (frame t) (p t) (pi t)
+  stageIdx : ∀ t, (frame (t+1)).prevIdx = (Probe.pOut (p t) (pi t)).io_meta_write_bits_idx
+  stageReady : ∀ t, (frame (t+1)).prevReady = (Probe.pOut (p t) (pi t)).io_req_ready
+  step : ∀ t j, (frame (t+1)).x j = Hazard.hStep ((frame t).x j) ((frame t).d j)
+  initial : ∀ j, Hazard.Reachable ((frame 0).x j)
+  state : ∀ t j, ((frame t).x j).state = ((unit j).s t).state
+  address : ∀ t j, ((frame t).x j).req_addr = ((unit j).i t).req_addr
+  req : ∀ t j, ((frame t).d j).io_req_pri_val = ((unit j).i t).io_req_pri_val ∧
+    ((frame t).d j).io_req_addr = ((unit j).i t).io_req_addr
+  pins : ∀ t, event t = (frame t).event (p t) (pi t)
+  accept : ∀ t, (pi t).io_meta_write_ready =
+    (Private.port (event t) a (row t)).2.2.1
+
+variable (c : Cache a)
+def Cache.idx (t : Nat) := (Probe.pOut (c.p t) (c.pi t)).io_meta_write_bits_idx
+def Cache.ready (t : Nat) := (Probe.pOut (c.p t) (c.pi t)).io_req_ready
+def Open (n : Nat) := c.ready n ≠ 0 ∨ c.idx n ≠ Private.index a
+def Usable (n : Nat) := Open c n ∧ ∃ k, c.present k n
+
+-- At an S2 primary tag match the way mask is from the preceding S1
+-- sample. Request admission itself is derived below from the arbiter.
+structure Primary (t : Nat) where
+  r : BitVec 8
+  w : BitVec 8
+  m : BitVec 8
+  tag : (Permission.lookupHW (c.row t) (0#8 ++ a) 4 r w m).1 ≠ 0
+
+theorem primary {t m} (p : Primary c t) (hit : (c.unit m).promote a (t+1)) : Usable c t := by
+  constructor
+  · let f := c.frame (t+1)
+    have valid : Hazard.pri f.bids m = 1 := ((c.wires _).allocate m).symm.trans
+      ((c.req _ _).1.trans hit.1.2.1)
+    have fire := ((Hazard.interlock f.req.2.2 f.req.2.1 f.req.1 f.stage.alloc f.stage.sdq
+      (fun j => Hazard.hOut (f.x j) (f.d j)) m).2 valid).1
+    have eq := ((c.wires (t+1)).addr m).symm.trans (c.req _ _).2
+    have pins := Hazard.suppress f.stage f.prevIdx f.prevReady
+    have signal : f.stage.addr = ((c.unit m).i (t+1)).io_req_addr := pins.1.symm.trans eq
+    by_cases rd : c.ready t = 0
+    · refine .inr (fun same => ?_)
+      have rdy : f.prevReady = 0 := (c.stageReady _).trans rd
+      have idx : f.stage.addr.extractLsb' 6 6 = f.prevIdx := by
+        rw [signal,hit.2.1,←same]
+        exact (c.stageIdx _).symm
+      exact absurd (fire.symm.trans (pins.2.2 rdy idx)) (by decide)
+    exact .inl rd
+  · apply Classical.byContradiction
+    intro no
+    have empty : Private.Covered a 0 (c.row t) := fun k v => (no ⟨k,v⟩).elim
+    exact p.tag (Private.miss_until_install a _ _ empty .now p.r p.w p.m 0 0 0 0 0 0 0 0).1
+
+structure Sampling (l : Nat) where
+  addr : (c.p l).req_address = a
+  capN : Probe.cap (c.p l)
+  ok : Probe.looked (c.p l) (c.pi l)
+  stage : (c.frame l).stage.kind = 1 ∧ (c.frame l).stage.valid = 1 ∧
+    (c.frame l).stage.addr.extractLsb' 6 6 = Private.index a
+  r : BitVec 8
+  w : BitVec 8
+  m : BitVec 8
+  lookup : c.pi l = Private.sample (c.p l) (c.pi l) (c.row l) r w m
+
+theorem exclude {l} (q : Sampling c l) (m : Lane) (same : (c.unit m).same a l) :
+    ((c.unit m).s l).state ≠ 12 ∧ ((c.unit m).s l).state ≠ 13 := by
+  let f := c.frame l
+  have s : Hazard.sameSet (Private.index a) (f.x m) := by
+    unfold Hazard.sameSet f
+    rw [c.address]
+    exact same.1
+  have gate := Hazard.interlock f.req.2.2 f.req.2.1 f.req.1 f.stage.alloc f.stage.sdq
+    (fun j => Hazard.hOut (f.x j) (f.d j)) m
+  have obs := Hazard.suppress f.stage f.prevIdx f.prevReady
+  have ok : f.bids.1 = 1 := (c.wires l).ready.symm.trans q.ok.2.1
+  have idx : f.req.2.1.extractLsb' 6 6 = Private.index a :=
+    (congrArg (fun x : BitVec 40 => x.extractLsb' 6 6) obs.1).trans q.stage.2.2
+  have en : Hazard.enabled (f.x m) (f.d m) (Private.index a) :=
+    fun v hit => gate.1 ok (obs.2.1 q.stage.1 q.stage.2.1).1 v (hit.trans idx.symm)
+  have held := Hazard.excludes _ (f.d m) _ (Hazard.permit _ _ _ en).1 s
+  rw [←c.state]
+  exact ⟨held.2.2.1,held.2.2.2.1⟩
+
+variable {c}
+variable (shapes : ∀ t m, Hazard.Grant ((c.frame t).x m) ((c.frame t).d m))
+include shapes
+
+theorem reachable (t : Nat) (m : Lane) : Hazard.Reachable ((c.frame t).x m) := by
+  induction t with
+  | zero => exact c.initial _
+  | succ t ih =>
+    rw [c.step]
+    exact .tick ih _ (((c.wires t).reset m).trans (c.run t)) (shapes t m)
+
+omit shapes in
+private theorem probe_step (p : Probe.PState) (i : Probe.PInputs) (rst : i.reset = 0) :
+    let n := Probe.pStep p i
+    (n.state = 3 → p.state = 2 ∧ n.req_address = p.req_address) ∧
+    (p.state ≠ 0 → (Probe.pOut p i).io_req_ready = 0 ∧
+      (Probe.pOut p i).io_meta_write_bits_idx = Private.index p.req_address) ∧
+    (p.state ≠ 0 → p.state ≤ 9 → ¬Probe.revoke p i → ¬(Probe.ack p i ∧ p.way_en = 0) →
+      n.state ≠ 0 ∧ n.state ≤ 9 ∧ n.req_address = p.req_address) := by
+  dsimp only [Probe.pStep, Probe.pOut, Private.index, Probe.revoke, Probe.ack]
+  bv_decide -structures -fixedInt -enums
+
+def ends (c : Cache a) (t : Nat) :=
+  Probe.revoke (c.p t) (c.pi t) ∨ (Probe.ack (c.p t) (c.pi t) ∧ (c.p t).way_en = 0)
+
+-- Find the FIRST terminal handshake from a later unblocked S1 read.
+-- No fairness premise or upper bound on the response latency.
+theorem closed {l n} (q : Sampling c l) (le : l ≤ n+1) (rd : Open c n) :
+    ∃ e, l ≤ e ∧ e < n ∧ Private.Covered a 0 (c.row (e+1)) := by
+  have step (t : Nat) := probe_step (c.p t) (c.pi t) (c.run t)
+  have stop (on : (c.p n).state ≠ 0) (addr : (c.p n).req_address = a) : False := by
+    obtain ⟨r,i⟩ := (step n).2.1 on
+    rw [addr] at i
+    exact rd.elim (fun no => no r) (fun no => no i)
+  have bound : l ≤ n := by
+    by_cases eq : l = n+1
+    · have ph := q.ok.1
+      have addr := q.addr
+      rw [eq,c.probe] at ph addr
+      obtain ⟨s,r⟩ := (step n).1 ph
+      exact (stop (by rw [s]; decide) (r.symm.trans addr)).elim
+    omega
+  let good (t : Nat) := (c.p t).state ≠ 0 ∧ (c.p t).state ≤ 9 ∧ (c.p t).req_address = a ∧
+    ∀ u, l ≤ u → u < t → ¬ends c u
+  have first : good l :=
+    ⟨by rw [q.ok.1]; decide,by rw [q.ok.1]; decide,q.addr,fun u _ _ => by omega⟩
+  have advance (t : Nat) (_ : l ≤ t) (_ : t < n) (prev : good t)
+      (no : ¬ (good t ∧ ends c t)) : good (t+1) := by
+    have keep : ¬ends c t := fun h => no ⟨prev,h⟩
+    obtain ⟨p,s,r⟩ := (step t).2.2 prev.1 prev.2.1 (fun h => keep (.inl h)) (fun h => keep (.inr h))
+    refine ⟨by rw [c.probe]; exact p,by rw [c.probe]; exact s,?_,?_⟩
+    · rw [c.probe]
+      exact r.trans prev.2.2.1
+    intro u left right
+    by_cases now : u = t
+    · exact now.symm ▸ keep
+    exact prev.2.2.2 u left (by omega)
+  obtain ⟨e,start,hi,history,done⟩ :=
+    event_before bound good (fun t => good t ∧ ends c t) first advance
+      (fun h => stop h.1 h.2.2.1)
+  have lt : l < e := by
+    by_cases eq : e = l
+    · subst e
+      have pins := Probe.toN _ (c.pi l) q.capN
+      rcases done with v|v
+      · exact absurd (q.ok.1.symm.trans (pins.2.2.1.mp v.1)) (by decide)
+      exact absurd (q.ok.1.symm.trans (pins.2.1.mp v.1.1)) (by decide)
+    omega
+  let k := e - l - 1
+  have final : l + (k+1) = e := by unfold k; omega
+  let w : Hazard.Window a (c.row l) (c.row e) := {
+    n := k, frames := fun t => c.frame (l+t), p := fun t => c.p (l+t)
+    i := fun t => c.pi (l+t), meta := fun t => c.row (l+t)
+    r := q.r, wb := q.w, m := q.m, addr := q.addr, capN := q.capN
+    lookup := q.ok, stage := q.stage
+    first := (c.probe l).trans (congrArg (Probe.pStep (c.p l)) q.lookup)
+    clock := fun t => c.probe (l+(t+1))
+    running := fun t => c.run _
+    active := fun t before =>
+      let h := history.2.2.2 (l+(t+1)) (by omega) (by omega)
+      ⟨fun yes => h (.inl yes),fun yes => h (.inr yes)⟩
+    closed := by change ends c (l+(k+1)); rw [final]; exact done
+    reachable := fun j => reachable shapes l j
+    nets := fun t _ => c.wires _
+    stageIdx := fun t _ => c.stageIdx (l+t)
+    stageReady := fun t _ => c.stageReady (l+t)
+    advance := fun t _ => c.step (l+t)
+    beats := fun t _ => shapes (l+t)
+    initialRow := rfl
+    finalRow := congrArg c.row final
+    update := fun t _ => by
+      have eq := c.clock (l+t)
+      rw [c.pins] at eq
+      exact eq
+    accept := fun t _ => by
+      have eq := c.accept (l+t)
+      rw [c.pins] at eq
+      exact eq }
+  refine ⟨e,start,hi,?_⟩
+  have clear := Hazard.revoke w
+  change Private.Covered a 0 (Private.update
+    ((c.frame (l+(k+1))).event (c.p (l+(k+1))) (c.pi (l+(k+1)))) a (c.row e)) at clear
+  rw [final,← c.pins,← c.clock] at clear
+  exact clear
+
+end NativeSystem.Global
