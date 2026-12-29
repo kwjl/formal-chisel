@@ -723,7 +723,7 @@ theorem addresses_separate : Platform.Separate 32 addresses :=
 
 FABRIC_PROOFS = {"Atomic.lean", "Directory.lean", "Fabric.lean", "Memory.lean",
                  "Monitor.lean", "Transaction.lean", "Slot.lean", "Composition.lean",
-                 "Ports.lean", "Ingress.lean", "Selection.lean", "Progress.lean", "Routing.lean",
+                 "Ports.lean", "Ingress.lean", "Selection.lean", "Transfer.lean", "Progress.lean", "Routing.lean",
                  "AXILive.lean", "Network.lean", "Live.lean"}
 CACHE_PROOFS = {"Cache.lean", "CacheLink.lean", "CacheLive.lean", "Isolation.lean", "Coherence.lean"}
 

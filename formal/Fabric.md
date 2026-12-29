@@ -1,9 +1,9 @@
 # Lean 4 checks for the nonblocking Chipyard fabric
 
-A generated system using `NativeFabric` publishes **22 checked Lean sources**.
-One covers the platform, 16 cover the manager and memory path, and five
+A generated system using `NativeFabric` publishes **23 checked Lean sources**.
+One covers the platform, 17 cover the manager and memory path, and five
 cover the shared cache and its connections. Products linking
-`NativeAXI4TL.sv` add **Bridge.lean** for 23. The proofs cover the
+`NativeAXI4TL.sv` add **Bridge.lean** for 24. The proofs cover the
 two-state RTL projections of the configured system. Safety holds across
 stalls. Progress depends on the client and memory contracts below.
 
@@ -72,7 +72,7 @@ from pathlib import Path
 
 manifest = json.loads(Path("manifest.json").read_text())
 modules = """Platform Slot Directory Monitor Atomic Memory Fabric Transaction
-             Composition Ingress Ports Selection Routing Progress AXILive
+             Composition Transfer Ingress Ports Selection Routing Progress AXILive
              Network Live Cache CacheLink CacheLive Isolation Coherence""".split()
 if "NativeAXI4TL.sv" in Path("filelist.f").read_text().splitlines():
     modules.append("Bridge")
@@ -107,6 +107,7 @@ See [generator usage](../cold/chipyard/GENERATORS.md) and the
 | [Memory](AXI.lean.in), [AXILive](AXILive.lean.in) | ID ownership, payload stability, AR/AW/W ring order, byte strobes and read assembly. A completed ID retires through the held rotating arbiter despite local-hit collisions. Under AXI fairness, `returns` proves eventual tagged response for each accepted command. |
 | [Cache](Cache.lean.in), [CacheLink](CacheLink.lean.in), [CacheLive](CacheLive.lean.in) | Reset, hit, store invalidation, aliasing and refill behavior for an arbitrary row. Every hit agrees with the byte image given valid refills. The linked response and memory transitions establish refill validity and `read_returns` under the response and fairness contracts. |
 | [Isolation](Isolation.lean.in), [Coherence](Coherence.lean.in) | `noninterference` excludes reuse of the pending tag or line through the return edge. `isolated` derives the cache response contract from manager exclusion, wiring and slave behavior. The final proofs connect A, the shared cache, AXI and D. |
+| [Transfer](Transfer.lean.in) | Checks collection and issue of a watched dirty sector, the progress of each requested read beat and the conditions for retiring grants. These checks can run in parallel with AXI verification. |
 | [Monitor](Monitor.lean.in), [Transaction](Transaction.lean.in) | `sc_history` connects the comparator to an unbroken successful LR at the same address and size, including competing mutations and response priority. Captured transaction fields survive stalls. A successful AMO read issues a write and a denied read goes to completion. |
 | [Atomic](Atomic.lean), [Composition](Composition.lean.in) | Masked W/D ALU semantics, tagged read capture, exclusive read-modify-write window and AXI write beats. `sc_from_history` and `no_store` rule out memory issue after a failed SC. AXI adapter products also check atomic authorization, alignment, strobes and reply data/status. |
 | [Bridge](Bridge.lean.in), when linked | AXI-to-TL read/write choice, source reservation and command FIFO cursor rules for depths 2, 4, 8 and 16. A direction wins within two eligible opportunities. `burst_service` proves the current queue head eventually pops given stable burst length and recurring opportunities. |

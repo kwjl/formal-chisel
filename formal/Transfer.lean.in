@@ -1,0 +1,68 @@
+import Slot
+
+namespace NativeSystem.FabricRTL
+set_option maxHeartbeats 4000000
+set_option maxRecDepth 4096
+
+-- For a fresh read, fix any of its requested beats. Until that beat
+-- issues, a return can only advance an earlier beat. This includes RAM
+-- errors, which set denied but do not discard the rest of a block.
+def ReadRequest (p : Pins) (k : BitVec 2) : Prop :=
+  Fresh p ∧ p.is_c = 0 ∧ p.atomic = 0 ∧ p.corrupt = 0 ∧ p.addr.getLsbD 31 = true ∧
+  (p.op = 4 ∨ (p.op = 6 ∧ p.sz = 6)) ∧ p.sz ≤ 6 ∧
+  k ≤ (if p.sz = 6 then 3 else if p.sz = 5 then 1 else 0)
+
+def Seek (s : Slot) (base : BitVec 32) (k : BitVec 2) : Prop :=
+  s.base_q = base ∧ s.eviction_q = 0 ∧ s.write_op_q = 0 ∧ s.atomic_op_q = 0 ∧
+  s.response_q.getLsbD 0 = true ∧ s.beat_q ≤ s.last_q ∧ k ≤ s.last_q ∧
+  ((s.state_q = 2 ∧ s.beat_q = 0 ∧ s.denied_q = 0) ∨
+    (s.state_q = 3 ∧ s.beat_q ≤ k) ∨ (s.state_q = 4 ∧ s.beat_q < k))
+
+theorem seek_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
+    (legal : Legal s p) (run : p.reset = 0) :
+    (ReadRequest p k → Seek (tick s p) p.addr k) ∧
+    (Seek s base k → s.state_q ≠ 0 ∧
+      (¬(p.valid = 1 ∧ p.ready = 1 ∧ p.mem_sel = 1 ∧ s.beat_q = k) → Seek (tick s p) base k)) := by
+  unfold Legal at legal
+  unfold ReadRequest Fresh Seek tick slotHW
+  bv_decide
+
+-- Observe a single grant from the edge of allocation to the first FREE.
+-- D and E are tracked separately because GrantAck may accompany the last beat.
+def LastD (s : Slot) (p : Pins) : Prop := DFire p ∧ s.beat_q = s.last_q
+
+theorem grant_steps (s : Slot) (p : Pins) (legal : Legal s p) (run : p.reset = 0) :
+    let v := tick s p
+    (Fresh p → p.is_c = 0 → v.eviction_q = 0) ∧
+    (s.state_q ≠ 0 → s.eviction_q = 0 →
+      (s.state_q ≠ 7 → ¬LastD s p → v.state_q ≠ 0 ∧ v.state_q ≠ 7 ∧ v.eviction_q = 0) ∧
+      (s.acquire_q = 1 → s.acked_q = 0 → p.ack ≠ 1 →
+        v.state_q ≠ 0 ∧ v.eviction_q = 0 ∧ v.acquire_q = 1 ∧ v.acked_q = 0)) := by
+  unfold Legal at legal
+  unfold Fresh LastD DFire tick slotHW
+  bv_decide
+
+-- A full dirty ProbeAckData or ReleaseData. Watch any of the four
+-- payload cells, including a continuation received during collection.
+def Dirty (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2) : Prop :=
+  p.take = 1 ∧ p.clean_reply = 0 ∧ p.chosen_entry = 1 ∧ p.is_c = 1 ∧ p.enables = 0xffff ∧
+    ((p.continuation = 0 ∧ p.addr = base ∧ p.op.getLsbD 0 = true ∧ p.atomic = 0 ∧ p.sz = 6 ∧ k = 0) ∨
+     (p.continuation = 1 ∧ s.base_q = base ∧ s.write_op_q = 1 ∧ s.atomic_op_q = 0 ∧
+       s.last_q = 3 ∧ s.beat_q = k))
+
+def Writing (s : Slot) (base : BitVec 32) (k : BitVec 2) : Prop :=
+  s.base_q = base ∧ s.last_q = 3 ∧ s.write_op_q = 1 ∧ s.atomic_op_q = 0 ∧ s.eviction_q = 1 ∧
+  ((s.state_q = 1 ∧ k < s.beat_q) ∨ (s.state_q = 3 ∧ s.beat_q ≤ k) ∨
+   (s.state_q = 4 ∧ s.beat_q < k))
+
+theorem dirty_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
+    (old : BitVec 128 × BitVec 16) (legal : Legal s p) (run : p.reset = 0) :
+    (Dirty s p base k → Writing (tick s p) base k ∧ bank s p k old = (p.data, 0xffff)) ∧
+    (Writing s base k → s.state_q ≠ 0 ∧
+      (¬(Fire p ∧ s.beat_q = k) → Writing (tick s p) base k ∧ bank s p k old = old)) := by
+  unfold Legal at legal
+  simp only [Prod.ext_iff]
+  unfold Dirty Writing Fire bank tick slotHW
+  bv_decide
+
+end NativeSystem.FabricRTL

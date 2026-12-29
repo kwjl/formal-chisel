@@ -96,9 +96,9 @@ theorem reduction (s : Slot) (addr : BitVec 32) (op : BitVec 3)
       hart src atm busy av cv 0 0 room free otherA otherC op
     let projected := admissionHW s.state_q s.eviction_q s.base_q addr addr
       0 0 0 0 1 1 0 0 1 1 0 0 op
-    (actual.1 = 1 → projected.1 = 1 ∧
+    (actual.1 = 1 → projected.1 = 1 ∧ room = 1 ∧
       (s.state_q ≠ 0 → s.eviction_q = 0 → hart = 1 → atm = 1 → busy = 0)) ∧
-    (actual.2.1 = 1 → projected.2.1 = 1) := by
+    (actual.2.1 = 1 → projected.2.1 = 1 ∧ (op ≠ 4 → free = 1)) := by
   unfold admissionHW
   bv_decide
 

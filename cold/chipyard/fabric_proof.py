@@ -499,6 +499,7 @@ def certificates(out):
         for name in (
             "Composition",
             "Selection",
+            "Transfer",
             "Routing",
             "Progress",
             "Network",

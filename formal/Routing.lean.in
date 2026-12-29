@@ -72,17 +72,15 @@ theorem authorized (link : Routed r s p) (j k : Ports.Index) (fresh : Fresh (p j
   simp only [addr,op,channel]
   rcases won with ⟨ha,nz,hit⟩ | ⟨hc,nz,hit⟩
   · have yes := (aa ha nz).mp hit
-    refine ⟨roomOK ?_, .inl ⟨ha,(red.1 yes).1⟩⟩
-    unfold admissionHW at yes
-    bv_decide
+    exact ⟨roomOK (red.1 yes).2.1, .inl ⟨ha,(red.1 yes).1⟩⟩
   · have yes := (cc hc nz).mp hit
     have dirty : r.op ≠ 4 := by
       intro clean
       have h := link.clean j hc nc clean
       simp [fresh.2.2.2] at h
-    refine ⟨freeOK ?_, .inr ⟨hc,dirty,red.2 yes⟩⟩
-    unfold admissionHW at yes
-    bv_decide
+    exact ⟨freeOK ((red.2 yes).2 dirty), .inr ⟨hc,dirty,(red.2 yes).1⟩⟩
+
+private theorem high (b : BitVec 1) (ne : b ≠ 0) : b = 1 := by bv_decide
 
 theorem entry (link : Routed r s p) (j : Ports.Index) :
     (p j).take = 1 → (p j).clean_reply = 0 → (p j).chosen_entry = 1 →
@@ -95,7 +93,7 @@ theorem entry (link : Routed r s p) (j : Ports.Index) :
   by_cases first : (p j).continuation = 0
   · have room := (authorized link j j ⟨take, chosen, first, clean⟩).1
     exact .inl ⟨first,(link.free j).mp (pos ▸ free (cont.symm.trans first) room)⟩
-  · have second : (p j).continuation = 1 := by bv_decide
+  · have second := high _ first
     have atSlot : Ports.pressed r.collecting j := pos ▸ collect (cont.symm.trans second)
     obtain ⟨h,e⟩ := link.collecting j atSlot
     exact .inr ⟨second,h,e.trans channel.symm⟩

@@ -36,17 +36,6 @@ def reject(out, name, changes, theorem):
         raise AssertionError("accepted changed guard on response routing")
     proofs = certificates(out)
     code = proofs[name].replace("import Slot", proofs["Slot.lean"], 1)
-    if theorem == "dirty_step":
-        # The bank lemma uses Slot alone. Keep its actual definitions and
-        # theorem while avoiding rechecking unrelated AXI imports per fault.
-        begin = code.index("def Dirty ")
-        end = code.index("end NativeSystem.FabricRTL", begin)
-        code = (
-            proofs["Slot.lean"] + "\nnamespace NativeSystem.FabricRTL\n"
-            "set_option maxHeartbeats 4000000\nset_option maxRecDepth 4096\n"
-            + code[begin:end]
-            + "end NativeSystem.FabricRTL\n"
-        )
     path = out / name
     path.write_text(code)
     local = RTL.parents[1] / ".tools/lean/bin/lean"
@@ -127,13 +116,13 @@ def test(out):
     )
     reject(
         out,
-        "Transaction.lean",
+        "Transfer.lean",
         [("sz == 6 ? 2'd3", "sz == 6 ? 2'd2")],
         "seek_step",
     )
     reject(
         out,
-        "Composition.lean",
+        "Transfer.lean",
         [("payload_q[beat_q] <= data", "payload_q[0] <= data")],
         "dirty_step",
     )
