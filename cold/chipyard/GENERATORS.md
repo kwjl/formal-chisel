@@ -352,7 +352,7 @@ Lean runs with warnings treated as errors. Both checks must succeed.
 | CPU adapters | Linked Moore interface widths and directions, bridge slots, probe sources, AXI queue and ID geometry, byte lanes, reset handoffs and per-hart PLIC routing |
 | Import, simulation and differential tests | Link and type consistency, behavior exercised by the tests, and exact output agreement at the selected reference boundary |
 
-A shared nonblocking product contains 22 Lean sources, plus
+A shared nonblocking product contains 23 Lean sources, plus
 `Bridge.lean` when a CPU AXI bridge is linked. Independent checks begin
 during tile elaboration. As the configured platform becomes available,
 the driver extracts its cache SRAM and control logic. It runs the proof
@@ -403,7 +403,7 @@ memory remain separate tasks.
 | `make verify-protocol-adapters` | Queued AXI4 bridge, multi-line fabric, interleaved RAM responses, typed CPU links, negative proof tests and private runner tests with public fixtures. |
 | `make boot-protocol-adapters` | Verilator 5 tests for CVA6 snoops, contended AMOs, LR/SC and dirty line handoff to Ibex and CVA6. |
 | `make boot-generators` | Public CLI tests plus Verilator 5 boot from AXI, peripheral reset, word and byte writes, readback and MSIP. Set `VERILATOR` if needed. |
-| `make check-jvm-free` | Offline compiler rebuild with Java, Scala and firtool launch blocked. Removes the source trees and platform files in an isolated copy, then uses the archive twice and compares BOOM-64 outputs. |
+| `make check-jvm-free` | Offline compiler rebuild with Java, Scala and firtool launch blocked. Removes the source trees and platform files in an isolated copy, then uses the archive for eight specs and compares BOOM-64 outputs. |
 | `make verify-meta` | Chisel, CDE and Diplomacy evaluator tests and scoped Lean proofs. |
 | `make verify-direct` | Optimized versus release lowering, invalid inputs and the Scala reference. Requires Scala tools. |
 | `make check-chipyard-native-systems` | All 16 existing native systems through HW import plus coherence and boot regressions. |
@@ -418,22 +418,22 @@ their own JVM. Run `make scala-tools` to provision the reference.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The
-[nonblocking fabric result](../../benchmarks/generators-fabric.json)
-on an Apple M4 Pro measured **6.69× cold**. All nine outputs agreed on
+[coherence and liveness benchmark](../../benchmarks/generators-live.json)
+on an Apple M4 Pro measured **4.81× cold**. All nine outputs agreed on
 the complete comparison digest. Times are wall seconds.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 6.586 | 32.051 | 4.386 |
-| 2 | 4.575 | 31.178 | 4.404 |
-| 3 | 4.658 | 30.679 | 4.476 |
-| Median | **4.658** | **31.178** | **4.404** |
+| 1 | 7.590 | 35.519 | 6.919 |
+| 2 | 7.290 | 35.536 | 7.363 |
+| 3 | 7.394 | 35.929 | 7.016 |
+| Median | **7.394** | **35.536** | **7.016** |
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.173 s. Extraction took 0.057 s. The median product step took
-  4.372 s. These medians are independent and exclude worker startup.
+  step took 0.182 s. Extraction took 0.061 s. The median product step took
+  7.099 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -451,16 +451,18 @@ simulation and synthesis are outside the timers. Fresh processes and
 generated outputs define cold here. The operating system's file cache
 is left intact. The results live in `build/chipyard/bench-generators.json`.
 
+The [previous 6.69× run](../../benchmarks/generators-fabric.json)
+checked nine Lean sources. The current BOOM-64 comparison checks 23,
+including the actual A/C, B, invalidation, D and memory schedulers,
+the generated shared cache, dirty handoff and conditional retirement.
+Independent CIRCT projections run concurrently. Lean can start dependent
+checks as each import finishes, while the generator elaborates the platform.
+The AXI proof rewrites individual register updates using equalities checked
+by reduction, avoiding repeated expansion of the full transition function.
 The [earlier 8.90× run](../../benchmarks/generators-system.json) used a
-different manager and a smaller proof set. The current cold build includes
-fresh checks of all nine Lean sources. Native CDE serialization now appends
-nested values to a shared buffer and computes the reference tile and
-predictor JSON once. The native compiler can use jemalloc on macOS when
-available through pkg-config. Set `FC_JEMALLOC=0` at compiler build time
-to opt out. Both paths check independent Lean modules concurrently with
-elaboration, then import their results into the final composition proof.
+different manager and a smaller proof set.
 
-At the measured Scala median a 100× build would need **0.312 s**. The
+At the measured Scala median a 100× build would need **0.355 s**. The
 product phase alone exceeds that budget. The
 [16-pair direct experiment](../../benchmarks/native-system-widths.json)
 reduced median width inference from 97.25 to 41.60 ms with all 220 files

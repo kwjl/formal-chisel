@@ -81,10 +81,10 @@ Liveness requires fair clients and RAM. Private cache compliance and
 the RTL projection are assumptions. Run
 `make verify-fabric-proofs` for the proof and RTL mutation suite.
 
-On 64 Large BOOM v4 harts, [three matched cold pairs](benchmarks/generators-fabric.json)
-with the nonblocking fabric and RTL proofs measured **4.658 s native
-and 31.178 s Scala Chisel (6.69×)**. Reusing the first compiled generator
-took **4.404 s** median. The 100× target would require 0.312 s.
+On 64 Large BOOM v4 harts, [three matched cold pairs](benchmarks/generators-live.json)
+with all 23 Lean sources measured **7.394 s native
+and 35.536 s Scala Chisel (4.81×)**. Reusing the first compiled generator
+took **7.016 s** median. The 100× target would require 0.355 s.
 Run `make bench-generators` to reproduce. The two frontends use the same
 native fabric, direct CIRCT backend and Lean checks.
 
