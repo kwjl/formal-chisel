@@ -63,10 +63,15 @@ def test(work, boot):
     summary = json.loads(run("inspect-generator", module))
     assert [p["name"] for p in summary["interface"]["parameters"]] == ["n", "width"]
     assert summary["interface"]["parameters"][0]["default"] == "4"
-    assert set(summary["sha256"]) == {"module.ir"}
+    assert set(summary["sha256"]) == {"module.ir", "FC-LICENSES.txt"}
+    with zipfile.ZipFile(module) as z:
+        notices = z.read("FC-LICENSES.txt")
+        assert (ROOT / "LICENSE").read_bytes() in notices
+        assert (ROOT / "NOTICE").read_bytes() in notices
     for example, lanes, width in (("xor-small.yaml", 3, 12), ("xor-wide.json", 5, 20)):
         out = work / f"xor_{lanes}"
         product(module, EX / "products" / example, out)
+        assert (out / "FC-LICENSES.txt").read_bytes() == notices
         ports = json.loads((out / "ports.json").read_text())
         assert len([p for p in ports if p.startswith("io_in_")]) == lanes
         assert ports["io_out"] == {"width": width, "direction": "output"}
@@ -81,6 +86,7 @@ def test(work, boot):
     assert (out / "manifest.json").read_bytes() == published
     with zipfile.ZipFile(module) as z, zipfile.ZipFile(clone, "w") as changed:
         changed.writestr("generator.json", z.read("generator.json"))
+        changed.writestr("FC-LICENSES.txt", notices)
         changed.writestr("module.ir", z.read("module.ir")[:-2])
     run("inspect-generator", clone, fail="checksum mismatch")
     print("PASS generator relocation, two module specs, deterministic archive and publication guards")

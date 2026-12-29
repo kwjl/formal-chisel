@@ -19,13 +19,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import cpu_adapters as cpu
+import licensing
 import native_system as system
 from build import lean, publish
 from sources import ROOT
 
 CHISEL = system.TOOLS / "chisel"
 DIRECT = system.TOOLS / "direct"
-FORMAT = "formal-chisel/generator/1"
+OLD_FORMAT = "formal-chisel/generator/1"
+FORMAT = "formal-chisel/generator/2"
 SYSTEM = "ChipyardSystem"
 MODULE_FILES = {"module.ir"}
 CONCURRENT = {"NativeFabric.sv", "NativeMemory.sv", "NativeResponses.sv"}
@@ -164,6 +166,12 @@ def compile_generator(sources, top, output, fabric=None, peripheral=None, cpu_ad
             subprocess.run([CHISEL, "--compile-module", work / "module.ir", top, *files], check=True)
             members = MODULE_FILES
         payload = {key: (work / key).read_bytes() for key in sorted(members)}
+        presets = {str(a).split("-")[0] for a in cpu_adapters if str(a) in cpu.PRESETS}
+        children = sorted(work.glob("module-*/" + licensing.BUNDLE))
+        if peripheral:
+            children.append(work / "child" / licensing.BUNDLE)
+        payload[licensing.BUNDLE] = licensing.bundle(
+            presets, (p.read_bytes() for p in children if p.is_file()), licensing.supplied())
         meta = {"format": FORMAT, "top": top, "sha256": {k: sha(v) for k, v in payload.items()}}
         tmpfile = work / "archive"
         with zipfile.ZipFile(tmpfile, "w") as archive:
@@ -194,7 +202,11 @@ def read_generator(path, assets=None):
             expected = expected | cpu.members(archive.read("adapters.json"))
         if top == SYSTEM and "peripheral.ir" in keys:
             expected = expected | {"peripheral.ir"}
-        if (meta["format"] != FORMAT or set(keys) != expected | {"generator.json"} or
+        if meta["format"] == FORMAT:
+            expected = expected | {licensing.BUNDLE}
+            if licensing.BUNDLE in keys and not 0 < archive.getinfo(licensing.BUNDLE).file_size <= licensing.LIMIT:
+                raise ValueError("invalid license bundle size")
+        if (meta["format"] not in (FORMAT, OLD_FORMAT) or set(keys) != expected | {"generator.json"} or
                 set(meta["sha256"]) != expected):
             raise ValueError("unsupported generator version or member list")
         for key in expected:
@@ -454,6 +466,11 @@ def elaborate(archive, spec, dest):
         else:
             core, count = top, 0
             emit_module(work, assets, out, top, options)
+        if meta["format"] == FORMAT:
+            shutil.copyfile(assets / licensing.BUNDLE, out / licensing.BUNDLE)
+        else:
+            presets = {d["kind"].split("-")[0] for d in cpu.available(assets).values()}
+            (out / licensing.BUNDLE).write_bytes(licensing.bundle(presets, extra=licensing.supplied()))
         publish(out, dest, core, count, top, "generator-" + kind)
     print(f"Verified {top} in {dest}")
 

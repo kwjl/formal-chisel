@@ -10,6 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import licensing
 from sources import ROOT, circt_verilog
 
 SODOR = {"sodor1": (1, 2), "sodor2": (2, 2), "sodor3": (3, 2),
@@ -93,6 +94,8 @@ def publish(out, dest, core, n, top, mode):
     files = (out / "filelist.f").read_text().splitlines()
     if not files or any(Path(f).name != f or not (out / f).is_file() for f in files):
         raise ValueError(f"Invalid file list for {top}")
+    if not mode.startswith("generator-"):
+        (out / licensing.BUNDLE).write_bytes(licensing.bundle([core], extra=licensing.supplied()))
     manifest = dict(builder="formal-chisel/chipyard", core=core, harts=n, top=top,
                     mode=mode, rtl=files, lean=sorted(f.name for f in out.glob("*.lean")),
                     sha256={})

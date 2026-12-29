@@ -2,6 +2,7 @@ mod boom;
 mod cache;
 mod cold;
 mod diplomacy;
+mod notices;
 mod rvfi;
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use clap::{Parser, Subcommand};
@@ -333,6 +334,8 @@ fn lower(
         .collect::<std::io::Result<_>>()?;
     let mut key = compiler.key()?;
     key.bytes(b"split-verilog");
+    let licenses = notices::bundle()?;
+    key.bytes(&licenses);
     key.file(&input)?;
     for a in &files {
         key.file(a)?;
@@ -350,6 +353,7 @@ fn lower(
             list.lines().any(|s| s.ends_with(".sv")),
             "empty SystemVerilog file list"
         );
+        fs::write(dir.join(notices::FILE), &licenses)?;
         Ok(())
     })
 }
@@ -431,7 +435,10 @@ fn main() -> Result<()> {
             params,
             out,
             files,
-        } => return cold::module(&class, &files, &params, &out, interpret),
+        } => {
+            cold::module(&class, &files, &params, &out, interpret)?;
+            return notices::publish(&out);
+        }
         Action::Cold {
             frontend,
             upstream,
@@ -441,7 +448,7 @@ fn main() -> Result<()> {
             circt_timing,
             out,
         } => {
-            return cold::run(
+            cold::run(
                 frontend,
                 ir,
                 profile,
@@ -449,7 +456,8 @@ fn main() -> Result<()> {
                 source.as_deref(),
                 &upstream,
                 &out,
-            )
+            )?;
+            return notices::publish(&out);
         }
         Action::Build {
             cores,
@@ -466,6 +474,7 @@ fn main() -> Result<()> {
             let compiler = Compiler::new(NATIVE)?;
             let entry = build(&compiler, core::Config { rob, issue }, &cache, fresh)?;
             link(&entry.path, &out, cores, verify)?;
+            notices::publish(&out)?;
             (entry, out.join("Cluster.sv"))
         }
         Action::Boom {
@@ -489,6 +498,7 @@ fn main() -> Result<()> {
                 boom::Verification::Skip
             };
             boom::link(&entry.path, &out, cores, verification)?;
+            notices::publish(&out)?;
             (entry, out.join("BoomCluster.sv"))
         }
         Action::Lower {
