@@ -347,13 +347,24 @@ Lean runs with warnings treated as errors. Both checks must succeed.
 | --- | --- |
 | `Interface.lean`, `ports.json` | Positive extracted port widths and the optional user-specified width constraints at their actual port indices |
 | `Platform.lean` | Emitted contiguous hart IDs, distinct ten-bit encodings, unique in-range crossbar slots, non-overlapping address and source ranges, and cache tag/index/offset arithmetic against emitted SRAM geometry |
+| [Fabric modules](../../formal/Fabric.md) | Extracted register transitions, line exclusion and directory coverage, grant acknowledgements, AMO data and sequencing, LR/SC history, AXI ID ownership, burst assembly, write lanes and queue order |
 | Attached module | ABI names and directions checked by the driver, port-width proof appended to the system certificate |
 | CPU adapters | Linked Moore interface widths and directions, bridge slots, probe sources, AXI queue and ID geometry, byte lanes, reset handoffs and per-hart PLIC routing |
 | Import, simulation and differential tests | Link and type consistency, behavior exercised by the tests, and exact output agreement at the selected reference boundary |
 
+The shared nonblocking system runs eight additional Lean modules. The
+driver starts the independent checks during tile lowering. It builds a fresh
+`.olean` dependency tree in a private directory for every spec, then checks
+`Composition.lean`. It compares the selected RTL bytes and negotiated topology
+with the linked files before publishing the source proofs. Use the
+[proof guide](../../formal/Fabric.md) for replay commands, the transition
+model and environmental assumptions. Recompile archives containing the older
+manager before using this path. Its C-channel arbitration allowed same-line
+writebacks to enter during a read-modify-write.
+
 The host-language parser, source bindings, RTL extraction, linking and
 correspondence between a certificate and the actual circuits remain trusted.
-Lean does not establish full ISA equivalence, protocol correctness, timing,
+Lean does not establish full ISA equivalence, arbitrary protocol compliance, timing,
 liveness, or universal equivalence of generated RTL to arbitrary Scala code.
 
 ### 5. Consume the product
@@ -386,7 +397,8 @@ memory remain separate tasks.
 | Command | Coverage |
 | --- | --- |
 | `make verify-generators` | Deterministic and relocatable IR, corruption and typo rejection, parameter changes, mixed CDE, custom fabric, peripheral relocation, invalid specs and preservation of the last good product. Requires Icarus. |
-| `make protocol-products` | One archive with three public CPU presets and four products up to 64 harts. |
+| `make protocol-products` | One archive with three public CPU presets and five products up to 64 harts. |
+| `make verify-fabric-proofs` | Lean transition proofs and rejection of semantic RTL mutations, unsupported wiring and mismatched proof inputs. |
 | `make verify-protocol-adapters` | Queued AXI4 bridge, multi-line fabric, interleaved RAM responses, typed CPU links, negative proof tests and private runner tests with public fixtures. |
 | `make boot-protocol-adapters` | Verilator 5 tests for CVA6 snoops, contended AMOs, LR/SC and dirty line handoff to Ibex and CVA6. |
 | `make boot-generators` | Public CLI tests plus Verilator 5 boot from AXI, peripheral reset, word and byte writes, readback and MSIP. Set `VERILATOR` if needed. |
@@ -405,21 +417,22 @@ their own JVM. Run `make scala-tools` to provision the reference.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The
-[recorded result](../../benchmarks/generators-system.json) on an Apple M4 Pro
-measured **8.90× cold**. Times below are seconds of process wall time.
+[nonblocking fabric result](../../benchmarks/generators-fabric.json)
+on an Apple M4 Pro measured **6.69× cold**. All nine outputs agreed on
+the complete comparison digest. Times are wall seconds.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 5.235 | 34.552 | 3.338 |
-| 2 | 3.869 | 34.428 | 3.129 |
-| 3 | 3.563 | 33.375 | 3.277 |
-| Median | **3.869** | **34.428** | **3.277** |
+| 1 | 6.586 | 32.051 | 4.386 |
+| 2 | 4.575 | 31.178 | 4.404 |
+| 3 | 4.658 | 30.679 | 4.476 |
+| Median | **4.658** | **31.178** | **4.404** |
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.200 s. Extraction took 0.072 s. The median product step took
-  3.531 s. These medians are independent and exclude worker startup.
+  step took 0.173 s. Extraction took 0.057 s. The median product step took
+  4.372 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -430,14 +443,23 @@ measured **8.90× cold**. Times below are seconds of process wall time.
   previous elaboration is an input to the next product.
 
 The driver hashes the ordered RTL filenames and bytes, file list, fabric
-graph, ROM, DTS, DTB and Lean source. A mismatch stops the comparison.
+graph, ROM, DTS, DTB and every Lean source in the manifest. A mismatch stops the comparison.
 Frontend diagnostics and generator-specific metadata differ by design.
 The installed compiler binaries, SDKs, previously downloaded dependencies,
 simulation and synthesis are outside the timers. Fresh processes and
 generated outputs define cold here. The operating system's file cache
 is left intact. The results live in `build/chipyard/bench-generators.json`.
 
-At the measured Scala median a 100× build would need **0.344 s**. The
+The [earlier 8.90× run](../../benchmarks/generators-system.json) used a
+different manager and a smaller proof set. The current cold build includes
+fresh checks of all nine Lean sources. Native CDE serialization now appends
+nested values to a shared buffer and computes the reference tile and
+predictor JSON once. The native compiler can use jemalloc on macOS when
+available through pkg-config. Set `FC_JEMALLOC=0` at compiler build time
+to opt out. Both paths check independent Lean modules concurrently with
+elaboration, then import their results into the final composition proof.
+
+At the measured Scala median a 100× build would need **0.312 s**. The
 product phase alone exceeds that budget. The
 [16-pair direct experiment](../../benchmarks/native-system-widths.json)
 reduced median width inference from 97.25 to 41.60 ms with all 220 files

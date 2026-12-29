@@ -73,10 +73,18 @@ and Lean checks or `make boot-protocol-adapters` for cache handoffs and
 contended AMO and LR/SC tests on two real CVA6 harts. The word-only
 examples remain in `make adapter-products`.
 
-On the earlier 64-hart Large BOOM v4 fabric, [three matched cold pairs](benchmarks/generators-system.json)
-measured **3.869 s native and 34.428 s Scala Chisel (8.90×)**. Reusing the
-first compiled generator took **3.277 s** median. The 100× target requires
-0.344 s at this Scala median. Run `make bench-generators` to reproduce.
+Each new shared product includes [Lean 4 proofs extracted from the fabric RTL](formal/Fabric.md).
+They cover same-line exclusion, owner probes, grants, AMO arithmetic and
+sequencing, reservation history, AXI ID ownership and burst contents under
+the stated scheduler, client and memory assumptions. Run
+`make verify-fabric-proofs` for the proof and RTL mutation suite.
+
+On 64 Large BOOM v4 harts, [three matched cold pairs](benchmarks/generators-fabric.json)
+with the nonblocking fabric and RTL proofs measured **4.658 s native
+and 31.178 s Scala Chisel (6.69×)**. Reusing the first compiled generator
+took **4.404 s** median. The 100× target would require 0.312 s.
+Run `make bench-generators` to reproduce. The two frontends use the same
+native fabric, direct CIRCT backend and Lean checks.
 
 ## Chipyard CPUs and integrated systems
 
@@ -192,7 +200,7 @@ m.prove("monotone", m.or(m.reset(), m.not(m.lt(next, count))), &[]);
 
 * **Native core** — `Properties.lean` covers ROB occupancy and pointer induction, safe push/pop, memory transfer at retirement, no effects at a fault, control-flow recovery, decode side effects, one-hot issue, disjoint grants and the binary tag encoder. The eight-lane configuration emits 27 theorems. [Rob.lean](formal/Rob.lean) separately proves that an abstract circular store refines an ordered list over all finite legal traces, including wraps, simultaneous push/pop, and flushes.
 * **BOOM** — [HartId.lean](formal/HartId.lean) specializes a proof that indices fit and remain distinct at the emitted ID width. [The SV check](tests/boom.py) elaborates the synthesized interface with CIRCT and verifies each constant in the resulting Moore IR as well as the ID widths at the core and CSR boundaries.
-* **Limits** — These proofs leave the elaborator, the FIRRTL and Lean translations, and CIRCT in the trusted toolchain. They do not establish RTL equivalence, the entire ISA, forward progress, memory coherence, or internal correctness of the upstream BOOM design.
+* **Limits** — These proofs leave the elaborator, the FIRRTL and Lean translations, and CIRCT in the trusted toolchain. They do not establish RTL equivalence, the entire ISA, forward progress, coherence of every attached cache, or internal correctness of the upstream BOOM design.
 
 ## Execution tests and interfaces
 
