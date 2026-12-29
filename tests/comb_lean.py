@@ -136,6 +136,10 @@ def shared_lowering():
         standalone = dict(b, views=[dict(other, top="Peer")], harness="peer.sv")
         clients = {"A": combined, "B": standalone}
         expected = fabric_proof.module_batch(folder, clients)
+        with patch.object(fabric_proof, "extract", wraps=hw.extract) as lower:
+            grouped = fabric_proof.batch_proofs(folder, clients, shared_roots={"Rep", "Peer"})
+            assert dict(grouped) == expected
+            assert lower.call_count == 1
         release = Event()
 
         def delayed(sv, top, *args, **opts):
@@ -170,6 +174,43 @@ def shared_lowering():
             assert "RTL binding" in str(exc)
         else:
             raise AssertionError("accepted a template that drops the hardware")
+
+
+def routing():
+    # Same-width fields on opposite lanes, implicit zero extension of the
+    # smaller producer and a genuine dynamic selector outside the contract.
+    sv = """
+module Leaf(input [3:0] d, output [1:0] y); endmodule
+module Buses(input [1:0][3:0] x, input k, output [7:0] y, output z);
+  wire [1:0] l,h;
+  Leaf low(x[0], l), high(x[1], h);
+  assign y = {2'b0,h,2'b0,l};
+  assign z = k;
+endmodule
+"""
+    units = {"low": "Leaf", "high": "Leaf"}
+    pins = [("low.d", "x/8/0", 4), ("high.d", "x/8/4", 4),
+            ("y/8/0", "low.y", 2), ("y/8/4", "high.y", 2),
+            ("y/8/2", "#0", 2), ("y/8/6", "#0", 2)]
+    opts = ("Buses", {"k": 1}, {"z": 1}, "passHW")
+    links = ("routes", units, pins)
+    valid = hw.extract(sv, *opts, slice=True, links=links)
+    reject("unexpected module", sv, *opts, slice=True,
+           links=("routes", dict(units, high="Other"), pins))
+    reject("out of bounds", sv, *opts, slice=True,
+           links=("routes", units, [("high.d", "x/8/5", 4)]))
+    reject("non-static", sv.replace("x[1]", "x[k]"), *opts, slice=True, links=links)
+    reject("multiple origins", sv, *opts, slice=True,
+           links=("routes", units, [("y/8/1", "x/8/0", 2)]))
+    reject("pin maps require", sv, *opts, links=links)
+    forbidden = sv.replace("x[1]", "x[0]")
+    bad = hw.extract(forbidden, *opts, slice=True, links=links)
+    graph = EDGE + EDGE.replace("Edge", "Reference")
+    good = hw.extract(graph, "Edge", {}, {}, "nodes", topology="Reference")
+    changed = hw.extract(graph.replace("sum + d", "sum - d", 1),
+                         "Edge", {}, {}, "nodes", topology="Reference")
+    reject("distinct", EDGE, "Edge", {}, {}, "nodes", topology="Edge")
+    return valid + good, (bad, changed)
 
 
 def tests():
@@ -316,8 +357,10 @@ def tests():
         state={"q": 8},
         mlir=True,
     )
+    maps, mutations = routing()
     code = (
         "import Std\n"
+        + maps
         + reference
         + """
 example (a b : BitVec 8) : repSum a b = a + b := rfl
@@ -382,6 +425,10 @@ example (rst en : BitVec 1) (d q : BitVec 8) :
         local = ROOT / ".tools/lean/bin/lean"
         lean = os.getenv("LEAN") or (str(local) if local.exists() else "lean")
         subprocess.run([lean, "-DwarningAsError=true", path], check=True, timeout=60)
+        for mutant in mutations:
+            path.write_text(mutant)
+            proc = subprocess.run([lean, path], capture_output=True, text=True, timeout=60)
+            assert proc.returncode == 1 and "type mismatch" in proc.stdout, proc.stdout
 
 
 if __name__ == "__main__":

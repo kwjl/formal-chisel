@@ -1,0 +1,9 @@
+-- All four MMIO paths must agree on the independently negotiated page.
+theorem device_route (v : BitVec 1) (addr : BitVec 32)
+    (onboard : BitVec 128) (err : BitVec 1) (aux : BitVec 128) (auxErr : BitVec 1) :
+    let sel := addr.extractLsb' 12 20 == BitVec.ofNat 20 @page@
+    deviceHW v addr onboard err aux auxErr =
+      (BitVec.ofBool (v.getLsbD 0 && !sel), BitVec.ofBool (v.getLsbD 0 && sel),
+       bif sel then aux else onboard,
+       BitVec.ofBool (bif sel then auxErr.getLsbD 0 else err.getLsbD 0)) := by
+  simp only [deviceHW, invert]

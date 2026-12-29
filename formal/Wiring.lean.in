@@ -39,6 +39,10 @@ private theorem bit_roundtrip (x : Bool) : (BitVec.ofBool x).getLsbD 0 = x := by
 
 private theorem invert (x : Bool) : (x ^^ true) = !x := by cases x <;> rfl
 
+theorem report_fault (fabric memory : BitVec 1) :
+    faultHW fabric memory = BitVec.ofBool (fabric.getLsbD 0 || memory.getLsbD 0) := rfl
+
+@device@
 -- Evaluate the five typed views of the actual wrapper in dependency order.
 -- The initial b0 and i0 records feed only cones independent of later drives.
 def launch (x : Registers) (d : Drive) (rst : Bool) : Cycle :=
@@ -138,7 +142,5 @@ def trace (e : Execution) : Cache.Trace where
   link t := connected (e.atCycle t) (e.input t) false
 
 end Execution
-
-@routes@
 
 end NativeSystem.Netlist

@@ -195,7 +195,7 @@ theorem sourceSelect (v : BitVec 1) (src op : BitVec 3) (param : BitVec 2) (sz :
       (0,(if src = 0 then v else 0),op,param,sz,1,(if src = 1 then v else 0),op,param,sz,
        2,(if src = 2 then v else 0),op,param,sz,3,(if src = 3 then v else 0),op,param,sz) := by
   simp only [fileGate, sourceHW, Prod.mk.injEq]
-  bv_decide
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 
 def writes (cmd : BitVec 5) : Bool :=
@@ -362,24 +362,23 @@ theorem initialized (x y : Cycle) (w : wired x) (d : advance x y) (rst : x.i.res
   have empty : (sStep x.s x.a).out_valid = 0 := by
     have j := (w.1 0).2.2.2.2.2.2.2.2.2.2.1
     dsimp only [sStep, skidHW]
-    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+    rw [← j, rst]
+    rfl
   have ptr : ∀ k, (y.q k).enq_ptr_value = 0 ∧ (y.q k).deq_ptr_value = 0 ∧ (y.q k).maybe_full = 0 := by
     intro k
     have j := (w.1 k).2.2.2.2.2.2.2.2.2.2.2
     rw [d.2.2 k]
     dsimp only [qStep, queueHW]
-    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+    rw [← j, rst]
+    simp
   unfold invariant
   rw [d.1,d.2.1]
   refine ⟨?_, ?_, ?_, ?_⟩
-  · unfold owner
-    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
-  · unfold pipe
-    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+  · simp [owner, main]
+  · simp [pipe, empty]
   · intro k
-    have z := ptr k
-    unfold tracked live
-    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+    obtain ⟨a, b, c⟩ := ptr k
+    simp [tracked, live, a, b, c]
   · exact fun _ => ⟨empty, (ptr 0).1.trans (ptr 0).2.1.symm, (ptr 0).2.2⟩
 
 theorem authority (x : Nat → Cycle) (w : ∀ t, wired (x t))

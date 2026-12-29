@@ -2,29 +2,15 @@
 
 import json
 import re
-from collections import Counter
 
-from fabric_proof import FORMAL
+import cpu_adapters as cpu
+
+from fabric_proof import FORMAL, manager_wiring
 
 
 def require(test, what):
     if not test:
         raise ValueError("Unsupported RTL wiring: " + what)
-
-
-def named(sv, instance):
-    bodies = re.findall(r"\b" + instance + r"\s*\((.*?)\)\s*;", sv, re.DOTALL)
-    require(len(bodies) == 1, instance)
-    return parse(bodies[0], instance)
-
-
-def parse(body, instance):
-    result = {}
-    for pin in body.split(","):
-        m = re.fullmatch(r"\s*\.(\w+)\s*\(([^()]*)\)\s*", pin)
-        require(m and m[1] not in result, instance + " pin " + pin[:64])
-        result[m[1]] = re.sub(r"\s+", "", m[2])
-    return result
 
 
 def single(sv, pattern):
@@ -33,184 +19,192 @@ def single(sv, pattern):
     return matches[0]
 
 
-def routes(out, sv, bus, manager):
-    # Intern equivalent net vectors across harts. A vector contains the
-    # index of each connected manager port in tile declaration order.
-    tiles = bus["tiles"]
-    if "boom" not in tiles:
-        return ""
+# Specification only. Never infer channel fields or their directions from
+# the RTL under test. All names resolve to typed HW operands or results.
+TL = {
+    "a": dict(opcode=3, param=3, size=4, source=4, address=32, mask=16, data=128, corrupt=1),
+    "b": dict(opcode=3, param=2, size=4, source=4, address=32, mask=16, data=128, corrupt=1),
+    "c": dict(opcode=3, param=3, size=4, source=4, address=32, data=128, corrupt=1),
+    "d": dict(opcode=3, param=2, size=4, source=4, sink=4, denied=1, data=128, corrupt=1),
+    "e": dict(sink=4),
+}
+AXI = {
+    "ar": dict(addr=32, id=4), "aw": dict(addr=32, id=4),
+    "w": dict(data=64, strb=8, last=1), "b": dict(id=4, resp=2),
+    "r": dict(id=4, data=64, resp=2, last=1),
+}
+
+
+def fields(schema):
+    for channel, payload in schema.items():
+        yield channel, "valid", 1
+        yield channel, "ready", 1
+        for key, bits in payload.items():
+            yield channel, "bits_" + key, bits
+
+
+def links(bus):
+    from native_system import TILE_NAMES
+
+    tiles, edges = bus["tiles"], bus["edges"][:-1]
     n = len(tiles)
-    tile = (
-        (out / "BoomTile.sv")
-        .read_text()
-        .split("module BoomTile(", 1)[1]
-        .split(");", 1)[0]
-    )
-    fabric = (out / "NativeFabric.sv").read_text().split(");", 1)[0]
-    ends = re.findall(r"(input|output)\s+(\[\d+:0\])?\s*(auto_buffer_out_\w+)", tile)
-    ports = re.findall(
-        r"(input|output) wire \[N-1:0\](\[\d+:0\])? (auto_buffer_out_\w+)", fabric
-    )
-    names = [p for _, _, p in ports]
-    require(len(names) == len(set(names)) == len(ends) == 42, "TileLink channel count")
-    lines = Counter(sv.splitlines())
-    for side, width, pin in ends:
-        require(("input" if side == "output" else "output", width, pin) in ports, pin)
-        require(lines[f"  wire [{n - 1}:0]{width} {pin};"] == 1, pin)
-    require(
-        len(re.findall(r"\bBoomTile\b", sv)) == tiles.count("boom"), "BOOM instances"
-    )
-    tile_pins = {}
-    for i, body in re.findall(r"\bBoomTile tile_(\d+)\s*\(([^;]+)\);", sv):
-        require(int(i) not in tile_pins, "duplicate tile " + i)
-        tile_pins[int(i)] = parse(body, "BoomTile tile_" + i)
-    vectors = {}
-    actual, expected = [], []
-    for i, kind in enumerate(tiles):
-        if kind != "boom":
-            continue
-        edge = bus["edges"][i]
-        slot = edge["sinkPort"]
-        require(
-            type(slot) is int and 0 <= slot < n and edge["source"] == f"tile{i}", "edge"
-        )
-        require(
-            (manager["wt"] >> slot & 1) == (manager["sources"] >> (slot * 4) & 15) == 0,
-            "BOOM probe range",
-        )
-        require(lines[f"  assign cpu_atomic[{slot}] = 0;"] == 1, "atomic")
-        require(i in tile_pins, "missing BOOM tile")
-        pins = tile_pins[i]
-        require(
-            pins["auto_hartid_in"] == f"10'd{i}"
-            and pins["clock"] == "clock"
-            and pins["reset"] == "reset",
-            "BOOM identity",
-        )
-        require({p for p in pins if p in names} == set(names), "missing TileLink pins")
-        order, indices = [], set()
-        for _, _, pin in ends:
-            net = re.fullmatch(r"(\w+)\[(\d+)\]", pins[pin])
-            require(net and net[1] in names, pin)
-            order.append(names.index(net[1]))
-            indices.add(int(net[2]))
-        require(len(indices) == 1, "split TileLink edge")
-        code = vectors.setdefault(tuple(order), len(vectors))
-        actual.append(f"({i},{indices.pop()},routing{code})")
-        expected.append(f"({i},{slot},identityPins)")
-    code = [f"def routing{id_} : List Nat := {list(p)}" for p, id_ in vectors.items()]
-    code += [
-        f"def identityPins : List Nat := {list(range(len(names)))}",
-        "def linked : List (Nat × Nat × List Nat) := [" + ", ".join(actual) + "]",
-        "theorem tile_routes : linked = [" + ", ".join(expected) + "] := rfl",
+    require(len(edges) == n and sorted(e["sinkPort"] for e in edges) == list(range(n)), "edges")
+    units = {"manager": "NativeFabric", "master": "NativeMemory",
+             "platform": "NativePlatform", "responses": "NativeResponses",
+             "devices": "NativeDevices"}
+    pins = [
+        ("devices.external_irq", "external_irq", 1),
+        ("devices.address", "manager.address", 32),
+        ("devices.wmask", "manager.wmask", 16),
+        ("devices.wdata", "manager.wdata", 128),
+        ("witness.clients", f"#{n}", 32),
+        ("witness.depth", f"#{bus['transactions']}", 32),
+        ("witness.entries", f"#{bus['transactions']}", 32),
     ]
-    return "\n".join(code)
+    if "peripheral" in bus:
+        units["peripheral"] = bus["peripheral"]["top"]
+        pins += [("peripheral.io_address", "manager.address/32/0", 12),
+                 ("peripheral.io_wmask", "manager.wmask", 16),
+                 ("peripheral.io_wdata", "manager.wdata", 128)]
+    else:
+        pins.append(("devices.valid", "platform.io_device_valid", 1))
+    for ch, key, width in fields(AXI):
+        top, mem = f"mem_axi4_0_{ch}_{key}", f"master.io_{ch}_{key}"
+        sends = (ch in ("ar", "aw", "w")) != (key == "ready")
+        pins.append((top, mem, width) if sends else (mem, top, width))
+    for ch in ("aw", "ar"):
+        for key, width, value in (("len", 8, 1), ("size", 3, 3), ("burst", 2, 1),
+                                  ("lock", 1, 0), ("cache", 4, 0), ("prot", 3, 0), ("qos", 4, 0)):
+            pins.append((f"mem_axi4_0_{ch}_bits_{key}", f"#{value}", width))
+    for i, (kind, e) in enumerate(zip(tiles, edges)):
+        slot = e["sinkPort"]
+        require(e["source"] == f"tile{i}", "edge")
+        wt = int(e.get("protocol") == "axi4wt")
+        base = e.get("probeSource", 0)
+        pins += [(f"witness.mask/{n}/{slot}", f"#{wt}", 1),
+                 (f"witness.sources/{4*n}/{4*slot}", f"#{base}", 4)]
+        if not wt:
+            pins += [(f"manager.cpu_atomic/{6*n}/{6*slot}", "#0", 6),
+                     (f"manager.inv_ready/{n}/{slot}", "#0", 1)]
+        inst = f"tile_{i}"
+        desc = bus.get("adapters", {}).get(kind)
+        sup = int(not desc or bool(desc.get("supervisor")))
+        pins.append((f"witness.supervisors/{n}/{i}", f"#{sup}", 1))
+        if desc:
+            cpu.check_edge(desc, e)
+            mode = cpu.protocol(desc)
+            units[inst] = desc["top"]
+
+            def physical(key):
+                return inst + "." + desc["pins"].get(key, key)
+
+            pins += [(physical("clock"), "clock", 1), (physical("reset"), "reset", 1),
+                     (physical("io_hartid"), f"#{i}", 10),
+                     (physical("io_reset_vector"), "#65536", 32)]
+            for irq in ("msip", "mtip", "meip", "seip"):
+                pins.append((physical("io_" + irq), f"devices.{irq}/{n}/{i}", 1))
+            if mode != "tlc":
+                bridge = f"bridge_{i}"
+                units[bridge] = cpu.BRIDGES[mode]
+                inputs, outputs = cpu.interface(desc)
+                for key, width in (inputs | outputs).items():
+                    if key in cpu.COMMON:
+                        continue
+                    a = physical(key)
+                    b = (f"manager.{key[3:]}/{width*n}/{width*slot}"
+                         if key.startswith("io_inv_") else bridge + "." + key)
+                    pins.append((a, b, width) if key in inputs else (b, a, width))
+                if mode in cpu.AXI:
+                    for key, value in (("ID_BITS", desc["idBits"]), ("DEPTH", desc["depth"]), ("WT", wt)):
+                        pins.append((f"witness.{bridge}_{key}", f"#{value}", 32))
+                    if wt:
+                        pins += [(f"manager.cpu_atomic/{6*n}/{6*slot}", bridge + ".atomic", 6),
+                                 (bridge + ".exclusive_ok", f"manager.cpu_exokay/{n}/{slot}", 1)]
+                    else:
+                        pins += [(bridge + ".io_axi_awatop", "#0", 6),
+                                 (bridge + ".exclusive_ok", "#0", 1)]
+        else:
+            mode = "tlc"
+            require(not wt and (not base or kind == "vexii") and e["hasBCE"], "probe range")
+            units[inst] = TILE_NAMES[kind]
+            pins += [(inst + ".auto_hartid_in", f"#{i}", 10),
+                     (inst + ".auto_reset_vector_in", "#65536", 32),
+                     (inst + ".auto_int_local_in_0_0", "#0", 1)]
+            for irq, pin in zip(("msip", "mtip", "meip", "seip"), ("1_0", "1_1", "2_0", "3_0")):
+                pins.append((inst + ".auto_int_local_in_" + pin, f"devices.{irq}/{n}/{i}", 1))
+        for ch, key, width in fields(TL):
+            field = f"auto_buffer_out_{ch}_{key}"
+            lane = f"manager.{field}/{n*width}/"
+            port = lane + str(slot*width)
+            sends = (ch in "ace") != (key == "ready")
+            if mode != "tlc":
+                if ch not in "ad":
+                    if sends:
+                        for low in range(0, width, 32):
+                            pins.append((lane + str(slot*width+low), "#0", min(32, width-low)))
+                    continue
+                tile, bits = f"{bridge}.{field}", width
+            else:
+                tile = physical(f"io_tl_{ch}_{key}") if desc else f"{inst}.{field}"
+                bits = e["sourceBits"] if key == "bits_source" else width
+            require(0 < bits <= width, field)
+            pins.append((port, tile, bits) if sends else (tile, port, bits))
+            if sends and bits < width:
+                pins.append((lane + str(slot*width + bits), "#0", width - bits))
+    for inst in units:
+        if inst.startswith("tile_") and tiles[int(inst[5:])] in bus.get("adapters", {}):
+            continue
+        for key in ("clock", "reset"):
+            pins.append((inst + "." + key, key, 1))
+    units["witness"] = "RoutingParams"
+    return "tile_routes", units, pins
 
 
 def certificate(out):
-    sv = re.sub(r"//[^\n]*", "", (out / "NativeSystem.sv").read_text())
+    from native_system import manager_parameters
+
+    sv = (out / "NativeSystem.sv").read_text()
     bus = json.loads((out / "fabric.json").read_text())
-    n, depth = len(bus["tiles"]), bus["transactions"]
-    manager = single(sv, r"^  NativeFabric #\((.*)\) manager \(\.\*\);$")
-    pat = (
-        rf"\.N\({n}\)(?:, \.PROBE_SOURCE\(4'd(\d+)\)|, \.PROBE_SOURCES\({4 * n}'h([\da-f]+)\))?"
-        rf", \.DEPTH\({depth}\), \.WT\({n}'h([\da-f]+)\)"
-    )
-    param = re.fullmatch(pat, manager)
-    require(param, "fabric parameters")
-    sources = (
-        int(param[2], 16) if param[2] else int(param[1] or 0) * ((16**n - 1) // 15)
-    )
-    single(sv, r"^  NativeResponses responses \(\.\*\);$")
-    require(
-        all(
-            len(re.findall(rf"\b{m}\b", sv)) == 1
-            for m in (
-                "NativePlatform",
-                "NativeResponses",
-                "NativeMemory",
-                "NativeFabric",
-            )
-        ),
-        "instances",
-    )
-    master = named(sv, rf"NativeMemory #\(\.DEPTH\({depth}\)\) master")
-    platform = named(sv, "NativePlatform platform")
-    single(sv, r"^  assign ready = ([^;]+);$")
-    # Only permit the one logic gate and one assignment driving the
-    # response path. Inputs such as device data are external cut points.
-    driven = re.findall(r"\bassign\s+(\w+)", sv)
-    for net in [
-        "clock",
-        "reset",
-        "address",
-        "wdata",
-        "wmask",
-        "tag",
-        "valid",
-        "rdata",
-        "error",
-        "mem_ready",
-        "mem_valid",
-        "resp_valid",
-        "resp_tag",
-        "resp_error",
-        "resp_data",
-        "pause",
-        "refill_valid",
-        "refill_address",
-        "mem_resp_data",
-        "mem_resp_error",
-        "mem_resp_tag",
-        "mem_resp_ready",
-        "mem_resp_valid",
-        "platform_ready",
-    ]:
-        require(net not in driven, net + " multiply driven")
-    require(driven.count("ready") == 1, "ready")
-    axi = re.findall(
-        r"\b(io_(?:ar|aw|w|r|b)_\w+)\b",
-        (out / "NativeMemory.sv").read_text().split(");", 1)[0],
-    )
-    require(
-        len(axi) == 23 and all(master[p] == "mem_axi4_0_" + p[3:] for p in axi),
-        "AXI ports",
-    )
-    for pins in (master, platform):
-        require(pins["clock"] == "clock" and pins["reset"] == "reset", "clock/reset")
     template = (FORMAL / "Wiring.lean.in").read_text()
-    paths = routes(out, sv, bus, {"sources": sources, "wt": int(param[3], 16)})
-    return template.replace("@nets@", netlist(out, sv, bus)).replace("@routes@", paths)
+    fabric = manager_wiring((out / "NativeFabric.sv").read_text(), manager_parameters(bus))
+    page = bus.get("peripheral", {}).get("address", 0) >> 12
+    device = (FORMAL / "DeviceWiring.lean.in").read_text() if "peripheral" in bus else ""
+    return (template.replace("@nets@", netlist(out, sv, bus) + fabric)
+            .replace("@device@", device.replace("@page@", str(page))))
 
 
 def netlist(out, sv, bus):
     from comb_proof import extract
-    from native_system import TILE_NAMES, adapter_master, manager_ports
+    from native_system import TILE_NAMES
 
-    # The leaf transitions are checked separately. Bind the actual
-    # declarations so Slang resolves all wildcard ports and parameters.
-    # Exclude only external adapter groups that match the negotiated
-    # pin map byte for byte. They terminate on the tile side of manager,
-    # outside all five views. A changed binding fails before removal.
-
-    names = [
-        "NativeMemory",
-        "NativeFabric",
-        "NativeResponses",
-        "NativePlatform",
-        "NativeDevices",
-    ]
+    # Bind adapter declarations from the canonical ABI. NativeSystem.verify
+    # separately checks every named pin against the linked Moore design.
+    n = len(bus["tiles"])
+    adapters = bus.get("adapters", {})
+    require(sv.count("endmodule") == 1, "expected one wrapper")
+    extra, taps = "", ""
     for i, kind in enumerate(bus["tiles"]):
-        if kind in bus.get("adapters", {}):
-            actual = adapter_master(
-                bus["adapters"][kind], i, bus["edges"][i], manager_ports(out), True
-            )
-            require(sv.count(actual) == 1, "adapter " + kind)
-            sv = sv.replace(actual, "")
-        elif kind in TILE_NAMES:
-            names.append(TILE_NAMES[kind])
-        else:
-            raise ValueError("Unsupported tile " + kind)
+        if kind in adapters and cpu.protocol(adapters[kind]) in cpu.AXI:
+            for key in ("ID_BITS", "DEPTH", "WT"):
+                extra += f", input [31:0] bridge_{i}_{key}"
+                taps += f", bridge_{i}.{key}"
+    sv = sv.replace("endmodule", f"""
+  RoutingParams witness(manager.N, manager.DEPTH, master.DEPTH,
+                         manager.PROBE_SOURCES, manager.WT, devices.SUPERVISOR_MASK{taps});
+endmodule
+""") + f"""
+module RoutingParams(input [31:0] clients, depth, entries,
+  input [{4*n-1}:0] sources, input [{n-1}:0] mask, supervisors{extra});
+endmodule
+"""
+    for desc in adapters.values():
+        fields = []
+        for direction, ports in zip(("input", "output"), cpu.interface(desc)):
+            fields.extend(f"{direction} [{w-1}:0] {desc['pins'].get(k, k)}" for k, w in ports.items())
+        sv += f"module {desc['top']}(" + ", ".join(fields) + ");\nendmodule\n"
+    names = ["NativeMemory", "NativeFabric", "NativeResponses", "NativePlatform", "NativeDevices"]
+    names.extend(TILE_NAMES[k] for k in bus["tiles"] if k not in adapters)
+    names.extend(sorted(f[:-3] for f in cpu.bridges(adapters)))
     for name in dict.fromkeys(names):
         text = re.sub(r"//[^\n]*", "", (out / (name + ".sv")).read_text())
         sv += "\n" + single(text, rf"^module\s+{name}\b[^;]+;") + "\nendmodule\n"
@@ -298,8 +292,18 @@ endmodule
         ("feedbackHW", f, fo),
         ("masterHW", m, mo),
         ("replyHW", pins("responses", **reply), pins("manager", **reply)),
+        ("faultHW", {"manager.fabric_fault": 1, "master.fault": 1}, {"fault": 1}),
     ]
+    if "peripheral" in bus:
+        views.append(("deviceHW", {
+            "platform.io_device_valid": 1, "manager.address": 32,
+            "devices.rdata": 128, "devices.error": 1,
+            "peripheral.io_rdata": 128, "peripheral.io_error": 1,
+        }, {
+            "devices.valid": 1, "peripheral.io_valid": 1,
+            "platform.io_device_rdata": 128, "platform.io_device_error": 1,
+        }))
     name, inputs, outputs = views[0]
     return extract(
-        sv, "NativeSystem", inputs, outputs, name, slice=True, views=views[1:]
+        sv, "NativeSystem", inputs, outputs, name, slice=True, views=views[1:], links=links(bus)
     )

@@ -543,71 +543,30 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, produ
     return "NativeSystem"
 
 
-def transaction_proof(out, bus, sv):
-    """Extract the active credit, tag and invalidation paths from the linked top."""
+def transaction_proof(out, bus):
+    """Prove the negotiated capacity and tag bounds used by Wiring.lean."""
     depth = bus["transactions"]
     cde = out / "cde.json"
     if cde.exists() and json.loads(cde.read_text())["resolved"]["memoryTransactions"] != depth:
         raise ValueError("CDE and fabric transaction counts differ")
-    (contexts, clients, wt), = re.findall(
-        r"^  NativeFabric .*?\.DEPTH\((\d+)\), \.WT\((\d+)'h([0-9a-f]+)\)\) manager", sv, re.M)
-    (entries, master), = re.findall(
-        r"^  NativeMemory #\(\.DEPTH\((\d+)\)\) master \((.*?)\n  \);", sv, re.M | re.S)
-    (router,) = re.findall(r"^  NativePlatform platform \((.*?)\n  \);", sv, re.M | re.S)
-    widths = []
-    for side in ("ar", "aw", "r", "b"):
-        pin = f"{side}_bits_id"
-        direction = "output" if side in ("ar", "aw") else "input"
-        (high,) = re.findall(rf"^  {direction} wire \[(\d+):0\] mem_axi4_0_{pin},", sv, re.M)
-        widths.append(int(high) + 1)
-        if f".io_{pin}(mem_axi4_0_{pin})" not in master:
-            raise ValueError("Incorrect AXI memory ID routing")
-    # A valid proof of two 64-bit beats also needs the external
-    # scheduler handshakes, payloads and fixed burst geometry to agree.
-    channel = {
-        "ar": ("bits_addr",), "aw": ("bits_addr",),
-        "w": ("bits_data", "bits_strb", "bits_last"),
-        "r": ("bits_data", "bits_resp", "bits_last"), "b": ("bits_resp",),
-    }
-    for side, fields in channel.items():
-        for field in ("valid", "ready", *fields):
-            pin = f"{side}_{field}"
-            if master.count(f".io_{pin}(mem_axi4_0_{pin})") != 1:
-                raise ValueError("Incorrect AXI memory handshake or payload routing")
-    for side in ("ar", "aw"):
-        for field, value in (("len", "8'd1"), ("size", "3'd3"), ("burst", "2'd1")):
-            if sv.count(f"assign mem_axi4_0_{side}_bits_{field} = {value};") != 1:
-                raise ValueError("Incorrect AXI memory burst geometry")
-    shared = (".clock(clock)", ".reset(reset)", ".io_address(address)", ".io_wmask(wmask)")
-    if (f"NativeFabric #(.N({len(bus['tiles'])})," not in sv or
-            any(pin not in master or pin not in router for pin in shared) or
-            any(pin not in master for pin in (".io_wdata(wdata)", ".io_ready(mem_ready)", ".io_valid(mem_valid)")) or
-            any(pin not in router for pin in (".io_ready(platform_ready)", ".io_rdata(rdata)", ".io_error(error)",
-                                             ".io_mem_valid(mem_valid)", ".io_mem_ready(mem_ready)", ".io_mem_error(1'b0)")) or
-            int(entries) != depth or int(contexts) != depth or widths != [4] * 4 or
-            ") manager (.*);" not in sv or "  NativeResponses responses (.*);" not in sv or
-            "  assign ready = platform_ready && !pause;" not in sv or
-            ".io_tag(tag)" not in master or
-            any(f".io_resp_{p}(mem_resp_{p})" not in master for p in ("tag", "valid", "ready", "data", "error")) or
-            any(p not in router for p in (".io_refill_valid(refill_valid)", ".io_refill_address(refill_address)",
-                                          ".io_valid(valid && !pause)", ".io_mem_rdata(mem_resp_data)"))):
-        raise ValueError("Incorrect tagged memory path")
+    # Wiring.tile_routes checks the instantiated memory depth, manager
+    # depth, AXI ID widths, WT and probe parameters against this contract.
     slots = [(e["sinkPort"], int(e.get("protocol") == "axi4wt")) for e in bus["edges"][:-1]]
+    wt = sum(enabled << slot for slot, enabled in slots)
     endpoint = bus["edges"][-1]
     end = endpoint["endSinkId"]
     # Uncached-only graphs can negotiate no GrantAck sinks. They still
     # need the full set of internal memory tags.
     coherent = str(any(e["hasBCE"] for e in bus["edges"][:-1])).lower()
     return (ROOT / "formal/Nonblocking.lean").read_text().removeprefix("import Std") + f"""
-theorem transaction_capacity : {contexts} = {entries} ∧ {entries} = {depth} ∧
-    {depth} ∈ ([4, 8, 16] : List Nat) ∧ {depth} ≤ 2^{widths[0]} ∧
+theorem transaction_capacity : {depth} ∈ ([4, 8, 16] : List Nat) ∧ {depth} ≤ 2^4 ∧
     ({coherent} = true → {depth} ≤ {end} ∧ {end} ≤ 2^{endpoint['sinkBits']}) := by decide
-theorem distinct_tags (i j : Fin {contexts}) (different : i ≠ j) :
-    BitVec.ofNat {widths[0]} i.val ≠ BitVec.ofNat {widths[0]} j.val :=
+theorem distinct_tags (i j : Fin {depth}) (different : i ≠ j) :
+    BitVec.ofNat 4 i.val ≠ BitVec.ofNat 4 j.val :=
   HartId.distinct (by decide) i j different
 def snoopRoutes : List (Nat × Nat) := {slots}
-theorem snoop_mask : snoopRoutes.length = {clients} ∧
-    snoopRoutes.all (fun (slot, wt) => decide ({int(wt, 16)} / 2^slot % 2 = wt)) = true := by decide
+theorem snoop_mask : snoopRoutes.length = {len(bus["tiles"])} ∧
+    snoopRoutes.all (fun (slot, wt) => decide ({wt} / 2^slot % 2 = wt)) = true := by decide
 """
 
 
@@ -619,7 +578,20 @@ def certificate(out, tiles, memory=0x10000000, cache_lines=1024, order=None, ada
     adapters = adapters or {}
     if bus["tiles"] != tiles or len(bus["edges"]) != count + 1 or bus.get("adapters", {}) != adapters:
         raise ValueError("Fabric topology changed")
-    if adapters or tiles[0] in TILE_NAMES:
+    concurrent = "transactions" in bus
+    if concurrent:
+        # These are explicit *specification* IDs. The independent pin-map
+        # theorem checks actual instance inputs in the same verify() call.
+        ids, routes = [], []
+        for i, edge in enumerate(bus["edges"][:-1]):
+            if edge["source"] != f"tile{i}":
+                raise ValueError("Unexpected processor endpoint")
+            ids.append(i)
+            if tiles[i] in adapters:
+                cpu.check_edge(adapters[tiles[i]], edge)
+                routes.append((i, edge["sinkPort"]))
+    elif adapters or tiles[0] in TILE_NAMES:
+        # The v1 archive has a separate, blocking NativeCoherence wrapper.
         matches = re.findall(r"^  (\w+) tile_(\d+) \((.*?)\n  \);", sv, re.M | re.S)
         if len(matches) != count:
             raise ValueError("Unexpected processor count")
@@ -666,8 +638,8 @@ def certificate(out, tiles, memory=0x10000000, cache_lines=1024, order=None, ada
     peripheral = bus.get("peripheral")
     if peripheral:
         base = peripheral["address"]
-        if (f"wire selected = address[31:12] == 20'h{base >> 12:x};" not in sv or
-                f"  {peripheral['top']} peripheral (" not in sv or
+        if ((not concurrent and (f"wire selected = address[31:12] == 20'h{base >> 12:x};" not in sv or
+                                 f"  {peripheral['top']} peripheral (" not in sv)) or
                 (bus["regions"][-1]["base"], bus["regions"][-1]["mask"]) != (base, 4095)):
             raise ValueError("Peripheral routing mismatch")
     dts, dtb = serialize(tree(tiles, memory, peripheral, adapters=adapters))
@@ -701,8 +673,9 @@ theorem cache_geometry : {depth} = 2^{index} ∧ {index} + ({entry} - 128) + 4 =
     proof = ""
     if adapters:
         from native_tree import adapter_proof
-        proof = adapter_proof(tiles, adapters, (out / "bootrom.bin").read_bytes(), sv)
-        proof += cpu.proof(out, adapters, routes, [bus["edges"][i] for i, _ in routes], sv)
+        legacy = None if concurrent else sv
+        proof = adapter_proof(tiles, adapters, (out / "bootrom.bin").read_bytes(), legacy)
+        proof += cpu.proof(out, adapters, routes, [bus["edges"][i] for i, _ in routes], legacy)
         if "CVA6" in adapters:
             import cva6
             proof += cva6.adapter_proof(out / adapters["CVA6"]["file"], memory, cpu.protocol(adapters["CVA6"]) == "axi4wt" or count == 1)
@@ -710,7 +683,7 @@ theorem cache_geometry : {depth} = 2^{index} ∧ {index} + ({entry} - 128) + 4 =
         from vexii_native import probe_proof
         proof = probe_proof(bus)
     if "transactions" in bus:
-        proof += transaction_proof(out, bus, sv)
+        proof += transaction_proof(out, bus)
     return (ROOT / "formal/HartId.lean").read_text() + (ROOT / "formal/Platform.lean").read_text().removeprefix("import Std") + f"""
 namespace NativeSystem
 def routed : List Nat := {ids}
@@ -759,7 +732,7 @@ def _fabric_inputs(folder, tiles, depth, adapters):
     if "NativeAXI4TL.sv" in cpu.bridges(adapters):
         names.append("NativeAXI4TL.sv")
     return {name: (folder / name).read_bytes() for name in names} | {
-        "fabric.json": json.dumps({"tiles": tiles, "transactions": depth}).encode()
+        "fabric.json": json.dumps({"tiles": tiles, "transactions": depth, "adapters": adapters}, sort_keys=True).encode()
     }
 
 
@@ -780,7 +753,10 @@ def _linked_fabric(out):
 def _cache_inputs(out):
     fabric = (out / "fabric.json").read_bytes()
     names = ["NativePlatform.sv", "NativeSystem.sv", "NativeDevices.sv"]
-    tiles = json.loads(fabric)["tiles"]
+    contract = json.loads(fabric)
+    tiles = contract["tiles"]
+    if "NativeWordTL.sv" in cpu.bridges(contract.get("adapters", {})):
+        names.append("NativeWordTL.sv")
     names.extend(dict.fromkeys(name + ".sv" for core, name in TILE_NAMES.items() if core in tiles))
     linked = (out / "filelist.f").read_text().splitlines()
     if any(linked.count(name) != 1 for name in names):

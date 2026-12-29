@@ -26,7 +26,7 @@ def code (w : Word) : Fn :=
   else if minor w = 2 then 12 else if minor w = 3 then 14 else (minor w).zeroExtend 5
 
 def control (w : Word) :=
-  let (dw,fn,left,right,r1,r2,rd,mov,_,_) := boomD w 0 0
+  let (dw,fn,left,right,r1,r2,rd,mov,_,_,_) := boomD w 0 0
   (dw,fn,left,right,r1,r2,rd,mov)
 
 theorem decode_ok (w : Word) (h : valid w) :

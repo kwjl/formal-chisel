@@ -7,11 +7,13 @@
 #include "circt/Dialect/Seq/SeqOps.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SourceMgr.h"
 #include "mlir/Dialect/Func/Extensions/InlinerExtension.h"
 #include "mlir/IR/Diagnostics.h"
+#include "mlir/IR/Verifier.h"
 #include "mlir/Parser/Parser.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Support/Timing.h"
@@ -20,6 +22,7 @@
 #include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
 #include "observe.h"
 #include "slice_pipeline.h"
+#include <map>
 #include <cstdlib>
 #include <stdexcept>
 
@@ -51,8 +54,10 @@ unsigned width(Type type) {
 }
 
 struct Options {
-  struct View { StringRef name, inputs, outputs; };
+  struct View { StringRef name, inputs, outputs, top; };
   SmallVector<View> views;
+  unsigned linkBytes = 0;
+  StringRef links, reference;
   bool mlir = false;
   bool observe = false;
   bool slice = false;
@@ -78,8 +83,20 @@ struct Options {
         mlir = true;
       else if (key == "--slice")
         slice = true;
-      else if (key == "--view")
-        views.push_back({next(), next(), next()});
+      else if (key == "--topology")
+        reference = next();
+      else if (key == "--links") {
+        links = next();
+        if (next().getAsInteger(10, linkBytes) || !linkBytes)
+          fail("expected a nonempty pin map");
+      } else if (key == "--view")
+        views.push_back({next(), next(), next(), {}});
+      else if (key == "--view-at") {
+        auto topName = next();
+        if (topName.empty())
+          fail("missing hierarchy for view");
+        views.push_back({next(), next(), next(), topName});
+      }
       else if (key == "--watch-row")
         watchRow = true;
       else if (key == "--array-registers")
@@ -118,12 +135,23 @@ struct Options {
         fail("invalid Lean declaration name");
     };
     validate(name);
+    if (!reference.empty() && (mlir || slice || transition || observe || select ||
+                              reference == top || !inputs.value_or("").empty() ||
+                              !outputs.value_or("").empty()))
+      fail("topology requires distinct complete SystemVerilog modules");
+    if (linkBytes) {
+      validate(links);
+      if (!slice)
+        fail("pin maps require --slice");
+    }
     for (auto v : views)
       validate(v.name);
   }
 };
 
 #include "slice.h"
+#include "links.h"
+#include "topology.h"
 
 struct Port {
   StringRef name;
@@ -742,6 +770,15 @@ public:
 
 string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
                  llvm::raw_ostream &diagnostics) {
+  // The contract prefix travels separately from RTL so a large pin map
+  // does not consume the operating system's command-line argument limit.
+  string contract;
+  if (opt.linkBytes) {
+    if (opt.linkBytes >= buffer->getBufferSize())
+      fail("truncated wiring input");
+    contract = buffer->getBuffer().take_front(opt.linkBytes).str();
+    buffer = llvm::MemoryBuffer::getMemBufferCopy(buffer->getBuffer().drop_front(opt.linkBytes));
+  }
   llvm::SourceMgr sources;
   sources.AddNewSourceBuffer(std::move(buffer), llvm::SMLoc());
   DialectRegistry registry;
@@ -769,11 +806,21 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
     opts.defines = {"SYNTHESIS"};
     opts.paramOverrides = opt.parameters;
     opts.topModules = {opt.top.str()};
+    if (!opt.reference.empty())
+      opts.topModules.push_back(opt.reference.str());
+    for (const auto &v : opt.views)
+      if (!v.top.empty() && !llvm::is_contained(opts.topModules, v.top.str()))
+        opts.topModules.push_back(v.top.str());
     opts.allowUseBeforeDeclare = false;
     opts.ignoreUnknownModules = false;
     opts.librariesInheritMacros = false;
     if (failed(importVerilog(sources, &ctx, scope, *mod, &opts)))
       fail("cannot import SystemVerilog");
+    if (!opt.reference.empty()) {
+      if (failed(verify(*mod)))
+        fail("cannot elaborate Moore hierarchy");
+      return Topology().emit(*mod, opt.top, opt.reference, opt.name);
+    }
     PassManager pm(&ctx);
     populateVerilogToMoorePipeline(pm);
     populateMooreToCorePipeline(pm);
@@ -804,11 +851,14 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
     emit(opt);
     auto view = opt;
     for (auto v : opt.views) {
+      view.top = v.top.empty() ? opt.top : v.top;
       view.name = v.name;
       view.inputs = v.inputs;
       view.outputs = v.outputs;
       emit(view);
     }
+    if (opt.linkBytes)
+      result += PinMap(*mod, opt.top).emit(opt.links, contract);
     return result;
   }
   if (opt.observe)

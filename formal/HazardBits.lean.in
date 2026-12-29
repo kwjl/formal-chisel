@@ -2,7 +2,9 @@ import Std.Tactic.BVDecide
 namespace NativeSystem.Hazard
 set_option maxHeartbeats 2000000
 set_option maxRecDepth 4096
-@logic@
+-- The transition cone is unfolded by Lean proofs only. Skip generating
+-- executable code for it and its record wrapper.
+noncomputable @logic@
 
 structure HState where
   state : BitVec 5
@@ -56,7 +58,7 @@ structure HOutputs where
   write : BitVec 1
 
 
-def hStep (s : HState) (i : HInputs) : HState :=
+noncomputable def hStep (s : HState) (i : HInputs) : HState :=
   let (a,b,c,d,e,f,g) :=
     hStepHW
       s.state s.req_addr s.r_counter
@@ -154,13 +156,13 @@ theorem permit (s : HState) (i : HInputs) (k : SetId) (ready : enabled s i k) :
     held k s ∧ (sameSet k s → s.state ≠ 0 → s.meta_hazard = 0) := by
   dsimp only [enabled, hOut, hOutHW] at ready
   dsimp only [held, sameSet]
-  bv_decide -structures -fixedInt -enums
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem excludes (s : HState) (i : HInputs) (k : SetId) (h : held k s) (hit : sameSet k s) :
     s.state ≠ 7 ∧ s.state ≠ 11 ∧ s.state ≠ 12 ∧ s.state ≠ 13 ∧ (hOut s i).write = 0 := by
   have q := h hit
   dsimp only [hOut, hOutHW]
-  bv_decide -structures -fixedInt -enums
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 -- A store to this row at either preceding edge would veto this lookup.
 theorem before_read (x : HState) (a b c : HInputs) (k : SetId)
@@ -206,7 +208,7 @@ theorem suppress (d : Stage) (idx : SetId) (ready : BitVec 1) :
     (d.kind = 1 → d.valid = 1 → r.1 = 1 ∧ r.2.2 = 0) ∧
     (ready = 0 → d.addr.extractLsb' 6 6 = idx → r.2.2 = 0) := by
   dsimp only [launch, requestHW, delayHW, requestPortHW]
-  bv_decide -structures -fixedInt -enums
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 abbrev Bids := BitVec 1 × BitVec 1 × BitVec 1 × BitVec 1 × BitVec 1
 def file (req : BitVec 1) (addr : BitVec 40) (probe : BitVec 1) (slot : Lane) (sdq : BitVec 1)
@@ -290,6 +292,6 @@ theorem gated (d : Access) (idx : SetId) (same : d.addr.extractLsb' 6 6 = idx)
     gates d idx 0 = (0#1,0#1,0#1,0#1) := by
   dsimp only [kind,first,firstHW] at ordinary
   simp only [gates,first,firstHW,secondHW,accessHW,Prod.mk.injEq]
-  bv_decide -structures -fixedInt -enums
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 end NativeSystem.Hazard

@@ -17,7 +17,78 @@ def fifoHW (enq deq full rst valid ready : BitVec 1) :=
    if rst = 1 then 0 else if push = pop then full else push,
    accept, send, deq, enq, push)
 
+-- The producer ports are independent symbolic inputs. Each function
+-- follows the consumers' actual drivers through the lowered BoomTile.
+-- Tuples list both handshake directions and all payload fields in pin
+-- order. The frontend has a separate reduced A/D-only buffer.
 @logic@
+
+theorem buffer4_in_links : buffer4_inHW =
+    fun aAddress aCorrupt aData aMask aOpcode aParam aSize aSource aReady aValid bAddress bCorrupt
+    bData bMask bOpcode bParam bSize bSource bReady bValid cAddress cCorrupt cData cOpcode cParam
+    cSize cSource cReady cValid dCorrupt dData dDenied dOpcode dParam dSink dSize dSource dReady
+    dValid eSink eReady eValid =>
+      (aAddress, aCorrupt, aData, aMask, aOpcode, aParam, aSize, aSource, aReady, aValid, bAddress,
+      bCorrupt, bData, bMask, bOpcode, bParam, bSize, bSource, bReady, bValid, cAddress, cCorrupt,
+      cData, cOpcode, cParam, cSize, cSource, cReady, cValid, dCorrupt, dData, dDenied, dOpcode,
+      dParam, dSink, dSize, dSource, dReady, dValid, eSink, eReady, eValid) := by rfl
+
+theorem buffer4_out_links : buffer4_outHW =
+    fun aAddress aCorrupt aData aMask aOpcode aParam aSize aSource aReady aValid bAddress bCorrupt
+    bData bMask bOpcode bParam bSize bSource bReady bValid cAddress cCorrupt cData cOpcode cParam
+    cSize cSource cReady cValid dCorrupt dData dDenied dOpcode dParam dSink dSize dSource dReady
+    dValid eSink eReady eValid =>
+      (aAddress, aCorrupt, aData, aMask, aOpcode, aParam, aSize, aSource, aReady, aValid, bAddress,
+      bCorrupt, bData, bMask, bOpcode, bParam, bSize, bSource, bReady, bValid, cAddress, cCorrupt,
+      cData, cOpcode, cParam, cSize, cSource, cReady, cValid, dCorrupt, dData, dDenied, dOpcode,
+      dParam, dSink, dSize, dSource, dReady, dValid, eSink, eReady, eValid) := by rfl
+
+theorem buffer3_in_links : buffer3_inHW =
+    fun aAddress aData aMask aOpcode aParam aSize aSource aReady aValid bAddress bParam bSize
+    bSource bReady bValid cAddress cData cOpcode cParam cSize cSource cReady cValid dData dOpcode
+    dParam dSink dSize dSource dReady dValid eSink eReady eValid =>
+      (aAddress, aData, aMask, aOpcode, aParam, aSize, aSource, aReady, aValid, bAddress, bParam,
+      bSize, bSource, bReady, bValid, cAddress, cData, cOpcode, cParam, cSize, cSource, cReady,
+      cValid, dData, dOpcode, dParam, dSink, dSize, dSource, dReady, dValid, eSink, eReady, eValid) := by rfl
+
+theorem buffer3_out_links : buffer3_outHW =
+    fun aAddress aCorrupt aData aMask aOpcode aParam aSize aSource aReady aValid bAddress bCorrupt
+    bData bMask bOpcode bParam bSize bSource bReady bValid cAddress cCorrupt cData cOpcode cParam
+    cSize cSource cReady cValid dCorrupt dData dDenied dOpcode dParam dSink dSize dSource dReady
+    dValid eSink eReady eValid =>
+      (aAddress, aCorrupt, aData, aMask, aOpcode, aParam, aSize, aSource, aReady, aValid, bAddress,
+      bCorrupt, bData, bMask, bOpcode, bParam, bSize, bSource, bReady, bValid, cAddress, cCorrupt,
+      cData, cOpcode, cParam, cSize, cSource, cReady, cValid, dCorrupt, dData, dDenied, dOpcode,
+      dParam, dSink, dSize, dSource, dReady, dValid, eSink, eReady, eValid) := by rfl
+
+theorem fetch_in_links : fetch_inHW =
+    fun aReady aValid aAddress dValid dOpcode dSize dData =>
+      (aReady, aValid, aAddress, dValid, dOpcode, dSize, dData) := by rfl
+
+theorem fetch_out_links : fetch_outHW =
+    fun aValid aOpcode aParam aSize aSource aAddress aMask aData aCorrupt dReady aReady dValid
+    dOpcode dParam dSize dSink dDenied dData dCorrupt =>
+      (aValid, aOpcode, aParam, aSize, aSource, aAddress, aMask, aData, aCorrupt, dReady, aReady,
+      dValid, dOpcode, dParam, dSize, dSink, dDenied, dData, dCorrupt) := by rfl
+
+theorem request_links : requestHW =
+    fun kill valid lane address size sign cmd ldq ready =>
+      (kill, valid, lane, address, size, sign, cmd, ldq, ready) := by rfl
+
+theorem response_links : responseHW =
+    fun ready slowValid slowIndex slowData slowStore slowLoad fastValid fastIndex fastData fastStore
+    fastLoad =>
+      (ready, slowValid, slowIndex, slowData, slowStore, slowLoad, fastValid, fastIndex, fastData,
+      fastStore, fastLoad) := by rfl
+
+theorem result_links : resultHW =
+    fun intValid intData fpValid fpData =>
+      (intValid, intData, fpValid, fpData) := by rfl
+
+theorem timing_links : timingHW =
+    fun clock reset =>
+      (clock, reset, clock, reset, clock, reset, clock, reset, clock, reset, clock, reset, clock,
+      reset, clock, reset) := by rfl
 
 structure Queue (α : Type) where
   enq : Bool

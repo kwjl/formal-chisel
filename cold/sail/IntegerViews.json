@@ -17,7 +17,8 @@
       "io_deq_uop_ldst": 6,
       "io_deq_uop_is_mov": 1,
       "io_deq_uop_imm_sel": 3,
-      "io_deq_uop_imm_packed": 20
+      "io_deq_uop_imm_packed": 20,
+      "io_deq_uop_pimm": 5
     }
   },
   "boomX": {
@@ -90,6 +91,126 @@
       "alu.io_in2": 64,
       "alu.io_in1": 64,
       "alu.io_out": 64
+    }
+  },
+  "boomImmediate": {
+    "file": "BoomTile.sv",
+    "top": "ALUExeUnit",
+    "inputs": {
+      "rrd_uop_bits_imm_sel": 3,
+      "rrd_uop_bits_pimm": 5,
+      "io_rrd_immrf_resp": 64
+    },
+    "outputs": {
+      "exe_imm_data.next": 64
+    }
+  },
+  "boomRead": {
+    "file": "BoomTile.sv",
+    "top": "ALUExeUnit",
+    "inputs": {
+      "arb_uop_bits_fcn_dw": 1,
+      "arb_uop_bits_fcn_op": 5,
+      "arb_uop_bits_op1_sel": 2,
+      "arb_uop_bits_op2_sel": 3,
+      "arb_uop_bits_is_mov": 1,
+      "arb_uop_bits_is_rvc": 1,
+      "arb_uop_bits_is_sfb": 1,
+      "arb_uop_bits_pimm": 5,
+      "arb_uop_bits_imm_sel": 3
+    },
+    "outputs": {
+      "rrd_uop_bits_fcn_dw.next": 1,
+      "rrd_uop_bits_fcn_op.next": 5,
+      "rrd_uop_bits_op1_sel.next": 2,
+      "rrd_uop_bits_op2_sel.next": 3,
+      "rrd_uop_bits_is_mov.next": 1,
+      "rrd_uop_bits_is_rvc.next": 1,
+      "rrd_uop_bits_is_sfb.next": 1,
+      "rrd_uop_bits_pimm.next": 5,
+      "rrd_uop_bits_imm_sel.next": 3
+    }
+  },
+  "boomTransfer": {
+    "file": "BoomTile.sv",
+    "top": "ALUExeUnit",
+    "inputs": {
+      "rrd_uop_bits_fcn_dw": 1,
+      "rrd_uop_bits_fcn_op": 5,
+      "rrd_uop_bits_op1_sel": 2,
+      "rrd_uop_bits_op2_sel": 3,
+      "rrd_uop_bits_is_mov": 1,
+      "rrd_uop_bits_is_rvc": 1,
+      "rrd_uop_bits_is_sfb": 1,
+      "rrd_uop_bits_pimm": 5,
+      "rrd_uop_bits_imm_sel": 3,
+      "io_rrd_immrf_resp": 64
+    },
+    "outputs": {
+      "exe_uop_bits_fcn_dw.next": 1,
+      "exe_uop_bits_fcn_op.next": 5,
+      "exe_uop_bits_op1_sel.next": 2,
+      "exe_uop_bits_op2_sel.next": 3,
+      "exe_uop_bits_is_mov.next": 1,
+      "exe_uop_bits_is_rvc.next": 1,
+      "exe_uop_bits_is_sfb.next": 1,
+      "exe_uop_bits_pimm.next": 5,
+      "exe_imm_data.next": 64
+    }
+  },
+  "boomSources": {
+    "file": "BoomTile.sv",
+    "top": "ALUExeUnit",
+    "inputs": {
+      "rrd_uop_bits_lrs1_rtype": 2,
+      "rrd_uop_bits_lrs2_rtype": 2,
+      "rrd_uop_bits_prs1": 7,
+      "rrd_uop_bits_prs2": 7,
+      "io_rrd_irf_resps_0": 64,
+      "io_rrd_irf_resps_1": 64,
+      "io_rrd_irf_bypasses_0_valid": 1,
+      "io_rrd_irf_bypasses_0_bits_uop_pdst": 7,
+      "io_rrd_irf_bypasses_0_bits_data": 64,
+      "io_rrd_irf_bypasses_1_valid": 1,
+      "io_rrd_irf_bypasses_1_bits_uop_pdst": 7,
+      "io_rrd_irf_bypasses_1_bits_data": 64,
+      "io_rrd_irf_bypasses_2_valid": 1,
+      "io_rrd_irf_bypasses_2_bits_uop_pdst": 7,
+      "io_rrd_irf_bypasses_2_bits_data": 64,
+      "io_rrd_irf_bypasses_3_valid": 1,
+      "io_rrd_irf_bypasses_3_bits_uop_pdst": 7,
+      "io_rrd_irf_bypasses_3_bits_data": 64
+    },
+    "outputs": {
+      "exe_rs1_data.next": 64,
+      "exe_rs2_data.next": 64
+    }
+  },
+  "boomResponse": {
+    "file": "BoomTile.sv",
+    "top": "ALUExeUnit",
+    "inputs": {
+      "exe_uop_bits_op1_sel": 2,
+      "exe_uop_bits_op2_sel": 3,
+      "exe_uop_bits_fcn_dw": 1,
+      "exe_uop_bits_fcn_op": 5,
+      "exe_rs1_data": 64,
+      "exe_rs2_data": 64,
+      "exe_imm_data": 64,
+      "exe_uop_bits_is_mov": 1,
+      "exe_uop_bits_is_rvc": 1,
+      "exe_uop_bits_is_sfb": 1,
+      "exe_uop_bits_br_type": 4,
+      "exe_pred_data": 1,
+      "exe_uop_bits_ldst_is_rs1": 1,
+      "exe_ftq_data_0_pc": 40,
+      "exe_uop_bits_pc_lob": 6,
+      "exe_uop_bits_edge_inst": 1,
+      "exe_uop_bits_pimm": 5,
+      "exe_uop_bits_prs1": 7
+    },
+    "outputs": {
+      "io_alu_resp_bits_data": 64
     }
   }
 }

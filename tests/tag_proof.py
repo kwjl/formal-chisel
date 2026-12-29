@@ -33,28 +33,16 @@ def test(product, out):
     for name, src in modules(out).items():
         assert (product / name).read_text() == src, f"stale product {name}"
     dc = "BoomNonBlockingDCache"
-    for message, change in [
-        (
-            "expected .io_lsu_s1_kill_0",
-            (
-                "BoomTile",
-                "(_lsu_io_dmem_s1_kill_0),\n    .io_lsu_",
-                "(_lsu_io_dmem_req_valid),\n    .io_lsu_",
-            ),
-        ),
-        (
-            "undeclared slice register",
-            ("BoomMSHRFile", "(io_req_0_bits_tag_match),", "(io_req_0_valid),"),
-        ),
-    ]:
-        path.write_text(edit(tile, *change))
-        try:
-            modules(out)
-        except ValueError as err:
-            if message not in str(err):
-                raise
-        else:
-            raise AssertionError("accepted incorrect pin " + change[1])
+    # The tile-level LSU kill rewire is covered by load_proof.check_links.
+    bad_pin = edit(tile, "BoomMSHRFile", "(io_req_0_bits_tag_match),", "(io_req_0_valid),")
+    path.write_text(bad_pin)
+    try:
+        modules(out)
+    except ValueError as err:
+        if "undeclared slice register" not in str(err):
+            raise
+    else:
+        raise AssertionError("accepted incorrect tag match pin")
     faults = {
         "request_valid": (
             "LSU",
@@ -132,4 +120,4 @@ if __name__ == "__main__":
     product = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "build/products/boom64"
     with tempfile.TemporaryDirectory() as work:
         test(product, Path(work))
-    print("PASS BOOM synchronous tag sampling, wired LSU kill and eight RTL mutations")
+    print("PASS BOOM synchronous tag sampling, LSU kill and seven RTL mutations")

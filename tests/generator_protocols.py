@@ -8,7 +8,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from generator_adapters import FC, ROOT, check_fabric_proofs, data, native_system, write
+from generator_adapters import FC, ROOT, check_fabric_proofs, data, write
+from build import lean as compile_module
+import wiring_proof
 
 ARCHIVE = ROOT / "build/generators/protocols.fcgen"
 PRODUCTS = ROOT / "build/products"
@@ -63,7 +65,28 @@ def public():
 def negatives(root):
     folder = root / "corrupted"
     shutil.copytree(PRODUCTS / "tlc_axi", folder)
-    bus = data(folder / "fabric.json")
+    for name in ("Cache.lean", "Memory.lean", "CacheLink.lean"):
+        compile_module(folder, name, (folder / name).read_text(), module=True)
+    lean = os.getenv("LEAN") or ROOT / ".tools/lean/bin/lean"
+
+    def check(bad):
+        try:
+            text = wiring_proof.certificate(folder)
+        except ValueError as exc:
+            if bad and "CIRCT cannot translate" in str(exc):
+                return
+            raise
+        src = folder / "Check.lean"
+        src.write_text(text)
+        p = subprocess.run([lean, "-DwarningAsError=true", src], text=True,
+                           capture_output=True, env=dict(os.environ, LEAN_PATH=str(folder)),
+                           timeout=60)
+        diag = p.stdout + p.stderr
+        assert p.returncode == int(bad), diag[:1000]
+        if bad:
+            assert "type mismatch" in diag or "tactic 'rfl' failed" in diag, diag[:1000]
+
+    check(False)
     top = folder / "NativeSystem.sv"
     original = top.read_text()
     for source, change in (
@@ -90,16 +113,11 @@ def negatives(root):
     ):
         assert source in original
         top.write_text(original.replace(source, change, 1))
-        try:
-            native_system.certificate(folder, bus["tiles"], 128 << 20, 1024, [2, 0, 1], bus["adapters"])
-        except ValueError as err:
-            assert any(s in str(err) for s in ("CPU", "coherence manager", "memory")), err
-        else:
-            raise AssertionError(f"accepted mutation {change}")
-    lean = os.getenv("LEAN") or ROOT / ".tools/lean/bin/lean"
+        check(True)
+    top.write_text(original)
     proof = (folder / "Platform.lean").read_text()
     for old, bad in (("16 / 16^slot", "1 / 16^slot"), ("[(4, 2, 4, 8, 16, 0)]", "[(5, 2, 4, 8, 16, 0)]"),
-                     ("4 / 2^slot", "2 / 2^slot"), ("8 = 8 ∧ 8 = 8", "8 = 4 ∧ 8 = 8")):
+                     ("4 / 2^slot", "2 / 2^slot"), ("8 ≤ 2^4", "8 ≤ 2^2")):
         assert old in proof
         wrong = root / "Bad.lean"
         wrong.write_text(proof.replace(old, bad, 1))

@@ -127,7 +127,9 @@ errors. The system verifier traces hart IDs from emitted constants through
 the nexus to each tile domain. It compares CDE IDs with the DTS and checks
 the compiled DTB against the actual ROM. Lean proves that the extracted
 sequence is the requested range and the fixed-width IDs are distinct.
-The platform ID extraction and structural checks use trusted Python code.
+The Scala system path uses Python to extract IDs and check structure.
+On native nonblocking systems, CIRCT resolves the pin sources and Lean
+compares the resulting hart, interrupt and bus routes with the spec.
 For native BOOM and Rocket, see the [CIRCT hardware translator](../direct/README.md),
 [proof graph](../../formal/Fabric.md) and [Sail and RVFI workflow](../../formal/Sail.md).
 For standalone

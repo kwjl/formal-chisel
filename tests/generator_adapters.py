@@ -178,11 +178,11 @@ def public(root):
     # A misrouted response must fail certification even when it type checks.
     sv = target / "NativeSystem.sv"
     sv.write_text(sv.read_text().replace(".io_ready(word_0_io_ready)", ".io_ready(ready)", 1))
-    bus = data(target / "fabric.json")
+    import wiring_proof
     try:
-        native_system.certificate(target, bus["tiles"], 64 << 20, 512, [1, 0], bus["adapters"])
+        wiring_proof.certificate(target)
     except ValueError as error:
-        assert "adapter wiring" in str(error), error
+        assert "non-wire driver" in str(error), error
     else:
         raise AssertionError("accepted a miswired adapter")
     with zipfile.ZipFile(archive) as original, zipfile.ZipFile(root / "bad.fcgen", "w") as damaged:

@@ -1,6 +1,5 @@
 """Bind the linked RTL and explicit observation cuts to typed Lean modules."""
 
-import hashlib
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -11,19 +10,15 @@ from comb_proof import extract
 FORMAL = Path(__file__).resolve().parents[2] / "formal"
 
 
-def one(pattern, sv):
-    (s,) = re.findall(pattern, sv, re.DOTALL | re.MULTILINE)
-    return s
+def manager_wiring(source, parameters):
+    """Compare the two elaborated parents, including every generate iteration.
 
-
-def check_wiring(source):
-    """Guard parent wiring, array indices and register connections between views."""
-    sv = re.sub(r"//[^\n]*", "", source)
-    parent = sv.split("\nmodule NativeWinners #(", 1)[0]
-    digest = hashlib.sha256(" ".join(parent.split()).encode()).hexdigest()
-    if digest != "98a6a49612162b1351dc3b5cdfcca718657eccf488d7fcfdfd62a46ae0ed9066":
-        raise ValueError("Unsupported NativeFabric wiring or indexed projection")
-    return sv
+    This is a structural regression theorem. The independently translated
+    transitions below establish functional properties of the children.
+    """
+    golden = (FORMAL / "FabricReference.sv").read_text()
+    return extract(source + "\n" + golden, "NativeFabric", {}, {}, "manager_routes",
+                   topology="FabricReference", parameters=parameters)
 
 
 def port_obligation(out):
@@ -49,7 +44,6 @@ def certificates(out):
         return proof(module_proof(out, name, bindings[name]),
                      "Std.Tactic.BVDecide" if name == "Slot" else "Slot")
 
-    check_wiring((out / "NativeFabric.sv").read_text())
     bus = json.loads((out / "fabric.json").read_text())
     n = len(bus["tiles"])
     depth = bus["transactions"]
@@ -157,7 +151,7 @@ def render_proof(name, binding, params, logic):
             .replace("@logic@", logic))
 
 
-def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None):
+def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_roots=()):
     """Lower identical parents once within a single immutable RTL snapshot."""
     params = params or {}
     files = {binding["file"] for binding in bindings.values()}
@@ -186,8 +180,27 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None):
             batch = (top, key, None if opts["slice"] else name)
             batches.setdefault(batch, (opts, []))[1].append((group, index, ports))
 
+    if shared_roots:
+        # Compatible entry points may share one import. Keep roots with
+        # hierarchical observation ports separate, since adding a top can
+        # change where a hierarchical reference is lowered. Never combine
+        # unrelated uses of the same Lean name.
+        merged, labels = {}, {}
+        for batch, (opts, spans) in batches.items():
+            top, key, _ = batch
+            if not opts["slice"] or top not in shared_roots:
+                merged[batch] = opts, spans
+                continue
+            names = {p[0] for _, _, ports in spans for p in ports}
+            dest = next((g for g in labels if g[1] == key and names.isdisjoint(labels[g])), batch)
+            labels.setdefault(dest, set()).update(names)
+            target = merged.setdefault(dest, (opts, []))[1]
+            for group, i, ports in spans:
+                target.append((group, i, [(*p, top) for p in ports]))
+        batches = merged
+
     def lower(top, opts, spans):
-        (fn, inputs, outputs), *peers = [p for _, _, ports in spans for p in ports]
+        (fn, inputs, outputs, *_), *peers = [p for _, _, ports in spans for p in ports]
         code = extract(sv, top, inputs, outputs, fn, views=peers, **opts)
         if len(spans) == 1:
             return [code]
@@ -238,16 +251,14 @@ def module_proof(out, name, binding, mixed=False, *, params=None):
 
 
 def private_batch(out, bindings, mixed, extracted=None):
-    import load_proof
     import probe_proof
     import tag_proof
 
-    tile = (out / "BoomTile.sv").read_text()
-    tag_proof.tile_links(tile)
-    load_proof.tile_links(tile)
     proofs = {}
+    shared = {"BoomNonBlockingDCache", "BoomMSHRFile",
+              "BranchKillableQueue", "BranchKillableQueue_1"}
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for name, code in batch_proofs(out, bindings, mixed, pool=pool):
+        for name, code in batch_proofs(out, bindings, mixed, pool=pool, shared_roots=shared):
             if name == "ProbeBase":
                 group = probe_proof.split_modules(code)
             elif name == "TagBits":

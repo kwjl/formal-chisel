@@ -175,9 +175,98 @@ def pickStore (stores : Index → Store) (k : Index) :=
   if k = 23 then stores 23 else
   stores 0
 
+-- A word slice at a logical slot, with the first j words already removed.
+-- Below j we use the padding value. Peeling one word at a time avoids a
+-- SAT instance containing the 2048-bit barrel shifter and 24 data buses.
+private def row {v w : Nat} (k : Index) (j : Nat) (d : BitVec w) (xs : BitVec v) :=
+  if k.toNat < j then d else xs.extractLsb' ((k.toNat - j) * w) w
+
+private theorem row_cons {v w : Nat} (k : Index) (j : Nat) (d x : BitVec w) (xs : BitVec v)
+    (ok : j < 32) :
+    row k j d (xs ++ x) =
+      if k = BitVec.ofNat 5 j then x else row k (j+1) d xs := by
+  have eq : k = BitVec.ofNat 5 j ↔ k.toNat = j := by
+    rw [BitVec.toNat_eq, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ok]
+  simp only [eq]
+  unfold row
+  by_cases lt : k.toNat < j
+  · simp [lt, Nat.ne_of_lt lt, show k.toNat < j + 1 by omega]
+  by_cases same : k.toNat = j
+  · simp only [same, Nat.lt_irrefl, ↓reduceIte, Nat.sub_self, Nat.zero_mul]
+    ext i h
+    simp [BitVec.getLsbD_append,h]
+  · rw [if_neg lt, if_neg same, if_neg (show ¬ k.toNat < j + 1 by omega),
+        show k.toNat - j = k.toNat - (j+1) + 1 by omega, Nat.succ_mul,
+        BitVec.extractLsb'_append_eq_of_le (by omega), Nat.add_sub_cancel]
+
+private theorem row_zero {v w : Nat} (k : Index) (d : BitVec w) (xs : BitVec v) :
+    row k 0 d (xs ++ d) = row k 1 d xs := by
+  rw [row_cons k 0 d d xs (by decide)]
+  split
+  · subst k; simp [row]
+  · rfl
+
+private theorem row_end {w : Nat} (k : Index) (d : BitVec w) :
+    row k 24 d (BitVec.replicate 8 d) = d := by
+  unfold row
+  split
+  · rfl
+  ext i h
+  have bound : k.toNat < 32 := k.isLt
+  have le := Nat.mul_le_mul_right w (show k.toNat - 24 ≤ 7 by omega)
+  have lt : (k.toNat - 24) * w + i < w * 8 := by omega
+  rw [BitVec.getElem_extractLsb', BitVec.getLsbD_replicate]
+  simp [lt, Nat.add_mod, Nat.mod_eq_of_lt h, BitVec.getLsbD_eq_getElem, h]
+
+private theorem shift_row {v w b : Nat} (k : Index) (d : BitVec w) (xs : BitVec v)
+    (n : BitVec b) (h : n.toNat = k.toNat * w) :
+    (xs >>> n).extractLsb' 0 w = row k 0 d xs := by
+  unfold row
+  rw [if_neg (Nat.not_lt_zero _), Nat.sub_zero, BitVec.ushiftRight_eq', h]
+  ext i hi
+  simp [BitVec.getLsbD_ushiftRight, Nat.add_comm]
+
+private theorem data_shift (k : Index) :
+    (k.setWidth 11 * 64).toNat = k.toNat * 64 := by
+  have : k.toNat < 32 := k.isLt
+  simp
+  omega
+
+private theorem size_shift (k : Index) :
+    (k.setWidth 6 * 2).toNat = k.toNat * 2 := by
+  have : k.toNat < 32 := k.isLt
+  simp
+  omega
+
+-- One proof covers both arrays. The 23 nonzero slots are followed by
+-- eight copies of slot zero, including every out-of-range index.
+private theorem select_store {w : Nat} (f : Store → BitVec w) (stores : Index → Store) (k : Index) :
+    row k 0 (f (stores 0))
+      ((BitVec.replicate 8 (f (stores 0))) ++
+        f (stores 23) ++ f (stores 22) ++ f (stores 21) ++ f (stores 20) ++ f (stores 19) ++ f (stores 18) ++
+        f (stores 17) ++ f (stores 16) ++ f (stores 15) ++ f (stores 14) ++ f (stores 13) ++ f (stores 12) ++
+        f (stores 11) ++ f (stores 10) ++ f (stores 9) ++ f (stores 8) ++ f (stores 7) ++ f (stores 6) ++
+        f (stores 5) ++ f (stores 4) ++ f (stores 3) ++ f (stores 2) ++ f (stores 1) ++ f (stores 0)) =
+      f (pickStore stores k) := by
+  rw [row_zero]
+  iterate 23 rw [row_cons]
+  rw [row_end]
+  simp only [pickStore, apply_ite f]
+  rfl
+  all_goals decide
+
 theorem store_selection (stores : Index → Store) (k : Index) :
     storeWord stores k = expand (pickStore stores k) := by
-  dsimp only [storeWord,storeWordHW,expand,pickStore]
+  dsimp only [storeWord, storeWordHW]
+  -- A change in the generated mux shape falls back to the full SAT goal
+  -- so a wiring error still reaches the counterexample reporter.
+  first
+  | rw [shift_row k (stores 0).data _ _ (data_shift k),
+        shift_row k (stores 0).size _ _ (size_shift k),
+        select_store, select_store]
+    generalize pickStore stores k = s
+  | unfold pickStore
+  dsimp only [expand]
   bv_decide (config := {timeout := 45}) -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 def execute (i : Inputs) (f : Bit) (s : Store) :=

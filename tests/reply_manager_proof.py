@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
-from fabric_proof import FORMAL, check_wiring, module_proof
+from fabric_proof import FORMAL, manager_wiring, module_proof
 
 
 def certificate(out):
@@ -38,7 +38,19 @@ def check(product, temp):
     path = temp / "NativeFabric.sv"
     fabric = (product / path.name).read_text()
     path.write_text(fabric)
-    check_wiring(fabric)
+    config = {"N": 3, "DEPTH": 4}
+    binary = ROOT / ".tools/lean/bin/lean"
+    src = temp / "Routes.lean"
+
+    def verify(rtl, bad=False):
+        src.write_text(manager_wiring(rtl, config))
+        result = subprocess.run([os.getenv("LEAN") or (binary if binary.is_file() else "lean"), src],
+                                text=True, capture_output=True, timeout=60)
+        assert result.returncode == int(bad), result.stdout + result.stderr
+        if bad:
+            assert "type mismatch" in result.stdout, result.stdout
+
+    verify(fabric)
     assert certificate(temp) == (product / "ReplyManager.lean").read_text()
     # The transition and selector are translated whole, while their
     # parent array indexes and acceptance pins are part of the wiring map.
@@ -57,16 +69,9 @@ def check(product, temp):
         ),
     ):
         assert fabric.count(old) == 1, old
-        try:
-            check_wiring(fabric.replace(old, new))
-        except ValueError as exc:
-            if "Unsupported NativeFabric wiring" not in str(exc):
-                raise
-        else:
-            raise AssertionError(f"accepted changed manager wiring at {old}")
+        verify(fabric.replace(old, new), True)
 
-    # Bypass the wiring digest to test Lean against the mutated modules.
-    binary = ROOT / ".tools/lean/bin/lean"
+    # Now check the actual functional contracts at the child boundaries.
     src = temp / "Mutant.lean"
     for old, new, goal in [
         (

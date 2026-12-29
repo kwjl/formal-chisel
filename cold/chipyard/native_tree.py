@@ -154,12 +154,15 @@ def adapter_proof(tiles, adapters, image, sv):
     # immediates from the image itself for Lean's AUIPC displacement check.
     jumps = [(pc, struct.unpack_from("<I", image, pc + 8)[0] >> 20) for pc in sorted(set(offsets))]
     count = len(tiles)
-    instances = re.findall(
-        r"NativeDevices #\(\.N\((\d+)\), \.SUPERVISOR_MASK\((\d+)'b([01]+)\)\) devices \(", sv)
-    expected = "".join("1" if t not in adapters or adapters[t].get("supervisor") else "0" for t in reversed(tiles))
-    if instances != [(str(count), str(count), expected)]:
-        raise ValueError("Incorrect CPU supervisor context mask")
-    mask = int(instances[0][2], 2)
+    # Wiring.tile_routes compares every resolved SUPERVISOR_MASK bit
+    # to the same per-hart contract on the split-phase fabric.
+    mask = sum(1 << i for i, t in enumerate(tiles)
+               if t not in adapters or adapters[t].get("supervisor"))
+    if sv is not None:  # legacy blocking archive
+        instances = re.findall(
+            r"NativeDevices #\(\.N\((\d+)\), \.SUPERVISOR_MASK\((\d+)'b([01]+)\)\) devices \(", sv)
+        if instances != [(str(count), str(count), f"{mask:0{count}b}")]:
+            raise ValueError("Incorrect CPU supervisor context mask")
     targets = plic_targets(dtb)
     return f"""
 namespace CPUAdapters

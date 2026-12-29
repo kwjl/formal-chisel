@@ -44,6 +44,8 @@ def extract(
     indexed_arrays: bool = False,
     slice: bool = False,
     views=(),
+    links=None,
+    topology=None,
     observe: bool = False,
     parameters: dict[str, int | str] | None = None,
     constants: bool = False,
@@ -71,8 +73,23 @@ def extract(
         cmd.append("--indexed-arrays")
     if slice:
         cmd.append("--slice")
-    for label, args, results in views:
-        cmd.extend(["--view", label, _contract(args), _contract(results)])
+    for label, args, results, *parent in views:
+        if parent and parent != [top]:
+            cmd.extend(["--view-at", *parent])
+        else:
+            cmd.append("--view")
+        cmd.extend([label, _contract(args), _contract(results)])
+    if topology is not None:
+        cmd.extend(["--topology", topology])
+    if links is not None:
+        label, instances, pins = links
+        records = [f"@{name}={unit}" for name, unit in instances.items()]
+        records.extend(f"{sink}={source}:{width}" for sink, source, width in pins)
+        if not pins or any("\n" in line for line in records):
+            raise ValueError("invalid wiring contract")
+        contract = "\n".join(records)
+        cmd.extend(["--links", label, str(len(contract.encode()))])
+        sv = contract + sv
     if mlir:
         cmd.append("--mlir")
     cmd.extend([top, name, "-"])

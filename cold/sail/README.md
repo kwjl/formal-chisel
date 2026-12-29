@@ -165,7 +165,7 @@ cold/sail/setup.sh --lean cold/sail/Regression.lean \
 
 ### Register instruction programs
 
-The mixed product supplies four [typed views](IntegerViews.json). Run
+The mixed product supplies nine [typed views](IntegerViews.json). Run
 `make verify-sail` to generate `build/rvfi/IntegerViews.lean` from the two
 linked tiles. The [hardware lemmas](IntegerHW.lean) check operand and
 control selection, and [IntegerStep](IntegerStep.lean) connects each
@@ -179,8 +179,20 @@ values with x0 fixed at zero. It feeds instruction words directly to
 the decoder and uses architectural operands. It checks the result and
 PC updates. Fetch, pipeline transport, Rocket EX control selection and
 physical retirement remain [separate obligations](../../formal/Sail.md#register-instruction-refinement).
-The same test translates two operand-routing faults and checks both
-erroneous results in Lean.
+
+[`mixed_program`](MixedChecks.lean) extends this to 28 operations by
+including nine full-width immediate operations, five register word
+operations and four immediate word operations. [PipelineHW](PipelineHW.lean)
+composes the BOOM arbitration, register-read and execution registers,
+the unforwarded operand selection and the enclosing ALUExeUnit response.
+[ImmediateHW](ImmediateHW.lean) and [WordHW](WordHW.lean) check signed
+immediate construction, both shift widths, bypasses and the actual ALU
+responses. The generated Sail decoder is checked at every step. Its
+Zicbop prefetch aliases of ORI-to-x0 are excluded from mixed dispatch.
+See [coverage and assumptions](../../formal/Sail.md#register-instruction-refinement)
+for the exact guard and harness. The same test translates two operand
+routing faults and a broken BOOM sign extension, then checks concrete
+counterexamples in Lean.
 
 ### Sparse retirement and 64-bit order
 

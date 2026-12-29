@@ -16,6 +16,29 @@ def putMem {p w : Nat} (x : BitVec p → BitVec w) (en : Bool) (j : BitVec p) (d
     (k : BitVec p) : BitVec w :=
   if en && (k == j) then d else x k
 
+-- Both memory and response history use a packed vector indexed by all
+-- possible IDs. A single polymorphic projection covers every depth.
+private theorem bit_write_at {p w : Nat} (fit : 2^p ≤ w) (m : BitVec w)
+    (en d : Bool) (j k : BitVec p) :
+    testBit (putBit m en k d) j =
+      (if en && (j == k) then d else testBit m j) := by
+  have bound := Nat.lt_of_lt_of_le j.isLt fit
+  have mask : (1#w <<< k).getLsbD j.toNat = (j == k) := by
+    rw [BitVec.getLsbD_shiftLeft', BitVec.getLsbD_one]
+    have pos : 0 < w := Nat.lt_of_le_of_lt (Nat.zero_le _) bound
+    by_cases same : j = k
+    · simp [← same, bound, pos]
+    · have ne : j.toNat ≠ k.toNat := fun h => same (BitVec.eq_of_toNat_eq h)
+      rcases Nat.lt_or_gt_of_ne ne with lt | gt
+      · simp [lt, same]
+      · have h : j.toNat - k.toNat ≠ 0 := Nat.ne_of_gt (Nat.sub_pos_of_lt gt)
+        simp [h, same]
+  cases en <;> cases d <;>
+    simp only [testBit, putBit, BitVec.ushiftRight_eq', BitVec.getLsbD_ushiftRight,
+      Nat.add_zero, Bool.false_eq_true, ↓reduceIte, BitVec.getLsbD_and, BitVec.getLsbD_or,
+      BitVec.getLsbD_not, mask, bound, decide_true] <;>
+    cases h : (j == k) <;> simp
+
 namespace Memory
 @NativeMemory@
 
@@ -25,15 +48,21 @@ abbrev ID := BitVec @ptr@
 @[simp] theorem bit_write (m : BitVec @depth@) (en d : Bool) (j k : ID) :
     testBit (putBit m en k d) j =
       (if en && (j == k) then d else testBit m j) := by
-  unfold testBit putBit
-  unfold ID at *
+  exact bit_write_at (by decide) m en d j k
+
+-- Both allocation and retirement use this same isolated-bit encoder.
+-- Check the encoder once with an arbitrary, nonempty input mask.
+private theorem first_set (pool : BitVec @depth@) (nz : pool ≠ 0) :
+    pool &&& -pool ≠ 0 ∧ testBit pool (index_of (pool &&& -pool)) := by
+  unfold testBit index_of
   axi_decide
 
 theorem fresh (s : State) (i : Inputs) (pushes : push s i) :
     testBit s.live (slot s i) = false := by
-  unfold push io_ready available at pushes
-  unfold testBit slot available index_of
-  axi_decide
+  simp [push, io_ready] at pushes
+  have h : testBit (available s i) (slot s i) := (first_set _ pushes.2.2).2
+  simp [testBit, available, BitVec.ushiftRight_eq'] at h
+  simpa [testBit, BitVec.ushiftRight_eq'] using h.2
 
 structure Safe (s : State) : Prop where
   owned : ∀ j : ID, testBit s.done j → testBit s.live j
@@ -41,11 +70,23 @@ structure Safe (s : State) : Prop where
 
 theorem selected (s : State) (i : Inputs) (safe : Safe s) (valid : io_resp_valid s i) :
     winner s i ≠ 0 ∧ testBit s.done (ret s i) := by
-  have h := safe.stalled
-  unfold io_resp_valid at valid
-  unfold ret winner candidates eligible
-  unfold testBit index_of at h ⊢
-  axi_decide
+  unfold ret
+  by_cases held : s.held = 0#@depth@
+  · simp [io_resp_valid] at valid
+    simp only [winner, held, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, candidates]
+    split
+    · rename_i nz
+      simp at nz
+      have pick := first_set (eligible s i) nz
+      refine ⟨pick.1, ?_⟩
+      have hit := pick.2
+      simp only [eligible, testBit, BitVec.ushiftRight_eq', BitVec.getLsbD_ushiftRight,
+        BitVec.getLsbD_and, Bool.and_eq_true] at hit ⊢
+      -- Safety only needs the chosen bit to be done. An unmasked
+      -- scheduler also meets this condition, but can violate fairness.
+      first | exact hit | exact hit.1
+    · exact first_set _ valid.2
+  · simp [winner, held, safe.stalled held]
 
 def takeR (s : State) (i : Inputs) (j : ID) :=
   i.io_r_valid && match_r s i && (j == r s i)
@@ -91,17 +132,26 @@ theorem allocate_guard (s : State) (i : Inputs) (j : ID) (h : startID s i j) :
   rw [h.2]
   exact fresh s i h.1
 
+-- The one-bit projections of writes with a fixed payload reduce to
+-- Boolean connectives before expanding the guard expressions.
+private theorem set_when (en old : Bool) :
+    (if en then true else old) = (en || old) := by cases en <;> rfl
+
+private theorem clear_when (en old : Bool) :
+    (if en then false else old) = (!en && old) := by cases en <;> rfl
+
 theorem live_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).live j =
       (!releaseID s i j && (startID s i j || testBit s.live j)) := by
-  simp [step_live, hr, releaseID, startID]
-  axi_decide
+  simp only [step_live, hr, releaseID, startID, bit_write, Bool.not_false, Bool.true_and,
+    Bool.false_eq_true, ↓reduceIte, set_when, clear_when]
 
 theorem done_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).done j =
       (!releaseID s i j && (takeB s i j || (takeR s i j && i.io_r_bits_last) || testBit s.done j)) := by
-  simp only [step_done, hr, releaseID, takeR, takeB, bit_write]
-  axi_decide
+  simp only [step_done, hr, releaseID, takeR, takeB, bit_write, Bool.not_false, Bool.true_and,
+    Bool.false_eq_true, ↓reduceIte, set_when, clear_when, Bool.or_assoc, Bool.and_assoc,
+    Bool.and_comm i.io_r_bits_last]
 
 theorem reset_safe (s : State) (i : Inputs) (hr : i.reset = true) : Safe (step s i) := by
   constructor
@@ -186,8 +236,8 @@ theorem data_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
 theorem upper_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).upper j =
       (takeR s i j || (!startID s i j && testBit s.upper j)) := by
-  simp only [step_upper,hr,bit_write,takeR,startID]
-  axi_decide
+  simp only [step_upper, hr, bit_write, takeR, startID, Bool.not_false, Bool.true_and, set_when,
+    clear_when]
 
 theorem writing_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
     testBit (step s i).writing j =
@@ -201,10 +251,11 @@ theorem failure_step (s : State) (i : Inputs) (j : ID) (hr : i.reset = false) :
             (!startID s i j && testBit s.failed j)) := by
   by_cases same : j = r s i
   · subst j
-    simp only [step_failed,hr,bit_write,takeR,takeB,startID]
-    axi_decide
-  · simp only [step_failed,hr,bit_write,takeR,takeB,startID,beq_eq_false_iff_ne.mpr same]
-    axi_decide
+    simp only [step_failed, hr, bit_write, takeR, takeB, startID, Bool.not_false, Bool.true_and,
+      set_when, clear_when, beq_self_eq_true, Bool.and_true]
+  · simp only [step_failed, hr, bit_write, takeR, takeB, startID, Bool.not_false, Bool.true_and,
+      set_when, clear_when, beq_eq_false_iff_ne.mpr same, Bool.and_false, Bool.false_and,
+      Bool.false_or]
 
 -- A finite, arbitrarily long trace with neither reset nor retirement of j.
 -- All other IDs may be allocated, completed and retired in any order.
@@ -547,34 +598,45 @@ private theorem onto (n : Nat) (f : Nat → Nat)
     (unique : ∀ i < n, ∀ j < n, f i = f j → i = j) (v : Nat) (hv : v < n) :
     ∃ i, i < n ∧ f i = v := by
   induction n generalizing f v with
-  | zero => omega
+  | zero => exact False.elim (Nat.not_lt_zero _ hv)
   | succ n ih =>
+    -- Remove the last input and redirect the unique output n to f n.
     let g := fun j => if f j = n then f n else f j
+    have top := Nat.lt_succ_self n
+    have below (x : Nat) (h : x < n + 1) (ne : x ≠ n) : x < n :=
+      Nat.lt_of_le_of_ne (Nat.le_of_lt_succ h) ne
     have notLast (i : Nat) (hi : i < n) : f i ≠ f n :=
-      fun eq => Nat.ne_of_lt hi (unique _ (by omega) _ (by omega) eq)
+      fun eq => Nat.ne_of_lt hi (unique _ (Nat.lt_succ_of_lt hi) _ top eq)
     have small (i : Nat) (hi : i < n) : g i < n := by
-      have := bounded i (by omega)
-      have := bounded n (by omega)
-      have := notLast i hi
       unfold g
-      split <;> omega
+      split
+      · rename_i eq
+        exact below _ (bounded n top) (fun h => notLast i hi (eq.trans h.symm))
+      · exact below _ (bounded i (Nat.lt_succ_of_lt hi)) (by assumption)
     have inj (i : Nat) (hi : i < n) (j : Nat) (hj : j < n) (eq : g i = g j) : i = j := by
-      apply unique _ (by omega) _ (by omega)
-      have := notLast i hi
-      have := notLast j hj
+      apply unique _ (Nat.lt_succ_of_lt hi) _ (Nat.lt_succ_of_lt hj)
       unfold g at eq
-      split at eq <;> split at eq <;> omega
+      split at eq <;> split at eq
+      · exact Eq.trans (by assumption) (Eq.symm (by assumption))
+      · exact False.elim (notLast j hj eq.symm)
+      · exact False.elim (notLast i hi eq)
+      · exact eq
     by_cases done : f n = v
-    · exact ⟨n, by omega, done⟩
+    · exact ⟨n, top, done⟩
     by_cases last : v = n
-    · have := bounded n (by omega)
-      obtain ⟨i, hi, eq⟩ := ih g small inj (f n) (by omega)
-      have := notLast i hi
+    · subst v
+      obtain ⟨i, hi, eq⟩ := ih g small inj (f n) (below _ (bounded n top) done)
+      refine ⟨i, Nat.lt_succ_of_lt hi, ?_⟩
       unfold g at eq
-      exact ⟨i, by omega, by split at eq <;> omega⟩
-    · obtain ⟨i, hi, eq⟩ := ih g small inj v (by omega)
+      split at eq
+      · assumption
+      · exact False.elim (notLast i hi eq)
+    · obtain ⟨i, hi, eq⟩ := ih g small inj v (below _ hv last)
+      refine ⟨i, Nat.lt_succ_of_lt hi, ?_⟩
       unfold g at eq
-      exact ⟨i, by omega, by split at eq <;> omega⟩
+      split at eq
+      · exact False.elim (done eq)
+      · exact eq
 
 private theorem id_onto (f : ID → ID)
     (inj : ∀ a b, f a = f b → a = b) (j : ID) : ∃ k, f k = j := by
@@ -732,7 +794,9 @@ theorem marks_step (s : State) (i : Inputs) (j : ID) (d : Bool) (hr : i.reset = 
     let t := step s i
     testBit (if d then t.data_sent else t.addr_sent) j =
       (marked s i d j || (!startID s i j && testBit (if d then s.data_sent else s.addr_sent) j)) := by
-  cases d <;> simp [step_addr_sent,step_data_sent,hr,marked,popR,popA,popW,startID] <;> unfold ID at * <;> axi_decide
+  cases d <;> simp only [step_addr_sent, step_data_sent, hr, marked, popR, popA, popW, startID,
+    bit_write, Bool.not_false, Bool.true_and, Bool.false_eq_true, ↓reduceIte, set_when, clear_when,
+    Bool.or_assoc, Bool.or_left_comm]
 
 theorem queued_new {s : State} {i : Inputs} (ok : Rings s) (safe : Safe s)
     (hr : i.reset = false) (wr d : Bool) (accept : push s i) (kind : (i.io_wmask != 0#16) = wr) :
@@ -924,8 +988,7 @@ namespace Responses
 theorem bit_write (m : BitVec 16) (en d : Bool) (j k : BitVec 4) :
     testBit (putBit m en k d) j =
       (if en && (j == k) then d else testBit m j) := by
-  unfold testBit putBit
-  axi_decide
+  exact bit_write_at (by decide) m en d j k
 
 def store (i : Inputs) : Bool := !i.reset && i.valid && i.ready && i.mem_valid
 

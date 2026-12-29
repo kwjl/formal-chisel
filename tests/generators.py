@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
@@ -14,6 +15,52 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 EX = ROOT / "examples"
 DRIVER = ROOT / "target/release/fc"
+
+
+def check_routes(mixed, peripheral):
+    """Mutate the same linked wrapper with the negotiated contract fixed."""
+    sys.path.insert(0, str(ROOT / "cold/chipyard"))
+    import wiring_proof
+
+    binary = ROOT / ".tools/lean/bin/lean"
+    lean = os.getenv("LEAN") or (binary if binary.is_file() else "lean")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "Route.lean"
+
+        def case(product, old=None, new=None):
+            bus = json.loads((product / "fabric.json").read_text())
+            wrapper = (product / "NativeSystem.sv").read_text()
+            if old:
+                assert wrapper.count(old) == 1, old
+                wrapper = wrapper.replace(old, new)
+            code = wiring_proof.netlist(product, wrapper, bus)
+            # Check just the two standalone obligations from Wiring.lean.
+            if "peripheral" in bus:
+                start = code.index("def deviceHW")
+                lemma = (ROOT / "formal/DeviceWiring.lean.in").read_text()
+                page = bus["peripheral"]["address"] >> 12
+                code = code[start:code.index("def tile_routesActual")]
+                code += "private theorem invert (x : Bool) : (x ^^ true) = !x := by cases x <;> rfl\n"
+                code += lemma.replace("@page@", str(page))
+                marker = "unsolved goals"
+            else:
+                code = code[code.index("def tile_routesActual"):]
+                marker = "type mismatch"
+            path.write_text(code)
+            proc = subprocess.run([lean, "-DwarningAsError=true", path], text=True,
+                                  capture_output=True, timeout=60)
+            log = proc.stdout + proc.stderr
+            assert proc.returncode == int(bool(old)), log[:800]
+            if old:
+                assert marker in log, log[:800]
+
+        case(mixed)
+        case(mixed, "a_bits_source[1][3:2] = '0", "a_bits_source[1][3:2] = '1")
+        case(mixed, "b_bits_source[1][1:0]", "b_bits_source[1][3:2]")
+        case(peripheral)
+        case(peripheral, "20'h10000", "20'h10001")
+        case(peripheral, "device_valid && selected", "device_valid && !selected")
+        case(peripheral, "selected ? auxiliary_data : onboard_data", "selected ? onboard_data : auxiliary_data")
 
 
 def test(work, boot):
@@ -136,6 +183,7 @@ def test(work, boot):
     assert "slots_unique" in (mixed / "Platform.lean").read_text()
     assert "ModuleInterface" in (peripheral / "Platform.lean").read_text()
 
+    check_routes(mixed, peripheral)
     base = {"cores": [{"generator": "BigRocket"}]}
     alt = work / "relocated"
     product(lib, {"system": {**base, "peripheral": {"address": 0x30000000,

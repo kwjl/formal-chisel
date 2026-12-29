@@ -5,6 +5,14 @@ set_option maxRecDepth 4096
 
 @logic@
 
+-- Check every output and next-state element for arbitrary old state and
+-- inputs at each instantiated geometry. This is a regression theorem
+-- against the frozen design under formal/, separate from the functional
+-- scheduler, source and FIFO theorems. The head_*_correct identities check
+-- the live command queue's read index independently for each payload width.
+-- CIRCT numbers elements from the right bound of the SV array [0:DEPTH-1].
+@equivalence@
+
 structure State where
   active : BitVec 1
   preferWrite : BitVec 1

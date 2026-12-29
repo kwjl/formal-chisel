@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
+import buffers_proof
 import load_proof as rtl
 
 from build import lean
@@ -23,7 +24,7 @@ def mutate(sv, module, before, after):
     return sv[:start] + sv[start:end].replace(before, after) + sv[end:]
 
 
-def reject(out, name, code, expected):
+def reject(out, name, code, expected, diagnostic="counterexample"):
     path = out / name
     path.write_text(code)
     exe = ROOT / ".tools/lean/bin/lean"
@@ -40,7 +41,9 @@ def reject(out, name, code, expected):
         check=False,
     )
     text = proc.stdout + proc.stderr
-    lines = re.findall(re.escape(name) + r":(\d+):\d+: error: .*counterexample", text)
+    lines = re.findall(
+        re.escape(name) + r":(\d+):\d+: error: .*" + re.escape(diagnostic), text
+    )
     found = {
         re.findall(
             r"^(?:private )?theorem (\w+)",
@@ -57,6 +60,91 @@ def reject(out, name, code, expected):
         raise AssertionError(f"expected {expected}, got {found}\n{text[:1500]}")
 
 
+def check_links(product, out, tile):
+    path = out / "BoomTile.sv"
+    baseline = (product / "Buffers.lean").read_text()
+    assert buffers_proof.certificate(out) == baseline
+    # Internal net names are immaterial once the pins are resolved by CIRCT.
+    path.write_text(tile.replace("_lsu_io_dmem_s1_kill_0", "renamed_kill"))
+    assert buffers_proof.certificate(out) == baseline
+
+    path.write_text(
+        mutate(
+            tile,
+            "BoomTile",
+            ".io_interrupts_msip             (_intXbar_auto_anon_out_1)",
+            ".io_interrupts_msip             (_intXbar_auto_anon_out_0)",
+        )
+    )
+    reject(
+        out,
+        "BadInterrupt.lean",
+        buffers_proof.certificate(out),
+        {"interruptsAndPTW"},
+        "type mismatch",
+    )
+
+    # Short two producer pins, leaving one consumer undriven. CIRCT
+    # must reject the missing driver before the proof is emitted.
+    path.write_text(mutate(
+        tile,
+        "BoomTile",
+        ".io_lsu_ll_resp_bits_data       (_dcache_io_lsu_ll_resp_bits_data)",
+        ".io_lsu_ll_resp_bits_data       (_dcache_io_lsu_resp_0_bits_data)",
+    ))
+    try:
+        buffers_proof.certificate(out)
+    except ValueError as exc:
+        if "undriven observed wire" not in str(exc):
+            raise
+    else:
+        raise AssertionError("accepted broken long-latency data wiring")
+
+    # Each legal rewire below must fail a different Lean identity.
+    for before, after in [
+        (
+            ".io_dmem_ll_resp_bits_data      (_dcache_io_lsu_ll_resp_bits_data)",
+            ".io_dmem_ll_resp_bits_data      (_dcache_io_lsu_resp_0_bits_data)",
+        ),
+        (
+            "(_lsu_io_dmem_s1_kill_0),\n    .io_lsu_",
+            "(_lsu_io_dmem_req_valid),\n    .io_lsu_",
+        ),
+        (
+            ".io_lsu_iresp_0_bits_data       (_lsu_io_core_iresp_0_bits_data)",
+            ".io_lsu_iresp_0_bits_data       (_lsu_io_core_fresp_0_bits_data)",
+        ),
+        (
+            "TLBuffer_a32d128s4k4z4c buffer (\n    .clock                   (clock),",
+            "TLBuffer_a32d128s4k4z4c buffer (\n    .clock                   (reset),",
+        ),
+        (
+            ".auto_in_a_valid         (_tlMasterXbar_auto_anon_out_a_valid)",
+            ".auto_in_a_valid         (_tlMasterXbar_auto_anon_out_c_valid)",
+        ),
+        (
+            ".auto_in_a_valid         (_frontend_auto_icache_master_out_a_valid)",
+            ".auto_in_a_valid         (~_frontend_auto_icache_master_out_a_valid)",
+        ),
+    ]:
+        tile = mutate(tile, "BoomTile", before, after)
+    path.write_text(tile)
+    reject(
+        out,
+        "BadLinks.lean",
+        buffers_proof.certificate(out),
+        {
+            "response_links",
+            "request_links",
+            "result_links",
+            "timing_links",
+            "buffer4_in_links",
+            "fetch_in_links",
+        },
+        "tactic 'rfl' failed",
+    )
+
+
 def check(product, out):
     tile = (product / "BoomTile.sv").read_text()
     path = out / "BoomTile.sv"
@@ -68,19 +156,7 @@ def check(product, out):
     }
     for name, gen in generators.items():
         assert gen(out) == (product / name).read_text(), name
-    path.write_text(mutate(
-        tile,
-        "BoomTile",
-        ".io_lsu_ll_resp_bits_data       (_dcache_io_lsu_ll_resp_bits_data)",
-        ".io_lsu_ll_resp_bits_data       (_dcache_io_lsu_resp_0_bits_data)",
-    ))
-    try:
-        rtl.lsu(out)
-    except ValueError as exc:
-        if "expected .io_lsu_ll_resp_bits_data" not in str(exc):
-            raise
-    else:
-        raise AssertionError("accepted broken long-latency data wiring")
+    check_links(product, out, tile)
     # The constant fault removes the register during CIRCT folding.
     # A second fault below preserves it and must fail the Lean proof.
     path.write_text(mutate(
@@ -179,7 +255,7 @@ def check(product, out):
         for test in tests:
             test.result()
     print(
-        "PASS BOOM load data, queue, source 5, LSU writeback and thirteen RTL mutations"
+        "PASS BOOM load data, queue, source 5, LSU writeback, tile links and twenty RTL mutations"
     )
 
 

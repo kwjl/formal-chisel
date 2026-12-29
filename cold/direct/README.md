@@ -250,10 +250,55 @@ is installed. Every call builds a fresh context and graph. The worker never
 reuses a previous translation. The shared library avoids loading the SDK
 afresh for each cone. [Isolated measurements](../../benchmarks/sail-translation.json)
 compare both paths with the earlier printed-MLIR importer. Contracts select typed pins, state and observations.
-Python assembles proof obligations and checks outer connections. The ALUs, retirement counter, AXI memory controller
+Python supplies the expected interfaces and assembles the proof obligations.
+The ALUs, retirement counter, AXI memory controller
 and response merger, complete TileLink buffers, crossbar and A/C scheduler
 enter directly as whole modules. The [merger proof](../../formal/Responses.lean.in) checks
 all next state, including an arbitrary row of its 448-bit sector table.
+
+### Wiring contracts
+
+The wrapper uses two complementary representations.
+
+* For logic such as `ready`, response arbitration, fault reporting and
+  peripheral selection, `--slice` produces a function of every declared
+  input. Lean proves its value on arbitrary data. For a direct wire,
+  `--links` adds a [pin map](links.h) to the same import. Top inputs and
+  instance results get disjoint bit intervals. Each top output or instance
+  operand is traced through extracts, bitcasts, constant subscripts and
+  concatenations. A span must have one origin. Declare separate spans for
+  a narrow ID and its high zero bits. Unsupported drivers, variable indexes,
+  missing instances and direction or width mismatches fail translation.
+  Constants up to 63 bits occupy a separate range. Each route contributes
+  a 64-bit origin to both maps. Lean checks equality of groups of 32, with
+  the same fixed field widths and count on both sides.
+* For the parameterized manager parent, `--topology FabricReference`
+  compares [typed Moore regions](topology.h) before optimization. The
+  linked RTL and [reviewed reference](../../formal/FabricReference.sv)
+  elaborate together with identical parameter overrides. The translator
+  numbers SSA values and blocks in traversal order and records operation
+  names, attributes, types, use numbers, regions and successors. Source
+  locations and the two different top symbol names are excluded. Both
+  regions use one context and one exact dictionary of 1,024-word pages.
+  Different pages receive different IDs by full vector comparison.
+  Lean checks the two sequences of page IDs packed 16 at a time. IDs are
+  local to one translation and have no meaning across products.
+
+The [driver](../chipyard/comb_proof.py) passes `links=(label, instances,
+pins)`. The native CLI consumes `--links label byteCount` with a contract
+prefix on its input, followed immediately by SystemVerilog. Lines of the
+form `@tile_0=BoomTile` declare the complete instance inventory. Each
+remaining line is `sink=driver:width`. For example,
+`tile_0.auto_buffer_out_b_bits_source=manager.auto_buffer_out_b_bits_source/12/4:2`
+connects a two-bit input to bits 5 and 4 of a twelve-bit output. A source
+like `#0` is a decimal constant. The byte count excludes the RTL.
+
+Both representations trust the native translator. The compressed Lean
+data supports checking the comparison. Regenerate from the RTL to audit
+the mapping of a page or a pin to its identifier. Parent graph equality
+detects a changed connection or procedure even if a selected functional
+view would discard it. It cannot detect a design error also present in the
+reference. The [functional proofs](../../formal/Fabric.md) remain mandatory.
 
 ### Typed slices and batched views
 
@@ -313,10 +358,12 @@ sequence against the upstream pipeline and run `make verify-fabric-proofs`,
 `make verify-private-cache` and `make verify-sail`.
 
 The [proof driver](../chipyard/fabric_proof.py) batches views of the
-same source snapshot, parent module, parameters and lowering options.
-For example, probe, refill, data, replay and A/D/E routing share one
-lowering of `BoomNonBlockingDCache`. It also shares `MSHRProbe` when
-checking sink capture and replay. The individual Lean templates still
+same source snapshot, parameters and lowering options. The `--view-at`
+option selects a second entry point within that graph. Probe, refill,
+data, replay and A/D/E routing can share one lowering of
+`BoomNonBlockingDCache`, `BoomMSHRFile` and two branch-killable queues.
+Roots with different hierarchical observation ports are kept separate.
+The driver also shares `MSHRProbe` when checking sink capture and replay. The individual Lean templates still
 receive their own declarations in contract order. A missing template
 binding, duplicate pin after expansion or unequal replica stops the
 build. The [translation regression](../../tests/comb_lean.py) compares
@@ -345,7 +392,7 @@ feeds all 27 LSU qualifier registers and the four DCache validity and
 micro-op registers from their next-state expressions into the next cycle.
 The 76 comparison and speculation bits can take any values. Separate
 obligations check the internal ready and valid identities and all four
-MSHR tag-match inputs. [The outer binding](../chipyard/tag_proof.py)
-still checks the named clock, reset, request and kill nets structurally
-on BoomTile. These slices cover that interface and its selected logic.
+MSHR tag-match inputs. [The outer binding](../chipyard/buffers_proof.py)
+translates the named clock, reset, request and kill nets of BoomTile
+for Lean to check against their respective drivers. These slices cover that interface and its selected logic.
 They leave the unobserved comparator drivers outside the proof.

@@ -1,0 +1,107 @@
+{
+  "scope": "Apple M4 Pro. Recheck the same generated boom64 RTL using native_system.verify in four fresh Python processes. Both source revisions use the current native CIRCT CLI and library, nine Lean workers, and an initially empty module path. Includes linked import and 67 Lean sources. Excludes product generation and input copies. Separate from cold build measurements.",
+  "baseline": "026eebb",
+  "rtl_and_platform_sha256": "2ab5549baddd7bf03d0f0397a387899d0d4abdd92148092d4e61912f5215c94a",
+  "proof_sha256": {
+    "026eebb": "7018827588301beb45206190a4d053d3784f77501137cc25655a3d098ac3c697",
+    "current": "ff82b98f0b82166f0fde72d1b56717c82c6cdf93477088dd812cbbf128693c3a"
+  },
+  "medians": {
+    "026eebb": {
+      "wall_seconds": 17.476755208503164,
+      "cpu_seconds": 155.62620149999998,
+      "peak_rss_bytes": 5047836672.0,
+      "rss_byte_seconds": 53754651441.61929
+    },
+    "current": {
+      "wall_seconds": 16.854476270993473,
+      "cpu_seconds": 149.1401785,
+      "peak_rss_bytes": 5040226304.0,
+      "rss_byte_seconds": 51590656867.70491
+    }
+  },
+  "runs": [
+    {
+      "revision": "026eebb",
+      "resources": {
+        "wall_seconds": 17.603862292002304,
+        "user_seconds": 144.311511,
+        "system_seconds": 10.368626,
+        "cpu_seconds": 154.680137,
+        "mean_cores": 8.786715916897025,
+        "peak_rss_bytes": 5027823616,
+        "rss_bytes_at_peak_by_executable": {
+          "cadical": 22347776,
+          "lean": 3383312384,
+          "check-sv": 606830592,
+          "Python": 1015332864
+        },
+        "rss_byte_seconds": 54391648683.16498,
+        "samples": 723,
+        "peak_footprint_bytes": 2638602344
+      }
+    },
+    {
+      "revision": "current",
+      "resources": {
+        "wall_seconds": 16.714366749991314,
+        "user_seconds": 138.193406,
+        "system_seconds": 9.50606,
+        "cpu_seconds": 147.699466,
+        "mean_cores": 8.836677345259087,
+        "peak_rss_bytes": 5000101888,
+        "rss_bytes_at_peak_by_executable": {
+          "lean": 3003973632,
+          "check-sv": 609828864,
+          "Python": 1018609664,
+          "exiting": 367689728
+        },
+        "rss_byte_seconds": 51258145475.78218,
+        "samples": 682,
+        "peak_footprint_bytes": 2605670672
+      }
+    },
+    {
+      "revision": "current",
+      "resources": {
+        "wall_seconds": 16.994585791995632,
+        "user_seconds": 140.764238,
+        "system_seconds": 9.816653,
+        "cpu_seconds": 150.580891,
+        "mean_cores": 8.860521394462163,
+        "peak_rss_bytes": 5080350720,
+        "rss_bytes_at_peak_by_executable": {
+          "cadical": 21266432,
+          "lean": 3404054528,
+          "check-sv": 624787456,
+          "Python": 1027735552,
+          "exiting": 2506752
+        },
+        "rss_byte_seconds": 51923168259.62765,
+        "samples": 694,
+        "peak_footprint_bytes": 2633458080
+      }
+    },
+    {
+      "revision": "026eebb",
+      "resources": {
+        "wall_seconds": 17.349648125004023,
+        "user_seconds": 146.371155,
+        "system_seconds": 10.201111,
+        "cpu_seconds": 156.57226599999998,
+        "mean_cores": 9.024521124111482,
+        "peak_rss_bytes": 5067849728,
+        "rss_bytes_at_peak_by_executable": {
+          "cadical": 21184512,
+          "lean": 2937831424,
+          "exiting": 474169344,
+          "check-sv": 625459200,
+          "Python": 1009205248
+        },
+        "rss_byte_seconds": 53117654200.07361,
+        "samples": 710,
+        "peak_footprint_bytes": 2617139400
+      }
+    }
+  ]
+}

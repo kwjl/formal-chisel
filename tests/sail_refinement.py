@@ -31,20 +31,29 @@ def integer_views(product, out, *, faults=False):
     ]
     swaps = {
         "boomX": ("_GEN[io_req_bits_uop_op1_sel]", "io_req_bits_rs2_data"),
+        "boomImmediate": (
+            "{{59{rrd_uop_bits_pimm[4]}}, rrd_uop_bits_pimm}",
+            "{59'h0, rrd_uop_bits_pimm}",
+        ),
         "rocketX": (
             "ex_ctrl_sel_alu1 == 2'h1 ? div_io_req_bits_in1",
             "ex_ctrl_sel_alu1 == 2'h1 ? div_io_req_bits_in2",
         ),
     }
     for name, binding in views.items():
+        if faults and name not in swaps:
+            continue
         rtl = (product / binding["file"]).read_text()
         if faults:
-            if name not in swaps:
-                continue
+            # Several ALU variants share this expression. Alter just the
+            # declared instance type, keeping every other module intact.
+            start = rtl.index("module " + binding["top"] + "(")
+            end = rtl.index("endmodule", start)
+            module = rtl[start:end]
             before, after = swaps[name]
-            if rtl.count(before) != 1:
+            if module.count(before) != 1:
                 raise AssertionError(f"unexpected {name} mutation site")
-            rtl = rtl.replace(before, after)
+            rtl = rtl[:start] + module.replace(before, after) + rtl[end:]
         if "harness" in binding:
             rtl += "\n" + (SAIL / binding["harness"]).read_text()
         lines.append(
@@ -112,7 +121,7 @@ def main():
         "import LoadPort",
         "import Addresses",
         "import PacketChecks",
-        "import IntegerChecks",
+        "import MixedChecks",
         "open SailBridge.Sequence",
         "set_option maxRecDepth 8192",
         "set_option maxHeartbeats 4000000",
@@ -208,6 +217,7 @@ def main():
         "#print axioms SailBridge.Registers.rocket_step",
         "#print axioms SailBridge.Registers.sequence_ok",
         "#print axioms SailBridge.Registers.register_program",
+        "#print axioms SailBridge.Mixed.mixed_program",
     ]
     check = OUT / "GeneratedCheck.lean"
     check.write_text("\n".join(lines) + "\n")
@@ -226,6 +236,14 @@ def main():
             faults,
             SAIL / "MachineState.lean",
             SAIL / "IntegerChecks.lean",
+            SAIL / "ImmediateHW.lean",
+            SAIL / "ImmediateStep.lean",
+            SAIL / "ImmediateDecoder.lean",
+            SAIL / "WordHW.lean",
+            SAIL / "WordStep.lean",
+            SAIL / "WordDecoder.lean",
+            SAIL / "PipelineHW.lean",
+            SAIL / "MixedChecks.lean",
             SAIL / "Execution.lean",
             SAIL / "Stuttering.lean",
             SAIL / "Lanes.lean",
@@ -236,7 +254,8 @@ def main():
     )
     subprocess.run([SAIL / "setup.sh", "--lean", check, *modules], check=True)
     print(
-        "PASS emitted decode and execution views, ALUs, operand fault witnesses, "
+        "PASS mixed 28-operation integer refinement, emitted decode and execution views, "
+        "ALUs, operand and immediate fault witnesses, "
         "load port, sparse retirement ranks, Sail decoding, sequence and loop refinement"
     )
 

@@ -442,7 +442,7 @@ def materialize(product, out, lower, contents):
 
 
 def route(desc, ports, bridge, manager, sv):
-    """Recover the hart, bridge parameters and all bus nets from the emitted instances."""
+    """Only for legacy blocking wrappers without a NativeFabric instance."""
 
     def bindings(body):
         pairs = re.findall(r"\.(\w+)\(([^)]+)\)", body)
@@ -523,8 +523,12 @@ def proof(out, adapters, routes, edges, sv):
         expected.append([(w, int(k in outputs)) for k, w in (inputs | outputs).items()])
     (out / "cpu-ports.json").write_text(json.dumps(report, indent=2) + "\n")
     words, caches, masters = [], [], []
-    probes = re.findall(r"\.PROBE_SOURCES\(\d+'h([0-9a-f]+)\)", sv)
-    packed = int(probes[0], 16) if probes else 0
+    if sv is None:
+        # NativeFabric checks each elaborated nibble in Wiring.lean.
+        packed = sum(e.get("probeSource", 0) << (4 * e["sinkPort"]) for e in edges)
+    else:
+        probes = re.findall(r"\.PROBE_SOURCES\(\d+'h([0-9a-f]+)\)", sv)
+        packed = int(probes[0], 16) if probes else 0
     for e in edges:
         if e.get("protocol") == "tlc":
             caches.append(

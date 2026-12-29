@@ -99,10 +99,11 @@ One compiled generator produces the two simulation tiles and a mixed SoC.
 Lean checks six single-hart traces with 390 retirements. It uses the
 generated Sail decoder and execution functions for 28 distinct instruction
 words. Separately, the [register instruction proof](formal/Sail.md#register-instruction-refinement)
-covers arbitrary finite programs of the ten RV64I register-register ALU
-operations. It checks the emitted decoding and execution paths against
-Sail with a reference register file, including the four ADD encodings
-that decode as hints. The [loop proof](cold/sail/PacketLoop.lean)
+covers arbitrary finite sequences of 28 RV64I register, immediate and
+word operations, excluding three Zicbop prefetch patterns. It uses a
+reference register file. The BOOM path includes two clock edges from
+arbitration to the ALU. The Rocket proof assumes the transfer from
+decoded controls into the execution stage. The [loop proof](cold/sail/PacketLoop.lean)
 allows idle cycles, sparse retirement lanes and 64-bit order wraparound.
 Full-core refinement still requires each pipeline to satisfy the
 [retirement and memory contracts](formal/Sail.md).
@@ -112,23 +113,28 @@ Full-core refinement still requires each pipeline to satisfy the
 counter, forwarding, shared cache, AXI queues and response merger,
 directory, LR/SC monitor, AMO datapath, TileLink scheduler and manager
 transitions, system feedback paths and selected BOOM cache and LSU logic.
-The [proof guide](formal/Fabric.md#direct-hardware-translation)
-identifies the remaining Python structural checks and wiring assumptions.
+Lean checks actual clock, interrupt, protocol and adapter routes against
+the negotiated contract. The [proof guide](formal/Fabric.md#direct-hardware-translation)
+distinguishes functional proofs from comparisons with frozen manager
+and AXI bridge references.
 
 ### Cold builds on 64 Large BOOM v4 harts
 
-[Three matched pairs](benchmarks/generators-native-views.json) include
+[Three matched pairs](benchmarks/generators-pinmaps.json) include
 generator compilation, lowering, linking, 67 Lean sources and publication.
 Each row compares medians per verified product. Higher ratios are better.
 
 | Metric | JVM-free | Scala Chisel | Scala / native | Goal |
 | --- | ---: | ---: | ---: | ---: |
-| Wall time | 16.191 s | 43.978 s | 2.72× | 100× |
-| CPU time | 148.01 s | 250.90 s | 1.70× | 10× |
-| Peak summed RSS | 4.111 GiB | 3.893 GiB | 0.947× | 10× |
+| Wall time | 17.837 s | 45.725 s | 2.56× | 100× |
+| CPU time | 155.70 s | 258.82 s | 1.66× | 10× |
+| Peak summed RSS | 4.487 GiB | 3.923 GiB | 0.874× | 10× |
 
-All nine product digests matched. Archive reuse took **16.196 s**.
-None of the three targets was met. Run `make bench-generators` to
+All nine product digests matched. Archive reuse took **16.926 s**.
+The native cold median was 10.2% slower than the
+[previous benchmark](benchmarks/generators-native-views.json).
+On fixed RTL, [verification alone](benchmarks/verification-pinmaps.json)
+took 3.6% less time. None of the three targets was met. Run `make bench-generators` to
 [repeat the comparison](cold/chipyard/GENERATORS.md#measuring-cold-compilation-and-generator-reuse).
 Both paths use the native fabric and direct CIRCT backend. The timing
 excludes tool installation, simulation and the separate Sail regression.

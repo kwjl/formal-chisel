@@ -35,8 +35,8 @@ rejects unsupported dependencies. The following checks use that path.
 * [Ingress](Ingress.lean.in) models the instantiated `NativeIngress`
   hierarchy and its three priority registers. `Router.source_pin` connects
   the selected index to the same `NativeWinners` logic used for the
-  [directory](Directory.lean.in). The manager wiring digest includes
-  the parent instance. [Grant parameters](Grants.lean.in) come from the
+  [directory](Directory.lean.in). The manager graph comparison covers
+  the parent instance and each generated slot. [Grant parameters](Grants.lean.in) come from the
   configured manager output buses. Every lane must be the same constant.
 * [Cache](Cache.lean.in) checks the actual line and valid-bit updates
   for an arbitrary watched row. `read_index` connects the physical
@@ -49,8 +49,10 @@ rejects unsupported dependencies. The following checks use that path.
 * [BufferGraph](BufferGraph.lean.in) compares both emitted TLBuffer
   hierarchies against the abstract FIFO step on all five channels,
   including all ten memories. [Xbar](Xbar.lean.in) translates the
-  complete tile crossbar. The surrounding tile pin identities are
-  separate structural checks.
+  complete tile crossbar. [Buffers](Buffers.lean.in) checks 238 pins
+  at the surrounding BOOM tile, including the LSU, private DCache,
+  clock, reset and interrupt routes. The importer requires all eleven
+  immediate child instances to have the declared types.
 * [Permission](Permission.lean.in) connects the emitted metadata array
   to typed slices of the three arbiters. `ram_ready` proves the write
   port's readiness depends only on the reset counter. `tag_readback`
@@ -62,9 +64,11 @@ rejects unsupported dependencies. The following checks use that path.
   burst counters, source tags and queue cursors at depths 2, 4, 8 and 16.
   [AtomicBridge](AtomicBridge.lean.in) checks first-beat commands and
   matched D responses against the [atomic contracts](Atomic.lean).
-  [Read-only taps](BridgeObserve.sv) expose the scheduler cuts. A digest
-  pins the parent connections, command packing and reorder register writes.
-  These checks leave the response reorder arrays outside the Lean model.
+  [Read-only taps](BridgeObserve.sv) expose the scheduler cuts.
+  For each distinct linked configuration Lean compares the complete
+  transition, including reorder arrays, to a frozen [bridge](BridgeReference.sv).
+  Separate FIFO head theorems check the physical read at each used width.
+  A common bug in both versions could still satisfy transition equality.
 * [MemoryRTL](MemoryRTL.lean.in) checks the full linked AXI queue at its
   configured depth. `AXI.Memory.memory_step` equates the 18 channel outputs
   and 24 state elements with the [model](Memory.lean.in) used by the safety
@@ -81,7 +85,8 @@ rejects unsupported dependencies. The following checks use that path.
   [LoadLSU](LoadLSU.lean.in) use the private DCache, MSHR, reply RAM,
   LSU and age selector graphs. The writeback lemma first quantifies over
   any expanded store word. The selected store provides the instance used
-  by the load proof. The outer tile port identities remain structural checks.
+  by the load proof. Lean checks the outer tile identities on the emitted
+  [BOOM parent](../cold/chipyard/buffers_proof.py).
 * [Replay](Replay.lean.in), [refill](Refill.lean.in), [data](Data.lean.in),
   [probe](Probe.lean.in) and [tag sampling](Tag.lean.in) use typed views
   of the BOOM hierarchy. The slice follows dependencies across instances
@@ -96,10 +101,12 @@ rejects unsupported dependencies. The following checks use that path.
   The arbitration and sink capture theorems check the corresponding
   transitions. The proof treats the unobserved inputs as arbitrary.
 
-Python still assembles the graph and checks wiring around typed views. The
-[extraction boundary](#assumptions-and-limits) lists these dependencies.
-The Lean proofs concern the resulting functions. There is no independent
-proof of Slang, CIRCT or the translator itself.
+Python assembles declarations, black-box boundaries, the expected pin
+contract and proof dependencies. CIRCT resolves the drivers in the
+nonblocking wrapper. Lean checks the translated functions and pin maps.
+The [extraction boundary](#assumptions-and-limits) includes Slang, CIRCT,
+the translator and the accuracy of those contracts. Legacy blocking and
+standalone integrations retain their original Python checks.
 
 ## Global ownership across concurrent Large BOOM v4 harts
 
@@ -413,7 +420,7 @@ See [generator usage](../cold/chipyard/GENERATORS.md) and the
 | --- | --- |
 | [BoomALU and RocketALU](IntegerALU.lean.in), [RVFI](RVFI.lean) | Scalar integer ALU functions, retirement order and load extension. The [Sail regression](Sail.md) supplies concrete retirement observations. |
 | [Platform](../cold/chipyard/native_system.py) | Checks negotiated hart IDs, address and source ranges, cache geometry, transaction capacity, tag widths and snoop routes against the linked system. |
-| [Wiring](Wiring.lean.in) | Constructs the reset and subsequent cache, response and AXI transitions from the named connections. `connected` proves `Cache.Link` by reduction. `tile_routes` checks the BOOM instances against their negotiated slots. |
+| [Wiring](Wiring.lean.in) | Constructs the reset and subsequent cache, response and AXI transitions from the named connections. `connected` proves `Cache.Link` by reduction. `tile_routes` checks the instantiated tiles and adapters against the negotiated slots. `manager_routes` checks the typed parent graph. |
 | [Buffers](Buffers.lean.in), [BufferGraph](BufferGraph.lean.in), [Xbar](Xbar.lean.in) | Payload packing and FIFO conservation for the emitted TLBuffers, order across two buffers with a transparent intermediate map, source selection, A arbitration and burst lock, B/C/D/E routing. |
 | [Permission](Permission.lean.in), [Private](Private.lean.in) | Four MSHR writers, 64-set reset sweep, eight-way masked tag updates, probe capture and invalidation, ordinary lookup and access gating. |
 | [ProbeBase, ProbeUnit, Probe, Writeback](Probe.lean.in) | The resolved combinational connections, state machines, C arbitration, dirty response count and provenance of each buffered sector. |
@@ -476,16 +483,22 @@ failed writes or faulty devices.
    types and unmodeled changes of representation fail translation.
 4. [Wrapper extraction](../cold/chipyard/wiring_proof.py) imports the
    emitted `NativeSystem` and linked module declarations. Slang resolves
-   named and wildcard connections. Five typed views follow the command,
+   named and wildcard connections. Five typed views follow command,
    platform, feedback, AXI master and reply pins. [Wiring](Wiring.lean.in)
-   evaluates these functions in dependency order. Lean checks internal
-   drives for arbitrary registers and external inputs, including the
-   manager's ready and return path. The memory and response transitions
-   are checked separately. The wrapper proof takes the optional device
-   reply after the MMIO mux as external. Adapter groups outside these
-   views are omitted after exact comparison with the negotiated pin maps.
-   Clock and reset checks, 23 AXI pins and BOOM TileLink port permutations
-   still use structural checks. A `System` pairs the resulting execution
+   evaluates them in dependency order. Lean checks the manager's ready
+   and return paths and the fault output. With an optional peripheral,
+   [device_route](DeviceWiring.lean.in) checks address selection, both
+   request enables and the reply data and error mux. The memory, device
+   and manager outputs are inputs at this boundary.
+
+   The [pin map](../cold/direct/links.h) follows each negotiated packed
+   lane to a source interval or constant. The contract includes all 42
+   TileLink-C fields per coherent client, zero extension of narrow IDs,
+   inactive channel tie-offs, bridge parameters, clocks, hart and reset
+   inputs, interrupts, the 23 variable AXI pins and fixed burst fields.
+   A verification-only parameter observer reads instantiated values
+   including defaults. The linked Moore interface check supplies the ABI
+   for adapter stubs. A `System` pairs the resulting execution
    with a manager circuit indexed by its AXI trace. `read_from_A`,
    `write_from_C` and `dirty_handoff` derive the command, result and
    cache links internally.
@@ -493,19 +506,22 @@ failed writes or faulty devices.
    [Data](DataObserve.sv), [replay](ReplayObserve.sv) and
    [tag](TagObserve.sv) harnesses provide observation points for typed
    translation. [Probe](../cold/chipyard/probe_proof.py) assembles
-   related modules. The [tile binding](../cold/chipyard/tag_proof.py)
-   checks the outer LSU and DCache connections. Python checks the
-   [buffer links](../cold/chipyard/buffers_proof.py) and
-   [outer load ports](../cold/chipyard/load_proof.py). The metadata
-   and interlock views share the lowered DCache and MSHR modules.
-   The controller proofs use the computed feedback signals in their
-   clock functions.
-6. Lean checks bit-vector facts with `bv_decide` and uses induction and
-   descending ranks for histories and unbounded executions. The trusted
-   base includes the extractors, CIRCT, wrapper checks and Lean's native
-   certificate checking. A digest pins the reviewed manager wiring outside
-   the extracted logic. It detects changes and cannot establish the
-   semantics of omitted wiring.
+   related modules. The [tile binding](../cold/chipyard/buffers_proof.py)
+   keeps the full parent and emitted child declarations. Ten typed views
+   plus a pin table supply [Buffers](Buffers.lean.in). The metadata
+   and interlock views share lowered DCache and MSHR modules.
+6. The [manager comparison](../cold/direct/topology.h) elaborates the
+   linked parent alongside [FabricReference](FabricReference.sv) with
+   the negotiated parameters. Their typed Moore graphs must match,
+   including process regions, dynamic indexes, wiring and control flow.
+   The reference records the reviewed parent at revision `026eebb`.
+   Keep it independent of the build and review any update separately.
+   Both parents instantiate the live child modules. This regression
+   theorem cannot establish the child contracts, the accuracy of the
+   reference, or all the equations in `Network.Circuit`.
+7. Lean uses bit-vector certificates, induction and descending ranks.
+   The trusted base includes the extractors, CIRCT, boundary and pin
+   contracts and the native certificate checker.
 
 ## Assumptions and limits
 
@@ -544,7 +560,7 @@ failed writes or faulty devices.
   must represent the same instructions across the forwarding pipeline.
   The tag path computes the two registered stages and checks the four
   MSHR destinations. Its 76 comparator and speculation inputs remain
-  arbitrary, and a structural check binds the outer LSU and DCache pins.
+  arbitrary, and the tile proof checks the selected LSU and DCache pins.
   The proof does not derive the creation and lifetime of all these
   inputs, architectural retirement, or compliance with RVWMO.
 * **Client progress.** On a reset-free suffix, held B, invalidation and D

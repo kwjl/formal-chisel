@@ -83,36 +83,30 @@ def check(product, folder):
         assert text == (product / (name + ".lean")).read_text()
         lean(folder, name + ".lean", text, module=True)
 
-    for path, extract, before, after in [
-        (
-            top,
-            wiring_proof.certificate,
-            "manager (.*);",
-            "manager (.valid(error), .*);",
-        ),
-        (
-            top,
-            wiring_proof.certificate,
-            ".io_ar_ready(mem_axi4_0_ar_ready)",
-            ".io_ar_ready(mem_axi4_0_aw_ready)",
-        ),
-        (
-            top,
-            wiring_proof.certificate,
-            "auto_buffer_out_b_bits_source[0]",
-            "auto_buffer_out_b_bits_source[1]",
-        ),
+    change(top, "manager (.*);", "manager (.valid(error), .*);")
+    try:
+        wiring_proof.certificate(folder)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted shorted manager outputs")
+
+    # A different spelling with the same graph must pass.
+    change(top, "manager (.*);", "manager (.clock(clock), .reset(reset), .*);")
+    equivalent = wiring_proof.certificate(folder)
+    lean(folder, "Alias.lean", equivalent, module=True)
+
+    for name, before, after in [
+        ("BadAXI", ".io_ar_ready(mem_axi4_0_ar_ready)", ".io_ar_ready(mem_axi4_0_aw_ready)"),
+        ("BadProbe", "auto_buffer_out_b_bits_source[0]", "auto_buffer_out_b_bits_source[1]"),
+        ("BadID", ".auto_hartid_in(10'd0)", ".auto_hartid_in(10'd1)"),
+        ("BadIRQ", ".auto_int_local_in_1_0(msip[0])", ".auto_int_local_in_1_0(mtip[0])"),
+        ("BadDepth", "NativeMemory #(.DEPTH(8))", "NativeMemory #(.DEPTH(4))"),
+        ("BadBurst", "mem_axi4_0_ar_bits_len = 8'd1", "mem_axi4_0_ar_bits_len = 8'd2"),
+        ("BadClock", ".clock(clock)", ".clock(reset)"),
     ]:
-        change(path, before, after)
-        try:
-            extract(folder)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(
-                "accepted unsupported pin or memory mutation " + before
-            )
-        path.write_text(wrapper if path == top else boom)
+        change(top, before, after)
+        reject(folder, name, wiring_proof.certificate(folder), "type mismatch")
 
     # Deliberately keep these mutations well typed. Require a Lean proof
     # failure beyond the shape guards and the SystemVerilog type check.
@@ -122,6 +116,8 @@ def check(product, folder):
         "assign ready = platform_ready && pause;",
     )
     reject(folder, "BadReady", wiring_proof.certificate(folder), "tactic 'rfl' failed")
+    change(top, "fault = fabric_fault || memory_fault", "fault = fabric_fault && memory_fault")
+    reject(folder, "BadFault", wiring_proof.certificate(folder), "type mismatch")
     change(top, "io_resp_ready(mem_resp_ready)", "io_resp_ready(!mem_resp_ready)")
     reject(folder, "BadMaster", wiring_proof.certificate(folder), "tactic 'rfl' failed")
     change(top, "io_valid(valid && !pause)", "io_valid(valid)")
@@ -164,7 +160,7 @@ def check(product, folder):
     fabric.write_text(sv.replace(before, before.replace("= 0", "= 1")))
     reject(folder, "BadGrant", buffers_proof.grants(folder), "decide")
     print(
-        "PASS BOOM wrapper, buffer, grant and crossbar proofs and fifteen RTL mutations"
+        "PASS BOOM wrapper, buffer, grant and crossbar proofs and twenty-one RTL mutations"
     )
 
 

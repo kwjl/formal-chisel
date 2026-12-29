@@ -9,10 +9,10 @@ conditions. The [local simulation theorem](../cold/sail/Stuttering.lean)
 covers arbitrary finite paths of a transition system satisfying its
 retirement contract. The supplied unbounded instance uses the emitted
 BOOM and Rocket ALU functions inside a two-instruction loop. Full-tile
-proofs of that contract remain open. A separate [register-instruction
+proofs of that contract remain open. A separate [integer
 proof](#register-instruction-refinement) connects decoder and execution
-logic from the mixed SoC to generated Sail actions for all ten RV64I
-register-register ALU operations.
+logic from the mixed SoC to generated Sail actions for 28 RV64I
+ALU operations, with the Zicbop dispatch exception detailed below.
 
 ## Reproduce the checks
 
@@ -122,26 +122,39 @@ corrupting the first retirement-lane increment.
 
 ## Register instruction refinement
 
-`make verify-sail` also checks ADD, SUB, SLL, SLT, SLTU, XOR, SRL, SRA,
-OR and AND on arbitrary 64-bit operands. This part uses the mixed
-product directly. It needs no input trace. The [view definitions](../cold/sail/IntegerViews.json)
+`make verify-sail` also checks the following scalar RV64I families on
+arbitrary register contents. This part uses the mixed product directly
+and needs no input trace.
+
+| Opcode | Operations | Proof of RTL arithmetic and control |
+| --- | --- | --- |
+| OP `0x33` | ADD, SUB, SLL, SLT, SLTU, XOR, SRL, SRA, OR, AND | [IntegerHW](../cold/sail/IntegerHW.lean) |
+| OP-IMM `0x13` | ADDI, SLLI, SLTI, SLTIU, XORI, SRLI, SRAI, ORI, ANDI | [ImmediateHW](../cold/sail/ImmediateHW.lean) |
+| OP-32 `0x3b` | ADDW, SUBW, SLLW, SRLW, SRAW | [WordHW](../cold/sail/WordHW.lean) |
+| OP-IMM-32 `0x1b` | ADDIW, SLLIW, SRLIW, SRAIW | [WordHW](../cold/sail/WordHW.lean) |
+
+The [view definitions](../cold/sail/IntegerViews.json)
 name the exact signals and widths. The generic CIRCT translator follows
 the hardware between these boundaries and writes
 `build/rvfi/IntegerViews.lean`. Python only supplies the view bindings
-and the two fault injections. The [Rocket observation wrapper](../cold/sail/RocketObserve.sv)
+and RTL fault injections. The [Rocket observation wrapper](../cold/sail/RocketObserve.sv)
 concatenates existing ID wires for inspection outside the core.
 
-[IntegerHW](../cold/sail/IntegerHW.lean) quantifies over every 32-bit
-word with opcode `0x33` and the corresponding legal funct3 and funct7
-fields. This includes register aliases, x0, shifts with high source
-bits set and signed comparisons across the sign boundary.
+The hardware lemmas quantify over every legal encoding of the listed
+operations. This includes register aliases, x0, shifts with high source
+bits set and signed comparisons across the sign boundary. For word
+operations the hardware must ignore the high 32 operand bits, use a
+five-bit shift amount and sign-extend the result. The full-width shifts
+use six bits. Both ADDI and ADDIW accept all 12-bit immediates.
 
 | Boundary | Lean checks | Open integration obligation |
 | --- | --- | --- |
-| BOOM DecodeUnit | Both source indices, destination, full-width ALU function, operand selectors and the ADD-from-x0 move flag | Non-interrupt, non-SFB input. The harness connects decoded fields to the execution unit directly. Rename, issue and transport of those fields are outside the slice. |
+| BOOM DecodeUnit | Required source indices, destination, ALU width and function, operand selectors and the ADD-from-x0 move flag | Non-interrupt, non-SFB input. The harness connects decoded fields to the arbitration register. Rename and issue remain open. |
+| BOOM ALUExeUnit | `exe_imm_data.next` from the decoded short immediate or packed 20-bit field. The result must equal the sign-extended 12-bit immediate. | The harness returns the decoded packed field at the immediate register-file response. Allocation, storage and timing remain open. |
 | BOOM ALUUnit | Actual response data including move selection and the instantiated ALU | Supply uncompressed, non-SFB micro-ops and architectural operand values. The proof uses the x0 invariant from the reference register file. |
-| Rocket ID | Both integer source reads and integer write enabled. CSR, FP, JAL/JALR, memory, divide and AMO controls clear. | Pipeline acceptance, kill logic and transfer of the ALU control bits to EX remain open. |
-| Rocket EX | The operand muxes, bypass choices (zero, MEM, WB, cache), ALU input pins and ALU output | The EX registers are explicit inputs. Supply full width, register operands, the matching function and source values corresponding to the architectural register file. |
+| BOOM ALUExeUnit pipeline | Arbitration to register read to EX control transfer, unforwarded operand selection, ALU instance connections and enclosing response data | The harness sets integer operand types, disables the four forwarding lanes and supplies register data. Validity, replay, kill and physical register identity remain open. |
+| Rocket ID | One source read for immediates, two for register operations, integer write enabled. CSR, FP, JAL/JALR, memory, divide and AMO controls clear. | Pipeline acceptance, kill logic and transfer of the ALU control bits to EX remain open. |
+| Rocket EX | The operand muxes, immediate expansion, bypass choices (zero, MEM, WB, cache), ALU input pins and ALU output | The EX registers are explicit inputs. Supply matching width, source selectors, function and register values corresponding to the architectural register file. |
 
 [IntegerStep](../cold/sail/IntegerStep.lean) proves that the generated
 `encdec_forwards` encoder reproduces every word in scope. It reduces
@@ -170,6 +183,46 @@ It feeds the words directly, so instruction fetch, hazard selection
 and actual retirement are outside this proof. The same file checks
 two freshly translated RTL mutations that route rs2 to the left
 operand. Lean verifies that ADD(1,2) changes from 3 to 4 in both cores.
+
+[ImmediateStep](../cold/sail/ImmediateStep.lean) and
+[WordStep](../cold/sail/WordStep.lean) check the generated forward
+encodings and the actions `execute_ITYPE`, `execute_SHIFTIOP`,
+`execute_RTYPEW`, `execute_ADDIW` and `execute_SHIFTIWOP`.
+[ImmediateDecoder](../cold/sail/ImmediateDecoder.lean) and
+[WordDecoder](../cold/sail/WordDecoder.lean) identify their actual
+positions in the generated backwards decoder. The proof checks
+earlier guards, including load and store before the word operations.
+
+For BOOM, [PipelineHW](../cold/sail/PipelineHW.lean) starts at the
+arbitration registers. It composes two successive clock edges from the
+translated next-state equations. `boomRead` transfers the control fields to
+register read. `boomTransfer` and `boomSources` drive EX control, immediate
+and operand registers. `boomResponse` follows the actual ALU instance to
+`io_alu_resp_bits_data`. The mixed proof uses this path for every BOOM
+step, including the cases where immediate and register operands have
+different selectors. The result concerns the data carried by this path,
+conditional on the harness inputs above. It does not establish that this
+instruction survives arbitration or retires.
+
+The [mixed_program theorem](../cold/sail/MixedChecks.lean) permits
+arbitrary finite interleavings of all four families and a fresh BOOM or
+Rocket environment for each instruction. It carries the updated register
+file and both PC registers through every step. It also checks the Rocket
+ID read and write controls and the canonical Sail forward encoding at
+each step. As above, instruction words and architectural operands are
+supplied directly. Mixing environments tests the same architectural
+contract on either unit. It does not model inter-hart communication.
+
+One opcode overlap matters. The generated profile dispatches ORI with
+rd = x0 and immediate bits 4–0 equal to 0, 1 or 3 to Zicbop prefetch
+before integer decode. The `prefetch_cases` theorem characterizes exactly
+this guard. The ordinary ORI ALU and forward-encoding lemmas cover those
+words. The mixed dispatch theorem excludes them because the prefetch
+action can invoke address translation. Regression cases check this
+boundary and the distinction between SLLI and SLLIW at shift 32.
+Fault witnesses also expose the swapped operand on ADDI and ADDW,
+and an independently mutated BOOM short-immediate sign extension that
+turns −1 into 31.
 
 ## Proof chain and assumptions
 

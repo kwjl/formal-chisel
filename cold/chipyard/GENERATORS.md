@@ -346,9 +346,9 @@ Lean runs with warnings treated as errors. Both checks must succeed.
 | Evidence | Scope |
 | --- | --- |
 | `Interface.lean`, `ports.json` | Positive extracted port widths and the optional user-specified width constraints at their actual port indices |
-| `Platform.lean` | Emitted contiguous hart IDs, distinct ten-bit encodings, unique in-range crossbar slots, non-overlapping address and source ranges, and cache tag/index/offset arithmetic against emitted SRAM geometry |
+| `Platform.lean` | Contiguous specified hart IDs, distinct ten-bit encodings, unique in-range crossbar slots, non-overlapping address and source ranges, and cache tag/index/offset arithmetic against emitted SRAM geometry |
 | [Fabric modules](../../formal/Fabric.md) | Extracted register transitions, line exclusion and directory coverage, grant acknowledgements, AMO data and sequencing, LR/SC history, AXI ID ownership, burst assembly, write lanes, scheduler progress and coherent reads from A through D |
-| [Wiring](../../formal/Wiring.lean.in) | Named connections from the manager through the shared cache, response mux and AXI path, plus the negotiated BOOM tile routes |
+| [Wiring](../../formal/Wiring.lean.in) | Instantiated hart IDs and negotiated client lanes, bridge parameters, interrupts, manager parent graph, shared cache, response mux, optional MMIO page and AXI path |
 | [Large BOOM v4 DCache](../../formal/Global.lean.in) | Single effective owner, competing installations, in-flight grants, probe interlocks, replay permissions and TLBuffer ordering |
 | [BOOM tile transactions](../../formal/Reply.lean.in) | A issue through manager slot and D completion, E sink reuse, B/C recall and synchronous tag sampling |
 | [BOOM load writeback](../../formal/LoadGrant.lean.in) | Fast hits and replays, MSHR and device responses, store forwarding, integer and floating-point selection, and last sector write |
@@ -366,6 +366,18 @@ Once CIRCT emits the configured platform, wrapper and tile, the driver
 extracts the wiring and cache logic in parallel. It runs the proof graph
 in an empty module directory on every build, including generator reuse.
 It checks the linked RTL against the snapshots before publication.
+
+For a nonblocking system, check `Platform.lean` and `Wiring.lean`
+together. The first proves properties of the negotiated IDs and geometry.
+The second follows [typed signal connections](../direct/README.md#wiring-contracts)
+and reads parameter overrides on the instantiated modules. The manager
+also has a frozen parent specification. The AXI adapter has a frozen
+full-transition reference, specialized at each distinct parameter set.
+An identical design mistake in a reference and its implementation can
+pass these comparisons. Separate functional theorems cover the behaviors
+listed in the [proof guide](../../formal/Fabric.md).
+
+
 Recompile older archives to pick up changes in the bundled RTL.
 
 The [proof guide](../../formal/Fabric.md) explains how to replay the proofs,
@@ -442,39 +454,35 @@ their own JVM. Run `make scala-tools` to provision the reference.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The
-[67-module benchmark](../../benchmarks/generators-native-views.json)
-on an Apple M4 Pro measured **2.72× cold**. All nine outputs agreed on
+[67-module benchmark](../../benchmarks/generators-pinmaps.json)
+on an Apple M4 Pro measured **2.56× cold**. All nine outputs agreed on
 the complete comparison digest. Times are wall seconds.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 16.191 | 43.184 | 16.196 |
-| 2 | 16.173 | 43.999 | 17.071 |
-| 3 | 16.646 | 43.978 | 15.851 |
-| Median | **16.191** | **43.978** | **16.196** |
+| 1 | 17.837 | 47.612 | 17.534 |
+| 2 | 16.765 | 45.425 | 16.926 |
+| 3 | 17.921 | 45.725 | 16.641 |
+| Median | **17.837** | **45.725** | **16.926** |
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| CPU seconds | 148.01 | 250.90 | 147.30 | 1.70× |
-| Mean busy cores | 9.00 | 5.74 | 9.05 | — |
-| Peak RSS in GiB | 4.111 | 3.893 | 4.423 | 0.947× |
-| Peak macOS footprint in GiB | 2.254 | 3.740 | 2.254 | 1.66× |
-| RSS integral in GiB·s | 43.20 | 83.60 | 43.39 | 1.94× |
+| CPU seconds | 155.70 | 258.82 | 154.28 | 1.66× |
+| Mean busy cores | 8.74 | 5.65 | 9.05 | — |
+| Peak RSS in GiB | 4.487 | 3.923 | 4.581 | 0.874× |
+| Peak macOS footprint in GiB | 2.332 | 3.783 | 2.340 | 1.62× |
+| RSS integral in GiB·s | 47.09 | 86.84 | 47.21 | 1.84× |
 
-At these Scala medians, the three native budgets are **0.440 s**
-wall, **25.09 CPU seconds** and **0.389 GiB** peak RSS.
+At these Scala medians, the three native budgets are **0.457 s**
+wall, **25.88 CPU seconds** and **0.392 GiB** peak RSS.
 The native path missed all three. Both paths incur the cost of verifying
-the same design and proof set. At the three native RSS peaks, Lean processes
-accounted for 60–78% of resident bytes. Python processes hosting the native
-translator accounted for 22–24%. Scala peaked twice during verification
-and once in the JVM. Native peak summed RSS was 5.6% higher than Scala's.
-The lower macOS physical footprint is a separate measurement.
+the same design and proof set.
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.183 s. Extraction took 0.064 s. The median product step took
-  15.887 s. These medians are independent and exclude worker startup.
+  step took 0.196 s. Extraction took 0.067 s. The median product step took
+  17.477 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -485,7 +493,7 @@ The lower macOS physical footprint is a separate measurement.
   previous elaboration is an input to the next product.
 
 Archive compilation took 1.1% of median cold native time.
-Generator reuse took 36.8 times the entire 100× time budget.
+Generator reuse took 37.0 times the entire 100× time budget.
 The largest measured phase combines elaboration, lowering, verification
 and publication. Its timing alone cannot isolate the cost of Lean.
 The [translation and FIFO proof changes](../direct/README.md#typed-slices-and-batched-views)
@@ -501,14 +509,42 @@ simulation and synthesis are outside the timers. Fresh processes and
 generated outputs define cold here. The operating system's file cache
 is left intact. The results live in `build/chipyard/bench-generators.json`.
 
-The [previous 67-module comparison](../../benchmarks/generators-circt-lean.json)
+The [preceding benchmark](../../benchmarks/generators-native-views.json)
+measured 16.191 s native and 43.978 s Scala, 148.01 native CPU seconds
+and 4.111 GiB peak native RSS. Relative to those measurements, the new
+native wall time increased 10.2%, CPU time increased 5.2% and peak RSS
+increased 9.1%. The Scala time increased 4.0%. Both revisions check 67
+Lean sources with different contents. The cold runs were recorded at
+different times, so the differences include host load and other factors.
+
+A [separate verification experiment](../../benchmarks/verification-pinmaps.json)
+held the RTL and toolchain fixed. It ran the verification code from
+`026eebb`, then the current revision twice, then `026eebb` again. For each
+trial, copy the seven RTL files listed in the BOOM-64 manifest, the file
+list, ROM, fabric and CDE JSON, DTS and DTB into an empty directory. Run
+`native_system.verify(folder, "boom", 64, build.lean)` from a fresh
+Python process with the revision's `cold/chipyard` on its import path
+and both checkouts using the same installed tools. Measure the process
+group with [build_usage.measure](build_usage.py). Each trial recompiles
+all 67 Lean modules and checks the linked RTL. The two proof sets differ
+between revisions and are deterministic within each revision.
+
+| Verification only | Earlier revision | Current revision |
+| --- | ---: | ---: |
+| Median wall seconds | 17.477 | 16.854 |
+| Median CPU seconds | 155.63 | 149.14 |
+| Median peak RSS in GiB | 4.701 | 4.694 |
+
+This small comparison found 3.6% shorter verification time and 4.2%
+lower verification CPU time. Peak RSS changed by less than 0.2%. These
+measurements exclude elaboration and its overlap with proof checking.
+They cannot explain the full cold build regression.
+
+An [earlier 67-module comparison](../../benchmarks/generators-circt-lean.json)
 measured 22.227 s native and 49.782 s Scala, with 164.93 native CPU seconds
-and 4.677 GiB peak native RSS. The new native medians fell by 27.2% for
-wall time, 10.3% for CPU time and 12.1% for peak RSS.
-The new runs change the manager structure,
-translate additional logic and adjust scheduling and Lean compilation.
-Both frontends use the same implementation within each pair. Host load
-and changes to multiple stages limit attribution across revisions.
+and 4.677 GiB peak native RSS. Both frontends use the same implementation
+within each pair. Changes to the manager, proof coverage, scheduling and
+Lean compilation limit attribution across revisions.
 
 The [earlier 66-module results](../../benchmarks/generators-efficiency.json)
 measured 16.462 s native and 44.956 s Scala. That run used a dedicated
@@ -635,6 +671,15 @@ Lean's closed-term hoisting for module checks to reduce code generation
 and temporary object size for single-use SAT certificates. All theorems
 and certificates are still checked. Each product starts with an empty
 Lean module directory. Checked imports are shared only inside the build.
+
+The private-cache extractor groups four compatible CIRCT entry points
+in one pass over the emitted tile. Hierarchical observations use separate
+imports so their added ports stay in scope. The
+[load selector](../../formal/LoadLSU.lean.in) uses an algebraic proof of
+the index calculation for both fields. [AXI](../../formal/AXI.lean.in)
+proves the packed one-bit update once for all ID widths. Lean still
+checks the complete translated definitions. The large hazard and replay
+functions are proof inputs and skip executable code generation.
 
 An earlier comparison of Python executor choices used a smaller proof graph.
 [Four isolated extraction pairs](../../benchmarks/load-extraction.json)

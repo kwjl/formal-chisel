@@ -122,8 +122,9 @@ example (a b : BitVec 4) (en c : BitVec 1) :
     bridge.unlink()
     manager.write_text(fabric.replace("lane_select = base_q[3:2]", "lane_select = base_q[4:3]"))
     check(out, certificate(out), ("modified_correct",))
-    manager.write_text(fabric.replace("payload_n = modified;", "payload_n = data;"))
-    expect_rejection(certificate, out)
+    # The modified-data write is checked in tests/fabric_proof_rtl.py
+    # against the complete Slot transition (Transaction.transactions).
+
 
 
 if __name__ == "__main__":

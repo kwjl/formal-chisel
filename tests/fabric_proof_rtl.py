@@ -13,7 +13,7 @@ from pathlib import Path
 RTL = Path(__file__).resolve().parents[1] / "cold/chipyard"
 sys.path.insert(0, str(RTL))
 
-from fabric_proof import certificates
+from fabric_proof import certificates, manager_wiring
 from native_system import FABRIC_PROOFS, _prove_fabric
 
 from build import lean
@@ -27,15 +27,11 @@ def reject(out, name, changes, theorem):
         sv = sv.replace(before, after)
     (out / "NativeFabric.sv").write_text(sv)
     if not theorem:
-        try:
-            certificates(out)
-        except ValueError as err:
-            if "Unsupported NativeFabric wiring" in str(err):
-                return
-            raise
-        raise AssertionError("accepted changed guard on response routing")
-    proofs = certificates(out)
-    code = proofs[name].replace("import Slot", proofs["Slot.lean"], 1)
+        name = "RoutingFault.lean"
+        code = manager_wiring(sv, {"N": 2, "DEPTH": 4})
+    else:
+        proofs = certificates(out)
+        code = proofs[name].replace("import Slot", proofs["Slot.lean"], 1)
     path = out / name
     path.write_text(code)
     local = RTL.parents[1] / ".tools/lean/bin/lean"
@@ -51,6 +47,9 @@ def reject(out, name, changes, theorem):
         timeout=90,
     )
     diagnostics = proc.stdout + proc.stderr
+    if not theorem:
+        assert proc.returncode == 1 and "type mismatch" in diagnostics, diagnostics
+        return
     for line in re.findall(r"\.lean:(\d+):\d+: error: .*counterexample", diagnostics):
         prefix = "\n".join(code.splitlines()[: int(line)])
         if (
@@ -72,6 +71,8 @@ def test(out):
     if set(_prove_fabric(inputs, lean)) != FABRIC_PROOFS:
         raise AssertionError("incomplete manager proof")
     reject(out, "", [(".out_grant(grant)", ".out_grant(store)")], None)
+    reject(out, "", [("if (save_result) result", "if (!save_result) result")], None)
+    reject(out, "Transaction.lean", [("payload_n = modified;", "payload_n = data;")], "transactions")
     reject(out, "Monitor.lean", [("PARTIAL=1, BLOCK=6", "PARTIAL=1, BLOCK=5")],
            "decision_fields")
     reject(out, "Fabric.lean", [("&& !c_busy", "|| c_busy")], "preserve")

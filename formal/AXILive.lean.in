@@ -58,7 +58,7 @@ private theorem sparse_winner (s : State) (i : Inputs) (h : Sparse s.held) :
     Sparse (winner s i) := by
   unfold Sparse at *
   unfold winner
-  bv_decide
+  axi_decide
 
 private theorem sparse_held {s : State} (h : Reachable s) : Sparse s.held := by
   induction h with
@@ -89,7 +89,7 @@ private theorem closer (s : State) (i : Inputs) (j : ID) (t : State) (n : Inputs
   unfold Sparse at h
   unfold testBit at done
   unfold index_of at other ⊢
-  bv_decide
+  axi_decide
 
 def turns (x : Trace) (j : ID) (t : Nat) : Nat :=
   2 * (j - ret (x.s t) (x.i t)).toNat + if (x.i t).io_resp_ready then 0 else 1
@@ -166,7 +166,7 @@ private theorem queued_push (q : Ring) (pop : Bool) (j : ID)
     queued next q.tail ∧ key next q.tail = j := by
   simp only [advance,queued,key,pos,putMem]
   unfold Cursor ID at *
-  bv_decide
+  axi_decide
 
 private theorem queued_keep (q : Ring) (add pop : Bool) (j : ID)
     (cap : q.tail - q.head ≤ @depth@)
@@ -177,7 +177,7 @@ private theorem queued_keep (q : Ring) (add pop : Bool) (j : ID)
     k - next.head ≤ k - q.head ∧ (pop → k - next.head < k - q.head) := by
   simp only [advance,queued,key,pos,putMem] at member ⊢
   unfold Cursor ID at *
-  bv_decide
+  axi_decide
 
 -- Any infinite sequence of natural ranks has a point with no smaller
 -- subsequent rank. This avoids assumptions of bounded bus latency.
@@ -474,7 +474,7 @@ private theorem free_ready (x : Trace) (j : ID) (t : Nat) (free : testBit (x.s t
   simp [io_ready,x.run,available]
   unfold testBit at free
   unfold ID at *
-  bv_decide
+  axi_decide
 
 theorem ready_recurs (x : Trace) (fair : Fair x) (link : Wiring x) (t : Nat) :
     ∃ n ≥ t, io_ready (x.s n) (x.i n) := by
