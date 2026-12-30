@@ -13,6 +13,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cold/chipyard"))
 import bench_matrix as matrix
+from sail_boom_refill import import_copy, product_source
+
+import build
 
 
 class ColdMatrixTest(unittest.TestCase):
@@ -65,6 +68,52 @@ class ColdMatrixTest(unittest.TestCase):
             with patch.dict(os.environ, FC_LEAN_ELAB_ASYNC="invalid"), self.assertRaises(ValueError):
                 matrix.lean(Path(tmp), "Proof.lean", "import Std")
             self.assertEqual(run.call_count, 2)
+
+    def test_lean_module_header(self):
+        code = "import Data\nimport Std.Tactic.BVDecide\n\ntheorem checked : True := trivial\n"
+        with (tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run") as run,
+              patch.dict(os.environ, FC_LEAN_MODULES="1", LEAN="lean-for-modules")):
+            folder = Path(tmp)
+            out = folder / "sail"
+            out.mkdir()
+            src = folder / "Proof.lean"
+            matrix.lean(folder, src.name, code, module=True)
+            self.assertEqual(run.call_args.args[0][0], "lean-for-modules")
+            self.assertEqual(run.call_args.kwargs["env"]["LEAN_ABORT_ON_PANIC"], "1")
+            self.assertIn("-DwarningAsError=true", run.call_args.args[0])
+            self.assertEqual(import_copy(src, out).read_text(), code)
+            self.assertEqual(src.read_text(), build.module_source(code))
+            self.assertTrue(src.read_text().startswith("module\npublic import Data\npublic import Std."))
+            self.assertEqual(product_source(out / src.name), code)
+            src.write_text(src.read_text().replace("@[expose] ", ""))
+            with self.assertRaisesRegex(ValueError, "unexpected generated"):
+                product_source(src)
+            with self.assertRaisesRegex(ValueError, "import header"):
+                matrix.lean(folder, src.name, "theorem t : True := trivial", module=True)
+            os.environ["FC_LEAN_MODULES"] = "invalid"
+            with self.assertRaisesRegex(ValueError, "FC_LEAN_MODULES"):
+                matrix.lean(folder, src.name, code, module=True)
+            self.assertEqual(run.call_count, 1)
+
+    @unittest.skipUnless((matrix.ROOT / ".tools/sail/lean/bin/lean").is_file(), "requires Lean 4.29")
+    def test_module_kernel_rejects_false_consumer(self):
+        # The downstream theorem has to unfold a generated definition.
+        # One changed input bit must fail even with object export off.
+        run = subprocess.run
+
+        def quiet(*args, **kwargs):
+            return run(*args, **kwargs, capture_output=True, text=True)
+
+        with (tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run", quiet),
+              patch.dict(os.environ, FC_LEAN_MODULES="1", LEAN="")):
+            folder = Path(tmp)
+            source = "import Std.Tactic.BVDecide\ndef inc (x : BitVec 4) := x + 1\n"
+            proof = "import Adder\nexample (x : BitVec 4) : inc x = x + 1 := by unfold inc; bv_decide\n"
+            matrix.lean(folder, "Adder.lean", source, module=True)
+            matrix.lean(folder, "Good.lean", proof, module=True, export=False)
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                matrix.lean(folder, "Bad.lean", proof.replace("inc x", "inc (x ||| 1)"), module=True, export=False)
+            self.assertIn("counterexample", caught.exception.stdout + caught.exception.stderr)
 
     def test_leaf_checked_without_object(self):
         with tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run") as run:

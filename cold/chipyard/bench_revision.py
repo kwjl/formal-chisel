@@ -24,6 +24,8 @@ def sample_revision(report):
     sys.path.insert(0, str(path))
     from bench_system import SPEC, lean_workers, sample
 
+    import build
+
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder)
         archive = path / "first.fcgen"
@@ -46,6 +48,7 @@ def sample_revision(report):
             "generator_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
             "proofs": sorted(manifest["lean"]),
             "lean_workers": lean_workers(),
+            "lean_modules": getattr(build, "module_mode", lambda: False)(),
             "phases": phases,
             "usage": usage,
         }))

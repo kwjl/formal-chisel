@@ -135,6 +135,7 @@ def check_counterexample(root, name, binding, before, after):
 
 def main():
     from fabric_proof import FORMAL, module_proof
+    from sail_boom_refill import import_copy, product_source, refill_modules
 
     bindings = json.loads((FORMAL / "modules.json").read_text())
     manifest = json.loads((PRODUCT / "manifest.json").read_text())
@@ -145,8 +146,9 @@ def main():
     check_counterexample(
         FORMAL, "RVFIOrder", bindings["RVFIOrder"], "retire[0]", "retire[2]"
     )
-    modules = [order, PRODUCT / "Data.lean", PRODUCT / "Load.lean", PRODUCT / "Permission.lean"]
-    product_sources = modules[1:] + [PRODUCT / "RVFI.lean"]
+    shared = [PRODUCT / f"{name}.lean" for name in ("Data", "Load", "Permission")]
+    modules = [order, *(import_copy(path, OUT) for path in shared)]
+    product_sources = [*shared, PRODUCT / "RVFI.lean"]
     views = OUT / "IntegerViews.lean"
     integer_views(PRODUCT, views)
     faults = OUT / "IntegerFaults.lean"
@@ -154,10 +156,10 @@ def main():
     reject_bad_stage(PRODUCT)
     from sail_advance import advance_views
     from sail_atom_counter import atom_counter_views
+    from sail_atom_stage import atom_stage_views
     from sail_atomics import MODULES as ATOMIC_MODULES
     from sail_atomics import certificates as atomic_certificates
     from sail_boom_fresh import fresh_views
-    from sail_boom_refill import refill_modules
     from sail_boom_views import boom_views
     from sail_connected import connected_views
     from sail_coupled import coupled_views
@@ -182,6 +184,7 @@ def main():
     advance_views(PRODUCT, OUT / "AdvanceViews.lean")
     coupled_views(PRODUCT, OUT / "CoupledViews.lean")
     atom_counter_views(PRODUCT, OUT / "AtomCounterViews.lean")
+    atom_stage_views(PRODUCT, OUT / "AtomStageViews.lean")
 
     retire = OUT / "RetireViews.lean"
     retirement_views(PRODUCT, retire)
@@ -249,6 +252,11 @@ def main():
         "import Concurrent",
         "import Competing",
         "import ExternalWrite",
+        "import ExternalProgress",
+        "import RocketReady",
+        "import AtomStage",
+        "import ReservationRun",
+        "import ReservationProgress",
         "import BoomRefillPath",
         "import RocketRefillSail",
         "import ClockSail",
@@ -273,14 +281,14 @@ def main():
         product_sources.extend([path, PRODUCT / binding["file"]])
         # The Icarus profile changes lowering. Compare functions in Lean.
         if (
-            module_proof(PRODUCT, alu, binding, mixed=True) != path.read_text()
-            or (PRODUCT / "RVFI.lean").read_text() != contract
+            module_proof(PRODUCT, alu, binding, mixed=True) != product_source(path)
+            or product_source(PRODUCT / "RVFI.lean") != contract
         ):
             raise ValueError(f"product and simulation contracts differ for {core}")
         check_counterexample(
             PRODUCT, alu, binding, "io_dw ? out :", "io_dw ? (out ^ 64'h1) :"
         )
-        modules.extend([path, observations / f"Sim{alu}.lean"])
+        modules.extend([import_copy(path, OUT), observations / f"Sim{alu}.lean"])
         lines.append(
             f"theorem {alu}_correct : Correct {alu}.alu := "
             f"⟨{alu}.add_ok, {alu}.sub_ok, {alu}.xor_ok, {alu}.or_ok, {alu}.and_ok⟩"
@@ -1135,6 +1143,32 @@ def main():
         "SailBridge.InFlight.Interleave.Example.rocket",
         "SailBridge.MemHW.crossedBase",
     ]
+    audit.extend("SailBridge.RocketLive." + name for name in (
+        "clearScore", "ready", "idleScore", "issue", "moves", "unblocked",
+        "quiet", "drain", "progress", "prefixCount", "fixed", "profile",
+        "served", "running", "completion", "executes", "Example.twoWords", "Example.two",
+    ))
+    audit.extend("SailBridge.AtomStage." + name for name in (
+        "coherentCuts", "decoder", "result", "blocks", "scCommand", "sameLine",
+        "connected", "exclusion", "stall", "admission", "wonLive", "expired",
+        "window",
+    ))
+    audit.extend("SailBridge.ReservationNet." + name for name in (
+        "suppress", "idle", "ready", "beginAccess", "nextIdle", "retain", "latest",
+        "unique", "absent", "afterLR", "protect", "edge", "extract", "lineage",
+        "delivered", "response", "path", "order", "length", "stable", "predecessors",
+        "program", "bytes", "amo", "lr", "sc", "opcode", "supported", "sign", "validReply",
+        "shape", "replies", "gate", "opportunity", "space", "upstream", "offered", "probes", "retirement",
+    ))
+    audit.extend("SailBridge.ExternalStall." + name for name in (
+        "fixed", "connected", "blocked", "impossible", "rawValid", "silent",
+    ))
+    audit.extend("SailBridge.External." + name for name in (
+        "opened", "selectedBeat", "remains", "eventualBeat", "readReply", "addressReady",
+        "dataReady", "staysSent", "answered", "service", "response", "value",
+        "manager", "progress", "turn", "rotating", "running",
+    ))
+    audit.append("NativeSystem.AXI.Memory.memory_step")
     atomic_certificates(OUT / "regression", lines, audit)
     audit.extend("SailBridge.Coupled." + name for name in (
         "noReplay", "preserve", "fault", "fanout", "indices", "independent",
@@ -1253,6 +1287,10 @@ def main():
             SAIL / "External.lean",
             SAIL / "ExternalRead.lean",
             SAIL / "ExternalWrite.lean",
+            SAIL / "ExternalStall.lean",
+            SAIL / "ExternalService.lean",
+            SAIL / "ExternalAck.lean",
+            SAIL / "ExternalProgress.lean",
             SAIL / "Concurrent.lean",
             SAIL / "Competing.lean",
             OUT / "ConnectedViews.lean",
@@ -1286,8 +1324,14 @@ def main():
             SAIL / "AtomCounter.lean",
             SAIL / "AtomAgreement.lean",
             SAIL / "AtomSchedule.lean",
+            OUT / "AtomStageViews.lean",
+            SAIL / "AtomStage.lean",
             SAIL / "AtomScheduleWitness.lean",
             SAIL / "AtomScheduleSail.lean",
+            SAIL / "ReservationNet.lean",
+            SAIL / "ReservationClocks.lean",
+            SAIL / "ReservationRun.lean",
+            SAIL / "ReservationProgress.lean",
             SAIL / "WindowRTLWitness.lean",
             OUT / "QueueRTLViews.lean",
             SAIL / "QueueRTL.lean",
@@ -1303,6 +1347,9 @@ def main():
             OUT / "PipeRTLViews.lean",
             SAIL / "PipeRTL.lean",
             SAIL / "PipeRTLHazard.lean",
+            SAIL / "RocketLive.lean",
+            SAIL / "RocketProgress.lean",
+            SAIL / "RocketReady.lean",
             OUT / "RocketFreshViews.lean",
             SAIL / "RocketFresh.lean",
             SAIL / "RocketFreshPath.lean",
@@ -1330,6 +1377,7 @@ def main():
         "tag lifetimes and cancellation, Rocket redirect wiring, AXI memory and concurrent handoffs, "
         "allocator and frontend reachability, dirty publication, RVWMO witnesses and Sail RAM, "
         "coupled Rocket control, AMO and LR/SC global orders and DCache counter histories on four pairs, "
+        "BOOM reservation ownership and prefix orders, Rocket stream and AXI service progress, "
         "mixed integer and memory schedules, scalar Sail RAM effects, sparse retirement ranks, "
         "Sail decoding, sequence and loop refinement"
     )

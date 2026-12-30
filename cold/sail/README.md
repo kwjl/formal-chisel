@@ -27,6 +27,11 @@ and redirect connections for a restricted integer pipeline. The
 across four BOOM and Rocket pairings. They link both SC decisions per
 run to [translated cache logic](AtomTrace.md) and supply the reservation
 history to the [Sail dispatcher](SailAtom.md#supplying-reservation-history-to-the-generated-sc).
+The [BOOM reservation induction](ReservationNet.md) derives grant
+exclusion and a prefix order under local service rules. The
+[Rocket progress proof](RocketProgress.md) bounds retirement for a
+serviced integer region. The [AXI proof](ExternalProgress.md) gives
+both a fair-service result and a concrete indefinite wait.
 Unrestricted RTL reachability, full ISA
 coverage and general RVWMO refinement remain open.
 

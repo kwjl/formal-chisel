@@ -116,6 +116,15 @@ witnesses for the test program. A separate [Rocket induction](cold/sail/Coupled.
 connects fetch, operands, execution and redirect feedback for arbitrary
 finite prefixes under the integer pipeline assumptions.
 
+[Serviced Rocket programs](cold/sail/RocketProgress.md) of k supported
+integer instructions reach k retirements with Sail register agreement
+by physical clock 5k + 3. The [BOOM reservation proof](cold/sail/ReservationNet.md)
+derives write exclusion and a memory order for serialized streams under
+explicit tag, routing and byte transfer conditions. Full ISA refinement and
+global RVWMO for arbitrary RTL schedules remain open. Lean also checks
+[an AXI read that waits forever](cold/sail/ExternalProgress.md) when
+the environment never returns data. Progress requires external service.
+
 Lean [reconstructs 814 retirements](cold/sail/ClockReplay.md) from 3,573
 sampled clocks across ten single-hart simulations. It checks BOOM ROB
 validity, busy bits, head and tail pointers, Rocket pipeline registers
@@ -184,34 +193,35 @@ and AXI bridge references.
 
 ### Cold builds on 64 Large BOOM v4 harts
 
-Run `FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators` for the
-[three-pair comparison](benchmarks/generators-atomics.json) on the
-[same 64-hart spec](examples/products/boom64.yaml). The cold paths
-compile their generators afresh. Scala Chisel generates the CPU tile.
-Both paths use the same native fabric, direct CIRCT backend, linked
-SystemVerilog import and 67 Lean modules. The separate Sail suite,
-simulation and tool installation are outside the timers. The operating
-system file cache stays warm. All nine verified products matched.
+After `cold/sail/setup.sh --lean`, run
+`FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators`.
+The [three-pair comparison](benchmarks/generators-progress.json) uses
+the [same 64-hart spec](examples/products/boom64.yaml). Both paths
+compile their generators afresh. Scala Chisel generates the reference
+CPU tile. Both paths share the native fabric, direct CIRCT lowering,
+linked SystemVerilog import and 67 freshly checked Lean 4.29 sources.
+The separate Sail suite, simulation and tool installation are outside
+the timers. The operating system file cache stays warm. All nine
+verified products matched.
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 15.103 | 40.458 | 14.306 | 2.679× |
-| CPU seconds | 117.45 | 218.65 | 115.41 | 1.862× |
-| Mean busy cores | 7.78 | 5.40 | 7.92 | — |
-| Peak RSS in GiB | 3.510 | 3.926 | 3.509 | 1.118× |
+| Wall seconds | 12.010 | 38.479 | 11.755 | 3.204× |
+| CPU seconds | 86.37 | 189.34 | 86.37 | 2.192× |
+| Mean busy cores | 7.19 | 4.92 | 7.36 | — |
+| Peak RSS in GiB | 3.309 | 3.722 | 3.364 | 1.125× |
 
 The verified build misses the 100× wall and 10× CPU and memory targets.
 Peak RSS sums the sampled process group and may count shared pages more
-than once. The median native archive compilation took 0.170 s.
+than once. The median native archive compilation took 0.176 s.
 Reuse still elaborates, lowers, links and verifies a new product.
 See [timing and memory accounting](cold/chipyard/GENERATORS.md#verified-generation-and-archive-reuse).
 
-The [previous session](benchmarks/generators-rvwmo.json) measured
-16.405 s cold native. In a [separate interleaved comparison](benchmarks/native-revision-atomics.json)
-of two builds per revision, the median moved from 14.961 s at
-`1c586b0` to 14.968 s after suppressing unused Lean object files.
-The time ranges overlap. In a separate [instrumented archive reuse](benchmarks/lean-cpu-atomics.json)
-the 67 Lean processes used 93.31 of 113.48 CPU seconds (82.2%).
+The [interleaved native comparison](benchmarks/native-revision-progress.json)
+measured 16.064 s at `37cf0bb` and 12.154 s with
+[Lean 4.29 modules](cold/chipyard/GENERATORS.md#lean-429-module-mode).
+It used two builds per revision and matched the hardware and generator
+archive. The default build retains Lean 4.19 compatibility.
 
 ## Chipyard CPUs and integrated systems
 

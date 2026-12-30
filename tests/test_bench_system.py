@@ -12,9 +12,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cold/chipyard"))
 from bench_revision import compare
 from bench_system import BOOM_PROOFS, CACHE_PROOFS, FABRIC_PROOFS, system_digest
 from bench_views import check_sources
+from profile_lean import collect
 
 
 class SystemDigestTest(unittest.TestCase):
+    def test_lean_profile_coverage(self):
+        rows = [{"module": "A.lean", "cpu_seconds": 1}, {"module": "B.lean", "cpu_seconds": 2}]
+        names = ["A.lean", "B.lean"]
+        self.assertEqual(collect(names, rows), rows[::-1])
+        for invalid in (rows[:1], rows + rows[:1], [rows[0], rows[0]]):
+            with self.assertRaisesRegex(ValueError, "Lean process"):
+                collect(names, invalid)
+
     def test_isolated_views(self):
         with tempfile.TemporaryDirectory() as folder:
             old, new = Path(folder) / "old", Path(folder) / "new"

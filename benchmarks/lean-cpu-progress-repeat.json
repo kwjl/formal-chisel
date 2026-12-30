@@ -1,0 +1,415 @@
+{
+  "scope": "One instrumented BOOM64 archive reuse. Extra wrapper overhead and concurrent host load. CPU attribution only, separate from the matched cold builds.",
+  "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "generator_sha256": "5e8c17c0d3c1637fa7939a022858e95dfdaba0e591a85999b98ccea78c6676f1",
+  "sha256": "ad8e78995a78d29c38836c127650b1ffae453c4e8ed7c869fe12f18d04fdfa36",
+  "lean_module_workers": 8,
+  "lean_num_threads": "1",
+  "lean_modules": true,
+  "total_cpu_seconds": 99.188907,
+  "lean_cpu_seconds": 76.219511,
+  "modules": [
+    {
+      "module": "Memory.lean",
+      "cpu_seconds": 2.9689740000000002,
+      "max_rss_bytes": 422379520,
+      "exported": true
+    },
+    {
+      "module": "LoadMiss.lean",
+      "cpu_seconds": 2.5934479999999995,
+      "max_rss_bytes": 484048896,
+      "exported": true
+    },
+    {
+      "module": "Match.lean",
+      "cpu_seconds": 2.436967,
+      "max_rss_bytes": 386793472,
+      "exported": true
+    },
+    {
+      "module": "Permission.lean",
+      "cpu_seconds": 2.377329,
+      "max_rss_bytes": 370114560,
+      "exported": true
+    },
+    {
+      "module": "Replay.lean",
+      "cpu_seconds": 2.244047,
+      "max_rss_bytes": 376668160,
+      "exported": true
+    },
+    {
+      "module": "LoadLSU.lean",
+      "cpu_seconds": 2.0085699999999997,
+      "max_rss_bytes": 455426048,
+      "exported": true
+    },
+    {
+      "module": "MemoryRTL.lean",
+      "cpu_seconds": 1.9197229999999998,
+      "max_rss_bytes": 402669568,
+      "exported": true
+    },
+    {
+      "module": "Atomic.lean",
+      "cpu_seconds": 1.82128,
+      "max_rss_bytes": 402243584,
+      "exported": true
+    },
+    {
+      "module": "AXILive.lean",
+      "cpu_seconds": 1.8194359999999998,
+      "max_rss_bytes": 374308864,
+      "exported": true
+    },
+    {
+      "module": "Network.lean",
+      "cpu_seconds": 1.8111009999999998,
+      "max_rss_bytes": 365871104,
+      "exported": true
+    },
+    {
+      "module": "Refill.lean",
+      "cpu_seconds": 1.792368,
+      "max_rss_bytes": 368852992,
+      "exported": true
+    },
+    {
+      "module": "ReplyBits.lean",
+      "cpu_seconds": 1.715522,
+      "max_rss_bytes": 341049344,
+      "exported": true
+    },
+    {
+      "module": "Ports.lean",
+      "cpu_seconds": 1.668976,
+      "max_rss_bytes": 359825408,
+      "exported": true
+    },
+    {
+      "module": "Directory.lean",
+      "cpu_seconds": 1.667176,
+      "max_rss_bytes": 382582784,
+      "exported": true
+    },
+    {
+      "module": "Writeback.lean",
+      "cpu_seconds": 1.596637,
+      "max_rss_bytes": 337756160,
+      "exported": true
+    },
+    {
+      "module": "HazardBits.lean",
+      "cpu_seconds": 1.5272809999999999,
+      "max_rss_bytes": 349061120,
+      "exported": true
+    },
+    {
+      "module": "Reply.lean",
+      "cpu_seconds": 1.516102,
+      "max_rss_bytes": 365756416,
+      "exported": true
+    },
+    {
+      "module": "Data.lean",
+      "cpu_seconds": 1.509596,
+      "max_rss_bytes": 335446016,
+      "exported": true
+    },
+    {
+      "module": "GrantOrder.lean",
+      "cpu_seconds": 1.455466,
+      "max_rss_bytes": 349503488,
+      "exported": true
+    },
+    {
+      "module": "Transfer.lean",
+      "cpu_seconds": 1.4505869999999998,
+      "max_rss_bytes": 350388224,
+      "exported": true
+    },
+    {
+      "module": "Ingress.lean",
+      "cpu_seconds": 1.450078,
+      "max_rss_bytes": 375767040,
+      "exported": true
+    },
+    {
+      "module": "Transaction.lean",
+      "cpu_seconds": 1.396531,
+      "max_rss_bytes": 346734592,
+      "exported": true
+    },
+    {
+      "module": "TagBits.lean",
+      "cpu_seconds": 1.341662,
+      "max_rss_bytes": 327925760,
+      "exported": true
+    },
+    {
+      "module": "ProbeBase.lean",
+      "cpu_seconds": 1.272171,
+      "max_rss_bytes": 327794688,
+      "exported": true
+    },
+    {
+      "module": "Snoop.lean",
+      "cpu_seconds": 1.208948,
+      "max_rss_bytes": 339689472,
+      "exported": true
+    },
+    {
+      "module": "Platform.lean",
+      "cpu_seconds": 1.174184,
+      "max_rss_bytes": 446234624,
+      "exported": false
+    },
+    {
+      "module": "BoomALU.lean",
+      "cpu_seconds": 1.171164,
+      "max_rss_bytes": 317095936,
+      "exported": true
+    },
+    {
+      "module": "Collector.lean",
+      "cpu_seconds": 1.162523,
+      "max_rss_bytes": 344113152,
+      "exported": true
+    },
+    {
+      "module": "Probe.lean",
+      "cpu_seconds": 1.162175,
+      "max_rss_bytes": 371834880,
+      "exported": true
+    },
+    {
+      "module": "Buffers.lean",
+      "cpu_seconds": 1.151775,
+      "max_rss_bytes": 331022336,
+      "exported": true
+    },
+    {
+      "module": "Progress.lean",
+      "cpu_seconds": 1.132712,
+      "max_rss_bytes": 346603520,
+      "exported": true
+    },
+    {
+      "module": "BufferGraph.lean",
+      "cpu_seconds": 1.076504,
+      "max_rss_bytes": 305594368,
+      "exported": false
+    },
+    {
+      "module": "Load.lean",
+      "cpu_seconds": 1.042208,
+      "max_rss_bytes": 413188096,
+      "exported": true
+    },
+    {
+      "module": "Fabric.lean",
+      "cpu_seconds": 1.042119,
+      "max_rss_bytes": 321077248,
+      "exported": true
+    },
+    {
+      "module": "ReplyA.lean",
+      "cpu_seconds": 0.9924879999999999,
+      "max_rss_bytes": 323715072,
+      "exported": true
+    },
+    {
+      "module": "ReplyManager.lean",
+      "cpu_seconds": 0.962641,
+      "max_rss_bytes": 339181568,
+      "exported": true
+    },
+    {
+      "module": "Private.lean",
+      "cpu_seconds": 0.907304,
+      "max_rss_bytes": 300204032,
+      "exported": true
+    },
+    {
+      "module": "Cache.lean",
+      "cpu_seconds": 0.8982559999999999,
+      "max_rss_bytes": 309575680,
+      "exported": true
+    },
+    {
+      "module": "Latest.lean",
+      "cpu_seconds": 0.8559789999999999,
+      "max_rss_bytes": 425902080,
+      "exported": true
+    },
+    {
+      "module": "Hazard.lean",
+      "cpu_seconds": 0.8174619999999999,
+      "max_rss_bytes": 306020352,
+      "exported": true
+    },
+    {
+      "module": "CacheLink.lean",
+      "cpu_seconds": 0.806835,
+      "max_rss_bytes": 314408960,
+      "exported": true
+    },
+    {
+      "module": "Monitor.lean",
+      "cpu_seconds": 0.7732159999999999,
+      "max_rss_bytes": 308658176,
+      "exported": true
+    },
+    {
+      "module": "ProbeUnit.lean",
+      "cpu_seconds": 0.758412,
+      "max_rss_bytes": 305545216,
+      "exported": true
+    },
+    {
+      "module": "ReplyRoute.lean",
+      "cpu_seconds": 0.748762,
+      "max_rss_bytes": 315719680,
+      "exported": true
+    },
+    {
+      "module": "Selection.lean",
+      "cpu_seconds": 0.739068,
+      "max_rss_bytes": 321110016,
+      "exported": true
+    },
+    {
+      "module": "Coherence.lean",
+      "cpu_seconds": 0.7291749999999999,
+      "max_rss_bytes": 312852480,
+      "exported": true
+    },
+    {
+      "module": "ProbeClock.lean",
+      "cpu_seconds": 0.723564,
+      "max_rss_bytes": 333889536,
+      "exported": true
+    },
+    {
+      "module": "Eviction.lean",
+      "cpu_seconds": 0.6993739999999999,
+      "max_rss_bytes": 313901056,
+      "exported": true
+    },
+    {
+      "module": "Xbar.lean",
+      "cpu_seconds": 0.69724,
+      "max_rss_bytes": 316194816,
+      "exported": true
+    },
+    {
+      "module": "Wiring.lean",
+      "cpu_seconds": 0.6736869999999999,
+      "max_rss_bytes": 299237376,
+      "exported": true
+    },
+    {
+      "module": "Tag.lean",
+      "cpu_seconds": 0.643054,
+      "max_rss_bytes": 305479680,
+      "exported": true
+    },
+    {
+      "module": "Routing.lean",
+      "cpu_seconds": 0.6340049999999999,
+      "max_rss_bytes": 307363840,
+      "exported": true
+    },
+    {
+      "module": "Composition.lean",
+      "cpu_seconds": 0.629614,
+      "max_rss_bytes": 311853056,
+      "exported": true
+    },
+    {
+      "module": "ReplyOrder.lean",
+      "cpu_seconds": 0.6233029999999999,
+      "max_rss_bytes": 304709632,
+      "exported": true
+    },
+    {
+      "module": "Live.lean",
+      "cpu_seconds": 0.610522,
+      "max_rss_bytes": 301694976,
+      "exported": true
+    },
+    {
+      "module": "Isolation.lean",
+      "cpu_seconds": 0.592465,
+      "max_rss_bytes": 302989312,
+      "exported": true
+    },
+    {
+      "module": "TagLoad.lean",
+      "cpu_seconds": 0.586538,
+      "max_rss_bytes": 386891776,
+      "exported": true
+    },
+    {
+      "module": "RVFI.lean",
+      "cpu_seconds": 0.5595060000000001,
+      "max_rss_bytes": 382500864,
+      "exported": true
+    },
+    {
+      "module": "Global.lean",
+      "cpu_seconds": 0.546397,
+      "max_rss_bytes": 322289664,
+      "exported": true
+    },
+    {
+      "module": "Flights.lean",
+      "cpu_seconds": 0.534122,
+      "max_rss_bytes": 300253184,
+      "exported": true
+    },
+    {
+      "module": "Grants.lean",
+      "cpu_seconds": 0.528635,
+      "max_rss_bytes": 292700160,
+      "exported": true
+    },
+    {
+      "module": "Slot.lean",
+      "cpu_seconds": 0.507328,
+      "max_rss_bytes": 296157184,
+      "exported": true
+    },
+    {
+      "module": "LoadGrant.lean",
+      "cpu_seconds": 0.438118,
+      "max_rss_bytes": 396722176,
+      "exported": false
+    },
+    {
+      "module": "Transit.lean",
+      "cpu_seconds": 0.39374899999999996,
+      "max_rss_bytes": 296124416,
+      "exported": true
+    },
+    {
+      "module": "CoreLoad.lean",
+      "cpu_seconds": 0.321471,
+      "max_rss_bytes": 387121152,
+      "exported": true
+    },
+    {
+      "module": "CacheLive.lean",
+      "cpu_seconds": 0.31887,
+      "max_rss_bytes": 283639808,
+      "exported": true
+    },
+    {
+      "module": "Visibility.lean",
+      "cpu_seconds": 0.283011,
+      "max_rss_bytes": 291209216,
+      "exported": true
+    }
+  ]
+}

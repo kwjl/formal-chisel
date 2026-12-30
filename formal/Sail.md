@@ -43,6 +43,10 @@ to arbitrary execution of the whole tile.
 
 | Result | What Lean derives | What remains open |
 | --- | --- | --- |
+| [Rocket progress](../cold/sail/RocketProgress.md) | A serviced region of k supported words reaches k retirements with Sail register agreement by physical clock 5k + 3. | General instruction supply, resource stalls, traps and other instructions. |
+| [DCache stage two](../cold/sail/AtomStage.md) | Both tiles derive LR and SC control, SC result and B-ready exclusion from their translated cones. | Mapping arbitrary retirements to accepted physical requests. |
+| [BOOM reservation history](../cold/sail/ReservationNet.md) | Linked grants, probes, tag comparisons and counters imply write exclusion. Local byte transfer rules give one order for all stream prefixes with finite predecessors and Sail AMO, LR and SC actions. | Serialization, rank and operand origin, hit routing, LR/SC slots and implementing the byte transfer rules across all writers. |
+| [External progress](../cold/sail/ExternalProgress.md) | With fair service the AXI rings complete and manager slots become free under the client contract. The BOOM reservation gate and both B FIFOs eventually admit probes under recurring prober availability. A translated controller read can wait forever without R. | Deriving service from a concrete RAM and clients, core admission and software progress. |
 | [Coupled Rocket pipeline](../cold/sail/Coupled.md) | The translated frontend, decode, execution and redirect loop refines the 28-operation program at every finite prefix. | Core reset, supported I-cache image, side controls and absence of conflicting writes. |
 | [Atomic actions](../cold/sail/SailAtom.md) | Sail executes nine AMOs at both widths, LR and SC under explicit port conditions. The three observed atomic words pass the generated decoder. A parameterized match hook uses the history at each SC. | Whole-core register and permission invariants, arbitrary translation and fault behavior. |
 | [Reservations](../cold/sail/AtomTrace.md) | On accepted pin histories every successful SC has a live same-line LR within the counter lifetime. In four simulations the global reservation and hardware decision agree at both SC instructions. | Observation mapping for arbitrary schedules, all conflicting probes and progress. |
@@ -178,7 +182,7 @@ with one another and with their respective Sail executions.
 agreement from the two replay proofs at any common retirement count.
 It requires both logs to pass their own ISA checks, with ordinary
 memory routing for the shared Sail state. The combined regression audits
-817 declarations for unfinished proofs. This still relies on the Sail
+911 declarations for unfinished proofs. This still relies on the Sail
 platform declarations, native evaluation and bit-vector certificates
 reported by the audit.
 

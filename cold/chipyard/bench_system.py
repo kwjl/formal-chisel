@@ -13,9 +13,17 @@ import tempfile
 import time
 from pathlib import Path
 
-from build import lean, publish
 from build_usage import measure, summarize
-from native_system import BOOM_PROOFS, CACHE_PROOFS, FABRIC_PROOFS, ROOT, lean_workers, verified_build
+from native_system import (
+    BOOM_PROOFS,
+    CACHE_PROOFS,
+    FABRIC_PROOFS,
+    ROOT,
+    lean_workers,
+    verified_build,
+)
+
+from build import lean, module_mode, publish
 
 sys.path.insert(0, str(ROOT / "cold"))
 import prepare
@@ -184,7 +192,7 @@ def compare(args, archive):
         medians = {k: statistics.median(v) for k, v in times.items()}
         report = {"design": "64 Large BOOM v4 tiles on the native platform", "sha256": digest,
                   "resources": dict(summarize(usage), lean_module_workers=lean_workers(),
-                                    lean_num_threads=os.getenv("LEAN_NUM_THREADS")),
+                                    lean_num_threads=os.getenv("LEAN_NUM_THREADS"), lean_modules=module_mode()),
                   "seconds": times, "median_seconds": medians,
                   "speedup": medians["scala"] / medians["native"],
                   "target_seconds_100x": medians["scala"] / 100,

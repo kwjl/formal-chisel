@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -59,9 +60,33 @@ _ASYNC_MODULES = frozenset(name + ".lean" for name in (
 ))
 
 
+def module_mode():
+    value = os.getenv("FC_LEAN_MODULES", "0")
+    if value not in ("0", "1"):
+        raise ValueError("FC_LEAN_MODULES must be 0 or 1")
+    return value == "1"
+
+
+def module_source(code):
+    """Expose generated definitions for unfolding without importing private proof data."""
+    header = re.match(r"(?:import [\w.]+(?:\n|$))+", code)
+    if not header:
+        raise ValueError("Expected a generated Lean import header")
+    imports = "".join("public " + line + "\n" for line in header[0].splitlines())
+    # The shared templates also target 4.19. Only the unused-simp-argument
+    # lint differs between these releases. Tactic and kernel errors are fatal.
+    return ("module\n" + imports + "@[expose] public section\n"
+            "set_option linter.unusedSimpArgs false\n" + code[header.end():])
+
+
 def lean(out, filename, code, *, module=False, export=True):
-    binary = ROOT / ".tools/lean/bin/lean"
-    lean = os.getenv("LEAN") or (str(binary) if binary.exists() else "lean")
+    modern = (module or filename == "Platform.lean") and module_mode()
+    binary = ROOT / (".tools/sail/lean/bin/lean" if modern else ".tools/lean/bin/lean")
+    if modern:
+        code = module_source(code)
+        if not (os.getenv("LEAN") or binary.is_file()):
+            raise FileNotFoundError("FC_LEAN_MODULES=1 requires Lean 4.29 from cold/sail/setup.sh --lean")
+    lean = os.getenv("LEAN") or (str(binary) if binary.is_file() else "lean")
     path = out / filename
     path.write_text(code)
     command = [lean, "-DwarningAsError=true"]
@@ -74,11 +99,11 @@ def lean(out, filename, code, *, module=False, export=True):
         elab_async = "true" if filename in _ASYNC_MODULES else "false"
     if elab_async != "auto":
         command.append("-DElab.async=" + elab_async)
-    env = None
+    env = dict(os.environ, LEAN_ABORT_ON_PANIC="1") if modern else None
     if module:
         # Each proof graph gets a new, initially empty module path. Never
         # import compiled declarations from another system or earlier run.
-        env = dict(os.environ, LEAN_PATH=str(out.resolve()))
+        env = dict(os.environ, LEAN_PATH=str(out.resolve()), LEAN_ABORT_ON_PANIC="1")
         # Closed subterms of SAT certificates are single-use. Avoid emitting
         # helper declarations for each one. Keep kernel and tactic checks on.
         command.append("-Dcompiler.extract_closed=false")
@@ -127,9 +152,11 @@ def publish(out, dest, core, n, top, mode):
         raise ValueError(f"Invalid file list for {top}")
     if not mode.startswith("generator-"):
         (out / licensing.BUNDLE).write_bytes(licensing.bundle([core], extra=licensing.supplied()))
-    manifest = dict(builder="formal-chisel/chipyard", core=core, harts=n, top=top,
-                    mode=mode, rtl=files, lean=sorted(f.name for f in out.glob("*.lean")),
-                    sha256={})
+    manifest = {
+        "builder": "formal-chisel/chipyard", "core": core, "harts": n, "top": top,
+        "mode": mode, "rtl": files, "lean": sorted(f.name for f in out.glob("*.lean")),
+        "sha256": {},
+    }
     for f in sorted(out.iterdir()):
         if f.is_file():
             with f.open("rb") as data:

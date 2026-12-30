@@ -3,6 +3,30 @@
 import re
 
 
+def product_source(path):
+    """Undo only the generated module header for Sail's legacy import graph."""
+    from build import module_source
+
+    src = path.read_text()
+    if not src.startswith("module\n"):
+        return src
+    match = re.match(r"module\n((?:public import [\w.]+\n)+)", src)
+    if match:
+        imports = match[1].replace("public import ", "import ")
+        header = module_source(imports)
+        if src.startswith(header):
+            return imports + src[len(header):]
+    raise ValueError(f"unexpected generated Lean module header in {path}")
+
+
+def import_copy(path, out):
+    # In particular Load must be able to import the non-module RVFI
+    # that setup.sh checks from formal/. Leave manifest inputs untouched.
+    dest = out / path.name
+    dest.write_text(product_source(path))
+    return dest
+
+
 def refill_modules(product, out):
     """Return the import copies and corresponding original manifest inputs.
 
@@ -21,7 +45,7 @@ def refill_modules(product, out):
             return
         seen.add(name)
         path = product / f"{name}.lean"
-        src = path.read_text()
+        src = product_source(path)
 
         def renamed(match):
             dep = match[1]
@@ -34,7 +58,7 @@ def refill_modules(product, out):
         # The Window field meta is a keyword in Lean 4.29. Quoting
         # preserves its name in the definition and structure literal.
         if name in ("Hazard", "ProbeClock"):
-            src = re.sub(r"\bmeta\b", "«meta»", src)
+            src = re.sub(r"(?<!«)\bmeta\b(?!»)", "«meta»", src)
         # Lean 4.29 flags some simp arguments used in the product's
         # Lean 4.19 proofs. Only suppress that cross-version lint.
         src = re.sub(
@@ -49,6 +73,6 @@ def refill_modules(product, out):
         modules.append(dest)
         sources.append(path)
 
-    for root in ("Coherence", "Transit", "Refill", "Global", "Eviction"):
+    for root in ("Coherence", "Transit", "Refill", "Global", "Eviction", "MemoryRTL"):
         add(root)
     return modules, sources

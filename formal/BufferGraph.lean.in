@@ -7,7 +7,7 @@ set_option maxHeartbeats 3500000
 
 -- Slang lowers Memory[0:1] to a descending packed memory, with logical
 -- address zero in the high half. Reads observe both words before writes.
-private def write (w : Nat) (we wa : BitVec 1) (data hi lo : BitVec w) (mem : BitVec (w+w)) :=
+def write (w : Nat) (we wa : BitVec 1) (data hi lo : BitVec w) (mem : BitVec (w+w)) :=
   if we = 0 then mem else if wa = 0 then data ++ lo else hi ++ data
 
 def packed (w : Nat) (enq deq full : BitVec 1) (mem : BitVec (w+w))
@@ -91,9 +91,8 @@ private theorem bitSlice {w : Nat} (x : BitVec w) (i : Nat) :
 
 private theorem joinSlices {w i j l k : Nat} {x : BitVec w} (h : i = j + k) :
     x.extractLsb' i l ++ x.extractLsb' j k = x.extractLsb' j (l + k) := by
-  rw [BitVec.extractLsb'_append_extractLsb'_eq_extractLsb' h]
-  ext u hu
-  simp [BitVec.getElem_extractLsb']
+  rw [BitVec.extractLsb'_append_extractLsb'_eq_extractLsb' h] <;>
+    ext u hu <;> simp [BitVec.getElem_extractLsb']
 
 @logic@
 

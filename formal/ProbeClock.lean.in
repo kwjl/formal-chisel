@@ -169,7 +169,7 @@ theorem closed {l n} (q : Sampling c l) (le : l ≤ n+1) (rd : Open c n) :
   have final : l + (k+1) = e := by unfold k; omega
   let w : Hazard.Window a (c.row l) (c.row e) := {
     n := k, frames := fun t => c.frame (l+t), p := fun t => c.p (l+t)
-    i := fun t => c.pi (l+t), meta := fun t => c.row (l+t)
+    i := fun t => c.pi (l+t), «meta» := fun t => c.row (l+t)
     r := q.r, wb := q.w, m := q.m, addr := q.addr, capN := q.capN
     lookup := q.ok, stage := q.stage
     first := (c.probe l).trans (congrArg (Probe.pStep (c.p l)) q.lookup)

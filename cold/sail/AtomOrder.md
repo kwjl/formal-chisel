@@ -14,6 +14,12 @@ The Lean criteria are sufficient for a restricted class of finite
 histories. The proof does not generate an order for every possible RTL
 execution or enumerate every order allowed by RVWMO.
 
+The [BOOM clock induction](ReservationNet.md) derives a sequence of
+accepted orders from a serialized S2 stream, grant and tag observations
+and local byte transfers. It fixes the predecessors of each event
+through all future clocks. The [external progress proof](ExternalProgress.md)
+gives a separate condition on AXI service.
+
 ## Event and byte semantics
 
 [AtomOrder](AtomOrder.lean) records the hart, retirement rank, clock,

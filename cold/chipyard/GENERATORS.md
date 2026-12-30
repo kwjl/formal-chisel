@@ -538,6 +538,56 @@ so subtracting wall medians does not measure proof cost in isolation.
 
 ### Matched native revision check
 
+#### Lean 4.29 module mode
+
+Run `cold/sail/setup.sh --lean` once. Leave `LEAN` unset to select the
+pinned binaries. Set `FC_LEAN_MODULES=1` for system builds to use Lean
+4.29 modules for the generated proof graph and platform. The default
+mode remains compatible with the standalone 4.19 toolchain. Setting
+`LEAN` explicitly overrides the compiler selection.
+
+The [proof driver](build.py) inserts the module header, re-exports imports
+and makes definitions available for downstream unfolding. Consumers can
+import a public interface without loading private proof data. Generated
+sources disable the 4.29 unused-simp-argument lint for compatibility with
+4.19. Warnings otherwise remain errors. A panic aborts the module job.
+SAT checks and kernel checking still run. Every proof job starts from
+fresh RTL in both modes. Auxiliary Lean files stay in the temporary
+directory. The product contains the exact Lean sources checked.
+
+The [Sail import bridge](../../tests/sail_boom_refill.py) validates the
+module header before restoring the legacy imports in scratch copies.
+It checks digests on the original product files. In a local cross-check
+of BOOM-64 built in both modes, applying the header transformation to
+each default source reproduced all 67 optimized sources byte for byte.
+
+The [two-checkout comparison](../../benchmarks/native-revision-progress.json)
+ran the previous revision, current twice and previous again. Both used
+independent release builds, the same archive bytes, identical hardware,
+the same 67 proof filenames and eight single-threaded Lean workers.
+Each product digest matched its own three-pair report. The header and
+cross-version template edits change the proof digest between revisions.
+The measurement combines the compiler upgrade and module change.
+
+| Native version | Wall seconds in run order | Median wall s | Median CPU s | Median peak RSS GiB |
+| --- | --- | ---: | ---: | ---: |
+| `37cf0bb` | 16.467, 15.661 | 16.064 | 119.89 | 3.473 |
+| Lean 4.29 modules | 12.019, 12.288 | 12.154 | 88.36 | 3.374 |
+
+The native median changed by -24.3% in wall time,
+-26.3% in CPU seconds and -2.8% in peak RSS.
+Two builds per revision give a short comparison on one host.
+
+```sh
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 python3 cold/chipyard/bench_revision.py \
+  --baseline /path/to/separate/checkout --label 37cf0bb \
+  --baseline-report benchmarks/generators-atomics.json \
+  --current-report benchmarks/generators-progress.json \
+  --out build/chipyard/revisions.json
+```
+
+#### Earlier proof scheduler measurements
+
 The [proof scheduler](native_system.py) records the imports of each
 generated source once. While CIRCT is still producing sources, every
 completed module exports an object for possible later imports. Once
@@ -579,12 +629,41 @@ FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 python3 cold/chipyard/bench_revision.py \
 
 #### CPU cost of product verification
 
+The [instrumented Lean 4.29 run](../../benchmarks/lean-cpu-progress.json)
+attributed **68.04 of 89.55 CPU seconds (76.0%)** to Lean and its
+children. The five largest modules were `Memory`, `LoadMiss`, `Match`,
+`Permission` and `Replay`, totaling 11.13 CPU seconds. At the measured
+Scala baseline, the entire product budget for 10× CPU efficiency is
+18.93 CPU seconds. The largest single Lean process, `LoadMiss`, reached
+482,787,328 bytes of RSS, above the whole-build target of 399,671,296
+bytes. Changing the worker count alone cannot address that individual
+peak in this run. A [second profile](../../benchmarks/lean-cpu-progress-repeat.json)
+under concurrent load measured 76.22 of 99.19 CPU seconds (76.8%) in
+Lean. Its largest process was also `LoadMiss` at 484,048,896 bytes.
+
+Run the [profiler](profile_lean.py) after the cold comparison. It reads
+the mode, worker count and thread count from the report. It checks the
+generator and product digests and requires exactly one record per proof
+listed in the manifest. Each worker uses `wait4` for user plus system
+CPU seconds, including waited children. This separate reuse build has
+extra wrapper launches and concurrent host load. The per-process maximum
+RSS figures occur at different times and must not be summed.
+
+```sh
+python3 cold/chipyard/profile_lean.py \
+  --reference benchmarks/generators-progress.json \
+  --archive build/generators/chipyard.fcgen \
+  --out build/chipyard/lean-cpu.json
+```
+
+#### Previous Lean 4.19 profile
+
 A separate [per-module profile](../../benchmarks/lean-cpu-atomics.json)
 of one archive reuse run attributed **93.31 of 113.48 CPU seconds
 (82.2%)** to the 67 Lean processes. The five largest were `Memory`,
 `Replay`, `Permission`, `Match` and `LoadMiss`. Together they accounted
 for 16.16 CPU seconds. Even the full CPU budget for 10× efficiency
-at the measured Scala median is just 21.87 seconds. Cutting only
+at that earlier Scala median was 21.87 seconds. Cutting only
 generator compilation or CIRCT passes cannot close this gap while
 the same proof work remains.
 
@@ -595,37 +674,8 @@ digest matched. The `exported` flag records whether Lean received `-o`.
 The standalone platform proof already omitted that option. The other
 five omitted outputs are the leaves listed above.
 
-To repeat the measurement on macOS, select an executable wrapper with
-`LEAN`, give it a fresh log directory in `PROFILE` and run
-`fc elaborate` with the first cold archive, the same BOOM-64 spec,
-eight workers and one Lean thread. The wrapper below inherits the
-build's working directory, environment and proof flags. Use the same
-`os.wait4` procedure for the outer `fc` process. Check the list against
-the product manifest and compare the verified digest before summing
-the per-module CPU seconds. The per-process maximum RSS values occur
-at different times and cannot be summed to obtain peak memory.
-
-```python
-#!/usr/bin/env python3
-import json
-import os
-from pathlib import Path
-import sys
-
-argv = [str(Path.cwd() / ".tools/lean/bin/lean"), *sys.argv[1:]]
-pid = os.posix_spawn(argv[0], argv, os.environ)
-_, status, usage = os.wait4(pid, 0)
-if status:
-    sys.exit(os.waitstatus_to_exitcode(status))
-name = Path(argv[-1]).stem
-record = {
-    "module": name,
-    "cpu_seconds": usage.ru_utime + usage.ru_stime,
-    "max_rss_bytes": usage.ru_maxrss,
-    "exported": "-o" in argv,
-}
-(Path(os.environ["PROFILE"]) / (name + ".json")).write_text(json.dumps(record))
-```
+The profiler above also accepts a 4.19 report for its matching revision.
+It selects the previous toolchain when the module flag is absent.
 
 #### Earlier measurement of proof-only views
 
@@ -904,42 +954,42 @@ the public CLI reproduced the same digests and proof list.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The latest
-[three-pair measurement](../../benchmarks/generators-atomics.json)
-used `FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators` on
+[three-pair measurement](../../benchmarks/generators-progress.json)
+used `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators` on
 an Apple M4 Pro. All nine products matched on hardware and all
 67 Lean files. All cold native archives matched. Times below are wall
 seconds. The proofs in `make verify-sail` and simulations are separate.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 15.508 | 40.141 | 14.163 |
-| 2 | 15.103 | 40.458 | 14.306 |
-| 3 | 14.968 | 40.619 | 14.878 |
-| Median | **15.103** | **40.458** | **14.306** |
+| 1 | 12.158 | 38.218 | 11.705 |
+| 2 | 12.010 | 38.740 | 11.755 |
+| 3 | 11.959 | 38.479 | 11.812 |
+| Median | **12.010** | **38.479** | **11.755** |
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 15.103 | 40.458 | 14.306 | 2.679× |
-| CPU seconds | 117.45 | 218.65 | 115.41 | 1.862× |
-| Mean busy cores | 7.78 | 5.40 | 7.92 | — |
-| Peak RSS in GiB | 3.510 | 3.926 | 3.509 | 1.118× |
-| Peak macOS footprint in GiB | 1.584 | 3.885 | 1.586 | 2.452× |
-| RSS integral in GiB·s | 36.45 | 75.31 | 35.02 | 2.066× |
+| Wall seconds | 12.010 | 38.479 | 11.755 | 3.204× |
+| CPU seconds | 86.37 | 189.34 | 86.37 | 2.192× |
+| Mean busy cores | 7.19 | 4.92 | 7.36 | — |
+| Peak RSS in GiB | 3.309 | 3.722 | 3.364 | 1.125× |
+| Peak macOS footprint in GiB | 1.722 | 3.681 | 1.747 | 2.137× |
+| RSS integral in GiB·s | 24.84 | 65.18 | 24.61 | 2.623× |
 
-At these Scala medians, the three native budgets are **0.405 s**
-wall, **21.87 CPU seconds** and **0.393 GiB** peak RSS.
+At these Scala medians, the three native budgets are **0.385 s**
+wall, **18.93 CPU seconds** and **0.372 GiB** peak RSS.
 The native path missed all three. Both paths verify the same design and
-proof set. The previous [three-pair test](../../benchmarks/generators-rvwmo.json)
-used the same workers. Its medians were 16.405 s native, 43.358 s Scala
-and 15.989 s reuse. The
+proof set. The previous [three-pair test](../../benchmarks/generators-atomics.json)
+used the same workers. Its medians were 15.103 s native, 40.458 s Scala
+and 14.306 s reuse. The
 [interleaved test](#matched-native-revision-check) compares versions
 on the same host in one session.
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.170 s. Extraction took 0.062 s. The median product step took
-  14.815 s. These medians are independent and exclude worker startup.
+  step took 0.176 s. Extraction took 0.059 s. The median product step took
+  11.711 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -949,8 +999,8 @@ on the same host in one session.
   product. All three cold archives must be byte-identical. No output from a
   previous elaboration is an input to the next product.
 
-Archive compilation took 1.1% of median cold native time.
-Generator reuse took 35.4 times the entire 100× time budget.
+Archive compilation took 1.5% of median cold native time.
+Generator reuse took 30.5 times the entire 100× time budget.
 The largest measured phase combines elaboration, lowering, verification
 and publication. Its timing alone cannot isolate the cost of Lean.
 The [translation and FIFO proof changes](../direct/README.md#typed-slices-and-batched-views)

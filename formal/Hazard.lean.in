@@ -63,7 +63,7 @@ structure Window (a : Address) (row old : Row) where
   frames : Nat → Frame
   p : Nat → PState
   i : Nat → PInputs
-  meta : Nat → Row
+  «meta» : Nat → Row
   r : BitVec 8
   wb : BitVec 8
   m : BitVec 8
@@ -85,11 +85,11 @@ structure Window (a : Address) (row old : Row) where
   stageReady : ∀ t, t ≤ n → (frames (t+1)).prevReady = (pOut (p t) (i t)).io_req_ready
   advance : ∀ t, t ≤ n → ∀ j, (frames (t+1)).x j = hStep ((frames t).x j) ((frames t).d j)
   beats : ∀ t, t ≤ n → ∀ j, Grant ((frames t).x j) ((frames t).d j)
-  initialRow : meta 0 = row
-  finalRow : meta (n+1) = old
-  update : ∀ t, t ≤ n → meta (t+1) = Private.update ((frames t).event (p t) (i t)) a (meta t)
+  initialRow : «meta» 0 = row
+  finalRow : «meta» (n+1) = old
+  update : ∀ t, t ≤ n → «meta» (t+1) = Private.update ((frames t).event (p t) (i t)) a («meta» t)
   accept : ∀ t, t ≤ n+1 → (i t).io_meta_write_ready =
-    (port ((frames t).event (p t) (i t)) a (meta t)).2.2.1
+    (port ((frames t).event (p t) (i t)) a («meta» t)).2.2.1
 
 variable {a : Address} {row old : Row} (w : Window a row old)
 def Window.initial := (w.frames 0).x
@@ -228,7 +228,7 @@ theorem conflict (t : Nat) (lt : t ≤ w.n+1) :
 
 include w in
 theorem no_install : UntilInstall a row old := by
-  have later (t : Nat) (lt : t ≤ w.n+1) : UntilInstall a row (w.meta t) := by
+  have later (t : Nat) (lt : t ≤ w.n+1) : UntilInstall a row (w.«meta» t) := by
     induction t with
     | zero => rw [w.initialRow]; exact .now
     | succ t ih =>
