@@ -24,18 +24,23 @@ DRIVER = ROOT / "target/release/fc"
 SPEC = ROOT / "examples/products/boom64.yaml"
 
 
+def compile_archive(out, phases):
+    start = time.perf_counter()
+    sources = out / "sources"
+    prepare.sources(sources, native=True)
+    ready = time.perf_counter()
+    archive = out / "cold.fcgen"
+    subprocess.run([DRIVER, "compile-generator", "--sources", sources, "--top", "ChipyardSystem",
+                    "--output", archive], cwd=ROOT, check=True)
+    phases.update(prepare=ready - start, compile_generator=time.perf_counter() - ready)
+    return archive
+
+
 def generator_worker(out, mode, archive):
     """Time the actual public CLI, including its spec parser and process launches."""
     phases = {}
     if mode == "native":
-        start = time.perf_counter()
-        sources = out / "sources"
-        prepare.sources(sources, native=True)
-        ready = time.perf_counter()
-        archive = out / "cold.fcgen"
-        subprocess.run([DRIVER, "compile-generator", "--sources", sources, "--top", "ChipyardSystem",
-                        "--output", archive], cwd=ROOT, check=True)
-        phases.update(prepare=ready - start, compile_generator=time.perf_counter() - ready)
+        archive = compile_archive(out, phases)
     start = time.perf_counter()
     subprocess.run([DRIVER, "elaborate", archive, "--spec", SPEC, "--out", out / "result"],
                    cwd=ROOT, check=True)
@@ -64,17 +69,27 @@ def worker(out, scala):
     }))
 
 
-def sample(out, mode, archive=None):
+def worker_environment(out, *, scala, verify=True):
     env = os.environ.copy()
-    if mode != "scala":
+    blocked = [] if scala else ["java", "javac", "scalac", "scala", "native-image", "sbt", "firtool"]
+    if not scala:
+        env.update(JAVA_HOME=str(out / "absent"), CLASSPATH="", JDK_JAVA_OPTIONS="--fc-forbid-jvm")
+    if not verify:
+        blocked.extend(["lean", "lake"])
+        env["LEAN"] = str(out / "deny/lean")
+    if blocked:
         deny = out / "deny"
         deny.mkdir()
-        for name in ("java", "javac", "scalac", "scala", "native-image", "sbt", "firtool"):
+        for name in blocked:
             exe = deny / name
             exe.write_text('#!/bin/sh\necho "$0" >> "$FORBIDDEN"\nexit 99\n')
             exe.chmod(0o755)
-        env.update(JAVA_HOME=str(out / "absent"), CLASSPATH="", JDK_JAVA_OPTIONS="--fc-forbid-jvm",
-                   PATH=str(deny) + os.pathsep + env["PATH"], FORBIDDEN=str(out / "forbidden"))
+        env.update(PATH=str(deny) + os.pathsep + env["PATH"], FORBIDDEN=str(out / "forbidden"))
+    return env
+
+
+def sample(out, mode, archive=None):
+    env = worker_environment(out, scala=mode == "scala")
     command = [sys.executable, Path(__file__).resolve(), "--worker", mode, "--out", out]
     if archive:
         command.extend(["--archive", archive])
@@ -109,9 +124,16 @@ def system_digest(result):
     if proofs != sorted(info["lean"]) or not required <= set(proofs):
         raise RuntimeError("Incomplete Lean proof set or mismatch with platform manifest")
     proofs.remove("Platform.lean")  # Preserve the original digest order.
+    return digest_files(result, info, [*hardware_files(info), "Platform.lean", *proofs])
+
+
+def hardware_files(info):
+    return [*info["rtl"], "filelist.f", "bootrom.bin", "fabric.json", "system.dtb", "system.dts"]
+
+
+def digest_files(result, info, names):
     fingerprint = hashlib.sha256()
-    for name in [*info["rtl"], "filelist.f", "bootrom.bin", "fabric.json", "system.dtb",
-                 "system.dts", "Platform.lean", *proofs]:
+    for name in names:
         value = hashlib.sha256((result / name).read_bytes())
         if value.hexdigest() != info["sha256"][name]:
             raise RuntimeError("Manifest does not match " + name)

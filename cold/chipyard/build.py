@@ -54,6 +54,13 @@ def lean(out, filename, code, *, module=False):
     path = out / filename
     path.write_text(code)
     command = [lean, "-DwarningAsError=true"]
+    # Control theorem scheduling within one Lean process independently of
+    # the number of proof modules running at once.
+    elab_async = os.getenv("FC_LEAN_ELAB_ASYNC")
+    if elab_async is not None:
+        if elab_async not in ("true", "false"):
+            raise ValueError("FC_LEAN_ELAB_ASYNC must be true or false")
+        command.append("-DElab.async=" + elab_async)
     env = None
     if module:
         # Each proof graph gets a new, initially empty module path. Never

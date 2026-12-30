@@ -1,0 +1,119 @@
+{
+  "spec": "examples/products/boom64.yaml",
+  "spec_sha256": "2e35826a3538fae9cbcb57556c9ad7a9f4860dcd672f3e68de92600800e32e5e",
+  "sha256": {
+    "hardware": "05ce8ebe83fd2b54526601495444012bcbbd21dcde46e07418f7ef39606ac65e",
+    "archive": "5e8c17c0d3c1637fa7939a022858e95dfdaba0e591a85999b98ccea78c6676f1",
+    "cde": "11d788805bbe87a9b14d1eaef86ce4cc87eaec3af1ce8b165de68ed9ec56dab8",
+    "verified": "f2470606b8e9ecd7861a89969831a7580dfaefe5a8c7edccf7eef738a91bd6c2"
+  },
+  "lean_module_workers": 8,
+  "lean_num_threads": "2",
+  "method": "Native verified benchmark worker, Elab.async toggled for every Lean process in ABBA order. Same jobs and thread limits. See cold-matrix.json for metrics, machine and proof list.",
+  "runs": [
+    {
+      "elab_async": true,
+      "lean_calls": 67,
+      "usage": {
+        "wall_seconds": 19.0965073749976,
+        "user_seconds": 154.153027,
+        "system_seconds": 11.810254,
+        "cpu_seconds": 165.963281,
+        "mean_cores": 8.690766208761818,
+        "peak_rss_bytes": 4282613760,
+        "rss_bytes_at_peak_by_executable": {
+          "lean": 2754461696,
+          "python3.11": 1093812224,
+          "fc": 3162112,
+          "exiting": 431177728
+        },
+        "rss_byte_seconds": 54359818894.84012,
+        "samples": 777,
+        "peak_footprint_bytes": 2041116488
+      },
+      "phases": {
+        "prepare": 0.07188254200445954,
+        "compile_generator": 0.08581845799926668,
+        "elaborate_lower_verify_publish": 18.890510084005655
+      }
+    },
+    {
+      "elab_async": false,
+      "lean_calls": 67,
+      "usage": {
+        "wall_seconds": 19.76548066700343,
+        "user_seconds": 131.764805,
+        "system_seconds": 9.334121,
+        "cpu_seconds": 141.098926,
+        "mean_cores": 7.138653917764373,
+        "peak_rss_bytes": 4138696704,
+        "rss_bytes_at_peak_by_executable": {
+          "lean": 2745483264,
+          "python3.11": 1045692416,
+          "fc": 3129344,
+          "exiting": 344391680
+        },
+        "rss_byte_seconds": 51809343081.38846,
+        "samples": 811,
+        "peak_footprint_bytes": 1900032112
+      },
+      "phases": {
+        "prepare": 0.06649749999633059,
+        "compile_generator": 0.08634824999899138,
+        "elaborate_lower_verify_publish": 19.562762999994447
+      }
+    },
+    {
+      "elab_async": false,
+      "lean_calls": 67,
+      "usage": {
+        "wall_seconds": 19.887068374999217,
+        "user_seconds": 132.689891,
+        "system_seconds": 9.362105,
+        "cpu_seconds": 142.05199599999997,
+        "mean_cores": 7.142932951272943,
+        "peak_rss_bytes": 4203937792,
+        "rss_bytes_at_peak_by_executable": {
+          "cadical": 9764864,
+          "lean": 2377842688,
+          "python3.11": 1071923200,
+          "fc": 3129344,
+          "exiting": 741277696
+        },
+        "rss_byte_seconds": 51829900120.89479,
+        "samples": 813,
+        "peak_footprint_bytes": 1955443208
+      },
+      "phases": {
+        "prepare": 0.06829491700045764,
+        "compile_generator": 0.08105087500007357,
+        "elaborate_lower_verify_publish": 19.687509416995454
+      }
+    },
+    {
+      "elab_async": true,
+      "lean_calls": 67,
+      "usage": {
+        "wall_seconds": 20.698164375004126,
+        "user_seconds": 165.685657,
+        "system_seconds": 12.490757,
+        "cpu_seconds": 178.176414,
+        "mean_cores": 8.608319596455253,
+        "peak_rss_bytes": 4277829632,
+        "rss_bytes_at_peak_by_executable": {
+          "lean": 3219046400,
+          "python3.11": 1055637504,
+          "fc": 3145728
+        },
+        "rss_byte_seconds": 59233730807.699554,
+        "samples": 832,
+        "peak_footprint_bytes": 1994802496
+      },
+      "phases": {
+        "prepare": 0.07093629200244322,
+        "compile_generator": 0.08547833299962804,
+        "elaborate_lower_verify_publish": 20.490166375006083
+      }
+    }
+  ]
+}

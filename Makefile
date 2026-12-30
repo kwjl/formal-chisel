@@ -60,7 +60,7 @@ upstream-sources: .tools/upstream/.inputs
 
 hybrid-tools: cold-tools upstream-sources
 
-.PHONY: generators generator-products verify-generators boot-generators bench-generators
+.PHONY: generators generator-products verify-generators boot-generators bench-generators bench-cold-matrix
 generators: hybrid-tools
 	$(FC) compile-generator --top RotatingXor --sources examples/RotatingXor.scala examples/Lane.scala --output build/generators/rotate.fcgen
 	$(FC) compile-generator --top BoomRAS --sources .tools/upstream/boom/src/main/scala/v4/ifu/bpd/ras.scala --output build/generators/ras.fcgen
@@ -127,6 +127,7 @@ verify-fabric-proofs: direct-tools native-tools
 	python3 tests/comb_lean.py
 	python3 tests/test_fabric_verification.py
 	python3 tests/test_bench_system.py
+	python3 tests/test_bench_matrix.py
 	python3 tests/test_build_usage.py
 	python3 tests/atomic_proof.py
 	python3 tests/axi_proof_rtl.py
@@ -175,6 +176,11 @@ boot-generators: hybrid-tools
 
 bench-generators: hybrid-tools
 	python3 cold/chipyard/bench_system.py --generator --runs 3 --out build/chipyard/bench-generators.json
+
+bench-cold-matrix: hybrid-tools
+	python3 cold/prepare.py --fetch-only
+	FC_LEAN_JOBS="$${FC_LEAN_JOBS:-8}" LEAN_NUM_THREADS="$${LEAN_NUM_THREADS:-2}" \
+	    uv run --script cold/chipyard/bench_matrix.py --rounds 4 --out build/chipyard/bench-matrix.json
 
 hybrid: hybrid-tools
 	$(FC) cold --frontend hybrid --out build/hybrid64

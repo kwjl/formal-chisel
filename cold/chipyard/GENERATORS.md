@@ -451,6 +451,122 @@ their own JVM. Run `make scala-tools` to provision the reference.
 
 ## Measuring cold compilation and generator reuse
 
+### Comparing generation and verification
+
+Use `make bench-cold-matrix` for the three comparisons on
+[64 Large BOOM v4 harts](../../examples/products/boom64.yaml).
+The [driver](bench_matrix.py) needs the native tools, Lean 4, a JDK and
+`uv` for the pinned YAML reader. The Make target provisions dependencies
+with `python3 cold/prepare.py --fetch-only` before timing. The report goes to
+`build/chipyard/bench-matrix.json`. To repeat offline after provisioning,
+run the following from the repository root.
+
+```sh
+FC_LEAN_JOBS=8 LEAN_NUM_THREADS=2 uv run --offline --script cold/chipyard/bench_matrix.py \
+    --rounds 4 --out build/chipyard/bench-matrix.json
+```
+
+Each round builds four fresh products. The generation comparison uses
+the two builds without Lean. The verified comparison uses both Lean
+builds. The replacement comparison uses the same verified native and
+unverified Scala samples. This avoids repeating the two shared builds.
+Each mode occupies each position once over four rounds, with every
+ordered pair of adjacent modes occurring once within the rounds.
+The driver calculates ratios of medians and tests the 100× wall time,
+10× CPU time and 10× peak RSS goals separately for each comparison.
+
+* All runs extract sources, compile the generator, elaborate, lower
+  through direct CIRCT, link the native platform, check the full linked
+  SystemVerilog and publish inside a fresh temporary directory. Compiler
+  installation, the separate Sail suite and simulation are excluded.
+  Operating system file caches remain warm.
+* Scala rebuilds the macros, classes and driver with `--force` in a
+  private directory. Scala Chisel generates the CPU tile. The reference
+  shares the native platform and CIRCT backend with the JVM-free build.
+* Native recompiles the generator archive on every run. The verified
+  path uses public `fc elaborate`. The generation-only worker reads the
+  same specification with PyYAML, runs the internal product builder and
+  discards its result after hashing. Public product verification stays
+  mandatory. The generation-only workers block Lean launches through
+  `LEAN` and `PATH` and reject products containing Lean files.
+* The comparison stops on any mismatch in ordered RTL bytes, file list,
+  boot ROM, fabric JSON, DTS or DTB. All native archives and native CDE
+  outputs must agree. Both verified paths must reproduce the same full
+  digest including all 67 Lean sources. No pre-elaborated FIRRTL,
+  previously compiled archive or previous proof result enters a run.
+
+Both verified paths use eight concurrent Lean module workers with
+`LEAN_NUM_THREADS=2`. Pilot runs with seven, eight and nine workers
+produced matching verified digests. Elapsed times varied across repeats,
+so these trials do not establish an optimal worker count.
+
+The [recorded run](../../benchmarks/cold-matrix.json) on an Apple M4 Pro
+used the hardware and verification sources at `3be3244`. All 16 products
+matched on hardware. The eight verified products matched the complete
+digest from the [earlier verified benchmark](../../benchmarks/generators-retirement.json).
+This run uses a different schedule and worker settings. Background load
+varied over the run. The time column lists every observation in round
+order. All remaining columns show medians.
+
+| Build | Wall seconds by round | Wall s | CPU s | Busy cores | Peak RSS GiB | Peak footprint GiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| JVM-free | 4.16, 4.22, 3.29, 3.29 | 3.725 | 8.58 | 2.30 | 0.763 | 0.717 |
+| Scala | 40.26, 42.57, 32.32, 32.28 | 36.291 | 126.30 | 3.54 | 3.452 | 3.392 |
+| JVM-free + Lean | 17.97, 29.91, 31.42, 15.66 | 23.940 | 193.37 | 8.18 | 3.972 | 1.862 |
+| Scala + Lean | 49.43, 74.31, 53.46, 44.02 | 51.446 | 290.93 | 5.65 | 3.760 | 3.696 |
+
+| Timed JVM-free path | Scala baseline | Speed | CPU efficiency | Peak RSS efficiency |
+| --- | --- | ---: | ---: | ---: |
+| JVM-free | Scala | 9.74× | 14.72× | 4.53× |
+| JVM-free + Lean | Scala + Lean | 2.15× | 1.50× | 0.947× |
+| JVM-free + Lean | Scala | 1.52× | 0.653× | 0.869× |
+
+Each factor divides the Scala median by the JVM-free median. CPU time
+counts user and system time for the build and its waited descendants.
+Busy cores equal CPU time divided by wall time for each run. Peak RSS
+sums the process group at each sample, which can count shared pages
+more than once. The separate macOS footprint column is informative.
+Sampling every 20 ms can miss short peaks.
+
+Against Scala without Lean the target budgets for a verified JVM-free
+build are **0.363 wall seconds**,
+**12.63 CPU seconds** and **0.345 GiB peak RSS**.
+Even the measured JVM-free generation-only path takes
+10.3 times the entire 100× wall budget. Its process-group RSS
+is 2.2 times the peak memory budget. At each generation-only JVM-free
+peak the linked SystemVerilog importer (`check-sv`) alone accounted for
+714–716 MiB, more than twice the 353.4 MiB budget. During verified JVM-free
+builds the Lean workers accounted for 2.65–2.98 GiB at the sampled peaks.
+The difference between wall times includes overlap and contention with
+verification.
+
+### Tuning Lean CPU usage
+
+Use `FC_LEAN_ELAB_ASYNC=false make bench-cold-matrix` to run both
+verified builds with synchronous theorem elaboration inside each Lean
+process. Independent modules still run in parallel. The setting accepts
+`true` or `false` and otherwise defaults to Lean's own scheduling when
+unset. The main four-round report above used the default.
+
+In a [separate trial](../../benchmarks/cold-matrix-lean.json) the JVM-free
+worker rebuilt from sources four times with eight workers and two Lean
+threads each. A wrapper passed `-DElab.async=true`, then `false` twice,
+then `true` to all 67 Lean invocations per build. Every hardware,
+generator, CDE and verified digest matched the main run.
+
+| Async elaboration | Wall seconds in run order | Median CPU s | Median peak RSS GiB |
+| --- | --- | ---: | ---: |
+| On | 19.097, 20.698 | 172.07 | 3.986 |
+| Off | 19.765, 19.887 | 141.58 | 3.885 |
+
+With asynchronous elaboration off, median CPU time fell by 17.7% and
+peak summed RSS by 2.5%. Median wall time changed by less than 0.1 s.
+Two observations per setting and varying host load limit this estimate.
+An additional cold build using the environment setting directly through
+the public CLI reproduced the same digests and proof list.
+
+### Earlier verified generation and archive reuse
+
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The

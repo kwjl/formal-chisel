@@ -1,0 +1,107 @@
+"""Regression checks for the four cold builds and three distinct baselines."""
+
+import hashlib
+import itertools
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cold/chipyard"))
+import bench_matrix as matrix
+
+
+class ColdMatrixTest(unittest.TestCase):
+    def test_order(self):
+        orders = [matrix.round_order(i) for i in range(4)]
+        for position in zip(*orders, strict=True):
+            self.assertCountEqual(position, matrix.MODES)
+        pairs = [pair for order in orders for pair in itertools.pairwise(order)]
+        self.assertCountEqual(pairs, itertools.permutations(matrix.MODES, 2))
+
+    def test_ratios_use_correct_baselines(self):
+        def run(cost):
+            return {"wall_seconds": cost, "cpu_seconds": 2 * cost, "peak_rss_bytes": 5 * cost}
+
+        rows = {
+            "native": [run(2), run(4)],
+            "native_lean": [run(5), run(7)],
+            "scala": [run(29), run(31)],
+            "scala_lean": [run(41), run(43)],
+        }
+        result = matrix.report(rows)["comparisons"]
+        for name, ratio in [("generation", 10), ("verified", 7), ("replacement", 5)]:
+            goals = result[name]["goals"]
+            for key in ("wall_seconds", "cpu_seconds", "peak_rss_bytes"):
+                self.assertEqual(goals[key]["scala_over_native"], ratio)
+                self.assertEqual(goals[key]["met"], ratio >= goals[key]["target_factor"])
+        rows["scala"].pop()
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            matrix.report(rows)
+
+    def test_generation_guards(self):
+        for scala in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                env = matrix.bench.worker_environment(folder, scala=scala, verify=False)
+                names = ["lean", env["LEAN"]] if scala else ["lean", "java", "scalac"]
+                for name in names:
+                    self.assertEqual(subprocess.run([name], env=env, check=False).returncode, 99)
+                self.assertEqual(len((folder / "forbidden").read_text().splitlines()), len(names))
+
+    def test_lean_scheduling(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run") as run:
+            for value in ("true", "false"):
+                with patch.dict(os.environ, FC_LEAN_ELAB_ASYNC=value):
+                    matrix.lean(Path(tmp), "Proof.lean", "import Std", module=True)
+                args = run.call_args.args[0]
+                self.assertIn("-DElab.async=" + value, args)
+                self.assertIn("-DwarningAsError=true", args)
+                self.assertIn("-Dcompiler.extract_closed=false", args)
+            with patch.dict(os.environ, FC_LEAN_ELAB_ASYNC="invalid"), self.assertRaises(ValueError):
+                matrix.lean(Path(tmp), "Proof.lean", "import Std")
+            self.assertEqual(run.call_count, 2)
+
+    def test_generation_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            out = folder / "result"
+            out.mkdir()
+            info = {"core": "boom", "harts": 64, "top": "NativeSystem",
+                    "rtl": ["BoomTile.sv"], "lean": [], "sha256": {}}
+            for name in matrix.bench.hardware_files(info):
+                data = b"BoomTile.sv\n" if name == "filelist.f" else name.encode()
+                info["sha256"][name] = hashlib.sha256(data).hexdigest()
+                (out / name).write_bytes(data)
+            (out / "manifest.json").write_text(json.dumps(info))
+            hashes, proofs = matrix.inspect(folder, "scala")
+            self.assertEqual(list(hashes), ["hardware"])
+            self.assertEqual(proofs, [])
+            with self.assertRaisesRegex(RuntimeError, "Incomplete Lean"):
+                matrix.inspect(folder, "scala_lean")
+            extra = out / "Leftover.lean"
+            extra.touch()
+            with self.assertRaisesRegex(RuntimeError, "Unexpected Lean"):
+                matrix.inspect(folder, "scala")
+            extra.unlink()
+            (out / "BoomTile.sv").write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError, "Manifest"):
+                matrix.inspect(folder, "scala")
+
+    def test_mismatch_stops_report(self):
+        def changed(out, mode):
+            return {}, {"hardware": mode}, [], {}
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(matrix, "sample", changed):
+            report = Path(tmp) / "report.json"
+            with self.assertRaisesRegex(RuntimeError, "Mismatched hardware"):
+                matrix.compare(1, report)
+            self.assertFalse(report.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -125,6 +125,27 @@ and AXI bridge references.
 
 ### Cold builds on 64 Large BOOM v4 harts
 
+Run `make bench-cold-matrix` for [three cold comparisons](cold/chipyard/GENERATORS.md#comparing-generation-and-verification).
+The [four-round report](benchmarks/cold-matrix.json) measures generation
+alone, Lean 4 verification on both paths and the cost of replacing
+Scala generation with a verified JVM-free build. The table shows the
+last comparison using medians. Higher ratios are better.
+
+| Metric | JVM-free with Lean | Scala without Lean | Scala / native | Goal |
+| --- | ---: | ---: | ---: | ---: |
+| Wall time | 23.940 s | 36.291 s | 1.516× | 100× |
+| CPU time | 193.366 s | 126.304 s | 0.653× | 10× |
+| Peak summed RSS | 3.972 GiB | 3.452 GiB | 0.869× | 10× |
+
+All 16 hardware digests matched. The eight verified builds checked the
+same 67 Lean files. Both paths use the native fabric and direct CIRCT.
+The Scala reference compiles the CPU tile from source. The verified
+JVM-free build missed all three goals against Scala without Lean.
+An [optional Lean scheduling setting](cold/chipyard/GENERATORS.md#tuning-lean-cpu-usage)
+reduced median CPU time by 17.7% in a separate four-build trial.
+
+#### Earlier comparison with Lean on both paths
+
 [Three matched pairs](benchmarks/generators-retirement.json) include
 generator compilation, lowering, linking, 67 Lean sources and publication.
 Each row compares medians per verified product. Higher ratios are better.
