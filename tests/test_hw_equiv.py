@@ -93,7 +93,9 @@ class HWEquivalenceTest(unittest.TestCase):
             b, y, r = hw_equiv._translate(self.reference, "Top", "firrtl", layout=True)
             return boom_equiv.prove_outputs(a, x, b, y, {"hw": h, "firrtl": r}, self.root, build.lean)
 
-        self.assertIn("theorem after_one_edge", compare().read_text())
+        proof = compare().read_text()
+        self.assertIn("theorem after_one_edge", proof)
+        self.assertIn("theorem trace_of_shared_reads", proof)
         # Current observations still agree. Only the next value differs.
         (self.native / "Top.sv").write_text(design.replace("<= a;", "<= ~a;"))
         run = subprocess.run

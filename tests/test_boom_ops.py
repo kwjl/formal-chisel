@@ -104,7 +104,7 @@ def twins(width=5, annotated=False, nested=False, invert=False):
             + children + module("Top", ports, body))
 
 
-def hold_pair(values, mode, width=5):
+def hold_pair(values, mode, width=5, *, reverse=False):
     """Two instances of one enabled register. An unrelated live flop keeps
     the clock and combinational path present even when both instances fold."""
     def ref(name):
@@ -127,7 +127,11 @@ def hold_pair(values, mode, width=5):
     body = (bytes([3 if reset else 2]) + blob("state") + data + ref("clock"))
     if reset:
         body += ref("other") + literal(3)
+    declaration = body
     load = ref("d") if mode != "feedback" else prim("xor", ref("state"), ref("d"))
+    if mode in ("masked", "unmasked"):
+        mask = literal(0) if mode == "masked" else ref("other")
+        load = prim("and", prim("and", mask, ref("other")), load)
     if mode == "nested":
         select = prim("mux", ref("enable"), load, ref("state"))
         body += drive(ref("state"), prim("mux", ref("other"), ref("state"), select))
@@ -136,15 +140,26 @@ def hold_pair(values, mode, width=5):
     if mode == "conflict":
         body += b"\x08" + ref("other") + word(1) + drive(ref("state"), literal(19)) + word(0)
     child = module("Hold", ports, body + drive(ref("q"), ref("state")))
+    cascade = mode == "cascade"
+    if cascade:
+        masked = prim("and", ref("other"), prim("and", ref("d"), literal(0)))
+        write = b"\x08" + ref("enable") + word(1) + drive(ref("state"), masked) + word(0)
+        producer = module("Producer", ports,
+                          declaration + write + drive(ref("q"), ref("state")))
+        child = child + producer if reverse else producer + child
     ports = common + [blob(n) + b"\1" + data for n in ("left_q", "right_q", "z")]
     body = b"\x02" + blob("live") + data + ref("clock")
     body += drive(ref("live"), prim("not", ref("d"))) + drive(ref("z"), ref("live"))
     for name, value in zip(("left", "right"), values, strict=True):
-        body += b"\x04" + blob(name) + blob("Hold")
+        kind = "Producer" if cascade and name == "left" else "Hold"
+        body += b"\x04" + blob(name) + blob(kind)
         pin = b"\x02" + ref(name)
         for n in ("clock", "enable", "other"):
             body += drive(pin + blob(n), ref(n))
         source = literal(value) if value is not None else ref("d")
+        if cascade and name == "right":
+            sibling = b"\x02" + ref("left") + blob("q")
+            source = prim("mux", ref("other"), sibling, source)
         if mode in ("or", "and"):
             source = prim(mode, source, prim("mux", ref("other"), source, source))
         if mode == "disconnected":
@@ -154,7 +169,7 @@ def hold_pair(values, mode, width=5):
         body += drive(ref(name + "_q"), pin + blob("q"))
     keep = [{"class": "firrtl.transforms.DontTouchAnnotation", "target": "~Top|Hold>state"}]
     meta = blob(json.dumps(keep if mode == "preserve" else []))
-    return b"FCB1" + blob("Top") + meta + word(2) + child + module("Top", ports, body)
+    return b"FCB1" + blob("Top") + meta + word(2 + cascade) + child + module("Top", ports, body)
 
 
 class GraphTest(unittest.TestCase):
@@ -187,13 +202,28 @@ class GraphTest(unittest.TestCase):
     def test_boolean_hold(self):
         # The LSU physical access register has one hold arm. Rename
         # registers with two hold arms retain Boolean feedback gates.
-        for mode, value in (("hold", 1), ("nested", 0), ("nested", 1)):
+        for mode, value, keep in (("hold", 0, False), ("hold", 1, False),
+                                  ("nested", 0, True), ("nested", 1, True),
+                                  ("masked", None, False), ("unmasked", None, True)):
             with self.subTest(value=value, mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp) / "boolean"
                 events = hold_pair((value, value), mode, width=1)
                 compare(root, "Top", events, sequential=True, backend="hw-graph")
-                self.assertEqual("state <=" in (root / "hw-graph/Hold.sv").read_text(),
-                                 mode == "nested")
+                self.assertEqual("state <=" in (root / "hw-graph/Hold.sv").read_text(), keep)
+
+    def test_boolean_siblings(self):
+        # A disabled producer and another requester feed the same mux, as
+        # in a TLB and page-table walker. A live requester must prevent
+        # specialization regardless of the order of module definitions.
+        for reverse in (False, True):
+            for other in (0, None):
+                with self.subTest(reverse=reverse, other=other), tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp) / "siblings"
+                    events = hold_pair((None, other), "cascade", width=1, reverse=reverse)
+                    compare(root, "Top", events, sequential=True, backend="hw-graph")
+                    self.assertNotIn("state <=", (root / "hw-graph/Producer.sv").read_text())
+                    self.assertEqual("state <=" in (root / "hw-graph/Hold.sv").read_text(),
+                                     other is None)
 
     def test_conditional_regnext(self):
         # BoomCore samples flush.bits.ftq_idx inside when(RegNext(flush.valid)).

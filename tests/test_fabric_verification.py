@@ -26,7 +26,8 @@ class VerificationTest(unittest.TestCase):
             self.started.set()
             return {name: name for name in system.FABRIC_PROOFS}
 
-        def cache_certificates(src, *, extracted):
+        def cache_certificates(src, *, extracted, shared_only=False):
+            self.assertFalse(shared_only)
             self.caches.append((src / "NativePlatform.sv").read_bytes())
             extracted("Permission.lean", "Permission.lean")
             return {name: name for name in system.cache_proofs(["rocket", "boom"])}
@@ -81,6 +82,28 @@ class VerificationTest(unittest.TestCase):
         self.assertEqual({name for name, keep in seen.items() if keep},
                          {"Slot.lean", "Directory.lean", "Memory.lean", "Network.lean"})
         self.assertEqual(result, {name: code.encode() for name, code in cases.items()})
+
+    def test_ready_work_on_critical_path_precedes_leaf(self):
+        # Monitor was previously left until all earlier leaf proofs finished.
+        # An import that is still absent must override the scheduling hint.
+        cases = {name: "import Std" for name in system.FABRIC_PROOFS}
+        cases["Composition.lean"] = "import Monitor"
+        cases["GrantOrder.lean"] = "import Composition"
+        cases["Memory.lean"] = "import GrantOrder"
+        calls = []
+
+        def check(out, name, code, **kwargs):
+            calls.append(name)
+            self.lean(out, name, code, **kwargs)
+
+        inputs = system._fabric_inputs(system.HERE, ["boom"], 8, {})
+        with patch("fabric_proof.certificates", return_value=cases), patch.dict(
+            system.os.environ, FC_LEAN_JOBS="1"
+        ):
+            system._prove_fabric(inputs, check)
+        self.assertEqual(sorted(calls), sorted(cases))
+        chain = ["Monitor.lean", "Composition.lean", "GrantOrder.lean", "Memory.lean", "MemoryRTL.lean"]
+        self.assertEqual([name for name in calls if name in chain], chain)
 
     def test_fresh_checks(self):
         system.verified_build(self.out, "mixed", 2, {}, self.lean)
@@ -186,7 +209,8 @@ class VerificationTest(unittest.TestCase):
                 started.set()
             self.lean(out, name, code)
 
-        def cache(src, *, extracted):
+        def cache(src, *, extracted, shared_only=False):
+            self.assertFalse(shared_only)
             extracted("Permission.lean", "Permission.lean")
             self.assertTrue(started.wait(5), "Lean waited for unrelated extractors")
             return {k: k for k in system.cache_proofs(["rocket", "boom"])}
@@ -195,8 +219,8 @@ class VerificationTest(unittest.TestCase):
             system.verified_build(self.out, "mixed", 2, {}, check)
         self.assertEqual(calls, ["Permission.lean"])
 
-        def changed(src, *, extracted):
-            return cache(src, extracted=extracted) | {"Permission.lean": "replaced"}
+        def changed(src, *, extracted, shared_only=False):
+            return cache(src, extracted=extracted, shared_only=shared_only) | {"Permission.lean": "replaced"}
 
         with (
             patch("fabric_proof.cache_certificates", changed),
@@ -207,7 +231,8 @@ class VerificationTest(unittest.TestCase):
     def test_linked_import_waits_for_cache_but_overlaps_lean(self):
         released, linked = Event(), Event()
 
-        def cache(src, *, extracted):
+        def cache(src, *, extracted, shared_only=False):
+            self.assertFalse(shared_only)
             self.assertFalse(linked.is_set())
             released.set()
             return {name: name for name in system.cache_proofs(["rocket", "boom"])}
@@ -224,6 +249,31 @@ class VerificationTest(unittest.TestCase):
         with patch("fabric_proof.cache_certificates", cache), patch.object(system, "check_rtl", link):
             system.verified_build(self.out, "mixed", 2, {}, check)
         self.assertTrue(linked.is_set())
+
+    def test_all_proofs_can_finish_while_linker_busy(self):
+        # A scheduler slot limit is advisory. In particular, the last proof
+        # must remain runnable even if the linked import takes longer.
+        finished = Event()
+        expected = system.FABRIC_PROOFS | system.cache_proofs(["rocket", "boom"])
+        seen = []
+
+        def check(out, name, code, **kwargs):
+            self.lean(out, name, code, **kwargs)
+            if name != "Platform.lean":
+                seen.append(name)
+                if len(seen) == len(expected):
+                    finished.set()
+
+        def link(out, top):
+            self.assertTrue(finished.wait(5), "Lean worker waited for linked import")
+            raise ValueError("invalid linked RTL")
+
+        with patch.object(system, "check_rtl", link), patch.dict(
+            system.os.environ, FC_LEAN_JOBS="1"
+        ), self.assertRaisesRegex(ValueError, "invalid linked RTL"):
+            system.verified_build(self.out, "mixed", 2, {}, check)
+        self.assertEqual(sorted(seen), sorted(expected))
+        self.assertFalse((self.out / "LoadGrant.lean").exists())
 
     def test_extraction_failure_reaches_verifier(self):
         with (
@@ -256,7 +306,8 @@ class VerificationTest(unittest.TestCase):
                     finished.set()
             self.lean(out, name, code)
 
-        def cache(src, *, extracted):
+        def cache(src, *, extracted, shared_only=False):
+            self.assertFalse(shared_only)
             result = {k: k for k in system.cache_proofs(["rocket", "boom"])}
             result["BufferGraph.lean"] = "import Buffers"
             for name in ("BufferGraph.lean", "Buffers.lean"):
@@ -271,7 +322,8 @@ class VerificationTest(unittest.TestCase):
 
     def test_reject_unlisted_or_duplicate_translations(self):
         for extra in ("Permission.lean", "Unexpected.lean"):
-            def cache(src, *, extracted):
+            def cache(src, *, extracted, shared_only=False):
+                self.assertFalse(shared_only)
                 extracted("Permission.lean", "first")
                 extracted(extra, "second")
                 return {}

@@ -1,0 +1,170 @@
+import Std.Tactic.BVDecide
+
+-- Command boundary at the Rob instances, including the shared reset pin.
+-- Power-up ROB state may differ arbitrarily. Invalid slots have no observable
+-- busy/exception value. No uninitialized control is assumed to be zero.
+namespace BoomRobTrace
+noncomputable section
+set_option maxRecDepth 16000
+set_option maxHeartbeats 8000000
+
+abbrev Command := BitVec 121
+structure State where
+  ctl : BitVec 20
+  val : BitVec 96
+  exc : BitVec 96
+  b0 : BitVec 32
+  b1 : BitVec 32
+  b2 : BitVec 32
+
+noncomputable def mask (q : State) : State :=
+  { q with
+    exc := q.val &&& q.exc
+    b0 := (BitVec.extractLsb' 64 32 q.val) &&& q.b0
+    b1 := (BitVec.extractLsb' 32 32 q.val) &&& q.b1
+    b2 := (BitVec.extractLsb' 0 32 q.val) &&& q.b2 }
+
+@logic@
+
+-- The actual paths in both complete BoomTile designs. Even arbitrary CSR
+-- commands and response-valid cannot assert the native-only replay pin.
+theorem wiring (empty reset response : BitVec 1) (addr : BitVec 12) (cmd : BitVec 3) :
+    hwPins empty reset response addr cmd = (empty, reset, 0) ∧
+    refPins empty reset = (empty, reset) := by
+  simp only [hwPins, refPins, Prod.mk.injEq]
+  bv_decide
+
+noncomputable def hwexc (q : State) (u : Command) := hwexcRaw q u 0
+
+theorem exception_wiring (q : State) (u : Command)
+    (empty reset response : BitVec 1) (addr : BitVec 12) (cmd : BitVec 3) :
+    hwexcRaw q u (hwPins empty reset response addr cmd).2.2 = hwexc q u := by
+  rw [(wiring empty reset response addr cmd).1]
+  rfl
+
+@banks@
+
+theorem empty_eq (q : State) : hwempty q = refempty q := by
+  first
+  | rfl
+  | cases q
+    dsimp only [hwempty, refempty]
+    @check@
+
+theorem empty_mask (q : State) : hwempty q = hwempty (mask q) := by rfl
+
+noncomputable def step (q : State) (u : Command) : State :=
+  ⟨hwctl q u, hwval q u, hwexc q u, hwb0 q u, hwb1 q u, hwb2 q u⟩
+
+noncomputable def reference (q : State) (u : Command) : State :=
+  ⟨refctl q u, refval q u, refexc q u, refb0 q u, refb1 q u, refb2 q u⟩
+
+theorem same_step (q : State) (u : Command) : step q u = reference q u := by
+  unfold step reference
+  rw [ctleq, valeq, exceq, b0eq, b1eq, b2eq]
+
+-- Masking an invalid slot cannot affect a visible result, even if it becomes
+-- valid again on this edge. All three banks update from the same old state.
+theorem mask_step (q : State) (u : Command) :
+    mask (step q u) = mask (step (mask q) u) := by
+  simp only [step, mask, State.mk.injEq]
+  refine ⟨ctlmask q u, valmask q u, ?_, ?_, ?_, ?_⟩
+  · exact (excmask q u).trans (congrArg (fun x => x &&& hwexc (mask q) u) (valmask q u))
+  · exact (b0mask q u).trans (congrArg (fun x =>
+      BitVec.extractLsb' 64 32 x &&& hwb0 (mask q) u) (valmask q u))
+  · exact (b1mask q u).trans (congrArg (fun x =>
+      BitVec.extractLsb' 32 32 x &&& hwb1 (mask q) u) (valmask q u))
+  · exact (b2mask q u).trans (congrArg (fun x =>
+      BitVec.extractLsb' 0 32 x &&& hwb2 (mask q) u) (valmask q u))
+
+noncomputable def resetting (u : Command) : Prop := u.getLsbD 120 = true
+
+theorem clear_valid (q : State) (u : Command) (h : resetting u) :
+    hwval q u = 0 := by
+  cases q
+  dsimp only [hwval, resetting] at *
+  @check@
+
+theorem clear_ctl (q : State) (u : Command) (h : resetting u) :
+    BitVec.extractLsb' 0 13 (hwctl q u) = 0 := by
+  cases q
+  dsimp only [hwctl, resetting] at *
+  @check@
+
+theorem clear_mid (q : State) (u : Command) (h : resetting u)
+    (v : q.val = 0) (c : BitVec.extractLsb' 0 13 q.ctl = 0) :
+    BitVec.extractLsb' 0 17 (hwctl q u) = 0 := by
+  cases q
+  dsimp only [hwctl, resetting] at *
+  @check@
+
+theorem clear_end (q : State) (u : Command) (h : resetting u)
+    (v : q.val = 0) (c : BitVec.extractLsb' 0 17 q.ctl = 0) :
+    hwctl q u = 0 := by
+  cases q
+  dsimp only [hwctl, resetting] at *
+  @check@
+
+abbrev Step := State → Command → State
+
+noncomputable def start (f : Step) (q : State) (a b c : Command) : State :=
+  f (f (f q a) b) c
+
+noncomputable def emptyState : State := ⟨0, 0, 0, 0, 0, 0⟩
+
+theorem masked_zero (q : State) (h : q.ctl = 0) (v : q.val = 0) :
+    mask q = emptyState := by
+  cases q
+  dsimp only [mask, emptyState] at *
+  simp only [State.mk.injEq]
+  @check@
+
+theorem cleared (q : State) (a b c : Command)
+    (ha : resetting a) (hb : resetting b) (hc : resetting c) :
+    mask (start step q a b c) = emptyState := by
+  have mid := clear_mid (step q a) b hb (clear_valid q a ha) (clear_ctl q a ha)
+  have last := clear_end (step (step q a) b) c hc (clear_valid (step q a) b hb) mid
+  exact masked_zero (start step q a b c) last (clear_valid (step (step q a) b) c hc)
+
+-- Include both endpoints. The trace of an empty command list includes
+-- the initial observation and the final observable state.
+noncomputable def run (f : Step) (observe : State → BitVec 1) (q : State) :
+    List Command → List (BitVec 1) × State
+  | [] => ([observe q], mask q)
+  | i :: xs =>
+    let tail := run f observe (f q i) xs
+    (observe q :: tail.1, tail.2)
+
+theorem simulate (f g : Step) (o p : State → BitVec 1)
+    (same : ∀ q r, mask q = mask r → o q = p r)
+    (advance : ∀ q r, mask q = mask r → ∀ i, mask (f q i) = mask (g r i))
+    (q r : State) (h : mask q = mask r) (xs : List Command) :
+    run f o q xs = run g p r xs := by
+  induction xs generalizing q r with
+  | nil => rw [run, run, same q r h, h]
+  | cons i xs ih => rw [run, run, same q r h, ih _ _ (advance q r h i)]
+
+theorem paired (q r : State) (h : mask q = mask r) (xs : List Command) :
+    run step hwempty q xs = run reference refempty r xs := by
+  refine simulate step reference hwempty refempty ?_ ?_ q r h xs
+  · intro x y e
+    exact (empty_mask x).trans ((congrArg hwempty e).trans
+      ((empty_mask y).symm.trans (empty_eq y)))
+  · intro x y e i
+    exact (mask_step x i).trans ((congrArg (fun s => mask (step s i)) e).trans
+      ((mask_step y i).symm.trans (congrArg mask (same_step y i))))
+
+-- Before synchronization only reset has to match. Other ROB commands
+-- can depend on completely unrelated power-up values in the two tiles.
+theorem from_reset (q r : State) (a b c d e f : Command)
+    (ha : resetting a) (hb : resetting b) (hc : resetting c)
+    (hd : resetting d) (he : resetting e) (hf : resetting f) (xs : List Command) :
+    run step hwempty (start step q a b c) xs =
+    run reference refempty (start reference r d e f) xs := by
+  have eq : step = reference := funext fun s => funext (same_step s)
+  have routes := congrArg (fun g => mask (start g r d e f)) eq
+  exact paired _ _ ((cleared q a b c ha hb hc).trans
+    ((cleared r d e f hd he hf).symm.trans routes)) xs
+
+end
+end BoomRobTrace

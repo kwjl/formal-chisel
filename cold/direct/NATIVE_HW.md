@@ -164,8 +164,12 @@ generates FIRRTL or runs the paired backend qualification.
    resolves an uninitialized word register whose data arms all select
    either itself or the same literal. Every caller of a shared module
    must agree. A single-bit register with one hold arm and a constant
-   high data arm follows the same rule. The compiler leaves single-bit
-   hold-or-zero logic alone since FIRRTL can retain its AND gate.
+   high data arm follows the same rule. A Boolean hold-or-zero also
+   qualifies if a zero factor disables the load or if every instance
+   supplies zero through the input. Nested local feedback and a direct
+   local zero can survive in the reference and remain state here.
+   A worklist revisits consumers when their producer becomes constant,
+   including siblings declared in the opposite order.
    Unknown drivers, conflicting callers, reset, preserved signals,
    observation taps and exhausted search budgets stop this optimization.
    A directly disconnected caller input keeps the generic child interface.
@@ -192,7 +196,7 @@ Both complete SV hierarchies now import as clocked transition graphs.
 [The paired test](../../tests/native_boom_layout.py) uses the same fresh
 64-hart event stream for both backends. It checks the clock, all 29
 data inputs, all 58 outputs and the proposed [state correspondence](#checking-full-tile-state-layouts).
-The two imports contain 57,433 native and 35,042 reference state fields.
+The two imports contain 57,387 native and 35,042 reference state fields.
 Lean checks ten field projections for differently packed RAMs. Six
 reference-only state variables have no consumers in the translated
 outputs or next states.
@@ -237,10 +241,14 @@ is separate from verification of the connected system.
 | --- | --- |
 | `BoomRegisterBoundary.lean` | Both 33-bit banks agree at every edge |
 | `BoomClosedTrace.lean` | All finite prefixes and terminal state for a closed projection of the tile |
-| `BoomOutputs.lean` | All 58 outputs at edges 0 and 1 |
+| `BoomOutputs.lean` | All 58 outputs at edges 0 and 1, and all finite traces conditional on matching upstream reads |
 | `BoomTileLink.lean` | All 21 TileLink outputs at edges 0, 1 and 2 |
 | `BoomTileLinkBCE.lean` | All 11 B, C and E outputs through edge 3 |
-| `BoomTraceBoundary.lean` | A concrete mismatch at edge 2, a matching replay and an invariant for the two stage-one flags |
+| `BoomTraceBoundary.lean` | The former unreset ROB counterexample now agrees at all three samples |
+| `BoomResetEmpty.lean` and `BoomResetTime.lean` | ROB empty and time agree at edge 2 after sampling reset high and then low |
+| `BoomRobTrace.lean` | Empty agrees for arbitrary-length paired ROB commands after three reset edges |
+| `BoomResetState.lean` | A first-edge counterexample to equality of the internal `mepc` register |
+| `BoomCsrReset.lean` | Reset and preservation for 28 native CSR fields, plus conditional equality of two trap updates |
 
 [Closed projections](../chipyard/closed_trace.py) follow consumers of
 every differently represented state field in **both** designs, including
@@ -254,32 +262,88 @@ instead expand every next-state dependency to the requested depth. The
 only free values are at the initial state and the external pins. Each
 prefix uses one common initial valuation and one common input stream.
 
-#### An observable counterexample
+#### ROB initialization and reset
 
-**The unrestricted whole-tile trace statement is false under this state
-map.** [The replay](../chipyard/boom_trace.py) sets twelve matching fields
-and a native-only page-table-walker flag, `ptw.r_req_vstage1`, to nonzero
-values. All other initial bits and every input, including reset, are zero.
-The reference starts at the named projection of this state, including the
-RAM projections. The first two observations agree. After two edges,
-`auto_trace_source_out_custom_rob_empty` is one on HW/Comb/Seq and zero
-on FIRRTL. This is an output difference under the proposed initial
-relation. No reset sequence reaching the witness has been established.
+An earlier synthesis export let `frontend.tlb.r_vstage1_en` hold or
+clear its unspecified power-up value. That value could reach
+`ptw.r_req_vstage1`, change a data-cache request and affect ROB dispatch.
+Starting the walker flag high made `auto_trace_source_out_custom_rob_empty`
+differ at edge 2 with reset low. The revised synthesis pass follows the
+disabled input across the ITLB and arbiter and chooses the same low value
+as FIRRTL. Both flags disappear from both imports. The [replay](../chipyard/boom_trace.py)
+requires this and retains all twelve nonzero assignments to matching
+fields, with every other bit and input zero. Lean checks equal three-sample
+traces and a final zero on both sides by kernel reduction.
 
-The replay derives all intermediate values from the two imported graphs.
-It gives identical expressions a shared Lean definition and uses kernel
-reduction to check the observations. No external SAT result or intermediate
-state is supplied to Lean. Changing just the walker flag to zero makes
-this example agree. In a separate inductive proof the walker flag and
-`frontend.tlb.r_vstage1_en` stay zero if both start zero, for every value
-of their Boolean control signals. This excludes the witness under that
-initialization. It leaves the initial condition itself and the remaining
-state relation to justify before claiming a reset-reachable trace proof.
+The separate [reset comparison](../chipyard/reset_trace.py) starts with
+arbitrary corresponding state, including all projected RAM bits. It
+samples the synchronous reset pin high on the first edge and low on the
+second. Other inputs are arbitrary, shared and time-indexed. The final
+observation also sees fresh inputs. No unspecified storage is silently
+initialized to zero by this proof. Together the closed projection, the
+TileLink prefixes and the two reset proofs cover all 58 outputs through
+edge 2 on that schedule. The regression checks the union of the output
+names against the full interface and requires the same ordered input
+hashes on the certificates. The coverage check combines the results
+of the separate Lean proofs.
 
-The strict `hw` and `auto` comparisons still block publication. Run
-`make verify-native-hw` to reproduce the positive checks **and** the
-counterexample. A successful regression run confirms the expected
-boundary. It does not grant whole-tile equivalence.
+The reset checker only uses constant predictions to select operands
+that can be made independent. It preserves the selection and Boolean
+operations in the Lean expressions. For a branch predicted to be masked,
+its inputs can become fresh universally quantified variables of the
+original type, independently on each side. CIRCT records those types
+in `let_widths`, using zero for `Bool` and a positive width for `BitVec`.
+For the time observer, most unrelated CSR values at the intermediate
+edge are also allowed to differ. Lean must prove equality for **every**
+value of those wires, so an unnecessary cut can cause a proof to fail.
+The mapper and unroller are trusted, together with the CIRCT import.
+
+#### What still needs induction
+
+The [ROB proof](../chipyard/rob_trace.py) works at the unit command
+interface. It discovers the 299 state fields (308 bits) in the sequential
+support of `io_empty` and imports their actual next values through
+`BoomTile.core.rob` on both sides. It masks busy and exception flags only
+at invalid entries. Three synchronous reset edges synchronize
+the observable state even from independently chosen initial ROB states
+and unrelated command values while reset is asserted. It then proves
+equality over every finite shared command sequence. There are 42 paired
+command fields including reset. The extra native seven-bit replay index
+can vary arbitrarily. A full-tile wiring proof
+shows that replay valid is always low and checks the paths from the
+ROB to the top-level empty observer and from reset to the ROB. The
+initial-state assumptions differ from the two-edge whole-tile check.
+
+`BoomOutputs.trace_of_shared_reads` feeds the actual 118 bank results
+back into each observer transition. Its conclusion covers all outputs
+and terminal bank state for arbitrarily long input lists. It requires
+546 additional upstream state reads to agree under the map at every
+edge. The generated file enumerates those reads and the 11 shared
+external inputs in the cone. Establishing that agreement from the rest
+of the tile, including the sources of ROB commands, remains open. Neither a replay nor the 67 product proofs
+establish that premise.
+
+#### Why simple state equality fails on reset
+
+The [state replay](../chipyard/boom_trace.py) asserts reset and sets
+`core.csr.reg_medeleg` and `core.csr_io_exception_REG` to one and
+`core.csr_io_pc_REG` to two. Every other shared bit is zero. When the
+native-only `core.csr.reg_rnmie` starts low, Lean computes the updated
+`core.csr.reg_mepc` as 2 for native and 0 for FIRRTL. Starting the
+extra bit high restores equality for this example. The trap register
+can consume the old flag on the very edge which sets the flag high.
+
+A second proof imports the updates for every native-only state field
+read by `mepc` and `mtval`. Reset sets `reg_rnmie` high and the other
+27 fields to zero. Induction preserves these values for any subsequent
+reset sequence. With this invariant and matching other reads, the two
+trap register updates agree. This does not establish that those reads
+agree after the first reset edge. An internal difference alone cannot
+determine whether any future tile output differs.
+
+The strict `hw` and `auto` comparisons continue to block publication
+on the unresolved whole-tile state relation. Run `make verify-native-hw`
+to reproduce the checked scope above.
 
 [The RAM and hierarchy regression](../../tests/native_boom_ram.py) requires
 byte equality between native files in the full tile and those under

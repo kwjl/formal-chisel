@@ -57,6 +57,55 @@ end
         with self.assertRaisesRegex(ValueError, "output cone"):
             run({}, depth=1)
 
+    def test_reset_reads_old_flag(self):
+        native = """module Top(input clk, reset, input [3:0] x, output [3:0] y);
+          reg [3:0] d;
+          assign y = d;
+          reg flag;
+          always @(posedge clk) begin
+            flag <= reset | flag;
+            if (reset) d <= flag ? 4'd3 : 4'd2; else d <= x;
+          end
+        endmodule"""
+        ref = """module Top(input clk, reset, input [3:0] x, output [3:0] y);
+          reg [3:0] d;
+          assign y = d;
+          always @(posedge clk) d <= reset ? 4'd3 : x;
+        endmodule"""
+
+        def read(folder, rtl, name):
+            (folder / "Top.sv").write_text(rtl)
+            sig, body, _ = hw_equiv._translate(folder, "Top", name, layout=True)
+            return boom_equiv.Transition(sig, body, name)
+
+        a = read(self.native, native, "hw")
+        b = read(self.reference, ref, "firrtl")
+        mapping = plan(a.signature, b.signature)
+        body = boom_trace.replay(a, b, mapping, {}, "flag", "d", 0, reset_update=True)
+        code = f"""import Init
+noncomputable section
+{body}
+theorem first : native 0 = 2 ∧ native 1 = reference ∧ reference = 3 := by decide +kernel
+end
+"""
+        build.lean(self.root, "First.lean", code, module=True, export=False)
+
+        def check(bit):
+            proof, _ = boom_equiv.miter(a, b, mapping, ["d"], state=True,
+                                        required_state=(["flag"], bit))
+            build.lean(self.root, "Next.lean", "import Std.Tactic.BVDecide\n" + proof,
+                       module=True, export=False)
+
+        check(1)
+        # Conflicting duplicate fields could make the premise vacuously false.
+        with self.assertRaisesRegex(ValueError, "state premise"):
+            boom_equiv.miter(a, b, mapping, ["d"], state=True, required_state=(["flag", "flag"], 1))
+        run = subprocess.run
+        with patch("subprocess.run", lambda *a, **kw: run(*a, **(kw | {"capture_output": True}))):
+            with self.assertRaises(subprocess.CalledProcessError) as err:
+                check(0)
+            self.assertIn(b"counterexample", err.exception.stdout + err.exception.stderr)
+
     def test_initialization(self):
         fields = [[f"lsu.dis_uops_{i}_bits_{field}", bits] for i in range(3)
                   for field, bits in (("debug_tsrc", 3), ("iw_p1_speculative_child", 3),

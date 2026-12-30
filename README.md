@@ -220,16 +220,19 @@ export. Lean checks arbitrary traces for the platform and selected BOOM
 subtrees. The [whole-tile comparison](cold/direct/NATIVE_HW.md#current-equivalence-boundary)
 checks all 58 outputs now and after one edge, all 21 TileLink outputs
 through two edges and 35 constant outputs for arbitrary finite traces.
-Lean verifies the twelve repaired dispatch registers. It also refutes
-unrestricted equivalence at the ROB empty output after two edges.
-The witness starts without reset. Equivalence from reset remains open,
-and the strict `hw` comparison blocks publication.
+The original ROB-empty mismatch is fixed. From corresponding initial
+state, Lean checks all 58 outputs through a reset edge followed by one
+active edge. After three reset edges, the ROB proof covers all finite
+traces with shared commands, even from independent ROB power-up states.
+An internal CSR update can still differ on the first reset edge.
+Unbounded whole-tile equivalence remains open and the strict `hw`
+comparison blocks publication.
 
 Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 make bench-hw-full`
 for [matched 67-module cold builds](cold/chipyard/GENERATORS.md#native-hw-full-verification).
-The [three-pair report](benchmarks/boom64-hw-full.json) measured 15.209 s
-native and 39.660 s Scala. The factors are 2.61× wall, 2.51× CPU and
-1.40× peak RSS. The 100×, 10× and 10× goals remain open.
+The [three-pair report](benchmarks/boom64-hw-full.json) measured 13.026 s
+native and 39.531 s Scala. The factors are 3.03× wall, 2.50× CPU and
+1.53× peak RSS. The 100×, 10× and 10× goals remain open.
 
 ### Cold builds on 64 Large BOOM v4 harts
 

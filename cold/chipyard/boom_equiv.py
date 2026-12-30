@@ -59,7 +59,7 @@ class Transition:
         return list(reversed(code)), roots, {k: self.inputs[k] for k in sorted(live)}
 
 
-def miter(native, reference, mapping, names, *, state=False):
+def miter(native, reference, mapping, names, *, state=False, required_state=None):
     """Compare all selected results, universally quantifying their joint support."""
     native_cone, ref_cone = native.cone(names), reference.cone(names)
     available = dict(native.signature["state"])
@@ -117,6 +117,17 @@ def miter(native, reference, mapping, names, *, state=False):
         solve = "  rfl"
     elif state and not params:
         solve = "  decide"
+    premise = ""
+    if required_state is not None:
+        # Keep the constraint explicit in the theorem. In particular, do
+        # not replace the corresponding registers by constants in the RTL.
+        fields, expected = required_state
+        if (not state or not fields or len(set(fields)) != len(fields)
+                or any(("state", k) not in params for k in fields)
+                or not 0 <= expected < (1 << sum(available[k] for k in fields))):
+            raise ValueError("invalid packed state premise")
+        args = " ++ ".join(f"x{params['state', k][0]}" for k in fields)
+        premise = f" (_initial : {args} = {expected})"
     return f"""
 -- Joint inputs and current state {json.dumps(ports)}
 -- Ordered results {json.dumps(names)}
@@ -124,7 +135,7 @@ noncomputable def hw{binders(hw)} : {ty} :=
 {hw}
 noncomputable def firrtl{binders(ref)} : {ty} :=
 {ref}
-theorem equal{binders(None)} : hw{call} = firrtl{call} := by
+theorem equal{binders(None)}{premise} : hw{call} = firrtl{call} := by
 {solve}
 """, ports
 
@@ -153,9 +164,10 @@ def _successor(native, ref, mapping, support):
         groups.setdefault(group, []).append(path)
 
     pieces, coords, args, binders, rules = [], {}, [], [], []
-    joints = {}
+    joints, banks, sizes = {}, [], []
     for i, fields in enumerate(groups.values()):
         code, pins = miter(native, ref, mapping, fields, state=True)
+        banks.append(pins)
         pieces.append(f"namespace Bank{i}\n{code}end Bank{i}\n")
         for pin in pins:
             joints.setdefault(pin, len(joints))
@@ -168,6 +180,7 @@ def _successor(native, ref, mapping, support):
             coords[name] = f"(BitVec.extractLsb' {lo} {w} p{i})"
             lo += w
         binders.append(f" (p{i} : BitVec {lo})")
+        sizes.append(lo)
     inputs = [name for name, bits in native.signature["inputs"]]
     use = "".join(" " + (coords[n] if k == "state" else f"(u {w} {inputs.index(n)})")
                   for k, n, w in support)
@@ -189,7 +202,82 @@ theorem after_one_edge (x : Valuation){arg} :
     observeRef{apply}{call.replace("METHOD", "firrtl")} := by
   rw [{", ".join(rules + ["observe_equal"])}]
 """)
+    if banks:
+        pieces.append(_feedback(native, banks, sizes, coords, joints, support))
     return "\n".join(pieces)
+
+
+def _feedback(native, banks, sizes, coords, joints, support):
+    """Close the loop on the state actually observed at the tile boundary.
+
+    Keep each other state *read* as a shared command at each edge. This
+    proves a conditional trace property and enumerates the open interface
+    for a future proof of the upstream state relation.
+    """
+    external = {pin: index for pin, index in joints.items()
+                if pin[0] != "state" or pin[1] not in coords}
+    for pin in support:
+        if pin[0] == "inputs" and pin not in external:
+            external[pin] = len(joints) + len(external)
+
+    def read(pin):
+        kind, name, bits = pin
+        if kind == "state" and name in coords:
+            return coords[name]
+        return f"(x {bits} {external[pin]})"
+
+    values = [f"q{'.2' * i}{'.1' if i + 1 < len(banks) else ''}" for i in range(len(banks))]
+    bank_calls = []
+    for i, pins in enumerate(banks):
+        call = "".join(" " + read(pin) for pin in pins)
+        bank_calls.append(f"Bank{i}.METHOD{call}")
+    pins = "".join(" " + read(pin) for pin in support)
+    step = "(METHOD" + pins + ", (" + ",\n    ".join(bank_calls) + "))"
+    step = re.sub(r"\bp(\d+)\b", lambda m: values[int(m[1])], step)
+    state = " × ".join(f"BitVec {bits}" for bits in sizes)
+    observation = " × ".join(f"BitVec {w}" for _, w in native.signature["outputs"])
+    interface = [[index, *pin] for pin, index in external.items()]
+    # Explicit congruence avoids reducing the whole circuit during proof search.
+    equations = [part.replace("METHOD", "equal") for part in bank_calls]
+    equation = equations.pop()
+    for part in reversed(["equal" + pins, *equations]):
+        equation = f"pairEq ({part}) ({equation})"
+    equation = re.sub(r"\bp(\d+)\b", lambda m: values[int(m[1])], equation)
+    xname = "x" if external else "_x"
+    return f"""
+-- Shared external pins and remaining state reads per edge {json.dumps(interface)}
+-- Bank feedback uses the actual successor on each side. Upstream read
+-- agreement at every edge is a premise, including after reset.
+abbrev BankState := {state}
+abbrev Observation := {observation}
+abbrev Step := BankState → Valuation → Observation × BankState
+noncomputable def stepHW (q : BankState) ({xname} : Valuation) : Observation × BankState :=
+  {step.replace("METHOD", "hw")}
+noncomputable def stepRef (q : BankState) ({xname} : Valuation) : Observation × BankState :=
+  {step.replace("METHOD", "firrtl")}
+
+theorem pairEq {{α β : Type}} {{a b : α}} {{c d : β}}
+    (h : a = b) (k : c = d) : (a, c) = (b, d) := by rw [h, k]
+theorem bank_edge (q : BankState) (x : Valuation) : stepHW q x = stepRef q x :=
+  {equation}
+
+def run (f : Step) (q : BankState) : List Valuation → List Observation × BankState
+  | [] => ([], q)
+  | x :: xs =>
+    let now := f q x
+    let later := run f now.2 xs
+    (now.1 :: later.1, later.2)
+
+theorem bank_induction (f g : Step) (h : ∀ q x, f q x = g q x)
+    (q : BankState) (xs : List Valuation) : run f q xs = run g q xs := by
+  induction xs generalizing q with
+  | nil => rfl
+  | cons x xs ih => rw [run, run, h, ih]
+
+theorem trace_of_shared_reads (q : BankState) (xs : List Valuation) :
+    run stepHW q xs = run stepRef q xs :=
+  bank_induction stepHW stepRef bank_edge q xs
+"""
 
 
 def prove_outputs(a, hw, b, firrtl, digests, out, lean):

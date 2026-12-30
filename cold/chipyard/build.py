@@ -111,6 +111,9 @@ def lean(out, filename, code, *, module=False, export=True):
     # definitions in a two-edge BOOM replay. This only adjusts stack space.
     if not modern and filename == "BoomTraceBoundary.lean":
         command.extend(["-s", "131072"])
+    if filename == "BoomResetTime.lean":
+        # Replaying the wide CSR certificate needs a deeper kernel stack.
+        command.extend(["-s", "262144"])
     if modern:
         # None of the circuit proofs recurse on generated records. Avoid
         # deriving structural sizes and their equation lemmas for those

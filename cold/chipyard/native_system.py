@@ -781,7 +781,7 @@ def lean_workers():
     return min(int(value), os.cpu_count() or 1)
 
 
-def _prove_fabric(inputs, lean, platform=None, translated=None, *, shared_only=False):
+def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, shared_only=False):
     from fabric_proof import cache_certificates, certificates
 
     # Keep the Lean workers bounded. Extraction runs independently so a
@@ -813,28 +813,34 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, shared_only=F
         if platform is not None:
             platform.add_done_callback(events.put)
 
-        # Prioritize long chains as their CIRCT inputs arrive. Permission
-        # and HazardBits both feed the tag lifetime proof. Starting either
-        # late stalls Reply, ProbeClock and Global together. Independent
-        # leaves occupy otherwise idle workers.
-        order = """Memory Slot Ports Directory Transaction Ingress Fabric
-                   HazardBits Permission Data ProbeBase Refill Load Replay
-                   Routing Selection Progress AXILive Network ProbeUnit
-                   Snoop Transfer Composition TagBits ReplyBits GrantOrder
-                   LoadMiss Private RVFI Buffers ReplyA Probe LoadLSU Writeback
-                   MemoryRTL Cache Collector ProbeClock Hazard Flights Transit
-                   Grants CacheLink ReplyRoute ReplyManager ReplyOrder
-                   Match CacheLive Live Isolation Wiring Coherence""".split()
+        # Prefer ready modules with the most work on their longest remaining
+        # import path, estimated from 64-hart proof times. For instance,
+        # Monitor unlocks Composition, GrantOrder, Collector and Match.
+        # Actual Lean imports below determine readiness for every design.
+        order = """Memory Ports Slot Ingress Directory Atomic Fabric AXILive Transaction
+                   Progress Permission Data Selection Routing Replay
+                   ProbeBase Transfer Network Monitor HazardBits ProbeUnit
+                   Refill Composition Buffers Cache GrantOrder Snoop Private
+                   RVFI Transit CacheLink Load Grants Writeback ReplyBits
+                   ReplyRoute Collector Hazard Probe Flights CacheLive ReplyA
+                   ReplyManager TagBits LoadMiss Isolation ReplyOrder Live
+                   Wiring ProbeClock LoadLSU Match Coherence Reply Eviction
+                   TagLoad MemoryRTL Visibility BufferGraph Latest Tag
+                   BoomALU Global Xbar CoreLoad LoadGrant""".split()
         priority = {name + ".lean": i for i, name in enumerate(order)}
+        overlap = linked is not None and BOOM_PROOFS <= expected
 
         def extracted(name, code):
             events.put((name, code))
 
         while todo or jobs or platform is not None or cache_job is not None:
-            # All workers can start on fabric obligations during tile
-            # elaboration. Reserve a slot once the tile snapshot arrives,
-            # while the platform proof and CIRCT imports are live.
+            # The full BOOM import reaches about 1.2 GB, and each concurrent
+            # Lean process can add another 250 MB. Limit simultaneous workers
+            # during elaboration, translation and import. Never block on the
+            # linker. Even a single worker can finish the whole proof graph.
             limit = max(1, workers - 1) if cache_job is not None else workers
+            if overlap and not linked.is_set():
+                limit = min(limit, 5)
             for name in sorted(todo, key=lambda k: (priority.get(k, len(order)), k)):
                 if len(jobs) >= limit:
                     break
@@ -885,7 +891,9 @@ class _PendingProofs:
         self.inputs = inputs
         self.cache = Future()
         self.translated = Event()
-        self.checked = pool.submit(_prove_fabric, inputs, lean, self.cache, self.translated, shared_only=shared_only)
+        self.linked = Event()
+        self.checked = pool.submit(_prove_fabric, inputs, lean, self.cache, self.translated,
+                                   linked=self.linked, shared_only=shared_only)
         # Release the verifier even on a failure before translation starts.
         self.checked.add_done_callback(lambda _: self.translated.set())
 
@@ -938,12 +946,16 @@ def verify(out, core, count, lean, *, product=None, _pending=None):
         job = pool.submit(lean, out, "Platform.lean", proof)
         # Adapter certificates already import the complete linked design
         # to read the actual Moore module types before checking Lean.
-        if not product or not product.adapters:
+        try:
+            if not product or not product.adapters:
+                if _pending is not None:
+                    # Import the full system while Lean checks the translated
+                    # views. The large tile importers have released their IR.
+                    _pending.translated.wait()
+                check_rtl(out, "NativeSystem")
+        finally:
             if _pending is not None:
-                # Import the full system while Lean checks the translated
-                # views. The large tile importers have released their IR.
-                _pending.translated.wait()
-            check_rtl(out, "NativeSystem")
+                _pending.linked.set()
         job.result()
         if _pending is not None:
             proofs = _pending.checked.result()

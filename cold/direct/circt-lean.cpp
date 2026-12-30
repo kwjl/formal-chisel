@@ -459,6 +459,9 @@ class Translation {
 
   string body;
   size_t serial = 0;
+  // In the paired transition ABI, record the exact Lean type of each
+  // shared let in declaration order. Bool is distinct from BitVec 1.
+  llvm::json::Array letWidths;
 
   void addRegister(StringRef name, Value q, Value clock, Register reg) {
     if (!opt.transition || !clk || clk != source(clock))
@@ -824,6 +827,8 @@ class Translation {
     else {
       string id = "v" + to_string(serial);
       body += "  let " + id + " := " + result.text + "\n";
+      if (opt.stateLayout)
+        letWidths.push_back(result.boolean ? 0u : width(v.getType()));
       result.text = id;
     }
     ++serial;
@@ -971,8 +976,10 @@ public:
           id = "_" + id;
         header += "(" + id + " : " + leanType(p.value.getType()) + ") ";
       }
-    if (opt.stateLayout)
+    if (opt.stateLayout) {
       abi["layout"] = layout.finish(state, used);
+      abi["let_widths"] = std::move(letWidths);
+    }
     if (opt.signature)
       llvm::raw_string_ostream(signature) << llvm::json::Value(std::move(abi)) << "\n";
     auto live = std::move(body);

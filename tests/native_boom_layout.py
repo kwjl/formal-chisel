@@ -2,11 +2,44 @@
 
 import argparse
 import copy
+import json
 from pathlib import Path
 
 from native_hw import hw_equiv, lean
 
 import state_layout
+
+
+def check_reset_coverage(out: Path, outputs, digests):
+    """Keep the prefix claim tied to one pair of tiles and every output name."""
+    def header(name, prefix):
+        with (out / (name + ".lean")).open() as stream:
+            for row in stream:
+                if row.startswith(prefix):
+                    return json.loads(row[len(prefix):])
+        raise AssertionError(f"{name} is missing {prefix}")
+
+    covered = set()
+    for name in ("BoomOutputs", "BoomClosedTrace", "BoomTileLink", "BoomResetEmpty", "BoomResetTime"):
+        if header(name, "-- SHA256 of each ordered SV input ") != digests:
+            raise AssertionError(f"different tile imports in {name}")
+        if name.startswith("BoomReset"):
+            if header(name, "-- Reset on successive sampled edges ") != [1, 0]:
+                raise AssertionError(f"wrong reset schedule in {name}")
+            covered.update(header(name, "-- Outputs "))
+        else:
+            fields = header(name, "-- Ordered results ")
+            if name == "BoomOutputs":
+                if fields != outputs:
+                    raise AssertionError("incomplete initial or first-edge observation")
+            else:
+                covered.update(fields)
+    if covered != set(outputs):
+        raise AssertionError(f"reset coverage mismatch {covered ^ set(outputs)}")
+    if header("BoomRobTrace", "-- Ordered SV input SHA256 ") != {
+            "hw": digests["hw"], "reference": digests["firrtl"]}:
+        raise AssertionError("ROB proof used a different tile")
+    print(f"PASS all {len(covered)} outputs covered through reset and one active edge", flush=True)
 
 
 def check_layout(native: Path, reference: Path, out: Path):
@@ -42,16 +75,23 @@ def check_layout(native: Path, reference: Path, out: Path):
 def compare_layout(native: Path, reference: Path, out: Path):
     import boom_equiv
     import boom_trace
-    import closed_trace
     import bounded_trace
+    import closed_trace
+    import reset_trace
+    import rob_trace
     models = check_layout(native, reference, out)
     if boom_equiv.prove_register_boundary(*models, out, lean):
         raise AssertionError("unrestricted update mismatch at BOOM register boundary")
     boom_equiv.prove_initialization(*models, out, lean)
     boom_trace.prove_boundary(*models, out, lean)
+    boom_trace.prove_reset_state(*models, out, lean)
+    boom_trace.prove_csr_invariant(*models, out, lean)
     closed_trace.prove_closed(*models, out, lean)
     bounded_trace.prove_tilelink(*models, out, lean)
     boom_equiv.prove_outputs(*models, out, lean)
+    reset_trace.prove_reset(*models, out, lean)
+    rob_trace.prove(native, reference, out, lean)
+    check_reset_coverage(out, [name for name, _ in models[2]["outputs"]], models[4])
 
 
 if __name__ == "__main__":

@@ -348,9 +348,10 @@ values from independent imports of the two SV exports, then proves equal
 finite traces from corresponding initial states. Extra native state
 eliminated by reference optimization must be irrelevant to these results
 for every possible value. The full BOOM comparison now translates both
-hierarchies. Lean checks all twelve repaired initialization updates and
-[refutes unrestricted trace equivalence](../direct/NATIVE_HW.md#an-observable-counterexample)
-at the ROB empty output after two clock edges. The witness has no reset.
+hierarchies. The [repaired ROB replay and reset proofs](../direct/NATIVE_HW.md#rob-initialization-and-reset)
+cover the original unreset witness and all 58 outputs through a reset
+edge followed by an active edge. Unbounded whole-tile equivalence still
+requires the upstream read and command relations to be established.
 A failed comparison stops publication. For the complete 67-module
 product check on the pinned BOOM system use `--backend hw-only`. No path requires a textual FIRRTL round trip.
 
@@ -461,7 +462,7 @@ CVA6 or Shuttle, configure the [external core inputs](../../LICENSING.md).
 | `make verify-protocol-adapters` | Queued AXI4 bridge, multi-line fabric, interleaved RAM responses, typed CPU links, negative proof tests and private runner tests with public fixtures. |
 | `make boot-protocol-adapters` | Verilator 5 tests for CVA6 snoops, contended AMOs, LR/SC and dirty line handoff to Ibex and CVA6. |
 | `make boot-generators` | Public CLI tests plus Verilator 5 boot from AXI, peripheral reset, word and byte writes, readback and MSIP. Set `VERILATOR` if needed. |
-| `make verify-native-hw` | Check paired BOOM and Rocket modules, BOOM tile observations, state layout and counterexamples against FIRRTL. |
+| `make verify-native-hw` | Check paired BOOM and Rocket modules, BOOM tile observations, state layout, reset traces and the CSR counterexample against FIRRTL. |
 | `make verify-native-private` | Build BOOM-64 with all 67 checks, then reject six mutations in the emitted tile. |
 | `make check-jvm-free` | Offline compiler rebuild with Java, Scala and firtool launch blocked. Removes the source trees and platform files in an isolated copy, then uses the archive for multiple specs and compares BOOM-64 outputs. |
 | `make verify-meta` | Chisel, CDE and Diplomacy evaluator tests and scoped Lean proofs. |
@@ -1082,25 +1083,33 @@ The native generator archive also matched across all cold compilations.
 
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 15.209 | 39.660 | 14.910 | 2.61× |
-| CPU seconds | 71.449 | 179.055 | 72.574 | 2.51× |
-| Mean busy cores | 4.774 | 4.515 | 4.895 | — |
-| Peak RSS in GiB | 2.713 | 3.792 | 2.715 | 1.40× |
+| Wall seconds | 13.026 | 39.531 | 12.668 | 3.03× |
+| CPU seconds | 71.549 | 179.007 | 71.037 | 2.50× |
+| Mean busy cores | 5.556 | 4.528 | 5.659 | — |
+| Peak RSS in GiB | 2.510 | 3.851 | 2.478 | 1.53× |
 
 All three goals remain open. These Scala medians put the targets at
-0.397 seconds wall, 17.905 seconds CPU and 0.379 GiB peak RSS. CPU
+0.395 seconds wall, 17.901 seconds CPU and 0.385 GiB peak RSS. CPU
 includes waited descendants. RSS sums simultaneous process samples
 every 20 ms. Shared mappings can count multiple times and short peaks
 can be missed. The host has 14 logical CPUs.
 
-Native preparation and compilation took median times of 0.064 and
-0.186 seconds. Elaboration through publication took 14.767 seconds.
-The previous native run on this machine measured 15.275 seconds,
-76.579 CPU seconds and 2.778 GiB peak RSS. The change in elapsed time
-is smaller than the spread across runs. Total CPU fell by about 6.7%
-and sampled peak RSS by 2.3%. Reuse took 14.910 seconds versus the
-previous 14.325 seconds. No single change can be credited for these
-differences across full runs.
+Native preparation and compilation took median times of 0.060 and
+0.191 seconds. Elaboration through publication took 12.565 seconds.
+The previous native run on this machine measured 15.209 seconds,
+71.449 CPU seconds and 2.713 GiB peak RSS. Median elapsed time fell
+14.4% and sampled peak RSS fell 7.5%. Total CPU was nearly unchanged.
+The scheduler now starts the longer Lean dependency chains earlier and
+caps the concurrent workers during the linked CIRCT import. These
+runs also include the updated Boolean simplifier. The measurements
+do not isolate the contribution of each change.
+
+At each native memory peak the linked `check-sv` process alone used
+1.14 GiB. It already exceeds the entire 0.385 GiB budget. Reducing the
+number of simultaneous Lean jobs cannot close that gap. On this host
+even perfect use of 14 logical CPUs for 0.395 seconds would allow only
+5.53 CPU seconds. To reach both time targets on this machine, the work
+in elaboration, import and verification must shrink substantially.
 
 The private proof translator now [selects the required modules](../direct/README.md)
 from the freshly generated tile before repeated Slang imports. All
@@ -1110,7 +1119,7 @@ both frontends. It measures the cost of changing generator frontends
 on this system, separately from the paired FIRRTL qualification.
 
 An [isolated extraction benchmark](../../benchmarks/boom64-hw-closure.json)
-on that same tile compares whole-file imports with module selection.
+on the previous tile revision compares whole-file imports with module selection.
 Across three alternating pairs, median time to regenerate the 47 cache
 sources fell from 3.082 to 2.163 seconds, process CPU from 9.854 to
 6.622 seconds and peak RSS from 1,506 to 914 MiB. All 67 regenerated
@@ -1340,6 +1349,10 @@ generator compilation and publication.
 `FC_LEAN_JOBS` caps the number of fabric and cache modules checked
 concurrently. Valid values are 1 through 9. The default is the smaller
 of nine and the host CPU count. The platform check can run in parallel.
+For full BOOM verification, at most five fabric and cache workers run
+until the linked system import finishes, so the importer and Lean use
+less memory together. The scheduler then restores the configured limit
+and continues to prioritize ready proofs on long dependency paths.
 Lowering the limit leaves all Lean sources and dependency checks in place.
 For a memory-constrained machine, run the same limit for both frontends.
 
