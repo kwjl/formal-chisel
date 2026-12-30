@@ -811,8 +811,12 @@ def _prove_fabric(inputs, lean, platform=None, translated=None):
             events.put((name, code))
 
         while todo or jobs or platform is not None or cache_job is not None:
+            # Tile translation and the independent platform check overlap
+            # these modules. Let already-running jobs finish, but leave
+            # room for the CIRCT graphs while the largest imports are live.
+            limit = max(1, workers - 1) if platform is not None or cache_job is not None else workers
             for name in sorted(todo, key=lambda k: (priority.get(k, len(order)), k)):
-                if len(jobs) >= workers:
+                if len(jobs) >= limit:
                     break
                 deps = re.findall(r"^import (\w+)", proofs[name], re.M)
                 if all(dep == "Std" or dep + ".lean" in done for dep in deps):

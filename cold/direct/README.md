@@ -346,7 +346,12 @@ separate wiring proof to relate cuts to upstream drivers.
 
 Repeat `--view NAME INPUTS OUTPUTS` for independent cuts of the same
 top. Each view gets its own graph from a single lowering of the original
-source. Reusing a function name across replicas requires identical Lean
+source. An immutable index of instance, register, port and preserved
+signal names is shared per lowered module. A requested ambiguous name
+fails even on a later view. Cuts, values and clock traversal are private
+to each view. [The BOOM proof driver](../../tests/sail_boom_views.py)
+uses this to batch issue, free list, checkpoint and register file views.
+Reusing a function name across replicas requires identical Lean
 definitions or extraction fails. In [modules.json](../../formal/modules.json),
 set `"slice": true` inside a view and supply ordered `inputs` and `outputs`
 maps. The optional `repeat` expands `{i}` in paths from zero through

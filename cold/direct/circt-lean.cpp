@@ -841,11 +841,12 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
   if (opt.slice) {
     // Keep the lowered parent immutable. Each slice owns a separate graph,
     // so a cut in one view cannot become an assumption in another.
+    SliceIndex index;
     llvm::DenseMap<StringRef, string> unique;
     string result;
     auto emit = [&](const Options &view) {
       OwningOpRef<ModuleOp> dst = ModuleOp::create(mod->getLoc());
-      HardwareSlice(*mod, view, *dst);
+      HardwareSlice(*mod, view, *dst, index);
       auto body = Translation(view).run(*dst);
       auto [it, fresh] = unique.try_emplace(view.name, body);
       if (fresh)

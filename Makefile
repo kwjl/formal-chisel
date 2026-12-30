@@ -105,6 +105,7 @@ verify-rvfi: hybrid-tools sail-tools
 	python3 tests/rvfi_contract.py
 
 verify-sail: verify-rvfi
+	python3 tests/test_sail_schedule.py
 	$(FC) elaborate build/generators/rvfi.fcgen --spec examples/products/mixed.yaml
 	python3 tests/sail_refinement.py
 

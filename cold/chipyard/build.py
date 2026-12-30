@@ -52,9 +52,9 @@ def configurations(args):
 # spends more CPU and heap on the independent RTL cones. Keep asynchronous
 # elaboration on the long dependency chains through Network and Reply.
 _ASYNC_MODULES = frozenset(name + ".lean" for name in (
-    "Slot", "Ports", "Memory", "Directory", "Ingress", "Fabric", "Routing", "Selection", "Transaction",
+    "Slot", "Routing", "Selection", "Transaction",
     "AXILive", "Progress", "Network", "Composition", "Transfer", "GrantOrder", "Collector", "Match",
-    "ProbeBase", "Probe", "Buffers", "Transit", "ProbeClock", "ReplyRoute", "ReplyManager", "Reply",
+    "Probe", "Transit", "ProbeClock", "ReplyRoute", "ReplyManager", "Reply",
     "Global", "Latest", "LoadGrant",
 ))
 

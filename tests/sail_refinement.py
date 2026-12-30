@@ -151,8 +151,9 @@ def main():
     faults = OUT / "IntegerFaults.lean"
     integer_views(PRODUCT, faults, faults=True)
     reject_bad_stage(PRODUCT)
-    from sail_boom_operands import boom_operand_views
+    from sail_boom_views import boom_views
     from sail_reach import reach_views
+    from sail_recovery import recovery_views
     from sail_retirement import retirement_views
     from sail_rocket_operands import operand_views
 
@@ -161,14 +162,16 @@ def main():
     retire_faults = OUT / "RetireFaults.lean"
     retirement_views(PRODUCT, retire_faults, faults=True)
     rocket_inputs = OUT / "RocketOperandViews.lean"
-    boom_inputs = OUT / "BoomOperandViews.lean"
+    recovery = OUT / "RecoveryViews.lean"
     reach = OUT / "ReachViews.lean"
     operand_views(PRODUCT, rocket_inputs)
-    boom_operand_views(PRODUCT, boom_inputs)
+    boom_views(PRODUCT, OUT)
+    recovery_views(PRODUCT, recovery)
     reach_views(PRODUCT, reach)
     # Each standalone certificate scopes its own options. The additional
     # address folds also need enough depth outside those namespaces.
     lines = [
+        "import Audit",
         "import Refinement",
         "import LoadPort",
         "import Addresses",
@@ -181,6 +184,8 @@ def main():
         "import ReachOperands",
         "import BoomReorder",
         "import CoreAgreement",
+        "import Dispatch",
+        "import DiscardedIssue",
         "open SailBridge.Sequence",
         "set_option maxRecDepth 8192",
         "set_option maxHeartbeats 4000000",
@@ -266,48 +271,94 @@ def main():
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         if digest != manifest["sha256"][source.name]:
             raise ValueError(f"stale product input {source}")
-    lines += [
-        "#print axioms BoomLoads_refines",
-        "#print axioms RocketLoads_refines",
-        "#print axioms BoomLoads_load_value",
-        "#print axioms BoomLoads_load_step",
-        "#print axioms RocketLoads_store_step",
-        "#print axioms SailBridge.Registers.boom_step",
-        "#print axioms SailBridge.Registers.rocket_step",
-        "#print axioms SailBridge.Registers.sequence_ok",
-        "#print axioms SailBridge.Registers.register_program",
-        "#print axioms SailBridge.Mixed.mixed_program",
-        "#print axioms SailBridge.Retirement.rocket_step",
-        "#print axioms SailBridge.Retirement.boom_step",
-        "#print axioms SailBridge.Retirement.History.refines",
-        "#print axioms SailBridge.Retirement.History.agree",
-        "#print axioms SailBridge.Retirement.paired",
-        "#print axioms SailBridge.Retirement.Attempt.fromExe",
-        "#print axioms SailBridge.Retirement.Attempt.fromOperands",
-        "#print axioms SailBridge.Retirement.Attempt.fromBoomOperands",
-        "#print axioms SailBridge.Reach.drain",
-        "#print axioms SailBridge.Reach.source",
-        "#print axioms SailBridge.Retirement.Attempt.fromFile",
-        "#print axioms SailBridge.Retirement.RocketOperands.wb_effect",
-        "#print axioms SailBridge.Retirement.Operands.mispredict",
-        "#print axioms SailBridge.Retirement.Operands.rollback",
-        "#print axioms SailBridge.Retirement.BoomReach.refines",
-        "#print axioms SailBridge.Retirement.BoomReach.reversed",
-        "#print axioms SailBridge.Reach.throughput",
-        "#print axioms SailBridge.Reach.shift",
-        "#print axioms SailBridge.Reach.forwarded",
-        "#print axioms SailBridge.Reach.refines",
-        "#print axioms SailBridge.Reach.coldStart",
-        "#print axioms SailBridge.Reach.generated",
-        "#print axioms SailBridge.Reach.Overlap.three",
-        "#print axioms SailBridge.Reach.filesAgree",
-        "#print axioms SailBridge.Reach.overlapAgreement",
-        "#print axioms SailBridge.Retirement.BoomReach.twoWriters",
+    audit = [
+        "BoomLoads_refines",
+        "RocketLoads_refines",
+        "BoomLoads_load_value",
+        "BoomLoads_load_step",
+        "RocketLoads_store_step",
+        "SailBridge.Registers.boom_step",
+        "SailBridge.Registers.rocket_step",
+        "SailBridge.Registers.sequence_ok",
+        "SailBridge.Registers.register_program",
+        "SailBridge.Mixed.mixed_program",
+        "SailBridge.Retirement.rocket_step",
+        "SailBridge.Retirement.boom_step",
+        "SailBridge.Retirement.History.refines",
+        "SailBridge.Retirement.History.agree",
+        "SailBridge.Retirement.paired",
+        "SailBridge.Retirement.Attempt.fromExe",
+        "SailBridge.Retirement.Attempt.fromOperands",
+        "SailBridge.Retirement.Attempt.fromBoomOperands",
+        "SailBridge.Reach.drain",
+        "SailBridge.Reach.source",
+        "SailBridge.Retirement.Attempt.fromFile",
+        "SailBridge.Retirement.RocketOperands.wb_effect",
+        "SailBridge.Retirement.Operands.mispredict",
+        "SailBridge.Retirement.Operands.rollback",
+        "SailBridge.Retirement.BoomReach.refines",
+        "SailBridge.Retirement.BoomReach.reversed",
+        "SailBridge.Reach.throughput",
+        "SailBridge.Reach.shift",
+        "SailBridge.Reach.forwarded",
+        "SailBridge.Reach.refines",
+        "SailBridge.Reach.coldStart",
+        "SailBridge.Reach.generated",
+        "SailBridge.Reach.Overlap.three",
+        "SailBridge.Reach.filesAgree",
+        "SailBridge.Reach.overlapAgreement",
+        "SailBridge.Retirement.BoomReach.twoWriters",
+        "SailBridge.Issue.priority",
+        "SailBridge.Issue.payload",
+        "SailBridge.Issue.direct",
+        "SailBridge.Issue.reachable",
+        "SailBridge.Issue.allRoutes",
+        "SailBridge.Issue.visits",
+        "SailBridge.Issue.withinThree",
+        "SailBridge.Issue.capture",
+        "SailBridge.Issue.reversed",
+        "SailBridge.Issue.speculation",
+        "SailBridge.Issue.accepted_eq",
+        "SailBridge.Issue.scheduled",
+        "SailBridge.Issue.wrongReady",
+        "SailBridge.Issue.reached",
+        "SailBridge.Issue.afterRecovery",
+        "SailBridge.Retirement.Checkpoint.capture_ok",
+        "SailBridge.Retirement.Checkpoint.recover",
+        "SailBridge.Retirement.Checkpoint.restore",
+        "SailBridge.Retirement.Checkpoint.allocated",
+        "SailBridge.Retirement.Checkpoint.tracked",
+        "SailBridge.Retirement.Checkpoint.protectedTag",
+        "SailBridge.Retirement.Checkpoint.cold",
+        "SailBridge.Retirement.Checkpoint.delivered",
+        "SailBridge.FreeList.reset",
+        "SailBridge.FreeList.safe",
+        "SailBridge.FreeList.held",
+        "SailBridge.FreeList.allocation",
+        "SailBridge.Reach.Recovery.Witness.both",
+        "SailBridge.Retirement.Speculation.noCommit",
+        "SailBridge.Retirement.Speculation.silent",
+        "SailBridge.Retirement.Speculation.untouched",
+        "SailBridge.Retirement.Speculation.aligned",
+        "SailBridge.Retirement.Speculation.refines",
+        "SailBridge.Reach.Recovery.operands",
+        "SailBridge.Reach.Recovery.recovery",
+        "SailBridge.Reach.Recovery.refines",
+        "SailBridge.Reach.Recovery.agree",
+        "SailBridge.Reach.Recovery.Witness.two",
+        "SailBridge.Reach.Recovery.files",
     ]
+    # Lean resolves every name. Traverse shared dependencies only once
+    # and reject unfinished declarations even in imported libraries.
+    lines.append("set_option maxHeartbeats 50000000 in")
+    lines.append("run_cmd SailAudit.check #[" + ", ".join("``" + name for name in audit) + "]")
+    if os.getenv("FC_SAIL_INDIVIDUAL_AXIOMS") == "1":
+        lines.extend("#print axioms " + name for name in audit)
     check = OUT / "GeneratedCheck.lean"
     check.write_text("\n".join(lines) + "\n")
     modules.extend(
         [
+            SAIL / "Audit.lean",
             SAIL / "Exports.lean",
             SAIL / "Refinement.lean",
             SAIL / "LoadPort.lean",
@@ -339,7 +390,7 @@ def main():
             SAIL / "RetireLanes.lean",
             rocket_inputs,
             SAIL / "RocketOperands.lean",
-            boom_inputs,
+            OUT / "BoomOperandViews.lean",
             SAIL / "BoomOperands.lean",
             reach,
             SAIL / "Reach.lean",
@@ -348,6 +399,20 @@ def main():
             SAIL / "BoomReach.lean",
             SAIL / "BoomReorder.lean",
             SAIL / "CoreAgreement.lean",
+            OUT / "IssueViews.lean",
+            SAIL / "Issue.lean",
+            SAIL / "Dispatch.lean",
+            OUT / "CheckpointViews.lean",
+            SAIL / "CheckpointHW.lean",
+            SAIL / "Checkpoint.lean",
+            SAIL / "CheckpointTags.lean",
+            OUT / "FreeListViews.lean",
+            SAIL / "FreeList.lean",
+            SAIL / "Speculation.lean",
+            recovery,
+            SAIL / "Recovery.lean",
+            SAIL / "RecoveryAgreement.lean",
+            SAIL / "DiscardedIssue.lean",
             SAIL / "Stuttering.lean",
             SAIL / "Lanes.lean",
             SAIL / "PacketLoop.lean",
@@ -359,6 +424,7 @@ def main():
     print(
         "PASS mixed 28-operation integer refinement, Rocket decode through writeback, "
         "overlapping Rocket pipeline, BOOM ALUs, ROB, rename maps and reversed writeback, "
+        "checkpoint capture, speculative free list, dispatch reachability, issue arbitration, redirect recovery, "
         "operand provenance and physical register agreement, hardware mutation witnesses, "
         "load port, sparse retirement ranks, Sail decoding, sequence and loop refinement"
     )

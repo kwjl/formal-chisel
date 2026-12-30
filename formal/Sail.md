@@ -352,7 +352,8 @@ published product.
 Run `make verify-sail` to regenerate these cuts from the mixed product,
 run the native Sail comparison, and check the Lean modules in a new
 module directory. [The runner](../tests/sail_refinement.py) prints the
-axiom sets. The proofs use two-state bit vectors, including native
+combined axiom set and rejects dependencies on unfinished proofs.
+The proofs use two-state bit vectors, including native
 decision procedures. Generic CIRCT translation, the choice and wiring
 of cuts, RAM semantics and the generated Sail model remain trusted.
 
@@ -377,8 +378,25 @@ translator to reject unequal replicas.
 These projections leave open the refinement from every reachable
 whole-tile state, general speculation and memory ordering, instruction
 fetch, traps, privilege changes, and the remaining instruction classes.
-The local BOOM rollback and misprediction equations alone say nothing
-about the history that created each checkpoint.
+
+## Speculative execution and scheduler reachability
+
+| Lean result | What is checked | Inputs that remain explicit |
+| --- | --- | --- |
+| [Issue.priority and Issue.payload](../cold/sail/Issue.md) | The least eligible slot wins and supplies the tags, branch mask and ROB index. The three 16-slot banks agree on the translated logic. | Slot contents, control and readiness. |
+| [Issue.allRoutes and Issue.withinThree](../cold/sail/Dispatch.lean) | After reset and any finite input history every lane has a unique bank. A continuously offered lane sees ready within three observations. | The bound requires no intervening reset and one bank continuously ready for the lane. |
+| [Issue.scheduled](../cold/sail/Issue.lean) | A reset and dispatch sequence reaches two writers that issue in reverse order. Their actual accepted tags drive the ALU and file proof against Sail. | Instruction association, unrelated traffic and ready retirement inputs. |
+| [Checkpoint.delivered and Checkpoint.protectedTag](../cold/sail/Checkpoint.md) | Capture of all checkpoint rows, tag transport through stalls, protection against overwrites and restoration after younger requests. | Decode acceptance and branch resolution conditions. |
+| [Speculation.refines](../cold/sail/Speculation.md) | After arbitrary discarded attempts, the filtered observations have consecutive orders and the recovered architectural file agrees with Sail. | A blocked oldest entry, the initial map, no concurrent returns, a valid held grant and serial survivors. |
+| [Recovery.refines](../cold/sail/Recovery.md) | Rocket derives operand provenance through overlapping execution, replay and redirects. Only surviving words must be supported. | Empty start, isolation from other writers, valid image and PCs for survivors. |
+| [Recovery.files](../cold/sail/RecoveryAgreement.lean) | Derive a program from projected Rocket retirements. Run that program on the recovered BOOM file. Both architectural read functions agree. | Both sets of conditions above. |
+| [Issue.afterRecovery](../cold/sail/DiscardedIssue.lean) | A masked scheduler winner writes p32. Both files agree after recovery and two dependent ADDIs. | A particular dispatch and redirect sequence. Rocket's two discarded words are arbitrary. |
+
+The general BOOM window and the finite scheduler examples have different
+quantifiers. The induction permits any sequence of discarded words at
+its input. The scheduler witness shows one such accepted write. Proving
+that every reachable scheduling decision preserves the ISA relation
+requires additional invariants and a full-tile transition relation.
 
 ## Proof chain and assumptions
 

@@ -103,12 +103,11 @@ def paths():
         )
 
 
-def boom_operand_views(product, out):
+def reject_crossed(product):
     from comb_proof import extract
 
-    (name, inputs, outputs, top), *views = paths()
+    views = list(paths())
     rtl = (product / "BoomTile.sv").read_text()
-    logic = extract(rtl, top, inputs, outputs, name, slice=True, views=views)
     # The native translator merges replicated hardware cones only if
     # every expression agrees. Cross two inputs to test that boundary.
     for label, original, fault in (
@@ -128,6 +127,3 @@ def boom_operand_views(product, out):
                 raise
         else:
             raise ValueError(f"accepted crossed {label} inputs")
-    out.write_text("import Std.Tactic.BVDecide\nnoncomputable section\nnamespace BoomOperandViews\n"
-                   "set_option maxRecDepth 16384\nset_option maxHeartbeats 4000000\n" +
-                   logic + "\nend BoomOperandViews\n")

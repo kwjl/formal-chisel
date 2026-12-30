@@ -42,6 +42,15 @@ REG = """module {
 """
 
 
+HINTS = """module {
+  hw.module @Hints(in %x : i8, in %y : i8, out value : i8) {
+    %a = "comb.add"(%x, %y) {sv.namehint = "sum"} : (i8, i8) -> i8
+    %b = "comb.sub"(%x, %y) {sv.namehint = "sum"} : (i8, i8) -> i8
+    hw.output %a : i8
+  }
+}
+"""
+
 REPLICAS = """module Rep(input [7:0] a0,b0,a1,b1,output [7:0] y0,y1);
   assign y0 = a0+b0;
   assign y1 = a1+b1;
@@ -116,11 +125,11 @@ def shared_lowering():
         folder = Path(tmp)
         (folder / "rep.sv").write_text(REPLICAS)
         (folder / "proof.in").write_text("namespace @namespace@\n@logic@end @namespace@\n")
-        view = dict(top="Rep", slice=True, function="repSum", repeat=2,
-                    inputs={"a{i}": 8, "b{i}": 8}, outputs={"y{i}": 8})
-        other = dict(top="Rep", slice=True, function="right",
-                     inputs={"b1": 8, "a1": 8}, outputs={"y1": 8})
-        a = dict(file="rep.sv", template="proof.in", views=[view])
+        view = {"top": "Rep", "slice": True, "function": "repSum", "repeat": 2,
+                "inputs": {"a{i}": 8, "b{i}": 8}, "outputs": {"y{i}": 8}}
+        other = {"top": "Rep", "slice": True, "function": "right",
+                 "inputs": {"b1": 8, "a1": 8}, "outputs": {"y1": 8}}
+        a = {"file": "rep.sv", "template": "proof.in", "views": [view]}
         b = dict(a, views=[other])
         with patch.object(fabric_proof, "extract", wraps=hw.extract) as lower:
             result = fabric_proof.module_batch(folder, {"A": a, "B": b})
@@ -299,6 +308,14 @@ def tests():
            mlir=True, slice=True)
     duplicate = PROBE.replace("  hw.output", "  %v2 = llhd.prb %state : i8\n  hw.output")
     reject("ambiguous LLHD probe", duplicate, *watch, mlir=True, slice=True)
+    # Shared name indices retain ambiguity, including on later views.
+    # Unselected ambiguous names must not poison an otherwise valid view.
+    ports = {"x": 8, "y": 8}
+    valid = (HINTS, "Hints", ports, {"value": 8}, "hintValue")
+    reject("ambiguous slice signal sum", *valid, slice=True, mlir=True,
+           views=[("hintSum", ports, {"sum": 8})])
+    reject("undeclared slice input", *valid, slice=True, mlir=True,
+           views=[("missingY", {"x": 8}, {"value": 8})])
     first = ("Rep", {"a0": 8, "b0": 8}, {"y0": 8}, "repSum")
     peers = [("repSum", {"a1": 8, "b1": 8}, {"y1": 8})]
     row = ("Row", {"en": 1, "a": 2, "r": 2, "d": 8}, {"q": 8}, "rowStep")
@@ -312,6 +329,7 @@ def tests():
     def graph(_):
         return (
             broadcast()
+            + hw.extract(*valid, mlir=True, slice=True)
             + hw.extract(PROBE, *watch, mlir=True, slice=True)
             + hw.extract(REPLICAS, *first, slice=True, views=peers)
             + hw.extract(ARRAY, *row, state={"cells": 32}, array_registers=True,
@@ -403,6 +421,7 @@ def tests():
         + maps
         + reference
         + """
+example (a b : BitVec 8) : hintValue a b = a + b := rfl
 example (a b : BitVec 8) : repSum a b = a + b := rfl
 
 example (en : BitVec 1) (a r k : BitVec 2) (d : BitVec 8) (cells : BitVec 2 → BitVec 8) :
@@ -467,7 +486,7 @@ example (rst en : BitVec 1) (d q : BitVec 8) :
         subprocess.run([lean, "-DwarningAsError=true", path], check=True, timeout=60)
         for mutant in mutations:
             path.write_text(mutant)
-            proc = subprocess.run([lean, path], capture_output=True, text=True, timeout=60)
+            proc = subprocess.run([lean, path], capture_output=True, text=True, timeout=60, check=False)
             assert proc.returncode == 1 and "type mismatch" in proc.stdout, proc.stdout
 
 

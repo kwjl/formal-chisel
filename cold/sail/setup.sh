@@ -105,13 +105,6 @@ if [[ $# -ge 2 ]]; then
     # the per-tile ALU proof uses only Std, independent of Sail simp lemmas.
     check=$2
     shift 2
-    for input in "$@"; do
-        module=$(basename "$input" .lean)
-        if [[ ! "$module" =~ ^[A-Za-z][A-Za-z0-9_]*$ || -e "$scratch/$module.olean" ]]; then
-            echo "Invalid or duplicate Lean module $module" >&2
-            exit 1
-        fi
-        check_lean "$input" "$module"
-    done
+    python3 "$root/cold/sail/check_modules.py" "$scratch" "$@"
     check_lean "$check" GeneratedCheck
 fi

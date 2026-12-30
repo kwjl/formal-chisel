@@ -215,6 +215,33 @@ compares the final physical registers of both projections through the same
 Sail run. See [the theorem boundaries](../../formal/Sail.md#pipeline-reachability-and-operand-provenance)
 before applying these results to a different configuration.
 
+### Speculation, issue and recovery
+
+[The recovery proof](Speculation.md) relates BOOM checkpoint recovery
+to the [Rocket retry and redirect path](Recovery.md). The [integer issue
+proof](Issue.md) covers all three ALU banks. [Checkpoint allocation](Checkpoint.md)
+covers 16 branch tags and 512 map registers. A scheduler-selected BOOM
+write to p32 survives in storage across a redirect while the restored
+map keeps it out of the architectural register image.
+
+[The BOOM view generator](../../tests/sail_boom_views.py) imports the
+tile once for the operand, issue, checkpoint and free-list declarations.
+Each projection has its own inputs. The translator checks replicated
+expressions before grouping them by name. The runner rejects missing,
+reordered or duplicate definitions. [The module scheduler](check_modules.py)
+starts independent Lean checks as soon as imports are available. The
+default limit is three processes. Use `FC_SAIL_JOBS=1 make verify-sail`
+to run them serially. This is separate from `FC_LEAN_JOBS` for product
+verification. A failed dependency prevents its dependents from starting.
+
+[Audit.lean](Audit.lean) uses Lean's own kernel dependency traversal
+once for the combined set of requested theorems. The check fails if
+a declaration is missing or depends on `sorryAx`. Run
+`FC_SAIL_INDIVIDUAL_AXIOMS=1 make verify-sail` to also print the
+per-declaration reports. Native decision procedures still rely on
+Lean's compiler. The audit lists assumptions from Sail's platform
+model and the native proofs. It does not discharge them.
+
 ### Sparse retirement and 64-bit order
 
 [Cycles.simulates](Lanes.lean) lifts `Path.simulates` to a list of physical

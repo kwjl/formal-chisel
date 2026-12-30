@@ -2,6 +2,56 @@
 // Called after Slang/CIRCT lowering. Paths name ports, instance pins,
 // named registers or preserved SSA names. The only unconstrained values
 // are the explicit input cuts. A new dependency fails closed.
+// A lowered module may be inspected by hundreds of views and thousands of
+// paths in one translation. Index its immutable names once, leaving cuts,
+// visited nodes, clock checks and copied values private to each instance.
+// The StringRefs refer to attributes in the source MLIR context.
+struct SliceNames {
+  struct Port {
+    unsigned index;
+    bool input;
+  };
+  using Symbols = llvm::DenseMap<StringRef, Operation *>;
+  llvm::DenseMap<StringRef, Port> ports;
+  Symbols instances, values, registers;
+
+  // Record ambiguity, but report it only for a selected name. A register
+  // may also carry its own name hint and must count as one definition.
+  static void record(Symbols &table, StringRef name, Operation *op) {
+    if (name.empty())
+      return;
+    auto [it, fresh] = table.try_emplace(name, op);
+    if (!fresh && it->second != op)
+      it->second = nullptr;
+  }
+
+  explicit SliceNames(hw::HWModuleOp mod) {
+    auto type = mod.getModuleType();
+    for (unsigned i = 0; i < type.getNumInputs(); ++i)
+      ports.try_emplace(type.getInputName(i), Port{i, true});
+    for (unsigned i = 0; i < type.getNumOutputs(); ++i)
+      ports.try_emplace(type.getOutputName(i), Port{i, false});
+    auto hintName = StringAttr::get(mod.getContext(), "sv.namehint");
+    for (auto &op : *mod.getBodyBlock()) {
+      if (auto inst = dyn_cast<hw::InstanceOp>(op))
+        record(instances, inst.getInstanceName(), &op);
+      StringRef name;
+      if (auto reg = dyn_cast<seq::FirRegOp>(op))
+        name = reg.getName();
+      else if (auto sig = dyn_cast<llhd::SignalOp>(op))
+        name = sig.getName().value_or(StringRef{});
+      if (!name.empty()) {
+        record(values, name, &op);
+        record(registers, name, &op);
+      }
+      if (auto hint = op.getAttrOfType<StringAttr>(hintName))
+        record(values, hint.getValue(), &op);
+    }
+  }
+};
+
+using SliceIndex = llvm::DenseMap<Operation *, SliceNames>;
+
 class HardwareSlice {
   struct Scope {
     hw::HWModuleOp mod;
@@ -18,6 +68,11 @@ class HardwareSlice {
     Value value;
     bool next = false;
   };
+
+  SliceIndex &index;
+  const SliceNames &names(Scope *s) {
+    return index.try_emplace(s->mod, s->mod).first->second;
+  }
 
   ModuleOp design;
   Scope root;
@@ -63,59 +118,47 @@ class HardwareSlice {
     Scope *s = &root;
     while (name.contains('.')) {
       auto [head, tail] = name.split('.');
-      hw::InstanceOp match;
-      for (auto inst : s->mod.getBodyBlock()->getOps<hw::InstanceOp>())
-        if (inst.getInstanceName() == head) {
-          if (match)
-            fail("ambiguous slice instance " + head);
-          match = inst;
-        }
-      if (!match)
+      const auto &instances = names(s).instances;
+      auto it = instances.find(head);
+      if (it == instances.end())
         fail("missing slice instance " + head);
-      s = child(s, match);
+      if (!it->second)
+        fail("ambiguous slice instance " + head);
+      s = child(s, cast<hw::InstanceOp>(it->second));
       name = tail;
     }
-    auto *block = s->mod.getBodyBlock();
-    auto type = s->mod.getModuleType();
+    const auto &table = names(s);
     if (!next) {
-      for (unsigned i = 0; i < type.getNumInputs(); ++i)
-        if (type.getInputName(i) == name)
+      auto pin = table.ports.find(name);
+      if (pin != table.ports.end()) {
+        auto *block = s->mod.getBodyBlock();
+        auto [i, input] = pin->second;
+        if (input)
           return {s, block->getArgument(i)};
-      for (unsigned i = 0; i < type.getNumOutputs(); ++i)
-        if (type.getOutputName(i) == name)
-          return s->parent ? Endpoint{s->parent, s->instance.getResult(i)}
-                           : Endpoint{s, block->getTerminator()->getOperand(i)};
-    }
-    Value found;
-    for (auto &op : *block) {
-      // A surviving LLHD process can leave a named signal and a probe.
-      // A next-state request also checks the driving process below.
-      if (auto sig = dyn_cast<llhd::SignalOp>(op);
-          sig && sig.getName() == name) {
-        Value read;
-        for (auto probe : sig.getResult().getUsers())
-          if (auto prb = dyn_cast<llhd::ProbeOp>(probe)) {
-            if (read)
-              fail("ambiguous LLHD probe " + name);
-            read = prb.getResult();
-          }
-        if (!read || found)
-          fail("expected one named LLHD probe " + name);
-        found = read;
-        continue;
-      }
-      auto reg = dyn_cast<seq::FirRegOp>(op);
-      auto hint = op.getAttrOfType<StringAttr>("sv.namehint");
-      if ((reg && reg.getName() == name) ||
-          (!next && hint && hint.getValue() == name)) {
-        if (found || op.getNumResults() != 1 || name.empty())
-          fail("ambiguous slice signal " + name);
-        found = op.getResult(0);
+        return s->parent ? Endpoint{s->parent, s->instance.getResult(i)}
+                         : Endpoint{s, block->getTerminator()->getOperand(i)};
       }
     }
-    if (!found)
+    const auto &symbols = next ? table.registers : table.values;
+    auto it = symbols.find(name);
+    if (it == symbols.end())
       fail("missing slice signal " + name);
-    return {s, found, next};
+    Operation *op = it->second;
+    if (!op || op->getNumResults() != 1)
+      fail("ambiguous slice signal " + name);
+    if (auto sig = dyn_cast<llhd::SignalOp>(op); sig && sig.getName() == name) {
+      Value read;
+      for (auto *user : sig.getResult().getUsers())
+        if (auto probe = dyn_cast<llhd::ProbeOp>(user)) {
+          if (read)
+            fail("ambiguous LLHD probe " + name);
+          read = probe.getResult();
+        }
+      if (!read)
+        fail("expected one named LLHD probe " + name);
+      return {s, read, next};
+    }
+    return {s, op->getResult(0), next};
   }
 
   // Hierarchical observation ports keep otherwise optimized-away nets.
@@ -222,8 +265,8 @@ class HardwareSlice {
   }
 
 public:
-  HardwareSlice(ModuleOp mod, const Options &opt, ModuleOp dst)
-      : design(mod), root(mod.lookupSymbol<hw::HWModuleOp>(opt.top)),
+  HardwareSlice(ModuleOp mod, const Options &opt, ModuleOp dst, SliceIndex &shared)
+      : index(shared), design(mod), root(mod.lookupSymbol<hw::HWModuleOp>(opt.top)),
         b(mod.getContext()) {
     if (!root.mod || !root.mod.getParameters().empty() || !opt.inputs ||
         !opt.outputs || opt.outputs->empty() || opt.transition ||
