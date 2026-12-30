@@ -20,8 +20,10 @@
 #include "circt/Dialect/LLHD/LLHDOps.h"
 #include "circt/Dialect/Verif/VerifDialect.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
+#include "mlir/Dialect/ControlFlow/IR/ControlFlowOps.h"
 #include "observe.h"
 #include "slice_pipeline.h"
+#include <bit>
 #include <map>
 #include <cstdlib>
 #include <stdexcept>

@@ -5,7 +5,7 @@ noncomputable section
 set_option maxRecDepth 16384
 set_option maxHeartbeats 8000000
 
-noncomputable @logic@
+@logic@
 
 -- Ascending SV arrays use the reverse of the CIRCT index order.
 def reverseID (j : BitVec @ptr@) := (BitVec.ofNat @ptr@ @last@) - j

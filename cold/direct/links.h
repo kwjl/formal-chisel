@@ -137,17 +137,10 @@ public:
   }
 
   string emit(StringRef name, StringRef contract) {
-    // Fixed 64-bit fields packed into short Lean numerals keep checking
-    // linear even for thousands of connections. Every address survives.
-    string actual, required;
-    unsigned count = 0;
-    auto put = [&](string &row, uint64_t value) {
-      auto hex = llvm::utohexstr(value);
-      if (count % 32 == 0)
-        row += count ? ",\n  0x" : "\n  0x";
-      row.append(16 - hex.size(), '0');
-      row += hex;
-    };
+    // Compute a common field width for both maps. A corrupt route can
+    // require more bits than any origin in the expected contract.
+    std::vector<std::pair<uint64_t, uint64_t>> routes;
+    uint64_t payload = 0;
     while (!contract.empty()) {
       auto [line, rest] = contract.split('\n');
       contract = rest;
@@ -159,14 +152,38 @@ public:
       }
       auto [src, text] = driver.split(':');
       unsigned bits = number(text);
-      put(actual, resolve(dst, bits, false));
-      put(required, resolve(src, bits, true));
+      auto found = resolve(dst, bits, false);
+      auto wanted = resolve(src, bits, true);
+      routes.emplace_back(found, wanted);
+      payload |= (found | wanted) & ~literal;
+    }
+    if (routes.empty() || !units.empty())
+      fail("empty routing contract or undeclared instances");
+
+    // Reserve the high bit of each field for the literal tag, including
+    // when the payload uses all 63 bits. Keep each Lean numeral <= 2048 bits.
+    unsigned digits = (std::bit_width(payload) + 4) / 4;
+    uint64_t tag = uint64_t(1) << (4 * digits - 1);
+    string actual, required;
+    auto put = [&](string &row, uint64_t value) {
+      auto hex = llvm::utohexstr((value & ~literal) | (value & literal ? tag : 0));
+      row.append(digits - hex.size(), '0');
+      row += hex;
+    };
+    unsigned count = 0;
+    for (auto [found, wanted] : routes) {
+      if (count % (512 / digits) == 0) {
+        auto prefix = count ? ",\n  0x" : "\n  0x";
+        actual += prefix;
+        required += prefix;
+      }
+      put(actual, found);
+      put(required, wanted);
       ++count;
     }
-    if (!count || !units.empty())
-      fail("empty routing contract or undeclared instances");
     auto n = name.str();
-    return "def " + n + "Actual : List Nat := [" + actual + "]\n" +
+    return "-- " + to_string(count) + " routes, " + to_string(4 * digits) + " bits each\n" +
+           "def " + n + "Actual : List Nat := [" + actual + "]\n" +
            "def " + n + "Expected : List Nat := [" + required + "]\n" +
            "theorem " + n + " : " + n + "Actual = " + n + "Expected := rfl\n";
   }

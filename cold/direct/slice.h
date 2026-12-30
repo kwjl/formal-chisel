@@ -37,6 +37,8 @@ class HardwareSlice {
     clock = edge;
   }
 
+#include "clocked_slice.h"
+
   Scope *child(Scope *scope, hw::InstanceOp inst) {
     auto &ptr = scope->children[inst];
     if (!ptr) {
@@ -87,10 +89,9 @@ class HardwareSlice {
     Value found;
     for (auto &op : *block) {
       // A surviving LLHD process can leave a named signal and a probe.
-      // Expose its current value only at an explicit input cut. Tracing
-      // through the process or asking for its next state still fails.
+      // A next-state request also checks the driving process below.
       if (auto sig = dyn_cast<llhd::SignalOp>(op);
-          !next && sig && sig.getName() == name) {
+          sig && sig.getName() == name) {
         Value read;
         for (auto probe : sig.getResult().getUsers())
           if (auto prb = dyn_cast<llhd::ProbeOp>(probe)) {
@@ -169,7 +170,9 @@ class HardwareSlice {
     if (!s->visiting.insert(v).second || ++depth > 1024)
       fail("cyclic or excessively deep slice");
     Value result;
-    if (auto arg = dyn_cast<BlockArgument>(v)) {
+    if (auto arg = dyn_cast<BlockArgument>(v); arg && arg.getOwner() != s->mod.getBodyBlock()) {
+      result = mergeArgument(s, arg);
+    } else if (arg) {
       unsigned i = arg.getArgNumber();
       if (!s->parent)
         fail("undeclared slice input " + s->mod.getModuleType().getInputName(i));
@@ -205,6 +208,8 @@ class HardwareSlice {
     auto *s = e.scope;
     if (!e.next)
       return copy(s, e.value);
+    if (auto prb = e.value.getDefiningOp<llhd::ProbeOp>())
+      return clockedNext(s, prb);
     auto reg = e.value.getDefiningOp<seq::FirRegOp>();
     if (!reg || reg.getIsAsync() || reg.getPreset())
       fail("slice needs a synchronous register");
@@ -236,6 +241,11 @@ public:
         if (name.empty() || (input && name.ends_with(".next")))
           fail("invalid slice port " + name);
         auto endpoint = find(name);
+        // A hierarchical observation output can be a probe of a wire.
+        // Bind the wire itself so every read sees the same input cut.
+        if (input)
+          if (auto read = endpoint.value.getDefiningOp<llhd::ProbeNetOp>())
+            endpoint.value = read.getNet();
         auto type = endpoint.value.getType();
         if (isa<llhd::NetType>(type)) {
           resolveWire(endpoint.scope, endpoint.value);

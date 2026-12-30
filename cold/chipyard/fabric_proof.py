@@ -145,6 +145,19 @@ def render_proof(name, binding, params, logic):
     template = (FORMAL / binding["template"]).read_text()
     if template.count("@logic@") != 1 or not logic.strip():
         raise ValueError(f"expected exactly one nonempty RTL binding for {name}")
+    # Keep the complete CIRCT expression available for reduction and
+    # proof checking. Only skip executable code generation for explicitly
+    # named proof views, after the batch has been split into modules.
+    for view in binding.get("views", [binding]):
+        proof_only = view.get("proof_only", False)
+        if type(proof_only) is not bool:
+            raise ValueError(f"expected boolean proof_only in {name}")
+        if proof_only:
+            fn = view.get("function", "dut")
+            logic, count = re.subn(rf"^def {re.escape(fn)} ", r"noncomputable \g<0>",
+                                   logic, flags=re.MULTILINE)
+            if count != 1:
+                raise ValueError(f"expected one proof-only declaration for {name}.{fn}")
     for key, value in params.items():
         template = template.replace(f"@{key}@", str(value))
     return (template.replace("@namespace@", name).replace("@result@", binding.get("result", ""))

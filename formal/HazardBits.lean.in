@@ -4,7 +4,7 @@ set_option maxHeartbeats 2000000
 set_option maxRecDepth 4096
 -- The transition cone is unfolded by Lean proofs only. Skip generating
 -- executable code for it and its record wrapper.
-noncomputable @logic@
+@logic@
 
 structure HState where
   state : BitVec 5

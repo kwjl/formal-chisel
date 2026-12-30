@@ -9,10 +9,34 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cold/chipyard"))
+from bench_revision import compare
 from bench_system import BOOM_PROOFS, CACHE_PROOFS, FABRIC_PROOFS, system_digest
 
 
 class SystemDigestTest(unittest.TestCase):
+    def test_revision_pairing(self):
+        # A proof optimization can change proof terms. Require identical
+        # hardware across checkouts and deterministic products within each.
+        def row(version, cost):
+            keys = ("wall_seconds", "cpu_seconds", "peak_rss_bytes", "rss_byte_seconds")
+            return {
+                "version": version,
+                "spec_sha256": "spec",
+                "hardware_sha256": "rtl",
+                "proofs": ["one.lean"],
+                "lean_workers": 3,
+                "system_sha256": version,
+                "generator_sha256": "generator",
+                "usage": dict.fromkeys(keys, cost),
+            }
+
+        runs = [row("old", 3), row("current", 2), row("current", 1), row("old", 4)]
+        self.assertEqual(compare(runs)["current"]["wall_seconds"], 1.5)
+        for key in ("spec_sha256", "hardware_sha256", "proofs", "lean_workers",
+                    "system_sha256", "generator_sha256"):
+            with self.subTest(field=key), self.assertRaisesRegex(RuntimeError, key):
+                compare(runs[:-1] + [runs[-1] | {key: None}])
+
     def test_proof_coverage(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -3,7 +3,7 @@ namespace NativeSystem.Replay
 set_option maxRecDepth 4096
 set_option maxHeartbeats 3000000
 -- mStateHW is unfolded by the proofs and needs no executable code.
-noncomputable @logic@
+@logic@
 
 -- The observation harness preserves three private MSHR wires. Its inputs
 -- are cut at the DUT ports before their upstream drivers. All sequential

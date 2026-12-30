@@ -101,9 +101,14 @@ generated Sail decoder and execution functions for 28 distinct instruction
 words. Separately, the [register instruction proof](formal/Sail.md#register-instruction-refinement)
 covers arbitrary finite sequences of 28 RV64I register, immediate and
 word operations, excluding three Zicbop prefetch patterns. It uses a
-reference register file. The BOOM path includes two clock edges from
-arbitration to the ALU. The Rocket proof assumes the transfer from
-decoded controls into the execution stage. The [loop proof](cold/sail/PacketLoop.lean)
+reference register file. The [Rocket proof](cold/sail/RocketHW.lean)
+follows accepted instructions from decode into execution, MEM and
+writeback. The [BOOM proof](cold/sail/RetireLanes.lean) covers the three
+integer ALU response lanes, physical write ports and ROB commit logic.
+[Retirement histories](formal/Sail.md#retirement-histories)
+agree with Sail on PC and all 32 integer registers under explicit
+operand, ownership, fetch and pipeline conditions.
+The [loop proof](cold/sail/PacketLoop.lean)
 allows idle cycles, sparse retirement lanes and 64-bit order wraparound.
 Full-core refinement still requires each pipeline to satisfy the
 [retirement and memory contracts](formal/Sail.md).
@@ -120,21 +125,21 @@ and AXI bridge references.
 
 ### Cold builds on 64 Large BOOM v4 harts
 
-[Three matched pairs](benchmarks/generators-pinmaps.json) include
+[Three matched pairs](benchmarks/generators-retirement.json) include
 generator compilation, lowering, linking, 67 Lean sources and publication.
 Each row compares medians per verified product. Higher ratios are better.
 
 | Metric | JVM-free | Scala Chisel | Scala / native | Goal |
 | --- | ---: | ---: | ---: | ---: |
-| Wall time | 17.837 s | 45.725 s | 2.56× | 100× |
-| CPU time | 155.70 s | 258.82 s | 1.66× | 10× |
-| Peak summed RSS | 4.487 GiB | 3.923 GiB | 0.874× | 10× |
+| Wall time | 16.097 s | 44.101 s | 2.74× | 100× |
+| CPU time | 148.05 s | 254.14 s | 1.72× | 10× |
+| Peak summed RSS | 4.065 GiB | 3.884 GiB | 0.956× | 10× |
 
-All nine product digests matched. Archive reuse took **16.926 s**.
-The native cold median was 10.2% slower than the
-[previous benchmark](benchmarks/generators-native-views.json).
-On fixed RTL, [verification alone](benchmarks/verification-pinmaps.json)
-took 3.6% less time. None of the three targets was met. Run `make bench-generators` to
+All nine product digests matched. Archive reuse took **15.422 s**.
+The [previous cold measurement](benchmarks/generators-pinmaps.json)
+was 17.837 s. A [separate comparison](benchmarks/cold-regression.json)
+rebuilds the previous commit and this revision with matching RTL.
+None of the three targets was met. Run `make bench-generators` to
 [repeat the comparison](cold/chipyard/GENERATORS.md#measuring-cold-compilation-and-generator-reuse).
 Both paths use the native fabric and direct CIRCT backend. The timing
 excludes tool installation, simulation and the separate Sail regression.

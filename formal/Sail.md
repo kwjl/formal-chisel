@@ -13,6 +13,8 @@ proofs of that contract remain open. A separate [integer
 proof](#register-instruction-refinement) connects decoder and execution
 logic from the mixed SoC to generated Sail actions for 28 RV64I
 ALU operations, with the Zicbop dispatch exception detailed below.
+The [retirement proof](#retirement-histories) composes the translated
+pipeline observations with Sail for this subset.
 
 ## Reproduce the checks
 
@@ -138,7 +140,9 @@ name the exact signals and widths. The generic CIRCT translator follows
 the hardware between these boundaries and writes
 `build/rvfi/IntegerViews.lean`. Python only supplies the view bindings
 and RTL fault injections. The [Rocket observation wrapper](../cold/sail/RocketObserve.sv)
-concatenates existing ID wires for inspection outside the core.
+concatenates existing ID wires for inspection outside the core. Views
+of an unchanged file and harness share a CIRCT lowering. Each slice
+retains its own named cuts. Mutated inputs are lowered independently.
 
 The hardware lemmas quantify over every legal encoding of the listed
 operations. This includes register aliases, x0, shifts with high source
@@ -153,8 +157,10 @@ use six bits. Both ADDI and ADDIW accept all 12-bit immediates.
 | BOOM ALUExeUnit | `exe_imm_data.next` from the decoded short immediate or packed 20-bit field. The result must equal the sign-extended 12-bit immediate. | The harness returns the decoded packed field at the immediate register-file response. Allocation, storage and timing remain open. |
 | BOOM ALUUnit | Actual response data including move selection and the instantiated ALU | Supply uncompressed, non-SFB micro-ops and architectural operand values. The proof uses the x0 invariant from the reference register file. |
 | BOOM ALUExeUnit pipeline | Arbitration to register read to EX control transfer, unforwarded operand selection, ALU instance connections and enclosing response data | The harness sets integer operand types, disables the four forwarding lanes and supplies register data. Validity, replay, kill and physical register identity remain open. |
-| Rocket ID | One source read for immediates, two for register operations, integer write enabled. CSR, FP, JAL/JALR, memory, divide and AMO controls clear. | Pipeline acceptance, kill logic and transfer of the ALU control bits to EX remain open. |
-| Rocket EX | The operand muxes, immediate expansion, bypass choices (zero, MEM, WB, cache), ALU input pins and ALU output | The EX registers are explicit inputs. Supply matching width, source selectors, function and register values corresponding to the architectural register file. |
+| Rocket ID | One source read for immediates, two for register operations, integer write enabled. CSR, FP, JAL/JALR, memory, divide and AMO controls clear. | The instruction buffer supplies an uncompressed word and its rs1 field. |
+| Rocket ID to EX | On acceptance, the ALU width, function, operand selectors, immediate selector, instruction, compressed flag, valid and exception registers. On kill, payload hold and valid and exception clear. | The stall and kill decision, interrupt, replay and external faults remain explicit inputs. |
+| Rocket EX | The operand muxes, immediate expansion, bypass choices (zero, MEM, WB, cache), ALU input pins and ALU output using the transferred EX controls | The mixed program supplies unforwarded architectural values at the EX operand registers. Dependencies and bypass selection remain open. |
+| Rocket EX to MEM | Instruction, result, PC, control transfer and the next values of MEM valid, replay, exception and interrupt | The accepted EX instruction has no pending replay or interrupt. An older redirect and the status of a preceding load are supplied at the boundary. |
 
 [IntegerStep](../cold/sail/IntegerStep.lean) proves that the generated
 `encdec_forwards` encoder reproduces every word in scope. It reduces
@@ -204,6 +210,45 @@ different selectors. The result concerns the data carried by this path,
 conditional on the harness inputs above. It does not establish that this
 instruction survives arbitration or retires.
 
+For Rocket, [RocketHW](../cold/sail/RocketHW.lean) uses the actual
+next-state equations of nine EX payload and status registers. The [stage probe](../cold/sail/RocketStage.sv)
+exposes the existing `ctrl_killd` net. The `transferR`, `transferI`
+and `transferW` theorems quantify over every prior value of those
+registers. They assume a clear kill signal, no interrupt, replay,
+breakpoint, instruction fault or externally reported decode error, and
+the low 32 bits of the reference ISA mask. They prove a valid,
+exception-free EX payload including the function and selectors.
+`killed` checks the other kill setting for arbitrary instruction bits
+under the same external conditions. The mixed theorem uses the accepted
+payload directly at the EX muxes. For the retirement proof,
+`retireCtrl_ok` checks six more EX registers against ID for every
+prior value and accepted integer encoding. They carry integer write
+enable, memory, CSR, floating-point, JALR and divide controls.
+
+The [MEM status proof](../cold/sail/RetireHW.lean) follows the next
+values of four more registers into the WB transition. For an accepted,
+nontrapping integer operation without an EX replay or interrupt,
+`status` proves exactly when the instruction reaches MEM. An older
+[redirect](../cold/sail/RocketRedirect.sv) clears both valid and replay.
+Otherwise, a load-use dependency on a WB memory operation with no
+response causes replay and clears valid. In all other cases valid is
+set and replay is clear. Both exception and interrupt are clear.
+`clearPath` excludes the redirect and load-use conflict when proving
+retirement. The logic that produces the redirect and identifies the
+dependency remains outside this slice.
+
+The Rocket process retains control flow after standard CIRCT lowering.
+The [clocked slice translator](../cold/direct/clocked_slice.h) checks
+the single direct rising edge, the disabled initial and falling-edge
+drives, and one nonblocking driver per selected register. It follows
+branch arguments through acyclic control flow and builds multiplexers
+for both value and enable. The previous register value is mandatory for
+the hold case. The translator rejects hidden state across waits and
+unsupported control flow. It does not prove embedded RTL assertions.
+The regression changes the Rocket process to a falling edge and removes
+one register input in separate runs. Both translations must fail for
+the intended reason.
+
 The [mixed_program theorem](../cold/sail/MixedChecks.lean) permits
 arbitrary finite interleavings of all four families and a fresh BOOM or
 Rocket environment for each instruction. It carries the updated register
@@ -223,6 +268,84 @@ boundary and the distinction between SLLI and SLLIW at shift 32.
 Fault witnesses also expose the swapped operand on ADDI and ADDW,
 and an independently mutated BOOM short-immediate sign extension that
 turns −1 into 31.
+
+## Retirement histories
+
+The [retirement bindings](../cold/sail/RetireViews.json) describe the
+three Rocket and three BOOM views used alongside the integer views.
+The [runner](../tests/sail_retirement.py) expands each ROB bank into
+its named one-bit inputs and checks the three instantiated execution
+lanes against their standalone module views. CIRCT follows the selected
+nets and register updates. The emitted functions are in
+`build/rvfi/RetireViews.lean`.
+
+### Rocket
+
+[RetireHW](../cold/sail/RetireHW.lean) connects the EX result, decoded
+control registers, instruction and PC through MEM and WB. `intact`
+proves the WB tuple for an accepted integer operation under
+`clearPath`. That condition excludes an older flush, redirect, unresolved
+load-use conflict, replay request and exception return. The harness also
+fixes the non-integer, fault and interrupt controls for this path.
+`rocket_ok` checks CSR retirement and register-file arbitration for
+symbolic WB side inputs, including competing responses. The physical
+file has 31 cells and uses the complement of the destination index.
+
+[rocket_step](../cold/sail/RetireStep.lean) excludes a competing integer
+memory response and relates the sign-extended 40-bit PC to the reference
+PC. A negative acknowledgement suppresses this observation. Otherwise
+the retirement write agrees with Sail, including a discarded x0 write.
+The result depends on the architectural operands at the EX register cuts
+and the instruction acceptance conditions above. The proof leaves the
+logic producing those operands, dependencies and external controls open.
+
+### BOOM
+
+[RetireLanes](../cold/sail/RetireLanes.lean) composes decoder and
+register-read outputs with each instantiated ALU execution path.
+`Attempt.fromExe` allows any execution lane and any commit lane.
+It derives the response and physical write from the selected ALU
+with a valid integer issue. The other two ALU responses are arbitrary.
+`slots` checks all 32 ROB rows across three banks. It accounts for
+busy, exception, predication, head position, earlier lanes, stalls,
+mispredicts and commit blocking. `fields` checks the two levels of
+destination bypass and the fallback row. `boom_step` tracks the written
+physical value through an arbitrary list of intervening writes.
+
+The caller identifies the surviving instruction and PC, provides the
+correct architectural operands, relates the physical and logical
+destinations to the ROB metadata and excludes overwrites of the live
+physical cell. These conditions still need an invariant over allocation,
+rename, speculative execution, recovery and reuse. The physical file is
+modeled by a function updated from observed write ports.
+
+### From observations to program execution
+
+[History.refines](../cold/sail/RetireTrace.lean) applies to any finite
+list of these attempts. A quiet observation leaves the reference state
+unchanged. A visible event requires a legal word at the current image PC.
+The theorem proves consecutive mathematical order numbers, executes
+`Sequence.run` for exactly the visible count and relates the resulting
+Sail PC, next PC and all 32 registers to the final reference machine.
+Sail reads its own PC and immutable program image. It takes no event
+values as inputs. `History.agree` proves agreement on PC and registers
+for two such histories with equal retirement counts from the same image
+and initial architectural state. Their quiet observations can differ.
+
+The [paired witness](../cold/sail/RetireLanes.lean) constructs a BOOM
+commit from a live ROB head and a Rocket negative acknowledgement
+followed by a successful retry, for any supported instruction under
+the stated Rocket conditions. The resulting register files agree.
+This exercises the cuts without establishing reachability from reset.
+One observation represents one lane. Simultaneous retirement still
+needs a proof of instruction identity and lane ordering, and the
+mathematical rank here is separate from the 64-bit RVFI counter.
+
+[Six negative witnesses](../cold/sail/RetireFaults.lean.in) distinguish
+mutated RTL from the original functions by evaluation. They alter Rocket
+MEM data, WB instruction and RF address, plus BOOM physical write data,
+ROB predication and the logical destination. No mutation changes a
+published product.
 
 ## Proof chain and assumptions
 

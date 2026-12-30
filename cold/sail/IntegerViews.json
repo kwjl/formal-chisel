@@ -212,5 +212,107 @@
     "outputs": {
       "io_alu_resp_bits_data": 64
     }
+  },
+  "rocketDX": {
+    "file": "RocketTile.sv",
+    "top": "RocketDXProbe",
+    "harness": "RocketStage.sv",
+    "inputs": {
+      "dut.ibuf.io_inst_0_bits_inst_bits": 32,
+      "dut.ibuf.io_inst_0_bits_rvc": 1,
+      "dut.ibuf.io_inst_0_bits_replay": 1,
+      "dut.bpu.io_xcpt_if": 1,
+      "dut.bpu.io_debug_if": 1,
+      "dut.csr.io_interrupt": 1,
+      "dut.csr.io_status_isa": 32,
+      "dut.ibuf.io_inst_0_bits_inst_rs1": 5,
+      "dut.csr.io_decode_0_fp_illegal": 1,
+      "dut.csr.io_decode_0_read_illegal": 1,
+      "dut.csr.io_decode_0_write_illegal": 1,
+      "dut.csr.io_decode_0_system_illegal": 1,
+      "dut.csr.io_decode_0_virtual_access_illegal": 1,
+      "dut.csr.io_decode_0_virtual_system_illegal": 1,
+      "dut.io_fpu_illegal_rm": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt0_pf_inst": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt0_gf_inst": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt0_ae_inst": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt1_pf_inst": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt1_gf_inst": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt1_ae_inst": 1,
+      "dut.ex_ctrl_alu_dw": 1,
+      "dut.ex_ctrl_alu_fn": 5,
+      "dut.ex_ctrl_sel_alu1": 2,
+      "dut.ex_ctrl_sel_alu2": 3,
+      "dut.ex_ctrl_sel_imm": 3,
+      "dut.ex_reg_inst": 32,
+      "dut.ex_reg_rvc": 1,
+      "dut.ex_reg_valid": 1,
+      "dut.ex_reg_xcpt": 1,
+      "stalled": 1
+    },
+    "outputs": {
+      "dut.ex_ctrl_alu_dw.next": 1,
+      "dut.ex_ctrl_alu_fn.next": 5,
+      "dut.ex_ctrl_sel_alu1.next": 2,
+      "dut.ex_ctrl_sel_alu2.next": 3,
+      "dut.ex_ctrl_sel_imm.next": 3,
+      "dut.ex_reg_inst.next": 32,
+      "dut.ex_reg_rvc.next": 1,
+      "dut.ex_reg_valid.next": 1,
+      "dut.ex_reg_xcpt.next": 1
+    }
+  },
+  "rocketControl": {
+    "file": "RocketTile.sv",
+    "top": "RocketDXProbe",
+    "harness": "RocketStage.sv",
+    "inputs": {
+      "dut.ibuf.io_inst_0_bits_inst_bits": 32,
+      "dut.ibuf.io_inst_0_bits_inst_rs1": 5,
+      "stalled": 1,
+      "dut.ex_ctrl_wxd": 1,
+      "dut.ex_ctrl_mem": 1,
+      "dut.ex_ctrl_csr": 3,
+      "dut.ex_ctrl_fp": 1,
+      "dut.ex_ctrl_jalr": 1,
+      "dut.ex_ctrl_div": 1
+    },
+    "outputs": {
+      "dut.ex_ctrl_wxd.next": 1,
+      "dut.ex_ctrl_mem.next": 1,
+      "dut.ex_ctrl_csr.next": 3,
+      "dut.ex_ctrl_fp.next": 1,
+      "dut.ex_ctrl_jalr.next": 1,
+      "dut.ex_ctrl_div.next": 1
+    }
+  },
+  "rocketMem": {
+    "file": "RocketTile.sv",
+    "top": "RocketRedirect",
+    "harness": "RocketRedirect.sv",
+    "inputs": {
+      "dut.ex_reg_valid": 1,
+      "dut.ex_reg_replay": 1,
+      "dut.ex_reg_xcpt_interrupt": 1,
+      "dut.ex_reg_xcpt": 1,
+      "dut.ex_ctrl_mem": 1,
+      "dut.ex_ctrl_div": 1,
+      "dut.wb_ctrl_mem": 1,
+      "dut.io_dmem_resp_valid": 1,
+      "dut.io_dmem_req_ready": 1,
+      "dut.div.io_req_ready": 1,
+      "dut.ex_reg_load_use": 1,
+      "dut.mem_reg_valid": 1,
+      "dut.mem_reg_replay": 1,
+      "dut.mem_reg_xcpt": 1,
+      "dut.mem_reg_xcpt_interrupt": 1,
+      "redirected": 1
+    },
+    "outputs": {
+      "dut.mem_reg_valid.next": 1,
+      "dut.mem_reg_replay.next": 1,
+      "dut.mem_reg_xcpt.next": 1,
+      "dut.mem_reg_xcpt_interrupt.next": 1
+    }
   }
 }

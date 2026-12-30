@@ -127,9 +127,7 @@ theorem fifo (q : Queue α) (v r : Bool) (data : α) :
 
 theorem flush (q : Queue α) (v r : Bool) (data : α) :
     items (edge q true v r data).next = [] := by
-  obtain ⟨e,d,f,m⟩ := q
-  cases e <;> cases d <;> cases f <;> cases v <;> cases r <;> simp [edge,items,fifoHW,bit,BitVec.ofBool]
-
+  simp [edge,items,fifoHW,bit,BitVec.ofBool]
 
 def send (v r : Bool) (data : α) : List α := if v && r then [data] else []
 

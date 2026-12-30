@@ -354,6 +354,7 @@
         "top": "BoomNonBlockingDCache",
         "slice": true,
         "function": "probePinsHW",
+        "proof_only": true,
         "inputs": {
           "reset": 1,
           "s2_tag_match_way_0": 8,
@@ -456,6 +457,7 @@
         "top": "BoomNonBlockingDCache",
         "slice": true,
         "function": "storeHW",
+        "proof_only": true,
         "inputs": {
           "s3_req_REG_addr": 40,
           "s3_req_REG_uop_mem_size": 2,
@@ -641,6 +643,7 @@
       {
         "top": "MSHRProbe",
         "function": "mStateHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.state": 5,
@@ -694,6 +697,7 @@
       {
         "top": "MSHRProbe",
         "function": "mPortHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.state": 5,
@@ -806,6 +810,7 @@
       {
         "top": "BranchKillableQueue",
         "function": "tableHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "enq_ptr_value": 4,
@@ -855,6 +860,7 @@
       {
         "top": "BoomNonBlockingDCache",
         "function": "sourceHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "auto_out_d_valid": 1,
@@ -1032,6 +1038,7 @@
     "file": "NativeResponses.sv",
     "top": "NativeResponses",
     "function": "responseHW",
+    "proof_only": true,
     "template": "Responses.lean.in",
     "inputs": {
       "reset": 1,
@@ -1230,6 +1237,7 @@
       {
         "top": "NativeDirectory",
         "function": "directoryHW",
+        "proof_only": true,
         "parameters": {
           "N": "n"
         },
@@ -1339,6 +1347,7 @@
     "file": "BoomTile.sv",
     "top": "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
     "function": "xbarHW",
+    "proof_only": true,
     "inputs": {
       "reset": 1,
       "auto_anon_out_a_ready": 1,
@@ -1518,6 +1527,7 @@
       {
         "top": "PrivateDCacheProbe",
         "function": "validStepHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.io_lsu_req_ready_0": 1,
@@ -1551,6 +1561,7 @@
       {
         "top": "PrivateDCacheProbe",
         "function": "validOutHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.s1_valid_REG": 1,
@@ -1595,6 +1606,7 @@
       {
         "top": "TagLSU",
         "function": "killStepHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.io_dmem_req_ready": 1,
@@ -1634,6 +1646,7 @@
       {
         "top": "TagLSU",
         "function": "killOutHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.REG_1": 1,
@@ -1762,6 +1775,7 @@
     "top": "NativeMemory",
     "indexedArrays": true,
     "function": "memoryHW",
+    "proof_only": true,
     "arrayRegisters": true,
     "parameters": {
       "DEPTH": "depth"
@@ -2091,6 +2105,7 @@
       {
         "top": "MSHRProbe",
         "function": "hStepHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.state": 5,
@@ -2498,6 +2513,7 @@
       {
         "top": "MSHRProbe",
         "function": "grantHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.reset": 1,
@@ -2716,6 +2732,7 @@
         "top": "TagLSU",
         "slice": true,
         "function": "matchesHW",
+        "proof_only": true,
         "inputs": {
           "dut.addr_matches_0_0": 1,
           "dut.addr_matches_0_1": 1,

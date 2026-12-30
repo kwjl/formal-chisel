@@ -147,9 +147,10 @@ proofs so an RTL port change cannot silently reorder the function.
   with unsupported read or write behavior fails translation.
 * Isolated assertion-only LLHD processes have no effect on data or state.
   The translator checks for local control flow, predicates, assertions
-  and waits only. It neither assumes nor proves their assertions. Other
-  processes, asynchronous resets, presets, and multiple active clocks
-  are rejected. These models assume two-state behavior and trust
+  and waits only. It neither assumes nor proves their assertions.
+  Whole-module translation rejects other processes, asynchronous resets,
+  presets and multiple active clocks. The slice interface also recognizes
+  the clocked pattern described below. These models assume two-state behavior and trust
   Slang/CIRCT import, including its resolution of unknown bits.
 
 ### Indexed arrays and AXI refinement
@@ -269,9 +270,14 @@ The wrapper uses two complementary representations.
   concatenations. A span must have one origin. Declare separate spans for
   a narrow ID and its high zero bits. Unsupported drivers, variable indexes,
   missing instances and direction or width mismatches fail translation.
-  Constants up to 63 bits occupy a separate range. Each route contributes
-  a 64-bit origin to both maps. Lean checks equality of groups of 32, with
-  the same fixed field widths and count on both sides.
+  Constants up to 63 bits occupy a separate range. Both maps use the
+  same field width, computed from the largest origin payload on either
+  side plus one literal tag bit, rounded up to whole hexadecimal digits.
+  The translator groups consecutive fields into numerals up to 2048 bits.
+  Field order, count and padding match on both sides, so equality compares
+  every route without hashing. The BOOM-64 wrapper uses 20 bits per
+  route for 3,639 routes. A mismatch that needs a wider field widens both
+  maps. Tests cover the largest literal and a mismatched final group.
 * For the parameterized manager parent, `--topology FabricReference`
   compares [typed Moore regions](topology.h) before optimization. The
   linked RTL and [reviewed reference](../../formal/FabricReference.sv)
@@ -345,8 +351,24 @@ for the replay decisions. Observed wires require one unconditional driver.
 A binding may list several harness files. Each file is included once per
 snapshot, so the metadata, hazard and load views share one instrumented
 DCache. A surviving LLHD signal can supply an explicit current-value
-input only through a unique `llhd.prb`. An undeclared read, an ambiguous
-probe or a request for that signal's next state fails translation.
+input only through a unique `llhd.prb`. An undeclared read or ambiguous
+probe fails translation.
+
+For `.next` on such a signal, [clocked_slice.h](clocked_slice.h) requires
+a single enabled nonblocking drive, a direct rising clock edge and no
+initial or falling-edge write. A single wait carries the clock history.
+The active control flow must be acyclic and return to that wait. The
+translator follows incoming block arguments on each branch to form
+combinational multiplexers for the enable and value. It uses the declared
+current input when the enable is false. This supports the process left
+by the Rocket ID registers. Unsupported side effects, hidden state and
+undeclared hold values fail translation.
+
+Set `"proof_only": true` on a named view whose clients only unfold its
+equations. The renderer marks just that definition `noncomputable` after
+splitting a batch, requiring exactly one matching declaration. Lean still
+checks the entire body. Keep the default for executable clients such as
+the ISA fault witnesses.
 
 [Slice lowering](slice_pipeline.h) follows the pinned CIRCT LLHD pipeline.
 After removing control flow it canonicalizes the expanded branches

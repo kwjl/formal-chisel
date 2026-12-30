@@ -1,0 +1,28 @@
+-- The six observation cuts detect six independent wiring errors.
+-- The Rocket instruction is ADD x1,x0,x0. BOOM accepts the third
+-- head-bank entry and extracts rd = 1 from compact row zero.
+example :
+    (retireRocket 1 0 0 0 0 1 0 0xb3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0).2.2.2.1 ≠
+    (RetireViews.retireRocket 1 0 0 0 0 1 0 0xb3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0).2.2.2.1 := by decide
+
+example :
+    (executeRocket 0xb3 1 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0).2.2.1 ≠
+    (RetireViews.executeRocket 0xb3 1 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0).2.2.1 := by decide
+
+example :
+    (validRocket 1 0 0 0 0 1 0 0 0 0 0 4 0 0 0xb3 0 0 0 0 0 0
+      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0).2.2.1 ≠
+    (RetireViews.validRocket 1 0 0 0 0 1 0 0 0 0 0 4 0 0 0xb3 0 0 0 0 0 0
+      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0).2.2.1 := by decide
+
+example :
+    (boomWrite 0 0 0 0 1 0 1 0 0 0 0 0).2.2.2.2.2.1 ≠
+    (RetireViews.boomWrite 0 0 0 0 1 0 1 0 0 0 0 0).2.2.2.2.2.1 := by decide
+
+example :
+    (boomSlotsPacked 0 1 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0).2.2.2.2.2 ≠
+    (RetireViews.boomSlotsPacked 0 1 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0).2.2.2.2.2 := by decide
+
+example :
+    (boomDest 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 16384).1 ≠
+    (RetireViews.boomDest 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 16384).1 := by decide

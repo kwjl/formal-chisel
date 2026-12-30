@@ -454,35 +454,35 @@ their own JVM. Run `make scala-tools` to provision the reference.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The
-[67-module benchmark](../../benchmarks/generators-pinmaps.json)
-on an Apple M4 Pro measured **2.56× cold**. All nine outputs agreed on
+[67-module benchmark](../../benchmarks/generators-retirement.json)
+on an Apple M4 Pro measured **2.74× cold**. All nine outputs agreed on
 the complete comparison digest. Times are wall seconds.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 17.837 | 47.612 | 17.534 |
-| 2 | 16.765 | 45.425 | 16.926 |
-| 3 | 17.921 | 45.725 | 16.641 |
-| Median | **17.837** | **45.725** | **16.926** |
+| 1 | 16.675 | 44.101 | 15.422 |
+| 2 | 15.910 | 43.769 | 15.877 |
+| 3 | 16.097 | 44.332 | 15.386 |
+| Median | **16.097** | **44.101** | **15.422** |
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| CPU seconds | 155.70 | 258.82 | 154.28 | 1.66× |
-| Mean busy cores | 8.74 | 5.65 | 9.05 | — |
-| Peak RSS in GiB | 4.487 | 3.923 | 4.581 | 0.874× |
-| Peak macOS footprint in GiB | 2.332 | 3.783 | 2.340 | 1.62× |
-| RSS integral in GiB·s | 47.09 | 86.84 | 47.21 | 1.84× |
+| CPU seconds | 148.05 | 254.14 | 149.29 | 1.72× |
+| Mean busy cores | 9.31 | 5.80 | 9.68 | — |
+| Peak RSS in GiB | 4.065 | 3.884 | 4.257 | 0.956× |
+| Peak macOS footprint in GiB | 1.935 | 3.807 | 1.916 | 1.97× |
+| RSS integral in GiB·s | 45.23 | 83.96 | 45.23 | 1.86× |
 
-At these Scala medians, the three native budgets are **0.457 s**
-wall, **25.88 CPU seconds** and **0.392 GiB** peak RSS.
+At these Scala medians, the three native budgets are **0.441 s**
+wall, **25.41 CPU seconds** and **0.388 GiB** peak RSS.
 The native path missed all three. Both paths incur the cost of verifying
 the same design and proof set.
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.196 s. Extraction took 0.067 s. The median product step took
-  17.477 s. These medians are independent and exclude worker startup.
+  step took 0.185 s. Extraction took 0.070 s. The median product step took
+  15.785 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -493,7 +493,7 @@ the same design and proof set.
   previous elaboration is an input to the next product.
 
 Archive compilation took 1.1% of median cold native time.
-Generator reuse took 37.0 times the entire 100× time budget.
+Generator reuse took 35.0 times the entire 100× time budget.
 The largest measured phase combines elaboration, lowering, verification
 and publication. Its timing alone cannot isolate the cost of Lean.
 The [translation and FIFO proof changes](../direct/README.md#typed-slices-and-batched-views)
@@ -509,36 +509,46 @@ simulation and synthesis are outside the timers. Fresh processes and
 generated outputs define cold here. The operating system's file cache
 is left intact. The results live in `build/chipyard/bench-generators.json`.
 
-The [preceding benchmark](../../benchmarks/generators-native-views.json)
-measured 16.191 s native and 43.978 s Scala, 148.01 native CPU seconds
-and 4.111 GiB peak native RSS. Relative to those measurements, the new
-native wall time increased 10.2%, CPU time increased 5.2% and peak RSS
-increased 9.1%. The Scala time increased 4.0%. Both revisions check 67
-Lean sources with different contents. The cold runs were recorded at
-different times, so the differences include host load and other factors.
+### Cold build regression
 
-A [separate verification experiment](../../benchmarks/verification-pinmaps.json)
-held the RTL and toolchain fixed. It ran the verification code from
-`026eebb`, then the current revision twice, then `026eebb` again. For each
-trial, copy the seven RTL files listed in the BOOM-64 manifest, the file
-list, ROM, fabric and CDE JSON, DTS and DTB into an empty directory. Run
-`native_system.verify(folder, "boom", 64, build.lean)` from a fresh
-Python process with the revision's `cold/chipyard` on its import path
-and both checkouts using the same installed tools. Measure the process
-group with [build_usage.measure](build_usage.py). Each trial recompiles
-all 67 Lean modules and checks the linked RTL. The two proof sets differ
-between revisions and are deterministic within each revision.
+The [previous measurement](../../benchmarks/generators-pinmaps.json)
+recorded 17.837 s, 155.70 CPU seconds and 4.487 GiB peak RSS for the
+native build. Its [predecessor](../../benchmarks/generators-native-views.json)
+recorded 16.191 s, 148.01 CPU seconds and 4.111 GiB. Changes in machine
+load can affect comparisons across sessions.
 
-| Verification only | Earlier revision | Current revision |
-| --- | ---: | ---: |
-| Median wall seconds | 17.477 | 16.854 |
-| Median CPU seconds | 155.63 | 149.14 |
-| Median peak RSS in GiB | 4.701 | 4.694 |
+A [second experiment](../../benchmarks/cold-regression.json) ran native
+cold builds on this host in the order `52142e0`, current, current,
+`52142e0`. Each checkout had its own release build of `fc` and direct
+CIRCT tools. The two checkouts shared the same native Chisel compiler,
+source archives, CIRCT SDK and Lean installation. The [driver](bench_revision.py) calls
+`bench_system.sample` from a fresh process in the corresponding checkout
+using an empty temporary directory and a new archive path. To repeat it,
+build `make hybrid-tools` in both checkouts, then run from the newer one.
 
-This small comparison found 3.6% shorter verification time and 4.2%
-lower verification CPU time. Peak RSS changed by less than 0.2%. These
-measurements exclude elaboration and its overlap with proof checking.
-They cannot explain the full cold build regression.
+```sh
+python3 cold/chipyard/bench_revision.py --baseline ../formal-chisel-old \
+    --label 52142e0 --out build/chipyard/cold-regression.json
+```
+
+| Native cold medians | 52142e0 | This revision | Change |
+| --- | ---: | ---: | ---: |
+| Wall seconds | 18.185 | 16.989 | -6.6% |
+| CPU seconds | 156.569 | 155.521 | -0.7% |
+| Peak summed RSS in GiB | 4.560 | 4.218 | -7.5% |
+
+The four outputs have the same hardware digest. The digest includes
+the ordered RTL, file list, boot ROM, fabric, DTS, DTB and CDE. Each run
+rebuilt all 67 Lean sources. Each revision reproduced its own full
+product digest, including those proofs. The changed proof terms make the
+full digests different between revisions. Two samples per revision are
+a check on the direction of the change, with limited precision.
+
+### Earlier results
+
+The [earlier verification-only experiment](../../benchmarks/verification-pinmaps.json)
+compared `026eebb` with `52142e0` on fixed RTL. It measured median times
+of 17.477 and 16.854 s respectively and excluded elaboration.
 
 An [earlier 67-module comparison](../../benchmarks/generators-circt-lean.json)
 measured 22.227 s native and 49.782 s Scala, with 164.93 native CPU seconds
@@ -663,6 +673,13 @@ Lean 4.29 checks are outside the cold timers on both sides.
 The verification scheduler starts independent proofs as soon as their
 CIRCT views and Lean imports are available. It prioritizes the paths
 through load selection and grant ordering that meet in `LoadGrant`.
+Two local MSHR transition lemmas now run beside the translated GrantAck
+equations in [ReplyBits](../../formal/ReplyBits.lean.in). This lets Lean
+check them while the global invariants are still compiling. The linked
+system import waits for completion of the cache translations so that the
+two largest CIRCT workloads no longer peak together. Lean continues to
+consume completed translations during both phases.
+
 The in-process native translator releases the Python interpreter lock.
 Independent worker threads use a shared, immutable snapshot and each
 translation owns its own MLIR context. A changed snapshot, missing
@@ -671,6 +688,17 @@ Lean's closed-term hoisting for module checks to reduce code generation
 and temporary object size for single-use SAT certificates. All theorems
 and certificates are still checked. Each product starts with an empty
 Lean module directory. Checked imports are shared only inside the build.
+
+The [bindings](../../formal/modules.json) explicitly mark 17 views as
+`proof_only`, including three previously marked by position in templates.
+The definitions are available for reduction and proof checking without
+generating executable code for them. ALU fault tests still evaluate
+the executable functions. The [ALU equations](../../formal/IntegerALU.lean.in)
+use definitional simplification before the bit-vector proof. A buffer reset
+is independent of the enqueue pointer, dequeue pointer, fullness and
+handshakes, so the [reset proof](../../formal/Buffers.lean.in) now runs
+once on symbolic inputs. The direct translator also uses smaller
+[lossless pin maps](../direct/README.md#wiring-contracts).
 
 The private-cache extractor groups four compatible CIRCT entry points
 in one pass over the emitted tile. Hierarchical observations use separate

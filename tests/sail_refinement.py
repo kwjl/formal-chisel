@@ -40,9 +40,16 @@ def integer_views(product, out, *, faults=False):
             "ex_ctrl_sel_alu1 == 2'h1 ? div_io_req_bits_in2",
         ),
     }
+    # One immutable lowering per source/harness. The C++ worker takes
+    # independent cuts for each view. Mutants always use separate inputs.
+    groups = {}
     for name, binding in views.items():
         if faults and name not in swaps:
             continue
+        key = (binding["file"], binding.get("harness"), name if faults else None)
+        groups.setdefault(key, []).append(name)
+    for name, *more in groups.values():
+        binding = views[name]
         rtl = (product / binding["file"]).read_text()
         if faults:
             # Several ALU variants share this expression. Alter just the
@@ -60,10 +67,39 @@ def integer_views(product, out, *, faults=False):
             extract(
                 rtl, binding["top"], binding["inputs"], binding["outputs"], name,
                 slice=True,
+                views=[
+                    (n, views[n]["inputs"], views[n]["outputs"], views[n]["top"])
+                    for n in more
+                ],
             )
         )
     lines.append("end IntegerFaults" if faults else "end IntegerViews")
     out.write_text("\n".join(lines) + "\n")
+
+
+def reject_bad_stage(product):
+    """Require fail-closed checks on Rocket's surviving clocked process."""
+    from comb_proof import extract
+
+    view = json.loads((SAIL / "IntegerViews.json").read_text())["rocketDX"]
+    rtl = (product / view["file"]).read_text() + "\n" + (SAIL / view["harness"]).read_text()
+    site = "always @(posedge clock) begin\n    automatic logic id_ctrl_fence;"
+    if rtl.count(site) != 1:
+        raise AssertionError("unexpected Rocket clock mutation site")
+    inputs = view["inputs"]
+    missing = inputs.copy()
+    del missing["dut.ex_ctrl_alu_dw"]
+    for source, cuts, reason in [
+        (rtl.replace(site, site.replace("posedge", "negedge")), inputs, "rising clock event"),
+        (rtl, missing, "missing current value"),
+    ]:
+        try:
+            extract(source, view["top"], cuts, view["outputs"], "badStage", slice=True)
+        except ValueError as error:
+            if reason not in str(error):
+                raise
+        else:
+            raise AssertionError(f"expected Rocket stage rejection for {reason}")
 
 
 def check_counterexample(root, name, binding, before, after):
@@ -114,6 +150,13 @@ def main():
     integer_views(PRODUCT, views)
     faults = OUT / "IntegerFaults.lean"
     integer_views(PRODUCT, faults, faults=True)
+    reject_bad_stage(PRODUCT)
+    from sail_retirement import retirement_views
+
+    retire = OUT / "RetireViews.lean"
+    retirement_views(PRODUCT, retire)
+    retire_faults = OUT / "RetireFaults.lean"
+    retirement_views(PRODUCT, retire_faults, faults=True)
     # Each standalone certificate scopes its own options. The additional
     # address folds also need enough depth outside those namespaces.
     lines = [
@@ -122,6 +165,8 @@ def main():
         "import Addresses",
         "import PacketChecks",
         "import MixedChecks",
+        "import RetireTrace",
+        "import RetireLanes",
         "open SailBridge.Sequence",
         "set_option maxRecDepth 8192",
         "set_option maxHeartbeats 4000000",
@@ -218,6 +263,12 @@ def main():
         "#print axioms SailBridge.Registers.sequence_ok",
         "#print axioms SailBridge.Registers.register_program",
         "#print axioms SailBridge.Mixed.mixed_program",
+        "#print axioms SailBridge.Retirement.rocket_step",
+        "#print axioms SailBridge.Retirement.boom_step",
+        "#print axioms SailBridge.Retirement.History.refines",
+        "#print axioms SailBridge.Retirement.History.agree",
+        "#print axioms SailBridge.Retirement.paired",
+        "#print axioms SailBridge.Retirement.Attempt.fromExe",
     ]
     check = OUT / "GeneratedCheck.lean"
     check.write_text("\n".join(lines) + "\n")
@@ -243,8 +294,15 @@ def main():
             SAIL / "WordStep.lean",
             SAIL / "WordDecoder.lean",
             SAIL / "PipelineHW.lean",
+            SAIL / "RocketHW.lean",
             SAIL / "MixedChecks.lean",
+            retire,
+            retire_faults,
+            SAIL / "RetireHW.lean",
+            SAIL / "RetireStep.lean",
             SAIL / "Execution.lean",
+            SAIL / "RetireTrace.lean",
+            SAIL / "RetireLanes.lean",
             SAIL / "Stuttering.lean",
             SAIL / "Lanes.lean",
             SAIL / "PacketLoop.lean",
@@ -254,8 +312,8 @@ def main():
     )
     subprocess.run([SAIL / "setup.sh", "--lean", check, *modules], check=True)
     print(
-        "PASS mixed 28-operation integer refinement, emitted decode and execution views, "
-        "ALUs, operand and immediate fault witnesses, "
+        "PASS mixed 28-operation integer refinement, Rocket decode through writeback, "
+        "BOOM ALU lanes, ROB and retirement histories, hardware mutation witnesses, "
         "load port, sparse retirement ranks, Sail decoding, sequence and loop refinement"
     )
 

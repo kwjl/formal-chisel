@@ -127,6 +127,13 @@ def shared_lowering():
             assert lower.call_count == 1
         for name, binding in (("A", a), ("B", b)):
             assert result[name] == fabric_proof.module_proof(folder, name, binding)
+        # Proof-only mode applies to the named function, even in a
+        # shared import. All declarations and bodies must be retained.
+        marked = dict(a, views=[dict(view, proof_only=True), other])
+        ordinary = fabric_proof.module_proof(folder, "A", dict(a, views=[view, other]))
+        code = fabric_proof.module_proof(folder, "A", marked)
+        assert code == ordinary.replace("def repSum ", "noncomputable def repSum ")
+        assert "noncomputable def repSum " in code and "noncomputable def right " not in code
 
         # Completion order is independent of the positional Lean contract.
         # B can be consumed while A's first parent is still being imported.
@@ -158,6 +165,7 @@ def shared_lowering():
             assert list(stream) == [("A", expected["A"])]
             assert lower.call_count == 2
         for bad, reason in (
+            (dict(view, proof_only="false"), "boolean proof_only"),
             (dict(view, outputs={"y0": 8}), "distinct outputs"),
             (dict(view, inputs={"a0": 8, "a{i}": 8, "b{i}": 8}), "duplicate hardware pin"),
         ):
@@ -205,12 +213,31 @@ endmodule
     reject("pin maps require", sv, *opts, links=links)
     forbidden = sv.replace("x[1]", "x[0]")
     bad = hw.extract(forbidden, *opts, slice=True, links=links)
+    # Exercise tag/payload separation, the largest supported literal
+    # and a differing last field just across a group boundary.
+    wide = """module Wide(input k, output z, output [62:0] w);
+      assign z = k;
+      assign w = 63'h7fffffffffffffff;
+    endmodule"""
+    spec = ("Wide", {"k": 1}, {"z": 1}, "wideHW")
+    same = [("z", "k", 1)] * 32
+    maximum = [("w", f"#{2**63 - 1}", 63)]
+    def packed(field):
+        return hw.extract(wide, *spec, slice=True, links=("wide", {}, same + field))
+
+    full = packed(maximum)
+    assert "33 routes, 64 bits each" in full
+    high = packed([("w", "#0", 63)])
+    assert "33 routes, 64 bits each" in high
+    # The first source bit and literal one have the same payload.
+    tag = packed([("z", "#1", 1)])
+    assert "33 routes, 4 bits each" in tag
     graph = EDGE + EDGE.replace("Edge", "Reference")
     good = hw.extract(graph, "Edge", {}, {}, "nodes", topology="Reference")
     changed = hw.extract(graph.replace("sum + d", "sum - d", 1),
                          "Edge", {}, {}, "nodes", topology="Reference")
     reject("distinct", EDGE, "Edge", {}, {}, "nodes", topology="Edge")
-    return valid + good, (bad, changed)
+    return valid + good + full, (bad, changed, high, tag)
 
 
 def tests():

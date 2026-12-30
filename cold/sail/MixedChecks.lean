@@ -1,5 +1,6 @@
 import IntegerChecks
 import PipelineHW
+import RocketHW
 import WordDecoder
 
 /-! Arbitrarily interleave all four integer opcode families across both
@@ -21,12 +22,23 @@ def unit (env : UnitEnv) (w : Word) (m : Machine) : Data :=
 def alu (env : UnitEnv) (w : Word) (m : Machine) : Data :=
   match env with
   | .boomUnit e => pipe e w (m.reg (a w)) (m.reg (b w))
-  | .rocketUnit e => unit (.rocketUnit e) w m
+  | .rocketUnit e => rocketPipe e w (m.reg (a w)) (m.reg (b w))
 
 theorem alu_ok (env : UnitEnv) (w : Word) (m : Machine) (h : legal w) :
     alu env w m = unit env w m := by
   cases env with
-  | rocketUnit _ => rfl
+  | rocketUnit e =>
+    rcases h with reg|⟨im,_⟩|word
+    · have op : op7 w = 0x33 := reg.1
+      rw [alu,rocketPipe,unit,op,exR w reg]
+      rfl
+    · have op : op7 w = 0x13 := im.1
+      rw [alu,rocketPipe,unit,op,exI w im]
+      rfl
+    · have old : op7 w ≠ 0x33 ∧ op7 w ≠ 0x13 := by
+        rcases word.1 with e|e <;> simp [e]
+      rw [alu,rocketPipe,unit,if_neg old.1,if_neg old.2,exW w word]
+      rfl
   | boomUnit e =>
     rcases h with reg|⟨im,_⟩|word
     · have op : op7 w = 0x33 := reg.1

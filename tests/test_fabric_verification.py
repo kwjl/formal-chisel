@@ -183,6 +183,35 @@ class VerificationTest(unittest.TestCase):
         ):
             system.verified_build(self.out, "mixed", 2, {}, check)
 
+    def test_linked_import_waits_for_cache_but_overlaps_lean(self):
+        released, linked = Event(), Event()
+
+        def cache(src, *, extracted):
+            self.assertFalse(linked.is_set())
+            released.set()
+            return {name: name for name in system.cache_proofs(["rocket", "boom"])}
+
+        def link(out, top):
+            self.assertTrue(released.is_set())
+            linked.set()
+
+        def check(out, name, code, *, module=False):
+            if name == "LoadGrant.lean":
+                self.assertTrue(linked.wait(5), "linked import waited for all proofs")
+            self.lean(out, name, code)
+
+        with patch("fabric_proof.cache_certificates", cache), patch.object(system, "check_rtl", link):
+            system.verified_build(self.out, "mixed", 2, {}, check)
+        self.assertTrue(linked.is_set())
+
+    def test_extraction_failure_reaches_verifier(self):
+        with (
+            patch("fabric_proof.cache_certificates", side_effect=ValueError("failed translation")),
+            self.assertRaisesRegex(ValueError, "failed translation"),
+        ):
+            system.verified_build(self.out, "mixed", 2, {}, self.lean)
+        self.assertFalse((self.out / "Global.lean").exists())
+
     def test_module_limit(self):
         with patch.object(system.os, "cpu_count", return_value=4):
             for value, expected in (("1", 1), ("3", 3), ("9", 4)):

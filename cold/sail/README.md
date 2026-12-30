@@ -165,7 +165,7 @@ cold/sail/setup.sh --lean cold/sail/Regression.lean \
 
 ### Register instruction programs
 
-The mixed product supplies nine [typed views](IntegerViews.json). Run
+The mixed product supplies twelve [integer views](IntegerViews.json). Run
 `make verify-sail` to generate `build/rvfi/IntegerViews.lean` from the two
 linked tiles. The [hardware lemmas](IntegerHW.lean) check operand and
 control selection, and [IntegerStep](IntegerStep.lean) connects each
@@ -177,8 +177,8 @@ the four Zihintntl encodings that overlap ADD.
 of these ten RV64I register-register operations and initial register
 values with x0 fixed at zero. It feeds instruction words directly to
 the decoder and uses architectural operands. It checks the result and
-PC updates. Fetch, pipeline transport, Rocket EX control selection and
-physical retirement remain [separate obligations](../../formal/Sail.md#register-instruction-refinement).
+PC updates. The pipeline and retirement proofs below build on this
+register-level result.
 
 [`mixed_program`](MixedChecks.lean) extends this to 28 operations by
 including nine full-width immediate operations, five register word
@@ -193,6 +193,17 @@ See [coverage and assumptions](../../formal/Sail.md#register-instruction-refinem
 for the exact guard and harness. The same test translates two operand
 routing faults and a broken BOOM sign extension, then checks concrete
 counterexamples in Lean.
+
+[RocketHW](RocketHW.lean) checks control transfer and hold on kill.
+The [retirement views](RetireViews.json) and the three instantiated
+BOOM ALUs feed [RetireHW](RetireHW.lean) and [RetireStep](RetireStep.lean).
+The runner generates both the true and mutated circuits from the linked
+product, then compiles them in the isolated Sail environment.
+[RetireTrace](RetireTrace.lean) proves execution of the fetched image and
+agreement of equal-length architectural prefixes, allowing different
+numbers of quiet observations. [RetireLanes](RetireLanes.lean) constructs
+a paired BOOM commit and Rocket retry for any supported word under the
+[retirement conditions](../../formal/Sail.md#retirement-histories).
 
 ### Sparse retirement and 64-bit order
 

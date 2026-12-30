@@ -7,34 +7,8 @@ open Global FabricRTL FabricRTL.GrantOrder Flights
 set_option maxRecDepth 4096
 set_option maxHeartbeats 2000000
 
--- A full line in drain state, or a prefix of a line while receiving D.
--- This predicate is false on allocation, even when a source is reused.
-def covered (s : Hazard.HState) (k : BitVec 2) :=
-  s.state = 3 ∨ (s.state = 2 ∧ k < -s.r_counter.extractLsb' 0 2)
-
-def write (s : Hazard.HState) (i : Hazard.HInputs) (k : BitVec 2) :=
-  s.state = 2 ∧ i.io_mem_grant_valid = 1 ∧ k = -s.r_counter.extractLsb' 0 2
-
-theorem earlier (s : Hazard.HState) (i : Hazard.HInputs) (k : BitVec 2)
-    (rst : i.reset = 0) (ok : Hazard.legal s) (op : Hazard.Grant s i)
-    (new : covered (Hazard.hStep s i) k) :
-    write s i k ∨ covered s k := by
-  dsimp only [Hazard.legal,Hazard.Grant,covered,write,Hazard.hStep, Hazard.hStepHW] at *
-  slot_decide
-
 variable {a : Address} {z : Network} {h : Client} {c : Cache a}
 variable (x : Links z h c) (s : LoadMiss.Stream)
-
--- The most recent transition into drain state must complete an A/D
--- transaction. Even a drain stalled for many cycles retains its line.
-private theorem entered (s : Hazard.HState) (i : Hazard.HInputs) (v p : BitVec 4)
-    (rst : i.reset = 0) (ok : Hazard.legal s) (op : Hazard.Grant s i)
-    (full : (Hazard.hStep s i).state = 3) :
-    (Hazard.hStep s i).req_addr = s.req_addr ∧
-      (s.state = 3 ∨ (s.state = 2 ∧ i.io_mem_grant_valid = 1 ∧
-        (ReplyPath.ack s i v p).2.2.2.2 = 1)) := by
-  dsimp only [Hazard.legal,Hazard.Grant,Hazard.hStep, Hazard.hStepHW,ReplyPath.ack,ReplyPath.ackHW] at *
-  slot_decide
 
 def acquired (t : Nat) (m : Lane) :=
   ∃ k d j b addr, k < t ∧ x.de.Completion m j b d k addr ∧

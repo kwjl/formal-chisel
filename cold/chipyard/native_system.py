@@ -9,6 +9,7 @@ import tempfile
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from queue import SimpleQueue
+from threading import Event
 
 import cpu_adapters as cpu
 from native_tree import write_tree
@@ -772,7 +773,7 @@ def lean_workers():
     return min(int(value), os.cpu_count() or 1)
 
 
-def _prove_fabric(inputs, lean, platform=None):
+def _prove_fabric(inputs, lean, platform=None, translated=None):
     from fabric_proof import cache_certificates, certificates
 
     # Keep the Lean workers bounded. Extraction runs independently so a
@@ -798,10 +799,11 @@ def _prove_fabric(inputs, lean, platform=None):
         # Front-load the two deep dependency chains that meet at LoadGrant.
         # The worker pool also checks independent leaves while CIRCT imports
         # the private cache, so the schedule never waits for a preferred task.
-        order = """Memory Slot Ports Directory Transaction Ingress Fabric Data RVFI Load
-                   LoadLSU ProbeBase Permission HazardBits Replay ProbeUnit Refill LoadMiss
-                   Routing Selection AXILive Progress Network GrantOrder Collector Match
-                   Snoop Buffers Private TagBits ProbeClock ReplyA ReplyBits Composition Transfer""".split()
+        order = """Memory Slot Ports Directory Transaction Ingress Fabric Data ProbeBase
+                   Replay RVFI Load Refill LoadMiss Permission HazardBits ProbeUnit Snoop
+                   Routing Selection AXILive Progress Network Composition Transfer GrantOrder
+                   Collector Grants Match Probe Private ReplyBits ProbeClock LoadLSU Writeback
+                   Buffers TagBits ReplyA""".split()
         priority = {name + ".lean": i for i, name in enumerate(order)}
 
         def extracted(name, code):
@@ -841,10 +843,22 @@ def _prove_fabric(inputs, lean, platform=None):
                 todo.update(cache.keys() - proofs.keys())
                 proofs.update(cache)
                 cache_job = None
+                if translated is not None:
+                    translated.set()
             else:
                 event.result()
                 done.add(jobs.pop(event))
         return {name: (folder / name).read_bytes() for name in proofs}
+
+
+class _PendingProofs:
+    def __init__(self, pool, inputs, lean):
+        self.inputs = inputs
+        self.cache = Future()
+        self.translated = Event()
+        self.checked = pool.submit(_prove_fabric, inputs, lean, self.cache, self.translated)
+        # Release the verifier even on a failure before translation starts.
+        self.checked.add_done_callback(lambda _: self.translated.set())
 
 
 def verified_build(out, core, count, sodor, lean, *, upstream=UPSTREAM, scala_tile=False, product=None):
@@ -855,15 +869,14 @@ def verified_build(out, core, count, sodor, lean, *, upstream=UPSTREAM, scala_ti
         if (product or core in TILE_NAMES or core == "mixed") and (assets / "NativeFabric.sv").is_file():
             inputs = _fabric_inputs(assets, _tiles(core, count, product), product.transactions if product else 8,
                                     product.adapters if product else {})
-            cache = Future()
-            pending = inputs, pool.submit(_prove_fabric, inputs, lean, cache), cache
+            pending = _PendingProofs(pool, inputs, lean)
         try:
             top = build(out, core, count, sodor, upstream=upstream, scala_tile=scala_tile, product=product)
             if pending:
-                cache.set_result(_cache_inputs(out))
+                pending.cache.set_result(_cache_inputs(out))
         except BaseException as error:
             if pending:
-                cache.set_exception(error)
+                pending.cache.set_exception(error)
             raise
         verify(out, core, count, lean, product=product, _pending=pending)
     return top
@@ -881,19 +894,22 @@ def verify(out, core, count, lean, *, product=None, _pending=None):
         if _pending is None:
             inputs = _linked_fabric(out)
             if inputs is not None:
-                cache = Future()
-                cache.set_result(_cache_inputs(out))
-                _pending = inputs, pool.submit(_prove_fabric, inputs, lean, cache), cache
+                cache_inputs = _cache_inputs(out)
+                _pending = _PendingProofs(pool, inputs, lean)
+                _pending.cache.set_result(cache_inputs)
         job = pool.submit(lean, out, "Platform.lean", proof)
         # Adapter certificates already import the complete linked design
         # to read the actual Moore module types before checking Lean.
         if not product or not product.adapters:
+            if _pending is not None:
+                # Import the full system while Lean checks the translated
+                # views. The large tile importers have released their IR.
+                _pending.translated.wait()
             check_rtl(out, "NativeSystem")
         job.result()
         if _pending is not None:
-            inputs, checked, cache = _pending
-            proofs = checked.result()
-            if _linked_fabric(out) != inputs or _cache_inputs(out) != cache.result():
+            proofs = _pending.checked.result()
+            if _linked_fabric(out) != _pending.inputs or _cache_inputs(out) != _pending.cache.result():
                 raise ValueError("Linked fabric differs from the Lean proof inputs")
             for name, data in proofs.items():
                 (out / name).write_bytes(data)
