@@ -242,6 +242,14 @@ per-declaration reports. Native decision procedures still rely on
 Lean's compiler. The audit lists assumptions from Sail's platform
 model and the native proofs. It does not discharge them.
 
+### Buffered memory and mixed schedules
+
+[MixedSchedule](MixedSchedule.lean) composes the [integer window](Schedule.md)
+and Rocket recovery with [translated memory logic](MemHW.md) and
+[Sail byte effects](Memory.md). See the [mixed schedule guide](MemoryTrace.md)
+for the state relation, SD/LD witness and remaining restrictions. The six
+simulator recordings below retain their own `MemoryReady` contract.
+
 ### Sparse retirement and 64-bit order
 
 [Cycles.simulates](Lanes.lean) lifts `Path.simulates` to a list of physical

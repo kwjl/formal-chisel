@@ -115,8 +115,9 @@ structure Retires (alu : ALU) (program : Image) (m : Machine) (e : Event)
   executed : step program s = .ok () (nextState (install e.rd e.value t))
   after : StateOK (advance m e) (nextState (install e.rd e.value t))
 
-theorem retire {alu : ALU} (ok : Correct alu) {program : Image} (image : DecodedImage program)
+theorem retireDecoded {alu : ALU} {program : Image}
     {m : Machine} {e : Event} {s t : State}
+    (word : Decoded e.insn) (same : action e (decode e.insn) = withALU alu e (decode e.insn))
     (start : StateOK m s) (atPC : lookup program m.pc = some e.insn)
     (check : matchesEffect m e (effect m e) = true) (staged : Stage e s t (effect m e)) :
     Retires alu program m e s t := by
@@ -127,19 +128,26 @@ theorem retire {alu : ALU} (ok : Correct alu) {program : Image} (image : Decoded
   have real := implements m e s t (decode e.insn) i p
   unfold effect at check
   rw [observed m e _ check, recorded] at real
-  have decoded := (image.get atPC).exec (e := e) start.profile
+  have decoded := word.exec (e := e) start.profile
   rw [real] at decoded
   have target := (install_next (s := t) e.rd e.value).trans next
-  refine ⟨p, recorded, decoded, (replace_alu ok e (decode e.insn) ▸ real), ?_, ?_⟩
+  refine ⟨p, recorded, decoded, (same ▸ real), ?_, ?_⟩
   · unfold step get_arch_pc
     rw [bind_ok (read_reg start.pc), atPC]
-    obtain ⟨inst, dec, exec⟩ := image.get atPC s start.profile
+    obtain ⟨inst, dec, exec⟩ := word s start.profile
     simp only [bind_ok dec, exec, dispatch, bind_ok real]
     exact advancePC_ok _ _ target
   · unfold nextState
     rw [target]
     exact prepared _ (profile.install _ _)
       (advance_registers _ _ _ (preserved _ _ _ start.regs pres))
+
+theorem retire {alu : ALU} (ok : Correct alu) {program : Image} (image : DecodedImage program)
+    {m : Machine} {e : Event} {s t : State}
+    (start : StateOK m s) (atPC : lookup program m.pc = some e.insn)
+    (check : matchesEffect m e (effect m e) = true) (staged : Stage e s t (effect m e)) :
+    Retires alu program m e s t := by
+  exact retireDecoded (image.get atPC) (replace_alu ok e _) start atPC check staged
 
 def Execution (alu : ALU) (program : Image) (m : Machine) (s : State) :
     List Event → State → Prop

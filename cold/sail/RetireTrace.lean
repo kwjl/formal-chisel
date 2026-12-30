@@ -62,13 +62,14 @@ private theorem afterExec (w : Word) (s : State) (k : ExecutionResult → SailM 
   unfold EStateM.bind
   cases ext_decode w s <;> rfl
 
-theorem History.refines {program m n es last} (path : History program m n es last)
+theorem History.frame {program m n es last} (path : History program m n es last)
     {s : State} (start : StateOK m s) :
     let events := es.filterMap id
     events.map RVFI.Event.order = List.range' n events.length ∧
-    ∃ t, run program events.length s = .ok () t ∧ StateOK last t := by
+    ∃ t, run program events.length s = .ok () t ∧ StateOK last t ∧
+      last.mem = m.mem ∧ t.mem = s.mem := by
   induction path generalizing s with
-  | stop => exact ⟨rfl, s, rfl, start⟩
+  | stop => exact ⟨rfl, s, rfl, start, rfl, rfl⟩
   | quiet _ _ ih => exact ih start
   | @retire m n es last w ev fetch legal a _ ih =>
     obtain ⟨rank,_,word,_,exec⟩ := a.sound legal start ev rfl
@@ -93,13 +94,24 @@ theorem History.refines {program m n es last} (path : History program m n es las
       dsimp only
       rw [afterExec, bind_ok exec]
       exact advancePC_ok _ _ npc
-    obtain ⟨ranks,z,ran,final⟩ := ih next
+    obtain ⟨ranks,z,ran,final,mem,bytes⟩ := ih next
+    have same : (nextState t).mem = s.mem := by
+      unfold t install
+      split <;> rfl
     have emitted : (some ev :: es).filterMap id = ev :: es.filterMap id := rfl
     simp only [emitted]
-    refine ⟨?_,z,?_,final⟩
+    refine ⟨?_,z,?_,final,mem,bytes.trans same⟩
     · simp only [List.map_cons,List.length_cons,rank,ranks,List.range'_succ]
     · rw [List.length_cons,run,bind_ok tick]
       exact ran
+
+theorem History.refines {program m n es last} (path : History program m n es last)
+    {s : State} (start : StateOK m s) :
+    let events := es.filterMap id
+    events.map RVFI.Event.order = List.range' n events.length ∧
+    ∃ t, run program events.length s = .ok () t ∧ StateOK last t := by
+  obtain ⟨ranks,t,ran,done,_,_⟩ := path.frame start
+  exact ⟨ranks,t,ran,done⟩
 
 -- Equal-length architectural prefixes of the same image agree even when
 -- the two implementations, event payloads and quiet observations differ.

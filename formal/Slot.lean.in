@@ -55,12 +55,13 @@ structure Pins where
   enables : BitVec 16
   modified : BitVec 128
 
-def tick (s : Slot) (p : Pins) : Slot :=
+-- Reduce the translated transition in proofs without compiling its wide tuple.
+noncomputable def tick (s : Slot) (p : Pins) : Slot :=
   let v := slotHW s.state_q s.base_q s.eviction_q s.write_op_q s.atomic_op_q s.beat_q s.last_q s.size_q s.response_q s.denied_q s.exclusive_q s.voluntary_q s.acquire_q s.acked_q s.probes_q s.invalidates_q s.payload_q s.mask_q
     p.reset p.take p.is_c p.clean_reply p.continuation p.chosen_entry p.valid p.ready p.mem_sel p.resp_valid p.resp_match p.resp_error p.ack p.selected p.d_accept p.probe_hit p.snooped p.cw p.stalled p.probes_pending p.inv_pending p.sc_pass p.corrupt p.targets p.aw p.WT p.op p.atomic p.sz p.addr p.data p.enables p.modified 0
   ⟨v.1, v.2.1, v.2.2.1, v.2.2.2.1, v.2.2.2.2.1, v.2.2.2.2.2.1, v.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, v.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2⟩
 
-def bank (s : Slot) (p : Pins) (k : BitVec 2) (old : BitVec 128 × BitVec 16) :=
+noncomputable def bank (s : Slot) (p : Pins) (k : BitVec 2) (old : BitVec 128 × BitVec 16) :=
   let v := slotHW s.state_q s.base_q s.eviction_q s.write_op_q s.atomic_op_q s.beat_q s.last_q s.size_q s.response_q s.denied_q s.exclusive_q s.voluntary_q s.acquire_q s.acked_q s.probes_q s.invalidates_q old.1 old.2
     p.reset p.take p.is_c p.clean_reply p.continuation p.chosen_entry p.valid p.ready p.mem_sel p.resp_valid p.resp_match p.resp_error p.ack p.selected p.d_accept p.probe_hit p.snooped p.cw p.stalled p.probes_pending p.inv_pending p.sc_pass p.corrupt p.targets p.aw p.WT p.op p.atomic p.sz p.addr p.data p.enables p.modified k
   v.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2

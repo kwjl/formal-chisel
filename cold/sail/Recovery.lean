@@ -242,16 +242,21 @@ private theorem afterExec (w : Word) (s : State) (k : ExecutionResult → SailM 
   unfold EStateM.bind
   cases ext_decode w s <;> rfl
 
-theorem trace (seed : Pipe) (v : Stream) (f : File) (old : Nat → Pending)
+def increment (pc : Data) : Nat → Data
+  | 0 => pc
+  | n+1 => increment (pc+4) n
+
+theorem frame (seed : Pipe) (v : Stream) (f : File) (old : Nat → Pending)
     (links : ∀ t, connectedAt seed v f old t) (free : ∀ k, isolated (v k))
     (prog : Image) (t n : Nat) (m : Machine)
     (code : imageOK prog seed v t n m.pc) (prev : known seed v t)
     (regs : ∀ r, Retirement.RocketOperands.read (fileAt seed v f (t+3)) r = m.reg r)
     (s : State) (start : StateOK m s) :
     ∃ z last, run prog (count seed v t n) s = .ok () z ∧ StateOK last z ∧
+      last.mem = m.mem ∧ z.mem = s.mem ∧ last.pc = increment m.pc (count seed v t n) ∧
       ∀ r, Retirement.RocketOperands.read (fileAt seed v f (t+n+3)) r = last.reg r := by
   induction n generalizing t m s with
-  | zero => exact ⟨s,m,rfl,start,regs⟩
+  | zero => exact ⟨s,m,rfl,start,rfl,rfl,rfl,regs⟩
   | succ n ih =>
     rw [imageOK] at code
     rw [count,show t+(n+1) = t+1+n by omega]
@@ -284,9 +289,12 @@ theorem trace (seed : Pipe) (v : Stream) (f : File) (old : Nat → Pending)
         dsimp only
         rw [afterExec,bind_ok exec]
         exact move
-      obtain ⟨z,last,ran,final,result⟩ := ih (t+1) next rest
+      obtain ⟨z,last,ran,final,mem,bytes,pc,result⟩ := ih (t+1) next rest
         (advance seed v t prev (fun _ => legal)) regNext _ valid
-      refine ⟨z,last,?_,final,result⟩
+      have same : (nextState (install (d w) a s)).mem = s.mem := by
+        unfold install
+        split <;> rfl
+      refine ⟨z,last,?_,final,mem,bytes.trans same,pc,result⟩
       rw [run,bind_ok single]
       exact ran
     · simp only [if_neg fire] at code ⊢
@@ -299,6 +307,18 @@ theorem trace (seed : Pipe) (v : Stream) (f : File) (old : Nat → Pending)
       rw [disabled,read_store,regs]
       simp
 
+
+theorem trace (seed : Pipe) (v : Stream) (f : File) (old : Nat → Pending)
+    (links : ∀ t, connectedAt seed v f old t) (free : ∀ k, isolated (v k))
+    (prog : Image) (t n : Nat) (m : Machine)
+    (code : imageOK prog seed v t n m.pc) (prev : known seed v t)
+    (regs : ∀ r, Retirement.RocketOperands.read (fileAt seed v f (t+3)) r = m.reg r)
+    (s : State) (start : StateOK m s) :
+    ∃ z last, run prog (count seed v t n) s = .ok () z ∧ StateOK last z ∧
+      ∀ r, Retirement.RocketOperands.read (fileAt seed v f (t+n+3)) r = last.reg r := by
+  obtain ⟨z,last,ran,final,_,_,_,regs'⟩ :=
+    frame seed v f old links free prog t n m code prev regs s start
+  exact ⟨z,last,ran,final,regs'⟩
 
 theorem stutter (seed : Pipe) (v : Stream) (f : File) (t : Nat)
     (free : isolated (v t)) (silent : (pins seed v t).retire ≠ 1) :

@@ -3572,6 +3572,7 @@
       {
         "top": "SlotView",
         "function": "slotHW",
+        "proof_only": true,
         "inputs": {
           "state_q": 4,
           "base_q": 32,

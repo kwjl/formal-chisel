@@ -398,6 +398,25 @@ its input. The scheduler witness shows one such accepted write. Proving
 that every reachable scheduling decision preserves the ISA relation
 requires additional invariants and a full-tile transition relation.
 
+## Mixed integer and memory schedules
+
+[Interleave.agree](../cold/sail/MixedSchedule.lean) compares two
+independently scheduled, single-hart runs. BOOM may carry unfinished
+jobs between integer blocks. Rocket may retry or redirect. Both may
+sample memory speculatively, cancel tags and drain eligible stores.
+At equal retirement counts they agree on PC, all mapped register reads
+and every word initialized or stored by either run. The induction
+establishes agreement with the same generated Sail execution. See
+[how blocks compose](../cold/sail/MemoryTrace.md) for the exact guards.
+
+The [BOOM schedule proof](../cold/sail/Schedule.md) covers arbitrary
+finite sequences of the window rules. The [memory datapaths](../cold/sail/MemHW.md)
+use translated logic from the mixed product. The [Sail RAM proof](../cold/sail/Memory.md)
+derives reads and updates of its byte map. Memory retirement uses a
+quiescent integer boundary. The remaining work includes deriving the
+rules from unrestricted tile clocks, proving physical access permissions,
+handling other instructions and faults, and modeling concurrent harts.
+
 ## Proof chain and assumptions
 
 1. The [generic translator](../cold/direct/README.md#translating-circt-modules-to-lean) imports SystemVerilog

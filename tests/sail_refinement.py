@@ -152,6 +152,7 @@ def main():
     integer_views(PRODUCT, faults, faults=True)
     reject_bad_stage(PRODUCT)
     from sail_boom_views import boom_views
+    from sail_mem_hw import mem_views
     from sail_reach import reach_views
     from sail_recovery import recovery_views
     from sail_retirement import retirement_views
@@ -166,6 +167,7 @@ def main():
     reach = OUT / "ReachViews.lean"
     operand_views(PRODUCT, rocket_inputs)
     boom_views(PRODUCT, OUT)
+    mem_views(PRODUCT, OUT / "MemHWViews.lean")
     recovery_views(PRODUCT, recovery)
     reach_views(PRODUCT, reach)
     # Each standalone certificate scopes its own options. The additional
@@ -186,6 +188,11 @@ def main():
         "import CoreAgreement",
         "import Dispatch",
         "import DiscardedIssue",
+        "import ScheduleIssue",
+        "import MemoryTrace",
+        "import MemoryWitness",
+        "import MixedSchedule",
+        "import MixedWitness",
         "open SailBridge.Sequence",
         "set_option maxRecDepth 8192",
         "set_option maxHeartbeats 4000000",
@@ -347,6 +354,68 @@ def main():
         "SailBridge.Reach.Recovery.agree",
         "SailBridge.Reach.Recovery.Witness.two",
         "SailBridge.Reach.Recovery.files",
+        "SailBridge.Retirement.Schedule.historyOf",
+        "SailBridge.Retirement.Schedule.issued",
+        "SailBridge.Retirement.Schedule.written",
+        "SailBridge.Retirement.Schedule.retired",
+        "SailBridge.Retirement.Schedule.advance",
+        "SailBridge.Retirement.Schedule.fromReset",
+        "SailBridge.Retirement.Schedule.refines",
+        "SailBridge.Retirement.Schedule.appendPins",
+        "SailBridge.Retirement.Schedule.commitMap",
+        "SailBridge.Retirement.Schedule.granted",
+        "SailBridge.Retirement.Schedule.witness",
+        "SailBridge.Retirement.Schedule.agreeRocket",
+        "SailBridge.MemHW.addrLoad",
+        "SailBridge.MemHW.addrStore",
+        "SailBridge.MemHW.rocketWrite_ok",
+        "SailBridge.MemHW.boomWrite_ok",
+        "SailBridge.MemHW.rocketRead_ok",
+        "SailBridge.MemHW.boomRead_ok",
+        "SailBridge.MemHW.load",
+        "SailBridge.MemHW.store",
+        "SailBridge.Memory.read_written",
+        "SailBridge.Memory.stored",
+        "SailBridge.Memory.get_word",
+        "SailBridge.Memory.preserve",
+        "SailBridge.Memory.step",
+        "SailBridge.Memory.seed_ok",
+        "SailBridge.Memory.setupRead",
+        "SailBridge.Memory.agree",
+        "SailBridge.Memory.transform",
+        "SailBridge.Memory.source",
+        "SailBridge.Memory.flatRead",
+        "SailBridge.Memory.flatWrite",
+        "SailBridge.Memory.access",
+        "SailBridge.Memory.store_load",
+        "SailBridge.StoreBuffer.commit",
+        "SailBridge.StoreBuffer.commute",
+        "SailBridge.StoreBuffer.stable",
+        "SailBridge.StoreBuffer.sampled",
+        "SailBridge.InFlight.quiet",
+        "SailBridge.InFlight.preserved",
+        "SailBridge.InFlight.invalidate_all",
+        "SailBridge.InFlight.output",
+        "SailBridge.InFlight.simulate",
+        "SailBridge.InFlight.agree",
+        "SailBridge.Sequence.retireDecoded",
+        "SailBridge.Retirement.History.frame",
+        "SailBridge.Reach.Recovery.frame",
+        "SailBridge.InFlight.Witness.samples",
+        "SailBridge.InFlight.Witness.routes",
+        "SailBridge.InFlight.Witness.path",
+        "SailBridge.InFlight.Witness.decoded",
+        "SailBridge.InFlight.Witness.sail",
+        "SailBridge.InFlight.Interleave.boom",
+        "SailBridge.InFlight.Interleave.rocket",
+        "SailBridge.InFlight.Interleave.delivered",
+        "SailBridge.InFlight.Interleave.memory",
+        "SailBridge.InFlight.Interleave.one",
+        "SailBridge.InFlight.Interleave.refines",
+        "SailBridge.InFlight.Interleave.agree",
+        "SailBridge.InFlight.Interleave.Example.boom",
+        "SailBridge.InFlight.Interleave.Example.rocket",
+        "SailBridge.MemHW.crossedBase",
     ]
     # Lean resolves every name. Traverse shared dependencies only once
     # and reject unfinished declarations even in imported libraries.
@@ -413,6 +482,21 @@ def main():
             SAIL / "Recovery.lean",
             SAIL / "RecoveryAgreement.lean",
             SAIL / "DiscardedIssue.lean",
+            SAIL / "Schedule.lean",
+            SAIL / "ScheduleIssue.lean",
+            OUT / "MemHWViews.lean",
+            SAIL / "MemHW.lean",
+            SAIL / "MemoryRAM.lean",
+            SAIL / "Memory.lean",
+            SAIL / "MemoryImage.lean",
+            SAIL / "MemoryAddress.lean",
+            SAIL / "StoreBuffer.lean",
+            SAIL / "InFlight.lean",
+            SAIL / "MemoryTrace.lean",
+            SAIL / "MemoryWitness.lean",
+            SAIL / "Interleave.lean",
+            SAIL / "MixedSchedule.lean",
+            SAIL / "MixedWitness.lean",
             SAIL / "Stuttering.lean",
             SAIL / "Lanes.lean",
             SAIL / "PacketLoop.lean",
@@ -426,7 +510,8 @@ def main():
         "overlapping Rocket pipeline, BOOM ALUs, ROB, rename maps and reversed writeback, "
         "checkpoint capture, speculative free list, dispatch reachability, issue arbitration, redirect recovery, "
         "operand provenance and physical register agreement, hardware mutation witnesses, "
-        "load port, sparse retirement ranks, Sail decoding, sequence and loop refinement"
+        "guarded reorder schedules, aligned LD and SD paths, pending reads and stores, "
+        "mixed integer and memory schedules, Sail RAM effects, sparse retirement ranks, Sail decoding, sequence and loop refinement"
     )
 
 
