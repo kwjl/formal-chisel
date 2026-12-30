@@ -1,0 +1,36 @@
+-- These historical equations are a separate observer. They never drive
+-- the current native or FIRRTL transition. Neither tile reads these bits.
+theorem clearRetired (q : Retired) : retiredStep q 1 = 0 := by
+  dsimp only [retiredStep]
+  bv_decide
+
+theorem keepRetired (rst : BitVec 1) : retiredStep 0 rst = 0 := by
+  dsimp only [retiredStep]
+  bv_decide
+
+def retiredRun (q : Retired) : List (BitVec 1) → Retired
+  | [] => q
+  | r :: rs => retiredRun (retiredStep q r) rs
+
+theorem retiredAfterReset (q : Retired) (rs : List (BitVec 1)) :
+    retiredRun q (1 :: rs) = 0 := by
+  rw [retiredRun, clearRetired]
+  induction rs with
+  | nil => rfl
+  | cons r rs ih => rw [retiredRun, keepRetired, ih]
+
+-- Join the 519 present-day fields to the 27 former CSR coordinates.
+-- The historical bank starts independently, even on the first edge.
+def withRetired (s : Circuit) (q : State) (i : Drive) (u pad x : Valuation)
+    (old : Retired) : (Sources × Retired) × (Sources × Retired) :=
+  let live := reads s q i u pad x
+  let next := retiredStep old (resetPin i.1)
+  ((live.1, next), (live.2, retiredStep next (resetPin u)))
+
+theorem allUpstream (q : State) (i : Drive) (u pad x y : Valuation)
+    (old : Retired) (reset : resetPin i.1 = 1) :
+    withRetired native q i u pad x old =
+    let live := reads reference q i u pad y
+    ((live.1, 0), (live.2, 0)) := by
+  dsimp only [withRetired]
+  rw [upstream q i u pad x y, reset, clearRetired, keepRetired]

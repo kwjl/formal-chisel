@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from native_hw import blob, compare, hw_equiv, lean
+from native_hw import TOOLS, blob, compare, hw_equiv, lean
 
 
 def word(value):
@@ -132,13 +132,23 @@ def hold_pair(values, mode, width=5, *, reverse=False):
     if mode in ("masked", "unmasked"):
         mask = literal(0) if mode == "masked" else ref("other")
         load = prim("and", prim("and", mask, ref("other")), load)
-    if mode == "nested":
+    if mode == "narrow-zero":
+        body += drive(ref("state"), b"\5" + word(1) + blob("0"))
+    elif mode == "constant-mux":
+        arms = prim("mux", ref("other"), literal(0), literal(0))
+        body += drive(ref("state"), prim("mux", ref("enable"), arms, literal(0)))
+    elif mode == "nested":
         select = prim("mux", ref("enable"), load, ref("state"))
         body += drive(ref("state"), prim("mux", ref("other"), ref("state"), select))
     else:
         body += b"\x08" + ref("enable") + word(1) + drive(ref("state"), load) + word(0)
     if mode == "conflict":
         body += b"\x08" + ref("other") + word(1) + drive(ref("state"), literal(19)) + word(0)
+    if mode in ("disabled-write", "live-write"):
+        # A conditional clear followed by a disabled feature's set operation.
+        gate = literal(0) if mode == "disabled-write" else ref("other")
+        guard = prim("and", ref("other"), gate)
+        body += b"\x08" + guard + word(1) + drive(ref("state"), literal(1)) + word(0)
     child = module("Hold", ports, body + drive(ref("q"), ref("state")))
     cascade = mode == "cascade"
     if cascade:
@@ -173,8 +183,49 @@ def hold_pair(values, mode, width=5, *, reverse=False):
 
 
 class GraphTest(unittest.TestCase):
+    def test_reset_only(self):
+        # The trap register samples the OLD value of the flag on reset.
+        # An incorrect power-up choice is observable one edge later.
+        def ref(name):
+            return b"\1" + blob(name)
+
+        bit = b"\1" + word(1)
+        zero, one = (b"\5" + word(1) + blob(s) for s in ("0", "1"))
+        ports = (blob("clock") + b"\0\3" + blob("reset") + b"\0" + bit +
+                 blob("d") + b"\0" + bit + blob("q") + b"\1" + bit)
+        for mode in ("high", "low", "disabled", "enabled", "variable", "preserve"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                init = {"low": zero, "variable": ref("d")}.get(mode, one)
+                body = b"\3" + blob("flag") + bit + ref("clock") + ref("reset") + init
+                if mode in ("disabled", "enabled"):
+                    gate = zero if mode == "disabled" else ref("d")
+                    enable = prim("and", ref("d"), prim("and", gate, ref("flag")))
+                    body += b"\x08" + enable + word(1) + b"\6" + ref("flag") + zero + word(0)
+                body += b"\2" + blob("trap") + bit + ref("clock")
+                body += b"\5" + blob("sample") + prim("mux", ref("reset"), ref("flag"), ref("d"))
+                body += b"\6" + ref("trap") + ref("sample")
+                body += b"\6" + ref("q") + ref("trap")
+                keep = [{"class": "firrtl.transforms.DontTouchAnnotation", "target": "~Top|Top>flag"}]
+                meta = blob(json.dumps(keep if mode == "preserve" else []))
+                events = (b"FCB1" + blob("Top") + meta + word(1) +
+                          b"\1" + blob("Top") + word(4) + ports + word(len(body)) + body)
+                root = Path(tmp) / "reset"
+                compare(root, "Top", events, sequential=True, backend="hw-graph")
+                sv = (root / "hw-graph/Top.sv").read_text()
+                self.assertEqual("flag <=" in sv, mode in ("enabled", "variable", "preserve"))
+                if mode == "disabled":
+                    subprocess.run([TOOLS / "direct", root / "input.fcb", "hw-icarus"],
+                                   cwd=tmp, check=True, capture_output=True)
+                    self.assertIn("flag <=", (Path(tmp) / "Top.sv").read_text())
+                    taps = Path(tmp) / "taps.json"
+                    taps.write_text(json.dumps({"Top": {"fc_sample": "sample"}}))
+                    subprocess.run([TOOLS / "direct", root / "input.fcb", "hw-graph",
+                                    "--observe-map", taps], cwd=tmp, check=True, capture_output=True)
+                    self.assertIn("fc_sample", (Path(tmp) / "Top.sv").read_text())
+
     def test_hold_or_literal(self):
         for values, mode, fold in (((17, 17), "hold", True), ((0, 0), "hold", True),
+                                   ((None, None), "narrow-zero", True),
                                    ((17, 17), "or", True), ((17, 17), "and", True),
                                    ((17, 20), "hold", False), ((17, None), "hold", False),
                                    ((17, 17), "reset", False), ((17, 17), "conflict", False),
@@ -187,8 +238,6 @@ class GraphTest(unittest.TestCase):
                     self.assertEqual(f'["{instance}.state", 5]' in proof, not fold)
 
     def test_protected_hold(self):
-        from native_hw import TOOLS
-
         # Check preservation before reimport optimizations. The second
         # circuit names Hold as the public entry, despite the spare wrapper.
         for mode, top in (("preserve", "Top"), ("hold", "Hold"), ("disconnected", "Top")):
@@ -204,6 +253,8 @@ class GraphTest(unittest.TestCase):
         # registers with two hold arms retain Boolean feedback gates.
         for mode, value, keep in (("hold", 0, False), ("hold", 1, False),
                                   ("nested", 0, True), ("nested", 1, True),
+                                  ("constant-mux", None, False),
+                                  ("disabled-write", 0, False), ("live-write", 0, True),
                                   ("masked", None, False), ("unmasked", None, True)):
             with self.subTest(value=value, mode=mode), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp) / "boolean"

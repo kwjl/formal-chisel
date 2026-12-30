@@ -2,7 +2,7 @@
 
 Replay generates Lean definitions for every live expression, sharing only
 identical terms. Kernel reduction checks the concrete traces. A separate
-bit-vector proof checks the invariant used for the CSR updates.
+bit-vector proof checks the actual trap updates with arbitrary inputs.
 """
 
 import json
@@ -42,10 +42,11 @@ def replay(native, ref, mapping, initial, flag, output, edges, *, reset_update=F
     if any(k not in right or k not in widths or not 0 <= v < (1 << widths[k])
            for k, v in initial.items()):
         raise ValueError("unmatched or out-of-range initial assignment")
+    observed = list(output) if isinstance(output, tuple) else [output]
     if reset_update:
-        if edges != 0 or output not in right or widths.get(output) != right[output]:
+        if edges != 0 or not observed or any(n not in right or widths.get(n) != right[n] for n in observed):
             raise ValueError("expected one reset update of a matching state field")
-        size = right[output]
+        size = sum(right[n] for n in observed)
     elif edges < 0 or dict(ref.signature["outputs"]).get(output) != 1:
         raise ValueError("expected a single output bit and a nonnegative depth")
     else:
@@ -79,11 +80,11 @@ def replay(native, ref, mapping, initial, flag, output, edges, *, reset_update=F
         # Each inner layer supplies all the state at the following edge.
         # Collect observations at intermediate edges in the same run.
         layers = []
-        names = [output]
+        names = observed
         for _ in range(edges + 1):
             code, results, pins = t.cone(names)
             layers.append((code, dict(zip(names, results, strict=True)), pins))
-            names = [output] + sorted(n for kind, n, _ in pins.values() if kind == "state")
+            names = observed + sorted(n for kind, n, _ in pins.values() if kind == "state")
         state = {}
         samples = []
         for i, (code, results, pins) in enumerate(reversed(layers)):
@@ -97,7 +98,7 @@ def replay(native, ref, mapping, initial, flag, output, edges, *, reset_update=F
             for key, expr in code:
                 env[key] = apply(expr)
             state = {k: apply(expr) for k, expr in results.items()}
-            samples.append(state[output])
+            samples.extend(state[name] for name in observed)
         return " ++ ".join(samples)
 
     hw, firrtl = unroll(native), unroll(ref)
@@ -141,97 +142,86 @@ end BoomTraceBoundary
 
 
 def prove_reset_state(a, hw, b, firrtl, digests, out, lean):
-    """Test the candidate state relation on the reset edge, before discarding any bits."""
+    """Replay the old mismatch, then compare trap updates without an initialization premise."""
+    from boom_equiv import miter
     native, ref = Transition(a, hw, "hw"), Transition(b, firrtl, "firrtl")
     initial = {"core.csr.reg_medeleg": 1, "core.csr_io_exception_REG": 1, "core.csr_io_pc_REG": 2}
-    flag, target = "core.csr.reg_rnmie", "core.csr.reg_mepc"
-    if dict(a["inputs"]).get("reset") != 1:
-        raise ValueError("missing reset")
-    body = replay(native, ref, plan(a, b), initial, flag, target, 0, reset_update=True)
-    code = f"""import Init
+    flag = "core.csr.reg_rnmie"
+    targets = ["core.csr.reg_mepc", "core.csr.reg_mtval", "core.csr.reg_dpc"]
+    mapping = plan(a, b)
+    if dict(a["inputs"]).get("reset") != 1 or flag in native.results or flag in ref.results:
+        raise ValueError("unexpected CSR reset interface")
+    body = replay(native, ref, mapping, initial, None, targets[0], 0, reset_update=True)
+    compare, pins = miter(native, ref, mapping, targets, state=True)
+    if any(k == "state" and n not in ref.results for k, n, _ in pins):
+        raise ValueError("unexpected native-only read in trap updates")
+    code = f"""import Std.Tactic.BVDecide
 -- SHA256 of each ordered SV input {json.dumps(digests, sort_keys=True)}
--- {target} immediately after one edge with reset high. Other inputs zero.
+-- {targets[0]} immediately after one edge with reset high. Other inputs zero.
 -- Initial matching state {json.dumps(initial, sort_keys=True)}.
--- {flag} is the free native bit. All remaining state starts at zero.
+-- All remaining state starts at zero. Neither export contains {flag}.
 namespace BoomResetState
 noncomputable section
 set_option maxHeartbeats 8000000
 set_option maxRecDepth 16000
 {body}
 
--- Internal register only. This does not refute observable trace equality.
-theorem first_edge : native 0 = 2 ∧ reference = 0 ∧ native 1 = reference := by
+theorem first_edge : native = 0 ∧ reference = 0 := by
   decide +kernel
 end
+
+-- All mapped states and all inputs, including arbitrary reset.
+{compare}
 end BoomResetState
 """
     lean(out, "BoomResetState.lean", code, module=True, export=False)
-    print("LIMIT Lean refuted equal mepc immediately after reset for arbitrary initial rnmie", flush=True)
+    print("PASS former mepc reset counterexample and unrestricted mepc/mtval/dpc updates", flush=True)
 
 
-def prove_csr_invariant(a, hw, b, firrtl, digests, out, lean):
-    """Discharge native-only CSR assumptions after reset and compare trap updates."""
-    from boom_equiv import miter
+def prove_issue_boundary(a, hw, b, firrtl, digests, out, lean):
+    """Check the difference in raw issue state together with its validity bit."""
     native, ref = Transition(a, hw, "hw"), Transition(b, firrtl, "firrtl")
-    targets = ["core.csr.reg_mepc", "core.csr.reg_mtval"]
-    _, _, pins = native.cone(targets)
-    widths = {n: w for k, n, w in pins.values() if k == "state" and n not in ref.results}
-    flag = "core.csr.reg_rnmie"
-    if widths.get(flag) != 1 or len(widths) != 28:
-        raise ValueError("unexpected trap-register support")
-    order = sorted(widths.keys() - {flag}) + [flag]
-    terms, updates, sources = native.cone(order)
-    names = {}
-    lo = 0
-    for name in reversed(order):
-        names[name] = f"(BitVec.extractLsb' {lo} {widths[name]} q)"
-        lo += widths[name]
-    symbols = {}
-    for key, (kind, path, bits) in sources.items():
-        if (kind, path, bits) == ("inputs", "reset", 1):
-            symbols[key] = "rst"
-        elif kind == "state" and path in names:
-            symbols[key] = names[path]
-        else:
-            raise ValueError(f"open CSR reset dependency {path}")
-
-    def translate(term):
-        return _VAR.sub(lambda m: symbols.get(m[0], m[0]), term)
-
-    rows = "".join(f"  let {key} := {translate(term)}\n" for key, term in terms)
-    result = " ++ ".join(map(translate, updates))
-    compare, _ = miter(native, ref, plan(a, b), targets, state=True, required_state=(order, 1))
-    code = f"""import Std.Tactic.BVDecide
+    initial = {
+        "core.alu_iss_unit.col_0.io_dis_uops_0_ready_REG": 1,
+        "core.alu_iss_unit.col_sels_0": 1,
+        "core.fp_pipeline.fp_issue_unit.io_dis_uops_0_ready_REG": 1,
+        "core.fp_rename_stage.busytable.wakeups_wu_bits_REG_uop_pdst": 47,
+        "core.fp_rename_stage.busytable.wakeups_wu_valid_REG": 1,
+        "core.fp_rename_stage.r_uop_lrs1_rtype": 1,
+        "core.fp_rename_stage.r_uop_prs1": 47,
+        "core.mem_iss_unit.io_dis_uops_0_ready_REG": 1,
+        "core.rename_stage.r_uop_dst_rtype": 1,
+        "core.rename_stage.r_uop_iq_type_2": 1,
+        "core.rename_stage.r_uop_lrs1_rtype": 1,
+        "core.rename_stage.r_valid": 1,
+        "core.rob.rob_state": 1,
+        "core.unq_iss_unit.io_dis_uops_0_ready_REG": 1,
+    }
+    flag = "core.fp_rename_stage.busytable.wakeups_wu_bits_REG_rebusy"
+    slot = "core.alu_iss_unit.col_0.slots_13."
+    outputs = (slot + "slot_valid", slot + "slot_uop_prs1_busy")
+    body = replay(native, ref, plan(a, b), initial, flag, outputs, 0, reset_update=True)
+    code = f"""import Init
 -- SHA256 of each ordered SV input {json.dumps(digests, sort_keys=True)}
--- State high to low {json.dumps([(k, widths[k]) for k in order])}
-namespace BoomCsrReset
-set_option maxRecDepth 16000
-set_option maxHeartbeats 8000000
-abbrev State := BitVec {lo}
-noncomputable def step (q : State) (rst : BitVec 1) : State :=
-{rows}  ({result})
+-- Reset high, all other inputs zero. The native flag is {flag}.
+-- Shared initial assignments {json.dumps(initial, sort_keys=True)}. Other bits zero.
+-- Next state, high to low {json.dumps(outputs)}.
+namespace BoomIssueBoundary
+noncomputable section
+set_option maxHeartbeats 32000000
+set_option maxRecDepth 48000
+{body}
 
-theorem establish (q : State) : step q 1 = 1 := by
-  dsimp only [step]
-  bv_decide
+theorem reset : native 1 = 1 ∧ reference = 0 ∧ native 0 = reference := by
+  decide +kernel
 
-theorem preserve (rst : BitVec 1) : step 1 rst = 1 := by
-  dsimp only [step]
-  bv_decide
-
-noncomputable def run (q : State) : List (BitVec 1) → State
-  | [] => q
-  | r :: rs => run (step q r) rs
-
-theorem invariant (q : State) (rs : List (BitVec 1)) : run q (1 :: rs) = 1 := by
-  rw [run, establish]
-  induction rs with
-  | nil => rfl
-  | cons r rs ih => rw [run, preserve, ih]
-
--- Remaining mapped reads must agree on the edge being compared.
-{compare}
-end BoomCsrReset
+-- The stale operand bit is in an invalid slot at this edge.
+theorem invalid : BitVec.getLsbD (native 1) 1 = false ∧
+    BitVec.getLsbD reference 1 = false := by
+  rw [reset.1, reset.2.1]
+  decide
+end
+end BoomIssueBoundary
 """
-    lean(out, "BoomCsrReset.lean", code, module=True, export=False)
-    print(f"PASS {len(order)} native CSR invariants and conditional mepc/mtval updates", flush=True)
+    lean(out, "BoomIssueBoundary.lean", code, module=True, export=False)
+    print("LIMIT raw issue busy differs on reset, both slot-valid bits are zero", flush=True)

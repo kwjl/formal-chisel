@@ -1,0 +1,151 @@
+{
+  "revision": "f2ea2cc",
+  "count": 546,
+  "sha256": "eb061d17f3e687e22e46a6714ff6fb3ac1d40a2a6787371fd27a437b89c950d2",
+  "removed": [
+    [
+      "core.csr.reg_dcsr_ebreakh",
+      1
+    ],
+    [
+      "core.csr.reg_dcsr_stopcycle",
+      1
+    ],
+    [
+      "core.csr.reg_dcsr_stoptime",
+      1
+    ],
+    [
+      "core.csr.reg_dcsr_zero2",
+      1
+    ],
+    [
+      "core.csr.reg_menvcfg_cbcfe",
+      1
+    ],
+    [
+      "core.csr.reg_menvcfg_cbze",
+      1
+    ],
+    [
+      "core.csr.reg_menvcfg_pbmte",
+      1
+    ],
+    [
+      "core.csr.reg_menvcfg_stce",
+      1
+    ],
+    [
+      "core.csr.reg_mstatus_hie",
+      1
+    ],
+    [
+      "core.csr.reg_mstatus_mbe",
+      1
+    ],
+    [
+      "core.csr.reg_mstatus_sbe",
+      1
+    ],
+    [
+      "core.csr.reg_mstatus_ube",
+      1
+    ],
+    [
+      "core.csr.reg_mstatus_uie",
+      1
+    ],
+    [
+      "core.csr.reg_mstatus_upie",
+      1
+    ],
+    [
+      "core.csr.reg_pmp_0_cfg_res",
+      2
+    ],
+    [
+      "core.csr.reg_pmp_1_cfg_res",
+      2
+    ],
+    [
+      "core.csr.reg_pmp_2_cfg_res",
+      2
+    ],
+    [
+      "core.csr.reg_pmp_3_cfg_res",
+      2
+    ],
+    [
+      "core.csr.reg_pmp_4_cfg_res",
+      2
+    ],
+    [
+      "core.csr.reg_pmp_5_cfg_res",
+      2
+    ],
+    [
+      "core.csr.reg_pmp_6_cfg_res",
+      2
+    ],
+    [
+      "core.csr.reg_pmp_7_cfg_res",
+      2
+    ],
+    [
+      "core.csr.reg_satp_asid",
+      16
+    ],
+    [
+      "core.csr.reg_senvcfg_cbcfe",
+      1
+    ],
+    [
+      "core.csr.reg_senvcfg_cbze",
+      1
+    ],
+    [
+      "core.csr.reg_senvcfg_pbmte",
+      1
+    ],
+    [
+      "core.csr.reg_senvcfg_stce",
+      1
+    ]
+  ],
+  "former_hw_sha256": "979b706ce125db8c538cccb6d7cf39121b058442f00ea6d58c6b9ac18b2355d5",
+  "lets": [
+    "let v35213 := true",
+    "let v35214 := (BitVec.getLsbD rst 0) ^^ v35213",
+    "let v35288 := BitVec.ofNat 2 0",
+    "let v35313 := BitVec.ofNat 16 0"
+  ],
+  "updates": [
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 49 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 48 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 47 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 46 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 45 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 44 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 43 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 42 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 41 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 40 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 39 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 38 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 37 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 36 1 q) 0)))",
+    "v35288",
+    "v35288",
+    "v35288",
+    "v35288",
+    "v35288",
+    "v35288",
+    "v35288",
+    "v35288",
+    "v35313",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 3 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 2 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 1 1 q) 0)))",
+    "(BitVec.ofBool (v35214 && (BitVec.getLsbD (BitVec.extractLsb' 0 1 q) 0)))"
+  ]
+}

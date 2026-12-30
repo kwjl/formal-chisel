@@ -348,10 +348,10 @@ values from independent imports of the two SV exports, then proves equal
 finite traces from corresponding initial states. Extra native state
 eliminated by reference optimization must be irrelevant to these results
 for every possible value. The full BOOM comparison now translates both
-hierarchies. The [repaired ROB replay and reset proofs](../direct/NATIVE_HW.md#rob-initialization-and-reset)
-cover the original unreset witness and all 58 outputs through a reset
-edge followed by an active edge. Unbounded whole-tile equivalence still
-requires the upstream read and command relations to be established.
+hierarchies. The [paired proofs](../direct/NATIVE_HW.md#accounting-for-all-546-upstream-reads)
+cover the repaired ROB and trap updates and all 58 outputs through three
+edges from corresponding state. The arbitrary-length tile theorem still
+requires agreement on 5,920 deeper state reads every cycle.
 A failed comparison stops publication. For the complete 67-module
 product check on the pinned BOOM system use `--backend hw-only`. No path requires a textual FIRRTL round trip.
 
@@ -462,7 +462,7 @@ CVA6 or Shuttle, configure the [external core inputs](../../LICENSING.md).
 | `make verify-protocol-adapters` | Queued AXI4 bridge, multi-line fabric, interleaved RAM responses, typed CPU links, negative proof tests and private runner tests with public fixtures. |
 | `make boot-protocol-adapters` | Verilator 5 tests for CVA6 snoops, contended AMOs, LR/SC and dirty line handoff to Ibex and CVA6. |
 | `make boot-generators` | Public CLI tests plus Verilator 5 boot from AXI, peripheral reset, word and byte writes, readback and MSIP. Set `VERILATOR` if needed. |
-| `make verify-native-hw` | Check paired BOOM and Rocket modules, BOOM tile observations, state layout, reset traces and the CSR counterexample against FIRRTL. |
+| `make verify-native-hw` | Check paired BOOM and Rocket modules, BOOM tile observations, state layout, reset traces and issue-slot counterexample against FIRRTL. |
 | `make verify-native-private` | Build BOOM-64 with all 67 checks, then reject six mutations in the emitted tile. |
 | `make check-jvm-free` | Offline compiler rebuild with Java, Scala and firtool launch blocked. Removes the source trees and platform files in an isolated copy, then uses the archive for multiple specs and compares BOOM-64 outputs. |
 | `make verify-meta` | Chisel, CDE and Diplomacy evaluator tests and scoped Lean proofs. |
@@ -1070,46 +1070,65 @@ HW/Comb/Seq pipeline, linked import, publication and 67-module Lean 4 gate.
 
 ```sh
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 make bench-hw-full
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-full
 ```
 
-The [three alternating cold pairs](../../benchmarks/boom64-hw-full.json)
-also include one reuse measurement after each pair. Every native cold
-sample starts with fresh source preparation and generator compilation.
-Scala rebuilds macros, classes and its driver. Compiler installation,
-paired FIRRTL qualification, simulations and Sail are outside the timer.
-The OS file cache stays warm. Neither path reuses a circuit, RTL or
-proof object. Hardware and proof digests agreed across all nine products.
-The native generator archive also matched across all cold compilations.
+The reports for [six workers](../../benchmarks/boom64-hw-full.json)
+and [eight workers](../../benchmarks/boom64-hw-full-8.json) each contain
+three alternating cold pairs and one reuse measurement after each pair.
+Every native cold sample starts with fresh source preparation and
+generator compilation. Scala rebuilds macros, classes and its driver.
+Compiler installation, paired FIRRTL qualification, simulations and
+Sail are outside the timer. The OS file cache stays warm. Neither path
+reuses a circuit, RTL or proof object. The reuse runs start from the
+compiled JVM-free generator. Hardware and proof digests agreed across
+all 18 products. The native generator archive also matched across
+all cold compilations.
 
-| Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
-| --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 13.026 | 39.531 | 12.668 | 3.03× |
-| CPU seconds | 71.549 | 179.007 | 71.037 | 2.50× |
-| Mean busy cores | 5.556 | 4.528 | 5.659 | — |
-| Peak RSS in GiB | 2.510 | 3.851 | 2.478 | 1.53× |
+| Lean workers | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 6 | Wall seconds | 13.274 | 39.918 | 13.020 | 3.01× |
+| 6 | CPU seconds | 73.992 | 179.330 | 72.924 | 2.42× |
+| 6 | Mean busy cores | 5.506 | 4.480 | 5.634 | — |
+| 6 | Peak RSS in GiB | 2.402 | 3.812 | 2.417 | 1.59× |
+| 8 | Wall seconds | 11.442 | 36.596 | 11.151 | 3.20× |
+| 8 | CPU seconds | 66.765 | 165.299 | 70.033 | 2.48× |
+| 8 | Mean busy cores | 5.835 | 4.555 | 6.219 | — |
+| 8 | Peak RSS in GiB | 2.389 | 3.035 | 2.416 | 1.27× |
 
-All three goals remain open. These Scala medians put the targets at
-0.395 seconds wall, 17.901 seconds CPU and 0.385 GiB peak RSS. CPU
-includes waited descendants. RSS sums simultaneous process samples
+CPU includes waited descendants. RSS sums simultaneous process samples
 every 20 ms. Shared mappings can count multiple times and short peaks
 can be missed. The host has 14 logical CPUs.
 
-Native preparation and compilation took median times of 0.060 and
-0.191 seconds. Elaboration through publication took 12.565 seconds.
-The previous native run on this machine measured 15.209 seconds,
-71.449 CPU seconds and 2.713 GiB peak RSS. Median elapsed time fell
-14.4% and sampled peak RSS fell 7.5%. Total CPU was nearly unchanged.
-The scheduler now starts the longer Lean dependency chains earlier and
-caps the concurrent workers during the linked CIRCT import. These
-runs also include the updated Boolean simplifier. The measurements
-do not isolate the contribution of each change.
+With six workers, native preparation and compilation took median times
+of 0.058 and 0.177 seconds. Elaboration through publication took 12.979
+seconds. At the same worker count, revision `f2ea2cc` measured 13.026
+seconds overall, 71.549 CPU seconds and 2.510 GiB peak RSS. Median elapsed
+time rose 1.9%, CPU rose 3.4% and sampled peak RSS fell 4.3%. The runs
+include changes to both the generated tile and Lean startup. They do
+not isolate either contribution.
 
-At each native memory peak the linked `check-sv` process alone used
-1.14 GiB. It already exceeds the entire 0.385 GiB budget. Reducing the
-number of simultaneous Lean jobs cannot close that gap. On this host
-even perfect use of 14 logical CPUs for 0.395 seconds would allow only
-5.53 CPU seconds. To reach both time targets on this machine, the work
-in elaboration, import and verification must shrink substantially.
+The eight-worker run was fastest on this host. Its native medians
+were 13.8% lower in elapsed time and 9.8% lower in CPU time than the
+six-worker run, with a similar peak RSS. Scala also ran faster, and
+its sampled memory peak varied appreciably between runs. Compare
+the ratios within each worker setting.
+
+The [Lean driver](build.py) supplies the public import paths for
+`Init` and `Std` from the installed Lean 4.29 toolchain via `--setup`.
+This avoids mapping server and private library data for ordinary
+module imports. The driver discovers these paths once per invocation.
+Lean resolves generated dependencies in the fresh product directory
+and checks every generated source. Custom toolchains keep their own
+lookup behavior.
+
+All three goals remain open. The six-worker Scala medians put the
+targets at 0.399 seconds wall, 17.933 seconds CPU and 0.381 GiB peak RSS.
+At each six-worker native memory peak the linked `check-sv` process alone
+used 1.14 GiB. Reducing the number of simultaneous Lean jobs cannot close
+that gap. On this host even perfect use of 14 logical CPUs for 0.399
+seconds would allow only 5.59 CPU seconds. To reach both time targets,
+the work in elaboration, import and verification must shrink substantially.
 
 The private proof translator now [selects the required modules](../direct/README.md)
 from the freshly generated tile before repeated Slang imports. All
@@ -1119,7 +1138,7 @@ both frontends. It measures the cost of changing generator frontends
 on this system, separately from the paired FIRRTL qualification.
 
 An [isolated extraction benchmark](../../benchmarks/boom64-hw-closure.json)
-on the previous tile revision compares whole-file imports with module selection.
+on an earlier tile revision compares whole-file imports with module selection.
 Across three alternating pairs, median time to regenerate the 47 cache
 sources fell from 3.082 to 2.163 seconds, process CPU from 9.854 to
 6.622 seconds and peak RSS from 1,506 to 914 MiB. All 67 regenerated

@@ -94,6 +94,7 @@ verify-native-hw: hybrid-tools
 	python3 tests/test_closed_trace.py
 	python3 tests/test_bounded_trace.py
 	python3 tests/test_boom_trace.py
+	python3 tests/test_boom_upstream.py
 	python3 tests/test_reset_trace.py
 	python3 tests/test_rob_trace.py
 	python3 tests/test_boom_ops.py

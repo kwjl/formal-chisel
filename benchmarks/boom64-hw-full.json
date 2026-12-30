@@ -1,6 +1,6 @@
 {
   "design": "64 Large BOOM v4 tiles on the native platform",
-  "sha256": "349a5306a94cb669466ba21a54101ef60fecc5fe487fa9dba9917ca324b488fc",
+  "sha256": "d1a328362efb4c65faf20e68bf8838bab975e49ae542247df54f0b81d99c9522",
   "resources": {
     "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
     "logical_cpus": 14,
@@ -9,212 +9,212 @@
     "runs": {
       "native": [
         {
-          "wall_seconds": 13.025990374997491,
-          "user_seconds": 62.624722,
-          "system_seconds": 8.530679,
-          "cpu_seconds": 71.155401,
-          "mean_cores": 5.462571286447285,
-          "peak_rss_bytes": 2694905856,
+          "wall_seconds": 13.91035379099776,
+          "user_seconds": 68.007929,
+          "system_seconds": 7.483981,
+          "cpu_seconds": 75.49191,
+          "mean_cores": 5.427030191630024,
+          "peak_rss_bytes": 2603515904,
           "rss_bytes_at_peak_by_executable": {
-            "lean": 1011957760,
-            "check-sv": 1223704576,
-            "Python": 163102720,
-            "fc": 3047424,
-            "exiting": 293093376
+            "lean": 1202520064,
+            "check-sv": 1221345280,
+            "Python": 169164800,
+            "fc": 3031040,
+            "exiting": 7454720
           },
-          "rss_byte_seconds": 21137857256.98307,
-          "samples": 465,
-          "peak_footprint_bytes": 1784532840
+          "rss_byte_seconds": 21222477341.071915,
+          "samples": 497,
+          "peak_footprint_bytes": 1800556008
         },
         {
-          "wall_seconds": 13.098994957981631,
-          "user_seconds": 64.335108,
-          "system_seconds": 8.439431,
-          "cpu_seconds": 72.774539,
-          "mean_cores": 5.555734560815002,
-          "peak_rss_bytes": 2697641984,
+          "wall_seconds": 13.261240040999837,
+          "user_seconds": 65.784734,
+          "system_seconds": 7.228587,
+          "cpu_seconds": 73.013321,
+          "mean_cores": 5.505768749699453,
+          "peak_rss_bytes": 2576203776,
           "rss_bytes_at_peak_by_executable": {
-            "lean": 1302495232,
-            "check-sv": 1227866112,
-            "Python": 164249600,
-            "fc": 3031040
+            "lean": 1182646272,
+            "check-sv": 1223360512,
+            "Python": 167133184,
+            "fc": 3063808
           },
-          "rss_byte_seconds": 21441823444.775696,
-          "samples": 469,
-          "peak_footprint_bytes": 1797901896
+          "rss_byte_seconds": 20596445440.126713,
+          "samples": 473,
+          "peak_footprint_bytes": 1785252968
         },
         {
-          "wall_seconds": 12.8768788750167,
-          "user_seconds": 63.379018,
-          "system_seconds": 8.170197,
-          "cpu_seconds": 71.549215,
-          "mean_cores": 5.556409724317393,
-          "peak_rss_bytes": 2683568128,
+          "wall_seconds": 13.273503665986937,
+          "user_seconds": 66.747151,
+          "system_seconds": 7.24505,
+          "cpu_seconds": 73.99220100000001,
+          "mean_cores": 5.574428791518204,
+          "peak_rss_bytes": 2579267584,
           "rss_bytes_at_peak_by_executable": {
-            "lean": 1002110976,
-            "check-sv": 1227915264,
-            "Python": 163184640,
-            "fc": 3047424,
-            "exiting": 287309824
+            "lean": 1186611200,
+            "check-sv": 1221885952,
+            "Python": 167723008,
+            "fc": 3047424
           },
-          "rss_byte_seconds": 21178914878.93345,
-          "samples": 465,
-          "peak_footprint_bytes": 1778650864
+          "rss_byte_seconds": 20779703508.06859,
+          "samples": 480,
+          "peak_footprint_bytes": 1783745928
         }
       ],
       "scala": [
         {
-          "wall_seconds": 40.42990745799034,
-          "user_seconds": 171.366239,
-          "system_seconds": 12.019635,
-          "cpu_seconds": 183.385874,
-          "mean_cores": 4.5358964571104075,
-          "peak_rss_bytes": 4266016768,
+          "wall_seconds": 40.42266620800365,
+          "user_seconds": 170.07346,
+          "system_seconds": 10.064559,
+          "cpu_seconds": 180.138019,
+          "mean_cores": 4.456361638123041,
+          "peak_rss_bytes": 4093460480,
           "rss_bytes_at_peak_by_executable": {
-            "Python": 84901888,
-            "exiting": 4181114880
+            "java": 4005675008,
+            "Python": 87785472
           },
-          "rss_byte_seconds": 68767191016.58928,
-          "samples": 1452,
-          "peak_footprint_bytes": 4222375048
+          "rss_byte_seconds": 66677510656.040825,
+          "samples": 1446,
+          "peak_footprint_bytes": 4049753056
         },
         {
-          "wall_seconds": 39.53109466700698,
-          "user_seconds": 167.761143,
-          "system_seconds": 11.245657,
-          "cpu_seconds": 179.0068,
-          "mean_cores": 4.528253050108444,
-          "peak_rss_bytes": 3240378368,
+          "wall_seconds": 39.91769654199015,
+          "user_seconds": 168.763942,
+          "system_seconds": 10.075338,
+          "cpu_seconds": 178.83927999999997,
+          "mean_cores": 4.480200399636679,
+          "peak_rss_bytes": 4033363968,
           "rss_bytes_at_peak_by_executable": {
-            "java": 3145465856,
-            "Python": 94912512
+            "java": 3938598912,
+            "Python": 94765056
           },
-          "rss_byte_seconds": 66965790328.39177,
-          "samples": 1419,
-          "peak_footprint_bytes": 3196227928
+          "rss_byte_seconds": 66825092850.60438,
+          "samples": 1427,
+          "peak_footprint_bytes": 3989640136
         },
         {
-          "wall_seconds": 39.02632216599886,
-          "user_seconds": 163.700341,
-          "system_seconds": 11.051056,
-          "cpu_seconds": 174.751397,
-          "mean_cores": 4.477782873228308,
-          "peak_rss_bytes": 4135337984,
+          "wall_seconds": 39.72598212500452,
+          "user_seconds": 169.471992,
+          "system_seconds": 9.857915,
+          "cpu_seconds": 179.329907,
+          "mean_cores": 4.514171768886874,
+          "peak_rss_bytes": 4111646720,
           "rss_bytes_at_peak_by_executable": {
-            "java": 4041867264,
-            "Python": 93470720
+            "java": 4016979968,
+            "Python": 94666752
           },
-          "rss_byte_seconds": 66218751737.44482,
-          "samples": 1391,
-          "peak_footprint_bytes": 4091696192
+          "rss_byte_seconds": 67678286755.42507,
+          "samples": 1418,
+          "peak_footprint_bytes": 4067988520
         }
       ],
       "reuse": [
         {
-          "wall_seconds": 13.277300125017064,
-          "user_seconds": 66.547067,
-          "system_seconds": 8.869153,
-          "cpu_seconds": 75.41622,
-          "mean_cores": 5.680087012411574,
-          "peak_rss_bytes": 2654093312,
+          "wall_seconds": 13.02028500000597,
+          "user_seconds": 65.742852,
+          "system_seconds": 7.181223,
+          "cpu_seconds": 72.924075,
+          "mean_cores": 5.600804821090058,
+          "peak_rss_bytes": 2591801344,
           "rss_bytes_at_peak_by_executable": {
-            "lean": 1257635840,
-            "check-sv": 1227620352,
-            "Python": 157302784,
+            "lean": 1201143808,
+            "check-sv": 1225523200,
+            "Python": 159449088,
+            "fc": 3047424,
+            "exiting": 2637824
+          },
+          "rss_byte_seconds": 20504405485.930664,
+          "samples": 464,
+          "peak_footprint_bytes": 1793510768
+        },
+        {
+          "wall_seconds": 13.055129041982582,
+          "user_seconds": 66.90956,
+          "system_seconds": 7.251467,
+          "cpu_seconds": 74.161027,
+          "mean_cores": 5.680604669744248,
+          "peak_rss_bytes": 2594848768,
+          "rss_bytes_at_peak_by_executable": {
+            "lean": 1205043200,
+            "check-sv": 1222918144,
+            "Python": 161153024,
             "fc": 3031040,
-            "exiting": 8503296
+            "exiting": 2703360
           },
-          "rss_byte_seconds": 22158295050.253845,
-          "samples": 474,
-          "peak_footprint_bytes": 1750552520
+          "rss_byte_seconds": 20782123203.97462,
+          "samples": 473,
+          "peak_footprint_bytes": 1795100040
         },
         {
-          "wall_seconds": 12.519749541999772,
-          "user_seconds": 62.892404,
-          "system_seconds": 7.954326,
-          "cpu_seconds": 70.84673,
-          "mean_cores": 5.658797706961452,
-          "peak_rss_bytes": 2663989248,
+          "wall_seconds": 12.921434750023764,
+          "user_seconds": 65.717307,
+          "system_seconds": 7.077841,
+          "cpu_seconds": 72.79514800000001,
+          "mean_cores": 5.6336737682993085,
+          "peak_rss_bytes": 2596847616,
           "rss_bytes_at_peak_by_executable": {
-            "lean": 1271054336,
-            "check-sv": 1224245248,
-            "Python": 156794880,
+            "cadical": 3653632,
+            "lean": 1197178880,
+            "check-sv": 1222803456,
+            "Python": 161972224,
             "fc": 3047424,
-            "exiting": 8847360
+            "exiting": 8192000
           },
-          "rss_byte_seconds": 20862103054.48309,
-          "samples": 451,
-          "peak_footprint_bytes": 1759629160
-        },
-        {
-          "wall_seconds": 12.668210667005042,
-          "user_seconds": 62.653941,
-          "system_seconds": 8.383305,
-          "cpu_seconds": 71.03724600000001,
-          "mean_cores": 5.607520104241707,
-          "peak_rss_bytes": 2661171200,
-          "rss_bytes_at_peak_by_executable": {
-            "lean": 1269121024,
-            "check-sv": 1223540736,
-            "Python": 156647424,
-            "fc": 3047424,
-            "exiting": 8814592
-          },
-          "rss_byte_seconds": 21094609074.724884,
-          "samples": 457,
-          "peak_footprint_bytes": 1757712136
+          "rss_byte_seconds": 20344275040.11596,
+          "samples": 462,
+          "peak_footprint_bytes": 1790119712
         }
       ]
     },
     "medians": {
       "native": {
-        "wall_seconds": 13.025990374997491,
-        "user_seconds": 63.379018,
-        "system_seconds": 8.439431,
-        "cpu_seconds": 71.549215,
-        "mean_cores": 5.555734560815002,
-        "peak_rss_bytes": 2694905856,
-        "rss_byte_seconds": 21178914878.93345,
-        "peak_footprint_bytes": 1784532840
+        "wall_seconds": 13.273503665986937,
+        "user_seconds": 66.747151,
+        "system_seconds": 7.24505,
+        "cpu_seconds": 73.99220100000001,
+        "mean_cores": 5.505768749699453,
+        "peak_rss_bytes": 2579267584,
+        "rss_byte_seconds": 20779703508.06859,
+        "peak_footprint_bytes": 1785252968
       },
       "scala": {
-        "wall_seconds": 39.53109466700698,
-        "user_seconds": 167.761143,
-        "system_seconds": 11.245657,
-        "cpu_seconds": 179.0068,
-        "mean_cores": 4.528253050108444,
-        "peak_rss_bytes": 4135337984,
-        "rss_byte_seconds": 66965790328.39177,
-        "peak_footprint_bytes": 4091696192
+        "wall_seconds": 39.91769654199015,
+        "user_seconds": 169.471992,
+        "system_seconds": 10.064559,
+        "cpu_seconds": 179.329907,
+        "mean_cores": 4.480200399636679,
+        "peak_rss_bytes": 4093460480,
+        "rss_byte_seconds": 66825092850.60438,
+        "peak_footprint_bytes": 4049753056
       },
       "reuse": {
-        "wall_seconds": 12.668210667005042,
-        "user_seconds": 62.892404,
-        "system_seconds": 8.383305,
-        "cpu_seconds": 71.03724600000001,
-        "mean_cores": 5.658797706961452,
-        "peak_rss_bytes": 2661171200,
-        "rss_byte_seconds": 21094609074.724884,
-        "peak_footprint_bytes": 1757712136
+        "wall_seconds": 13.02028500000597,
+        "user_seconds": 65.742852,
+        "system_seconds": 7.181223,
+        "cpu_seconds": 72.924075,
+        "mean_cores": 5.6336737682993085,
+        "peak_rss_bytes": 2594848768,
+        "rss_byte_seconds": 20504405485.930664,
+        "peak_footprint_bytes": 1793510768
       }
     },
     "goals": {
       "wall_seconds": {
         "target_factor": 100,
-        "target_max": 0.39531094667006983,
-        "scala_over_native": 3.034786110611923,
+        "target_max": 0.39917696541990155,
+        "scala_over_native": 3.0073217702330077,
         "met": false
       },
       "cpu_seconds": {
         "target_factor": 10,
-        "target_max": 17.90068,
-        "scala_over_native": 2.501869517366473,
+        "target_max": 17.932990699999998,
+        "scala_over_native": 2.423632552841616,
         "met": false
       },
       "peak_rss_bytes": {
         "target_factor": 10,
-        "target_max": 413533798.4,
-        "scala_over_native": 1.5345018360448432,
+        "target_max": 409346048.0,
+        "scala_over_native": 1.5870631280728724,
         "met": false
       }
     },
@@ -224,41 +224,41 @@
   },
   "seconds": {
     "native": [
-      13.025990374997491,
-      13.098994957981631,
-      12.8768788750167
+      13.91035379099776,
+      13.261240040999837,
+      13.273503665986937
     ],
     "scala": [
-      40.42990745799034,
-      39.53109466700698,
-      39.02632216599886
+      40.42266620800365,
+      39.91769654199015,
+      39.72598212500452
     ],
     "reuse": [
-      13.277300125017064,
-      12.519749541999772,
-      12.668210667005042
+      13.02028500000597,
+      13.055129041982582,
+      12.921434750023764
     ]
   },
   "median_seconds": {
-    "native": 13.025990374997491,
-    "scala": 39.53109466700698,
-    "reuse": 12.668210667005042
+    "native": 13.273503665986937,
+    "scala": 39.91769654199015,
+    "reuse": 13.02028500000597
   },
-  "speedup": 3.034786110611923,
-  "target_seconds_100x": 0.39531094667006983,
+  "speedup": 3.0073217702330077,
+  "target_seconds_100x": 0.39917696541990155,
   "median_phase_seconds": {
     "native": {
-      "prepare": 0.059574666986009106,
-      "compile_generator": 0.19090991700068116,
-      "elaborate_lower_verify_publish": 12.56460979100666
+      "prepare": 0.0581839999940712,
+      "compile_generator": 0.1773584999900777,
+      "elaborate_lower_verify_publish": 12.979337917000521
     },
     "scala": {
-      "prepare": 24.660355332976906,
-      "generate_lower_verify": 14.791474333003862,
-      "publish": 0.01805437498842366
+      "prepare": 25.08687979201204,
+      "generate_lower_verify": 14.846608583000489,
+      "publish": 0.01593233400490135
     },
     "reuse": {
-      "elaborate_lower_verify_publish": 12.593994458002271
+      "elaborate_lower_verify_publish": 12.960101042001043
     }
   },
   "backend": {
@@ -281,7 +281,7 @@
   "generator_sha256": "5e8c17c0d3c1637fa7939a022858e95dfdaba0e591a85999b98ccea78c6676f1",
   "spec": "examples/products/boom64.yaml",
   "scope": "Both frontends use native HW/Comb/Seq, linked import and all 67 fresh Lean modules including the 41 BOOM private modules. Native includes source preparation, generator compilation and fc elaborate. Scala recompiles and elaborates the same BOOM tile. Archive reuse is separate. Installed toolchains and FIRRTL comparison excluded.",
-  "hardware_sha256": "f0ae00675ee76886853240d03a59c52153e899bfd8296027dc24b31458ee6f47",
+  "hardware_sha256": "7014c29b16814305ef7bd22abe732016bbbe89254d7e2595e4707f460eb2eb73",
   "proofs": [
     "AXILive.lean",
     "Atomic.lean",

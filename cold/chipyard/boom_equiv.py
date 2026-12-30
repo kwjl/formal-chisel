@@ -59,7 +59,7 @@ class Transition:
         return list(reversed(code)), roots, {k: self.inputs[k] for k in sorted(live)}
 
 
-def miter(native, reference, mapping, names, *, state=False, required_state=None):
+def miter(native, reference, mapping, names, *, state=False, required_state=None, large=False):
     """Compare all selected results, universally quantifying their joint support."""
     native_cone, ref_cone = native.cone(names), reference.cone(names)
     available = dict(native.signature["state"])
@@ -96,6 +96,16 @@ def miter(native, reference, mapping, names, *, state=False, required_state=None
             terms.append(term)
         # Concatenate a bank once so bv_decide can share the control
         # logic for every entry, instead of rebuilding it for each bit.
+        if state and large:
+            # Left-associated appends force Lean to normalize a growing
+            # width expression for each field. Keep high-to-low order.
+            def pack(chunk):
+                if len(chunk) == 1:
+                    return chunk[0]
+                mid = len(chunk) // 2
+                return f"({pack(chunk[:mid])} ++ {pack(chunk[mid:])})"
+
+            return body + "  " + pack(terms)
         return body + "  (" + (" ++ " if state else ", ").join(terms) + ")"
 
     hw, ref = definition(native_cone, True), definition(ref_cone, False)
@@ -113,6 +123,8 @@ def miter(native, reference, mapping, names, *, state=False, required_state=None
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst""" if state else """  first
   | rfl
   | simp only [hw, firrtl, Prod.mk.injEq] <;> bv_decide"""
+    if large and state:
+        solve = solve.replace("bv_decide ", "bv_decide (maxSteps := 200000) (timeout := 60) ")
     if hw == ref:
         solve = "  rfl"
     elif state and not params:
@@ -140,7 +152,7 @@ theorem equal{binders(None)}{premise} : hw{call} = firrtl{call} := by
 """, ports
 
 
-def _successor(native, ref, mapping, support):
+def _successor(native, ref, mapping, support, *, layout=None):
     """Discharge the next-state equations of the entire output support.
 
     Only split along result boundaries. The joint valuation is indexed
@@ -202,6 +214,8 @@ theorem after_one_edge (x : Valuation){arg} :
     observeRef{apply}{call.replace("METHOD", "firrtl")} := by
   rw [{", ".join(rules + ["observe_equal"])}]
 """)
+    if layout is not None:
+        layout.extend(zip(groups.values(), banks, strict=True))
     if banks:
         pieces.append(_feedback(native, banks, sizes, coords, joints, support))
     return "\n".join(pieces)
@@ -280,7 +294,7 @@ theorem trace_of_shared_reads (q : BankState) (xs : List Valuation) :
 """
 
 
-def prove_outputs(a, hw, b, firrtl, digests, out, lean):
+def prove_outputs(a, hw, b, firrtl, digests, out, lean, *, upstream=False):
     """All outputs before and after one edge with arbitrary paired state."""
     mapping = plan(a, b)
     native, ref = Transition(a, hw, "hw"), Transition(b, firrtl, "firrtl")
@@ -288,7 +302,8 @@ def prove_outputs(a, hw, b, firrtl, digests, out, lean):
     if not names:
         raise ValueError("empty output interface")
     body, support = miter(native, ref, mapping, names)
-    after = _successor(native, ref, mapping, support)
+    layout = []
+    after = _successor(native, ref, mapping, support, layout=layout)
     code = f"""import Std.Tactic.BVDecide
 -- SHA256 of each ordered SV input {json.dumps(digests, sort_keys=True)}
 -- Every BoomTile output now and after one edge. No induction premise.
@@ -299,8 +314,11 @@ set_option maxHeartbeats 8000000
 {after}
 end BoomOutputs
 """
-    lean(out, "BoomOutputs.lean", code, module=True, export=False)
+    lean(out, "BoomOutputs.lean", code, module=True, export=upstream)
     print(f"PASS {len(names)} BOOM outputs now and after one edge, {len(support)} dependencies", flush=True)
+    if upstream:
+        from boom_upstream import prove
+        prove(native, ref, mapping, layout, support, digests, out, lean)
     return out / "BoomOutputs.lean"
 
 

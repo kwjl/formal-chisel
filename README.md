@@ -215,24 +215,28 @@ CIRCT import, 26 shared obligations and 41 BOOM private obligations.
 The earlier `hw-synth` experiment checks only the shared subset. `fast`
 remains the default.
 
-Run `make verify-native-hw` to compare against an independent FIRRTL
-export. Lean checks arbitrary traces for the platform and selected BOOM
-subtrees. The [whole-tile comparison](cold/direct/NATIVE_HW.md#current-equivalence-boundary)
-checks all 58 outputs now and after one edge, all 21 TileLink outputs
-through two edges and 35 constant outputs for arbitrary finite traces.
-The original ROB-empty mismatch is fixed. From corresponding initial
-state, Lean checks all 58 outputs through a reset edge followed by one
-active edge. After three reset edges, the ROB proof covers all finite
-traces with shared commands, even from independent ROB power-up states.
-An internal CSR update can still differ on the first reset edge.
-Unbounded whole-tile equivalence remains open and the strict `hw`
-comparison blocks publication.
+Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=4 LEAN_NUM_THREADS=1 make verify-native-hw`
+to compare fresh native and FIRRTL exports. The [whole-tile comparison](cold/direct/NATIVE_HW.md#current-equivalence-boundary)
+now checks all 58 outputs through edge 3 from corresponding state,
+including a reset followed by two active edges. The original ROB-empty
+and `mepc` mismatches are fixed. Of the 546 former upstream reads, the
+compiler eliminated 27. Lean checks that their original equations
+clear them on reset and keep them zero. It also checks all 519 live
+updates and another 1,649 updates that feed them. The ROB proof covers
+all finite traces with shared commands after three reset edges, even
+from independent ROB power-up states. The all-output trace proof still needs agreement on
+5,920 deeper state reads each cycle. Strict `hw` blocks publication while
+this remains open.
 
 Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 make bench-hw-full`
 for [matched 67-module cold builds](cold/chipyard/GENERATORS.md#native-hw-full-verification).
-The [three-pair report](benchmarks/boom64-hw-full.json) measured 13.026 s
-native and 39.531 s Scala. The factors are 3.03× wall, 2.50× CPU and
-1.53× peak RSS. The 100×, 10× and 10× goals remain open.
+The [six-worker report](benchmarks/boom64-hw-full.json) measured 13.274 s
+native and 39.918 s Scala. With `FC_LEAN_JOBS=8`, the
+[eight-worker report](benchmarks/boom64-hw-full-8.json) measured
+11.442 s native and 36.596 s Scala. The eight-worker ratios are
+3.20× wall, 2.48× CPU and 1.27× peak RSS. Both paths use the same
+native backend. The paired FIRRTL qualification runs separately.
+The 100×, 10× and 10× goals remain open.
 
 ### Cold builds on 64 Large BOOM v4 harts
 

@@ -2,6 +2,7 @@
 """Build selected standalone CPUs or opt into Scala ChipyardSystem elaboration."""
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import licensing
@@ -96,6 +98,25 @@ def module_source(code, *, compact=True):
             "set_option linter.unusedSimpArgs false\n" + code[header.end():])
 
 
+_sdk_lock = threading.Lock()
+
+
+@functools.cache
+def _sdk_imports(lib):
+    """Resolve installed library paths once per generator invocation."""
+    # Lean's CLI otherwise eagerly maps server and private data for every
+    # transitive dependency. The module header uses ordinary/public imports,
+    # so only the exported object and optional interpreter IR are needed.
+    # Supply paths only. Lean still resolves the imports from the source and
+    # loads all generated dependencies from this build's fresh LEAN_PATH.
+    paths = {}
+    for namespace in ("Init", "Std"):
+        for obj in (lib / namespace).rglob("*.olean"):
+            name = ".".join(obj.relative_to(lib).with_suffix("").parts)
+            paths[name] = [str(obj), str(obj.with_suffix(".ir"))]
+    return json.dumps(paths, separators=(",", ":"))
+
+
 def lean(out, filename, code, *, module=False, export=True):
     modern = (module or filename == "Platform.lean") and module_mode()
     binary = ROOT / (".tools/sail/lean/bin/lean" if modern else ".tools/lean/bin/lean")
@@ -111,6 +132,9 @@ def lean(out, filename, code, *, module=False, export=True):
     # definitions in a two-edge BOOM replay. This only adjusts stack space.
     if not modern and filename == "BoomTraceBoundary.lean":
         command.extend(["-s", "131072"])
+    if filename.startswith("BoomReadBank"):
+        # The CSR and free-list cones have deeply nested bit-vector proofs.
+        command.extend(["-s", "524288"])
     if filename == "BoomResetTime.lean":
         # Replaying the wide CSR certificate needs a deeper kernel stack.
         command.extend(["-s", "262144"])
@@ -140,6 +164,21 @@ def lean(out, filename, code, *, module=False, export=True):
         command.append("--root=" + str(out.resolve()))
         if export:
             command.extend(["-o", path.with_suffix(".olean")])
+        if (modern and lean == str(binary) and not os.getenv("LEAN_SYSROOT")
+                and path.name == filename and path.stem.isidentifier()):
+            # --setup also names the module. Use it only for flat modules
+            # compiled with our pinned toolchain. Keep custom compilers and
+            # their artifact lookup unchanged.
+            # The first set of independent proofs starts simultaneously.
+            # Serialize the directory walk, never the actual Lean workers.
+            with _sdk_lock:
+                artifacts = _sdk_imports(binary.parents[1] / "lib/lean")
+            with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as header:
+                header.write('{"isModule":true,"options":{},"plugins":[],"dynlibs":[],"name":')
+                header.write(json.dumps(path.stem) + ',"importArts":' + artifacts + '}')
+                header.flush()
+                subprocess.run([*command, "--setup=" + header.name, path], cwd=ROOT, check=True, env=env)
+            return
     subprocess.run([*command, path], cwd=ROOT, check=True, env=env)
 
 

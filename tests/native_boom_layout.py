@@ -36,6 +36,21 @@ def check_reset_coverage(out: Path, outputs, digests):
                 covered.update(fields)
     if covered != set(outputs):
         raise AssertionError(f"reset coverage mismatch {covered ^ set(outputs)}")
+    report = json.loads((out / "BoomReadTrace.json").read_text())
+    if report["digests"] != digests:
+        raise AssertionError("stale BOOM read report")
+    baseline = json.loads((Path(__file__).resolve().parents[1] / "formal/BoomUpstream.json").read_text())
+    if (report["baseline"] != baseline or
+            header("BoomReadTrace", "-- Former registers high to low ") != baseline["removed"] or
+            header("BoomReadTrace", "-- Open state reads per edge ") != report["open_reads"]):
+        raise AssertionError("wrong historical or open BOOM read interface")
+    for name in ("BoomResetState", "BoomIssueBoundary", "BoomReadTrace",
+                 *report["updates"], *report["next_updates"]):
+        if header(name, "-- SHA256 of each ordered SV input ") != digests:
+            raise AssertionError(f"different RTL in {name}")
+    for name, fields in (report["updates"] | report["next_updates"]).items():
+        if fields != header(name, "-- Ordered results "):
+            raise AssertionError(f"bank layout mismatch in {name}")
     if header("BoomRobTrace", "-- Ordered SV input SHA256 ") != {
             "hw": digests["hw"], "reference": digests["firrtl"]}:
         raise AssertionError("ROB proof used a different tile")
@@ -85,10 +100,10 @@ def compare_layout(native: Path, reference: Path, out: Path):
     boom_equiv.prove_initialization(*models, out, lean)
     boom_trace.prove_boundary(*models, out, lean)
     boom_trace.prove_reset_state(*models, out, lean)
-    boom_trace.prove_csr_invariant(*models, out, lean)
+    boom_trace.prove_issue_boundary(*models, out, lean)
     closed_trace.prove_closed(*models, out, lean)
     bounded_trace.prove_tilelink(*models, out, lean)
-    boom_equiv.prove_outputs(*models, out, lean)
+    boom_equiv.prove_outputs(*models, out, lean, upstream=True)
     reset_trace.prove_reset(*models, out, lean)
     rob_trace.prove(native, reference, out, lean)
     check_reset_coverage(out, [name for name, _ in models[2]["outputs"]], models[4])

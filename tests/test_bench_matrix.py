@@ -102,6 +102,46 @@ class ColdMatrixTest(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
 
     @unittest.skipUnless((matrix.ROOT / ".tools/sail/lean/bin/lean").is_file(), "requires Lean 4.29")
+    def test_pinned_sdk_public_imports(self):
+        # Compare actual exported objects with normal CLI import resolution.
+        # A custom SDK root must bypass the pre-resolved path table.
+        sdk = matrix.ROOT / ".tools/sail/lean"
+        source = ("import Std.Tactic.BVDecide\n"
+                  "def flipBits (x : BitVec 8) := ~~~x\n"
+                  "theorem twice (x : BitVec 8) : flipBits (flipBits x) = x := by unfold flipBits; bv_decide\n")
+        run = subprocess.run
+        setups = []
+
+        def inspect(args, **kwargs):
+            for arg in args:
+                if str(arg).startswith("--setup="):
+                    path = Path(arg.split("=", 1)[1])
+                    setups.append(path)
+                    setup = json.loads(path.read_text())
+                    self.assertEqual(setup["name"], "Flip")
+                    self.assertNotIn("imports", setup)
+                    table = setup["importArts"]
+                    self.assertIn("Std.Tactic.BVDecide", table)
+                    for key, files in table.items():
+                        self.assertTrue(key.startswith(("Init.", "Std.")))
+                        self.assertEqual([Path(p).suffix for p in files], [".olean", ".ir"])
+            return run(args, **kwargs)
+
+        with (tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run", inspect),
+              patch.dict(os.environ, FC_LEAN_MODULES="1", LEAN="", LEAN_SYSROOT="")):
+            folder = Path(tmp)
+            build.lean(folder, "Flip.lean", source, module=True)
+            self.assertEqual(len(setups), 1)
+            self.assertFalse(setups[0].exists())
+            os.environ["LEAN_SYSROOT"] = str(sdk)
+            other = folder / "normal"
+            other.mkdir()
+            build.lean(other, "Flip.lean", source, module=True)
+            self.assertEqual(len(setups), 1)
+            for name in ("Flip.olean", "Flip.ir"):
+                self.assertEqual((folder / name).read_bytes(), (other / name).read_bytes())
+
+    @unittest.skipUnless((matrix.ROOT / ".tools/sail/lean/bin/lean").is_file(), "requires Lean 4.29")
     def test_module_kernel_rejects_false_consumer(self):
         # The downstream theorem has to unfold a generated definition.
         # One changed input bit must fail even with object export off.

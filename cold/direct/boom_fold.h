@@ -40,6 +40,10 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
     }
     return nullptr;
   };
+  auto zeroLiteral = [](E e) {
+    return e->kind == Expr::Literal &&
+           (e->text == "0" || (e->text.empty() && !e->params[0]));
+  };
   for (auto g : modules) {
     for (auto &inst : g->instances)
       leaves(inst.ports, [&](E e) {
@@ -53,13 +57,15 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
       });
     // FIRRTL constant propagation chooses the constant for the undefined
     // first value of an uninitialized flop with an unconditional constant
-    // driver. Do not touch resettable or explicitly preserved registers.
+    // driver. A literal zero stays zero across width conversions. Handle
+    // resettable flops separately and keep explicitly preserved registers.
     std::erase_if(g->regs, [&](const Register &reg) {
       auto q = reg.target;
       if (reg.reset || !q->drive || g->taps.contains(q) ||
-          q->drive->bits().width != q->bits().width ||
-          !constant(q->drive) || llvm::any_of(g->preserve,
-              [&](auto &p) { return p.second == q; }))
+          !constant(q->drive) ||
+          (q->drive->bits().width != q->bits().width &&
+           !zeroLiteral(q->drive)) ||
+          llvm::any_of(g->preserve, [&](auto &p) { return p.second == q; }))
         return false;
       q->kind = Expr::Wire;
       return true;
@@ -71,15 +77,23 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
   // Discover constants through all callers, without specializing the module
   // interface or assuming independent instance registers are equal.
   // Definitions are ordered by instantiation, not data flow between
-  // siblings. Revisit a Boolean consumer when its first unresolved
-  // upstream register becomes a wire. Cycles do not wake themselves.
+  // siblings. Revisit a consumer when an unresolved upstream register
+  // becomes a wire. Cycles do not wake themselves.
   using Candidate = std::pair<Graph *, const Register *>;
   llvm::DenseMap<E, SmallVector<Candidate, 1>> waiting;
   SmallVector<Candidate> ready;
+  auto forward = [&](E q, E value) {
+    q->kind = Expr::Wire;
+    q->drive = value;
+    if (auto it = waiting.find(q); it != waiting.end()) {
+      ready.append(it->second);
+      waiting.erase(it);
+    }
+  };
   auto resolve = [&](Graph *g, const Register &reg) {
     auto q = reg.target;
     int width = q->bits().width;
-    if (reg.reset || width <= 0 || !q->drive || g->taps.contains(q) ||
+    if (q->kind != Expr::Reg || width <= 0 || !q->drive || g->taps.contains(q) ||
         llvm::any_of(g->preserve, [&](auto &p) { return p.second == q; }))
       return;
     unsigned holds = 0, localMuxes = 0;
@@ -90,6 +104,8 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
     unsigned budget = 2048;
     // Disabled features commonly appear as (0 & a) & b. A known
     // zero factor suffices regardless of the other Boolean inputs.
+    // For ordinary loads follow zeros across instance links and muxes.
+    // For reset-only flops require a local, literal disabling factor.
     auto zeroFactor = [&](auto &&self, E e, unsigned depth) -> bool {
       if (!e || depth > 96 || !budget || e->bits().width != 1)
         return false;
@@ -97,12 +113,77 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
       if (e->kind == Expr::Wire)
         return self(self, e->drive, depth + 1);
       if (e->kind == Expr::Literal)
-        return e->text == "0" || (e->text.empty() && !e->params[0]);
+        return zeroLiteral(e);
+      if (!reg.reset) {
+        if (e->kind == Expr::Invalid)
+          return true;
+        if (e->kind == Expr::Reg) {
+          if (e != q)
+            waiting[e].emplace_back(g, &reg);
+          return false;
+        }
+        if (e->kind == Expr::Input) {
+          if (auto pin = drivers.lookup(e))
+            return self(self, pin, depth + 1);
+          if (auto it = callers.find(e); it != callers.end())
+            return llvm::all_of(it->second, [&](E pin) {
+              return pin->drive && pin->drive->kind != Expr::Invalid &&
+                     self(self, pin, depth + 1);
+            });
+        }
+        if (e->kind == Expr::Mux)
+          return self(self, e->args[1], depth + 1) &&
+                 self(self, e->args[2], depth + 1);
+        if (e->kind == Expr::Prim && e->text == "or" && e->args.size() == 2)
+          return self(self, e->args[0], depth + 1) &&
+                 self(self, e->args[1], depth + 1);
+      }
       return e->kind == Expr::Prim && e->text == "and" &&
              e->args.size() == 2 &&
              (self(self, e->args[0], depth + 1) ||
               self(self, e->args[1], depth + 1));
     };
+    // A synchronous reset takes effect at the edge. It cannot prevent
+    // other registers sampling the old value at that same edge. If a
+    // literal reset is the *only* possible write, choose it at power-up
+    // as FIRRTL synthesis does and preserve it by induction. Only peel
+    // exact local feedback and statically disabled write enables.
+    if (reg.reset) {
+      auto init = constant(reg.init);
+      if (!init || init->bits().width != width)
+        return;
+      E data = q->drive;
+      while (data != q) {
+        if (!data || !budget || data->bits().width != width)
+          return;
+        --budget;
+        if (data->kind == Expr::Wire)
+          data = data->drive;
+        else if (data->kind == Expr::Mux &&
+                 zeroFactor(zeroFactor, data->args[0], 0))
+          data = data->args[2];
+        else
+          return;
+      }
+      forward(q, reg.init);
+      return;
+    }
+    // FIRRTL can retain indexed rows of a Boolean register bank even
+    // when its non-indexed sibling folds. Keep OR-fed feedback under
+    // address decoders, stateful enables and wide comparisons.
+    auto scalar = [&](auto &&self, E e, unsigned depth) -> bool {
+      if (!e || e->bits().width != 1 || depth > 96 || !budget)
+        return false;
+      --budget;
+      if (e->kind == Expr::Wire)
+        return self(self, e->drive, depth + 1);
+      if (e->kind == Expr::Prim)
+        return llvm::all_of(e->args, [&](E arg) {
+          return self(self, arg, depth + 1);
+        });
+      return e->kind == Expr::Literal || e->kind == Expr::Input;
+    };
+    bool scalarEnable = true;
     auto visit = [&](auto &&self, E e, bool local, unsigned depth) -> bool {
       if (!e || depth > 96 || !budget)
         return false;
@@ -116,8 +197,7 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
       if (e->kind == Expr::Invalid || e->kind == Expr::Literal) {
         // LowerGraph::compute already resolves Invalid to a width-sized
         // zero. This also admits narrow zero arms of one-hot selects.
-        if (e->kind == Expr::Invalid || e->text == "0" ||
-            (e->text.empty() && !e->params[0]))
+        if (e->kind == Expr::Invalid || zeroLiteral(e))
           e = g->zero;
         else if (e->bits().width != width)
           return false;
@@ -130,8 +210,7 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
         return false;
       switch (e->kind) {
       case Expr::Reg:
-        if (width == 1 && !local && specialized)
-          waiting[e].emplace_back(g, &reg);
+        waiting[e].emplace_back(g, &reg);
         return false;
       case Expr::Wire:
         return self(self, e->drive, local, depth + 1);
@@ -151,7 +230,12 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
           });
         return false;
       case Expr::Mux:
+        if (zeroFactor(zeroFactor, e->args[0], 0))
+          return self(self, e->args[2], local, depth + 1);
         localMuxes += local;
+        if (local && width == 1 && e->args[1]->kind == Expr::Prim &&
+            e->args[1]->text == "or")
+          scalarEnable &= scalar(scalar, e->args[0], 0);
         return self(self, e->args[1], local, depth + 1) &&
                self(self, e->args[2], local, depth + 1);
       case Expr::Prim:
@@ -168,23 +252,24 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
         return false;
       }
     };
-    if (!visit(visit, q->drive, true, 0) || !holds || !literal)
+    if (!visit(visit, q->drive, true, 0) || !literal)
+      return;
+    // Keep direct samples of module inputs as interface registers.
+    // A producer output or a locally computed value may still fold.
+    if (!holds && q->drive->kind == Expr::Input && !drivers.count(q->drive))
+      return;
+    if (holds && !scalarEnable)
       return;
     // The reference can retain Boolean gates for nested feedback or a
     // direct local zero load. Only resolve a single hold-low mux if the
-    // zero was derived through an input binding or an absorbing AND.
-    if (width == 1 && (holds != 1 || localMuxes != 1 ||
-                       (literal == g->zero && !specialized)))
+    // zero was derived through input bindings or Boolean simplification.
+    if (width == 1 && holds &&
+        (holds != 1 || localMuxes != 1 || (literal == g->zero && !specialized)))
       return;
     auto local = g->make(Expr::Literal, literal->bits());
     local->text = literal->text;
     local->params[0] = literal->params[0];
-    q->kind = Expr::Wire;
-    q->drive = local;
-    if (auto it = waiting.find(q); it != waiting.end()) {
-      ready.append(it->second);
-      waiting.erase(it);
-    }
+    forward(q, local);
   };
   for (auto g : modules)
     for (auto &reg : g->regs)

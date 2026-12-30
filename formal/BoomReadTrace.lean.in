@@ -1,0 +1,76 @@
+-- A Drive contains the external inputs, padding for the two RAM projections
+-- and the current values of the remaining open state. RAM padding can vary
+-- arbitrarily. The retained and complete laws above cover all wide words.
+abbrev Drive := Valuation × Valuation × Valuation
+abbrev State := Registers × Far
+abbrev Circuit := State → Drive → Observation × State
+abbrev Observe := BankState → Valuation → Observation
+abbrev Update := Registers → Valuation → BankState
+abbrev Supply := Registers → Valuation → Back → Sources
+abbrev Advance := Registers → Valuation → Back → Valuation → Far
+
+def step (o : Observe) (f : Update) (g : Supply) (h : Advance) : Circuit :=
+  fun q i =>
+    let z : Back := (q.2, i.2.1)
+    (o q.1.1 i.1, (f q.1 i.1, g q.1 i.1 z), h q.1 i.1 z i.2.2)
+
+noncomputable def native := step observeHW updateHW supplyHW advanceHW
+noncomputable def reference := step observeRef updateRef supplyRef advanceRef
+
+theorem congr_step {o p : Observe} {f g : Update} {a b : Supply} {c d : Advance}
+    (h : o = p) (k : f = g) (l : a = b) (m : c = d) :
+    step o f a c = step p g b d := by rw [h, k, l, m]
+
+theorem transition : native = reference := by
+  have ho : observeHW = observeRef := funext fun q => funext (observeEq q)
+  have hf : updateHW = updateRef := funext fun q => funext (updateEq q)
+  have hg : supplyHW = supplyRef :=
+    funext fun q => funext fun u => funext (supplyEq q u)
+  have hh : advanceHW = advanceRef :=
+    funext fun q => funext fun u => funext fun z => funext (advanceEq q u z)
+  exact congr_step ho hf hg hh
+
+def simulate (f : Circuit) (q : State) : List Drive → List Observation × State
+  | [] => ([], q)
+  | i :: xs =>
+    let now := f q i
+    let later := simulate f now.2 xs
+    (now.1 :: later.1, later.2)
+
+-- Every bank feeds back into its consumers. Open reads are still paired
+-- on every cycle in this unbounded result.
+theorem trace (q : State) (xs : List Drive) :
+    simulate native q xs = simulate reference q xs := by rw [transition]
+
+-- Only the initial values of the open registers are shared here.
+-- After that they can disagree arbitrarily. The first four observations
+-- use only the initial state, top inputs and RAM padding.
+def samples (i : Drive) (u p x : Nat → Valuation) : List Drive :=
+  [i, (u 1, p 1, x 1), (u 2, p 2, x 2), (u 3, p 3, x 3)]
+
+theorem prefixEq (o : Observe) (f : Update) (g : Supply) (h : Advance)
+    (q : State) (i : Drive) (u p x y : Nat → Valuation) :
+    (simulate (step o f g h) q (samples i u p x)).1 =
+    (simulate (step o f g h) q (samples i u p y)).1 := rfl
+
+theorem three_edges (q : State) (i : Drive) (u p x y : Nat → Valuation) :
+    (simulate native q (samples i u p x)).1 =
+    (simulate reference q (samples i u p y)).1 :=
+  (congrArg (fun s => (simulate s q (samples i u p x)).1) transition).trans
+    (prefixEq observeRef updateRef supplyRef advanceRef q i u p x y)
+
+-- The 519-field bank used to be a per-cycle assumption. Its first two
+-- successive values now follow from the initial joint state.
+def reads (s : Circuit) (q : State) (i : Drive) (u pad x : Valuation) :
+    Sources × Sources :=
+  let q' := (s q i).2
+  (q'.1.2, (s q' (u, pad, x)).2.1.2)
+
+theorem readPrefix (o : Observe) (f : Update) (g : Supply) (h : Advance)
+    (q : State) (i : Drive) (u pad x y : Valuation) :
+    reads (step o f g h) q i u pad x = reads (step o f g h) q i u pad y := rfl
+
+theorem upstream (q : State) (i : Drive) (u pad x y : Valuation) :
+    reads native q i u pad x = reads reference q i u pad y :=
+  (congrArg (fun s => reads s q i u pad x) transition).trans
+    (readPrefix observeRef updateRef supplyRef advanceRef q i u pad x y)
