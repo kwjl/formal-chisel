@@ -1,0 +1,242 @@
+{
+  "scope": "Private cache CIRCT import only. Fresh process per trial, one fixed tile, four workers, byte comparison with the product after timing.",
+  "tile_sha256": "9886529ce0b42c47cdc6403e1f22a88845e01149e58917d71eedf36f90e82288",
+  "medians": {
+    "separate": {
+      "wall_seconds": 3.7013717710069614,
+      "cpu_seconds": 6.6658365,
+      "peak_rss_bytes": 698818560.0,
+      "imports": 9.0
+    },
+    "grouped": {
+      "wall_seconds": 4.308861291501671,
+      "cpu_seconds": 5.9995235000000005,
+      "peak_rss_bytes": 702382080.0,
+      "imports": 7.0
+    },
+    "split": {
+      "wall_seconds": 3.5773974370094948,
+      "cpu_seconds": 5.917615,
+      "peak_rss_bytes": 678305792.0,
+      "imports": 8.0
+    }
+  },
+  "runs": [
+    {
+      "mode": "separate",
+      "wall_seconds": 3.634958209004253,
+      "cpu_seconds": 6.567571,
+      "peak_rss_bytes": 699678720,
+      "imports": 9,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "DataBankProbe",
+        "ForwardingAgeLogic",
+        "GrantHoldProbe",
+        "L1MetadataArray",
+        "LoadReplyRam",
+        "MSHRProbe",
+        "PrivateDCacheProbe",
+        "TagLSU"
+      ],
+      "files": [
+        "Data.lean",
+        "HazardBits.lean",
+        "Load.lean",
+        "LoadLSU.lean",
+        "LoadMiss.lean",
+        "Permission.lean",
+        "Probe.lean",
+        "ProbeBase.lean",
+        "ProbeUnit.lean",
+        "Refill.lean",
+        "Replay.lean",
+        "ReplyA.lean",
+        "ReplyBits.lean",
+        "Tag.lean",
+        "TagBits.lean",
+        "TagLoad.lean",
+        "Writeback.lean"
+      ]
+    },
+    {
+      "mode": "grouped",
+      "wall_seconds": 4.297596040996723,
+      "cpu_seconds": 5.959142,
+      "peak_rss_bytes": 695484416,
+      "imports": 7,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "DataBankProbe",
+        "ForwardingAgeLogic",
+        "L1MetadataArray",
+        "LoadReplyRam",
+        "MSHRProbe",
+        "TagLSU"
+      ],
+      "files": [
+        "Data.lean",
+        "HazardBits.lean",
+        "Load.lean",
+        "LoadLSU.lean",
+        "LoadMiss.lean",
+        "Permission.lean",
+        "Probe.lean",
+        "ProbeBase.lean",
+        "ProbeUnit.lean",
+        "Refill.lean",
+        "Replay.lean",
+        "ReplyA.lean",
+        "ReplyBits.lean",
+        "Tag.lean",
+        "TagBits.lean",
+        "TagLoad.lean",
+        "Writeback.lean"
+      ]
+    },
+    {
+      "mode": "split",
+      "wall_seconds": 3.5056424160138704,
+      "cpu_seconds": 5.814194,
+      "peak_rss_bytes": 680656896,
+      "imports": 8,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "DataBankProbe",
+        "ForwardingAgeLogic",
+        "L1MetadataArray",
+        "LoadReplyRam",
+        "MSHRProbe",
+        "PrivateDCacheProbe",
+        "TagLSU"
+      ],
+      "files": [
+        "Data.lean",
+        "HazardBits.lean",
+        "Load.lean",
+        "LoadLSU.lean",
+        "LoadMiss.lean",
+        "Permission.lean",
+        "Probe.lean",
+        "ProbeBase.lean",
+        "ProbeUnit.lean",
+        "Refill.lean",
+        "Replay.lean",
+        "ReplyA.lean",
+        "ReplyBits.lean",
+        "Tag.lean",
+        "TagBits.lean",
+        "TagLoad.lean",
+        "Writeback.lean"
+      ]
+    },
+    {
+      "mode": "split",
+      "wall_seconds": 3.649152458005119,
+      "cpu_seconds": 6.021036,
+      "peak_rss_bytes": 675954688,
+      "imports": 8,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "DataBankProbe",
+        "ForwardingAgeLogic",
+        "L1MetadataArray",
+        "LoadReplyRam",
+        "MSHRProbe",
+        "PrivateDCacheProbe",
+        "TagLSU"
+      ],
+      "files": [
+        "Data.lean",
+        "HazardBits.lean",
+        "Load.lean",
+        "LoadLSU.lean",
+        "LoadMiss.lean",
+        "Permission.lean",
+        "Probe.lean",
+        "ProbeBase.lean",
+        "ProbeUnit.lean",
+        "Refill.lean",
+        "Replay.lean",
+        "ReplyA.lean",
+        "ReplyBits.lean",
+        "Tag.lean",
+        "TagBits.lean",
+        "TagLoad.lean",
+        "Writeback.lean"
+      ]
+    },
+    {
+      "mode": "grouped",
+      "wall_seconds": 4.320126542006619,
+      "cpu_seconds": 6.039905,
+      "peak_rss_bytes": 709279744,
+      "imports": 7,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "DataBankProbe",
+        "ForwardingAgeLogic",
+        "L1MetadataArray",
+        "LoadReplyRam",
+        "MSHRProbe",
+        "TagLSU"
+      ],
+      "files": [
+        "Data.lean",
+        "HazardBits.lean",
+        "Load.lean",
+        "LoadLSU.lean",
+        "LoadMiss.lean",
+        "Permission.lean",
+        "Probe.lean",
+        "ProbeBase.lean",
+        "ProbeUnit.lean",
+        "Refill.lean",
+        "Replay.lean",
+        "ReplyA.lean",
+        "ReplyBits.lean",
+        "Tag.lean",
+        "TagBits.lean",
+        "TagLoad.lean",
+        "Writeback.lean"
+      ]
+    },
+    {
+      "mode": "separate",
+      "wall_seconds": 3.7677853330096696,
+      "cpu_seconds": 6.764102,
+      "peak_rss_bytes": 697958400,
+      "imports": 9,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "DataBankProbe",
+        "ForwardingAgeLogic",
+        "GrantHoldProbe",
+        "L1MetadataArray",
+        "LoadReplyRam",
+        "MSHRProbe",
+        "PrivateDCacheProbe",
+        "TagLSU"
+      ],
+      "files": [
+        "Data.lean",
+        "HazardBits.lean",
+        "Load.lean",
+        "LoadLSU.lean",
+        "LoadMiss.lean",
+        "Permission.lean",
+        "Probe.lean",
+        "ProbeBase.lean",
+        "ProbeUnit.lean",
+        "Refill.lean",
+        "Replay.lean",
+        "ReplyA.lean",
+        "ReplyBits.lean",
+        "Tag.lean",
+        "TagBits.lean",
+        "TagLoad.lean",
+        "Writeback.lean"
+      ]
+    }
+  ]
+}

@@ -119,7 +119,7 @@ def check(core, archive, output):
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
-        tile(folder, core, archive)
+        boundary, assets = tile(folder, core, archive)
         from fabric_proof import FORMAL, module_proof
 
         name = core.title() + "ALU"
@@ -140,6 +140,17 @@ def check(core, archive, output):
                     f"{name} check failed: {result.stdout} {result.stderr}"
                 )
             print(result.stdout.strip(), flush=True)
+        if core == "boom":
+            # Reuse the unmodified emitted tile twice with a fresh negotiation.
+            # Isolate the pair from the subsequent single-tile mutation.
+            from chipyard_coherence import handoff
+
+            pair = folder / "two"
+            pair.mkdir()
+            (pair / "BoomTile.sv").symlink_to(folder / "BoomTile.sv")
+            bus = system.negotiate(pair, [core] * 2, [boundary["endSourceId"]] * 2)
+            handoff(pair, bus, {core: boundary}, "boom_competing.sv", assets=assets, record=True)
+            (output / "Competing.pins").write_bytes((pair / "competing.pins").read_bytes())
         altered_rtl(folder, core, output)
 
 

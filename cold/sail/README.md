@@ -33,6 +33,8 @@ on an Apple M4 Pro. Setup checks SHA-256 before extracting archives.
 Installed tools and the translated ISA library remain under
 `.tools/sail/` for reuse. Local RVFI and bridge proofs are always checked
 afresh, in a temporary module directory under `build/sail/`.
+The driver sets `LEAN_ABORT_ON_PANIC=1` so an internal Lean panic fails
+the check even if the affected tactic could recover.
 
 | Dependency | Pin and purpose |
 | --- | --- |
@@ -323,6 +325,12 @@ track grants, installations and dirty sector data on the same edges.
 [BOOM issue histories](Whole.md), [BOOM manager reads](BoomRefill.md)
 and [Rocket miss handling](RocketRefill.md) specify the translated
 control and memory assumptions for unbounded symbolic histories.
+[BOOM cancellation](Lifetime.md) separates successive occupants of a
+reused slot. [Rocket redirect delivery](Connected.md) follows the actual
+tile link into frontend S1. [External memory](External.md) derives the
+slave read contract from an AXI device model. [Concurrent acquisitions](Concurrent.md)
+connect that model to grant exclusion, recall, refill byte histories
+and a receiving Sail load.
 
 Full ISA coverage, precise exceptions, asynchronous events, pipelined
 RTL decode and operand selection, virtual translation, RVFI observation

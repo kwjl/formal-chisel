@@ -14,6 +14,7 @@ from unittest.mock import patch
 import fabric_proof as fp
 
 # Keep the submission order of fabric_proof.cache_certificates.
+MODES = ("separate", "grouped", "split")
 VIEWS = (
     "LoadLSU", "Load", "ProbeBase", "Data", "Permission", "HazardBits",
     "TagBits", "Replay", "LoadMiss", "Refill", "ReplyBits", "ReplyA",
@@ -31,6 +32,10 @@ def sample(product, mode):
     def arrange(*args, **kwargs):
         if mode == "separate":
             kwargs.pop("probe_roots")
+        elif mode == "grouped":
+            # Reconstruct the earlier configuration without changing
+            # contracts, bindings, submission order or the toolchain.
+            kwargs["probe_roots"] = kwargs["probe_roots"] | {"TagLSU"}
         return batch(*args, **kwargs)
 
     def count(sv, top, *args, **kwargs):
@@ -60,7 +65,7 @@ def sample(product, mode):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--product", type=Path, default=fp.FORMAL.parent / "build/products/boom64")
-    parser.add_argument("--worker", choices=["separate", "grouped"], help=argparse.SUPPRESS)
+    parser.add_argument("--worker", choices=MODES, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.worker:
         print(json.dumps(sample(args.product, args.worker)))
@@ -70,7 +75,7 @@ def main():
     if tile != json.loads((args.product / "manifest.json").read_text())["sha256"]["BoomTile.sv"]:
         raise ValueError("tile disagrees with product manifest")
     runs = []
-    for mode in ("separate", "grouped", "grouped", "separate"):
+    for mode in (*MODES, *reversed(MODES)):
         buf = subprocess.check_output(
             [sys.executable, __file__, "--product", args.product, "--worker", mode]
         )
@@ -83,7 +88,7 @@ def main():
             key: statistics.median(r[key] for r in runs if r["mode"] == mode)
             for key in ("wall_seconds", "cpu_seconds", "peak_rss_bytes", "imports")
         }
-        for mode in ("separate", "grouped")
+        for mode in MODES
     }
     print(json.dumps({
         "scope": "Private cache CIRCT import only. Fresh process per trial, one fixed tile, "

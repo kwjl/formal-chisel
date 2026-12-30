@@ -110,8 +110,10 @@ noncomputable def valid (i : Inputs) (p : POutputs) (r : Request) :=
 
 theorem kill_free (ready req kill : BitVec 1) (comparisons : BitVec 76) (idle : ready = 0) :
     killHW ready req kill comparisons = 0 := by
-  dsimp only [killHW, killStepHW, killOutHW]
-  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+  -- The ready input gates every registered kill term. Propagate its
+  -- value before expanding the 76 comparison bits.
+  subst ready
+  simp [killHW, killStepHW, killOutHW]
 
 theorem probe_valid (i : Inputs) (p : POutputs) (r : Request)
     (active : p.io_meta_read_valid = 1) (accepted : r.probeReady = 1)

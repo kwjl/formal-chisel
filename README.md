@@ -96,6 +96,9 @@ for two-hart RTL handoffs.
 
 Run `make verify-sail` for the [BOOM and Rocket ISA checks](formal/Sail.md).
 One compiled generator produces the two simulation tiles and a mixed SoC.
+A [two-BOOM replay](cold/sail/Concurrent.md#replay-with-two-real-boom-tiles)
+checks 60 dirty transfers and 84 returned beats on two conflicting cache
+lines over 1,043 clocks.
 Lean [reconstructs 814 retirements](cold/sail/ClockReplay.md) from 3,573
 sampled clocks across ten single-hart simulations. It checks BOOM ROB
 validity, busy bits, head and tail pointers, Rocket pipeline registers
@@ -107,10 +110,17 @@ checks 212 GrantData beats and 211 cache writes, including 72 writes
 after dirty evictions. Symbolic proofs connect [BOOM issue banks to the
 ROB](cold/sail/Whole.md), [BOOM manager replies to cache
 installation](cold/sail/BoomRefill.md) and [Rocket refill to
-writeback](cold/sail/RocketRefill.md). They require explicit tag
-lifetime, scheduling and memory conditions.
-[One four-clock BOOM execution](cold/sail/WholeWitness.lean) discharges
-the scheduling conditions for ADDI. [Paired](cold/sail/Paired.lean)
+writeback](cold/sail/RocketRefill.md).
+[BOOM cancellation](cold/sail/Lifetime.md) excludes later retirement of
+a killed ROB occupant and derives tag lifetimes from local allocation and
+write rules. [Rocket redirects](cold/sail/Connected.md) follow the request
+through the tile into the frontend PC register. The [AXI memory model](cold/sail/External.md)
+explains physical writes and supplies the read contract for a
+[concurrent handoff proof](cold/sail/Concurrent.md) through a receiving
+Sail load. The proofs still require pipeline delivery, private cache
+links and store visibility conditions.
+[A four-clock BOOM execution](cold/sail/LifetimeWitness.lean) checks
+ADDI and a cancellation with a surviving physical write. [Paired](cold/sail/Paired.lean)
 derives common-prefix agreement for independently checked executions.
 Full ISA refinement from unrestricted whole-core RTL remains open.
 Separate symbolic proofs cover [BOOM ROB ownership](cold/sail/RobReach.md),
@@ -154,37 +164,40 @@ and AXI bridge references.
 ### Cold builds on 64 Large BOOM v4 harts
 
 Run `make bench-cold-matrix` for [three cold comparisons](cold/chipyard/GENERATORS.md#comparing-generation-and-verification).
-The [four-round report](benchmarks/cold-matrix-refill.json) measures
+The [four-round report](benchmarks/cold-matrix-lifetime.json) measures
 16 fresh products. Each factor divides the Scala median by the JVM-free
 median. Targets are 100× wall time, 10× CPU time and 10× peak RSS.
 
 | Timed JVM-free path | Scala baseline | Speed | CPU efficiency | Peak RSS efficiency |
 | --- | --- | ---: | ---: | ---: |
-| JVM-free | Scala | 9.797× | 15.165× | 4.952× |
-| JVM-free + Lean | Scala + Lean | 2.663× | 1.826× | 1.072× |
-| JVM-free + Lean | Scala | 1.836× | 0.890× | 1.078× |
+| JVM-free | Scala | 9.547× | 14.903× | 4.449× |
+| JVM-free + Lean | Scala + Lean | 2.592× | 1.781× | 0.960× |
+| JVM-free + Lean | Scala | 1.913× | 0.858× | 0.964× |
 
-The verified native build took **16.669 s**, consumed
-**123.74 CPU seconds** and peaked at **3.504 GiB** summed RSS.
+The verified native build took **16.038 s**, consumed
+**128.50 CPU seconds** and peaked at **3.525 GiB** summed RSS.
 Only generation without Lean met the CPU target. The RTL digests
 matched across all 16 builds. The eight verified builds checked the
 same 67 Lean files. Both paths share the native fabric and direct CIRCT
 backend. Scala Chisel recompiles the CPU tile. The separate Sail suite,
 simulations and tool installation are outside these times.
-The [interleaved revision comparison](benchmarks/native-revision-refill.json)
-measured a wall-time regression from 15.749 to 16.444 s against
-`e3f421d`. CPU time fell 2.2% and peak RSS fell 0.75% in that sample.
-Only two builds of each revision were measured.
+In the [interleaved check](benchmarks/native-revision-lifetime.json)
+against `c37dab7`, verified native wall time fell from 17.462 to
+17.038 s. CPU time rose 7.8% and peak RSS rose 0.6%. There were
+only two builds per revision. This recovers some of the earlier
+wall-time regression. The four-round median still exceeds the
+[earlier 15.789 s result](benchmarks/cold-matrix-fresh.json).
 
 #### Compiled generator reuse
 
-[Three additional matched pairs](benchmarks/generators-refill.json)
-produced medians of **16.712 s** for cold JVM-free builds and **43.918 s**
-for Scala, with Lean on both paths. Reusing the first generator archive took
-**15.941 s**. All nine outputs matched the verified digest above.
-The archive skips generator compilation, which took 0.182 s in the median
-cold build. Each product still requires fresh elaboration, CIRCT lowering,
-linking and verification. Run `FC_LEAN_JOBS=8 LEAN_NUM_THREADS=2 make bench-generators`
+[Three additional pairs](benchmarks/generators-lifetime.json) used one
+thread per Lean worker on both paths. The medians were **15.579 s** for
+cold JVM-free builds and **41.641 s** for Scala. Reusing the first
+generator archive took **15.102 s**. The archive skips generator
+compilation, which took 0.180 s in the median cold build. All nine
+outputs matched the verified digest above. Each product still requires
+fresh elaboration, CIRCT lowering, linking and verification.
+Run `FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators`
 to [repeat the comparison](cold/chipyard/GENERATORS.md#verified-generation-and-archive-reuse).
 
 ## Chipyard CPUs and integrated systems

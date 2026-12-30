@@ -61,12 +61,13 @@ ordinary stores and the load queue to Sail's generated load action.
 ## Rechecking the hardware definitions
 
 [The import helper](../../tests/sail_boom_refill.py) takes the dependency
-closure of the product's `Coherence`, `Transit` and `Refill` modules.
+closure of the product's `Coherence`, `Transit`, `Refill` and `Global` modules.
 The normal product checks run with Lean 4.19. The Sail suite rechecks
 the same declarations on Lean 4.29. It prefixes the module file names
 and import paths with `BR` to distinguish the product's AXI `Memory`
 from the Sail proof module of the same name. The declarations retain
-their namespaces and bodies. The helper suppresses the cross-version
+their namespaces and bodies. The field name `meta` is quoted for the
+new parser in `Hazard` and `ProbeClock`. The helper suppresses the cross-version
 lint for unused simp arguments in those product copies. `Data` is
 already imported by the BOOM proofs. The suite checks the original
 files against their product manifest.
@@ -77,9 +78,10 @@ files against their product manifest.
   memory trace, and a functioning AXI slave. On a successful external
   read the slave supplies the two ordered 64-bit beats for the owned
   ID from the serialized RAM image. The theorem checks matching and
-  response selection inside the SoC. External RAM correctness and
-  the correspondence between accepted commands and global
-  architectural memory order remain separate obligations.
+  response selection inside the SoC. [External](External.md) proves the
+  read contract for a modeled AXI device. [Concurrent](Concurrent.md)
+  applies it to two acquisitions and a receiving load. Global
+  architectural memory order remains a separate obligation.
 * The last allocation must be a legal read of the watched line.
   The D FIFO launch must be wired to the specified manager output.
   The observed successful packet supplies the selected beat of the

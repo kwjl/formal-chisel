@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Check TileLink-C arbitration, writeback and early/late GrantAck behavior."""
 
 import argparse
@@ -27,17 +26,17 @@ def check(n: int, tmp: Path):
     print(result.splitlines()[0])
 
 
-def handoff(out, bus, bounds, bench="chipyard_coherence_boot.sv"):
+def handoff(out, bus, bounds, bench="chipyard_coherence_boot.sv", *, assets=None, record=False):
     import native_system as system
 
     bus["transactions"] = 8
-    (out / "tiles.svh").write_text(system.coherent(out, bus, bounds))
+    (out / "tiles.svh").write_text(system.coherent(out, bus, bounds, assets or system.HERE))
     subprocess.run(["iverilog", "-g2012", "-s", "test", "-DRANDOMIZE_REG_INIT",
                     "-DRANDOMIZE_MEM_INIT", "-DRANDOM=32'h0", "-o", "pair",
                     *(system.TILE_NAMES[k] + ".sv" for k in bounds), "NativeFabric.sv",
                     ROOT / "tests" / bench], cwd=out, check=True)
-    result = subprocess.run(["vvp", "pair"], cwd=out, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, timeout=120)
+    result = subprocess.run(["vvp", "pair", *(["+record"] if record else [])], cwd=out, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, timeout=120, check=False)
     passed = [line for line in result.stdout.splitlines() if line.startswith("PASS handoff")]
     pair = " + ".join(bus["tiles"])
     if result.returncode or not passed or "ERROR" in result.stdout:

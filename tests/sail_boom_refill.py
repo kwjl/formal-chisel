@@ -8,11 +8,13 @@ def refill_modules(product, out):
 
     The generated AXI controller and the Sail program logic both use a
     file named Memory.lean. Rename the product modules and their import
-    paths only. Keep every declaration, including all translated RTL,
-    in its original namespace. Data is already shared by the BOOM proofs.
+    paths, quoting the field meta for the newer parser. Keep every
+    declaration, including all translated RTL, in its original namespace.
+    Reuse the modules already supplied to the main Sail proof.
     """
     modules, sources = [], []
-    seen = {"Data"}
+    shared = {"Data", "Load", "Permission", "RVFI"}
+    seen = shared.copy()
 
     def add(name):
         if name in seen:
@@ -23,12 +25,16 @@ def refill_modules(product, out):
 
         def renamed(match):
             dep = match[1]
-            if dep in ("Std", "Data"):
+            if dep == "Std" or dep in shared:
                 return match[0]
             add(dep)
             return "import BR" + dep
 
         src = re.sub(r"^import (\w+)", renamed, src, flags=re.MULTILINE)
+        # The Window field meta is a keyword in Lean 4.29. Quoting
+        # preserves its name in the definition and structure literal.
+        if name in ("Hazard", "ProbeClock"):
+            src = re.sub(r"\bmeta\b", "«meta»", src)
         # Lean 4.29 flags some simp arguments used in the product's
         # Lean 4.19 proofs. Only suppress that cross-version lint.
         src = re.sub(
@@ -43,6 +49,6 @@ def refill_modules(product, out):
         modules.append(dest)
         sources.append(path)
 
-    for root in ("Coherence", "Transit", "Refill"):
+    for root in ("Coherence", "Transit", "Refill", "Global"):
         add(root)
     return modules, sources

@@ -796,15 +796,18 @@ def _prove_fabric(inputs, lean, platform=None, translated=None):
         if platform is not None:
             platform.add_done_callback(events.put)
 
-        # Front-load the two deep dependency chains that meet at LoadGrant.
-        # The worker pool also checks independent leaves while CIRCT imports
-        # the private cache, so the schedule never waits for a preferred task.
-        order = """Memory Slot Ports Directory Transaction Ingress Fabric Data ProbeBase
-                   Replay RVFI Load Refill LoadMiss Permission HazardBits ProbeUnit Snoop
-                   Routing Selection AXILive Progress Network Composition Transfer GrantOrder
-                   Buffers Transit ReplyRoute ReplyManager Collector Grants Match Probe Private
-                   ReplyBits ProbeClock LoadLSU Writeback Cache CacheLink CacheLive
-                   Isolation Wiring Live Coherence TagBits ReplyA""".split()
+        # Prioritize long chains as their CIRCT inputs arrive. Permission
+        # and HazardBits both feed the tag lifetime proof. Starting either
+        # late stalls Reply, ProbeClock and Global together. Independent
+        # leaves occupy otherwise idle workers.
+        order = """Memory Slot Ports Directory Transaction Ingress Fabric
+                   HazardBits Permission Data ProbeBase Refill Load Replay
+                   Routing Selection Progress AXILive Network ProbeUnit
+                   Snoop Transfer Composition TagBits ReplyBits GrantOrder
+                   LoadMiss Private RVFI Buffers ReplyA Probe LoadLSU Writeback
+                   MemoryRTL Cache Collector ProbeClock Hazard Flights Transit
+                   Grants CacheLink ReplyRoute ReplyManager ReplyOrder
+                   Match CacheLive Live Isolation Wiring Coherence""".split()
         priority = {name + ".lean": i for i, name in enumerate(order)}
 
         def extracted(name, code):

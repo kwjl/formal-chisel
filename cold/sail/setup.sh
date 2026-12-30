@@ -86,6 +86,8 @@ install_archive rv64d "https://codeload.github.com/opencompl/sail-riscv-lean/tar
 
 export PATH="$prefix/lean/bin:$PATH"
 export LEAN_NUM_THREADS=${LEAN_NUM_THREADS:-4}
+# A Lean tactic panic can otherwise print an error and return zero.
+export LEAN_ABORT_ON_PANIC=1
 unset LEAN_PATH LEAN_SYSROOT
 (
     cd "$prefix/rv64d"

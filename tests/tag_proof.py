@@ -89,7 +89,12 @@ def test(product, out):
             job.result()
 
     bad = out / "TagBits.lean"
-    bad.write_text(source)
+    # The ready-low proof now closes by simplification. Its corrupted
+    # form leaves an open goal. Independently check a concrete failing
+    # input against the actual translated function in the same Lean run.
+    bad.write_text(
+        source + "\nexample : NativeSystem.Tag.killHW 0 0 0 (1 <<< 43) = 1 := by decide\n"
+    )
     binary = ROOT / ".tools/lean/bin/lean"
     result = subprocess.run(
         [
@@ -108,6 +113,10 @@ def test(product, out):
     for n in re.findall(r"TagBits.lean:(\d+):\d+: error: .*counterexample", text):
         prefix = "\n".join(source.splitlines()[: int(n)])
         found.add(re.findall(r"^theorem (\w+)", prefix, re.MULTILINE)[-1])
+    for n in re.findall(r"TagBits.lean:(\d+):\d+: error: unsolved goals", text):
+        prefix = "\n".join(source.splitlines()[: int(n)])
+        if re.findall(r"^theorem (\w+)", prefix, re.MULTILINE)[-1] == "kill_free":
+            found.add("kill_free")
     if (
         result.returncode != 1
         or found != set(faults)

@@ -155,6 +155,7 @@ def main():
     from sail_boom_fresh import fresh_views
     from sail_boom_refill import refill_modules
     from sail_boom_views import boom_views
+    from sail_connected import connected_views
     from sail_mem_hw import mem_views
     from sail_pipe_rtl import pipe_views
     from sail_queue_rtl import queue_views
@@ -172,6 +173,7 @@ def main():
     product_sources.extend(refill_sources)
     product_sources.extend(PRODUCT / tile for tile in ("BoomTile.sv", "RocketTile.sv", "NativeFabric.sv"))
     rocket_refill_views(PRODUCT, OUT / "RocketRefillViews.lean")
+    connected_views(PRODUCT, OUT / "ConnectedViews.lean")
 
     retire = OUT / "RetireViews.lean"
     retirement_views(PRODUCT, retire)
@@ -224,6 +226,11 @@ def main():
         "import RocketFreshPath",
         "import RobReachTrace",
         "import WholeWitness",
+        "import LifetimeWitness",
+        "import Joint",
+        "import Concurrent",
+        "import Competing",
+        "import ExternalWrite",
         "import BoomRefillPath",
         "import RocketRefillSail",
         "import ClockSail",
@@ -448,7 +455,119 @@ def main():
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         if digest != manifest["sha256"][source.name]:
             raise ValueError(f"stale product input {source}")
+    pair = (OUT / "regression/boom/Competing.pins").read_text().removesuffix("\n")
+    lines.extend([
+        f"def pairPins : String := {json.dumps(pair)}",
+        "theorem competing : SailBridge.Competing.check pairPins = true := by native_decide",
+        "theorem pairGrants : SailBridge.Competing.Grant pairPins := SailBridge.Competing.grant competing",
+        ('example : SailBridge.Competing.check (pairPins.replace "D 0 1 2147491840 0 1" '
+         '"D 0 1 2147491840 0 0") = false := by native_decide'),
+        'example : SailBridge.Competing.check (pairPins.replace "T 26\\n" "") = false := by native_decide',
+    ])
     audit = [
+        "competing",
+        "pairGrants",
+        "SailBridge.Competing.latest",
+        "SailBridge.Competing.recover",
+        "SailBridge.Competing.grant",
+        "SailBridge.commonRegisters",
+        "SailBridge.Lifetime.startEmpty",
+        "SailBridge.Lifetime.step",
+        "SailBridge.Lifetime.older",
+        "SailBridge.Lifetime.openAt",
+        "SailBridge.Lifetime.during",
+        "SailBridge.Lifetime.cancelled",
+        "SailBridge.Lifetime.published",
+        "SailBridge.Lifetime.noReturn",
+        "SailBridge.Lifetime.origin",
+        "SailBridge.Lifetime.persists",
+        "SailBridge.Lifetime.unique",
+        "SailBridge.Lifetime.finished",
+        "SailBridge.Lifetime.disjoint",
+        "SailBridge.Lifetime.blocked",
+        "SailBridge.Lifetime.interval",
+        "SailBridge.Lifetime.noticeClears",
+        "SailBridge.Lifetime.killed",
+        "SailBridge.Lifetime.aligned",
+        "SailBridge.Lifetime.stableTag",
+        "SailBridge.Lifetime.noForeign",
+        "SailBridge.Lifetime.port",
+        "SailBridge.Lifetime.matched",
+        "SailBridge.Lifetime.edge",
+        "SailBridge.Lifetime.switch",
+        "SailBridge.Lifetime.warm",
+        "SailBridge.Lifetime.restore",
+        "SailBridge.Lifetime.derived",
+        "SailBridge.Lifetime.refines",
+        "SailBridge.Lifetime.Witness.fromPool",
+        "SailBridge.Lifetime.Witness.enqueue",
+        "SailBridge.Lifetime.Witness.emptyAt",
+        "SailBridge.Lifetime.Witness.only",
+        "SailBridge.Lifetime.Witness.on",
+        "SailBridge.Lifetime.Witness.isolated",
+        "SailBridge.Lifetime.Witness.waiting",
+        "SailBridge.Lifetime.Witness.slotAtZero",
+        "SailBridge.Lifetime.Witness.link",
+        "SailBridge.Lifetime.Witness.enabled",
+        "SailBridge.Lifetime.Witness.valid",
+        "SailBridge.Lifetime.Witness.decode",
+        "SailBridge.Lifetime.Witness.aligned",
+        "SailBridge.Lifetime.Witness.sail",
+        "SailBridge.Lifetime.Witness.silent",
+        "SailBridge.Lifetime.Witness.cancelledWrite",
+        "SailBridge.External.driven",
+        "SailBridge.External.free",
+        "SailBridge.External.fields",
+        "SailBridge.External.dirtyNext",
+        "SailBridge.External.flush",
+        "SailBridge.External.pushed",
+        "SailBridge.External.balanced",
+        "SailBridge.External.serve",
+        "SailBridge.External.waitMore",
+        "SailBridge.External.sent",
+        "SailBridge.External.nextPhase",
+        "SailBridge.External.readEpoch",
+        "SailBridge.External.slave",
+        "SailBridge.External.compliant",
+        "SailBridge.External.install",
+        "SailBridge.External.firstBeat",
+        "SailBridge.External.mark",
+        "SailBridge.External.retained",
+        "SailBridge.External.busWrite",
+        "SailBridge.External.written",
+        "SailBridge.Concurrent.admitted",
+        "SailBridge.Concurrent.delivery",
+        "SailBridge.Concurrent.exclusion",
+        "SailBridge.Concurrent.interval",
+        "SailBridge.Concurrent.sectorEq",
+        "SailBridge.Concurrent.onLine",
+        "SailBridge.Concurrent.before",
+        "SailBridge.Concurrent.handoff",
+        "SailBridge.Concurrent.load",
+        "SailBridge.Connected.link",
+        "SailBridge.Connected.crossed",
+        "SailBridge.Connected.priority",
+        "SailBridge.Connected.motion",
+        "SailBridge.Connected.preserve",
+        "SailBridge.Connected.resolvePC",
+        "SailBridge.Connected.step",
+        "SailBridge.Connected.preserved",
+        "SailBridge.Connected.follows",
+        "SailBridge.Connected.base",
+        "SailBridge.Connected.aligned",
+        "SailBridge.Connected.promote",
+        "SailBridge.Connected.waiting",
+        "SailBridge.Connected.active",
+        "SailBridge.Connected.sourcePC",
+        "SailBridge.Connected.fetched",
+        "SailBridge.Connected.refines",
+        "SailBridge.Connected.Example.redirects",
+        "SailBridge.Connected.Example.clean",
+        "SailBridge.Connected.Example.normalAt",
+        "SailBridge.Connected.Example.corrected",
+        "SailBridge.Connected.Example.memory",
+        "SailBridge.Connected.Example.ready",
+        "SailBridge.Connected.Example.two",
         *(f"paired{name}" for name, _, _ in workloads()),
         "SailBridge.Paired.prediction",
         "SailBridge.Paired.unique",
@@ -960,6 +1079,19 @@ def main():
             SAIL / "WholeTrace.lean",
             SAIL / "WholeHistory.lean",
             SAIL / "WholeWitness.lean",
+            SAIL / "Lifetime.lean",
+            SAIL / "LifetimePorts.lean",
+            SAIL / "LifetimeHistory.lean",
+            SAIL / "LifetimeWitness.lean",
+            SAIL / "External.lean",
+            SAIL / "ExternalRead.lean",
+            SAIL / "ExternalWrite.lean",
+            SAIL / "Concurrent.lean",
+            SAIL / "Competing.lean",
+            OUT / "ConnectedViews.lean",
+            SAIL / "Connected.lean",
+            SAIL / "ConnectedTrace.lean",
+            SAIL / "Joint.lean",
             SAIL / "WindowRTLWitness.lean",
             OUT / "QueueRTLViews.lean",
             SAIL / "QueueRTL.lean",
@@ -999,6 +1131,7 @@ def main():
         "whole-tile clock log replay, BOOM ROB and LSU transitions, Rocket scoreboard and load interlock, "
         "ROB reset histories, Rocket pipeline continuity, physical RAM histories, last-writer load bytes, "
         "clock-stream issue histories, dirty refill and installation beats, "
+        "tag lifetimes and cancellation, Rocket redirect wiring, AXI memory and concurrent handoffs, "
         "mixed integer and memory schedules, scalar Sail RAM effects, sparse retirement ranks, "
         "Sail decoding, sequence and loop refinement"
     )

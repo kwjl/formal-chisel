@@ -25,12 +25,24 @@ to arbitrary execution of the whole tile.
 
 | Result | What Lean derives | What remains open |
 | --- | --- | --- |
-| [BOOM issue and retirement](../cold/sail/Whole.md) | A reset-based stream through three issue banks and five physical writes determines completion sources and prevents retiring a dispatch twice. The guarded integer history executes Sail. | Dispatch to issue wiring, operand forwarding, tag lifetime, foreign completions and fetch. |
-| [BOOM grant path](../cold/sail/BoomRefill.md) | A successful manager read selects the matching command. Serialized writes determine the response bytes through installation and a later hit. | External RAM, MSHR lifetime, arbitration and coherent serialization. |
+| [BOOM issue and retirement](../cold/sail/Whole.md) | A reset-based stream through three issue banks and five physical writes determines completion sources and prevents retiring a dispatch twice. The guarded integer history executes Sail. | Dispatch to issue wiring, operand forwarding and fetch. |
+| [BOOM lifetime](../cold/sail/Lifetime.md) | A killed ROB occupant cannot retire. Local allocation and port conditions imply lifetime and writeback guards in the integer Sail proof. | General free-list safety, grant identity, source readiness and foreign write exclusions. |
+| [Rocket redirects](../cold/sail/Connected.md) | The translated priority mux, tile connection and frontend register capture the correction. The resulting integer retirements execute the program in order under delayed delivery. | Frontend delivery through the I-cache, decode profile and side controls. |
+| [External memory](../cold/sail/External.md) | Accepted AW, W and B transfers explain physical updates. A scheduled two-beat read engine satisfies the shared cache's AXI read contract. | Device implementation, fault behavior, external writers and progress. |
+| [Concurrent acquisitions](../cold/sail/Concurrent.md) | Linked caches exclude competing ownership. Two acquisitions force a probe sample, revocation and per-byte agreement with intervening writes through a subsequent Sail load. | Per-client links, private dirty data publication and architectural memory order. |
+| [BOOM grant path](../cold/sail/BoomRefill.md) | A successful manager read selects the matching command. Serialized writes determine the response bytes through installation and a later hit. | MSHR lifetime, arbitration and coherent serialization. |
 | [Rocket refill](../cold/sail/RocketRefill.md) | A four-beat burst with arbitrary waits determines the new tag and data, the first matching LD and its writeback. | Stable miss identity, coherent memory snapshot, response routing and competing writers. |
 | [BOOM ROB](../cold/sail/RobReach.md) | From a reset clock, every architectural commit has an allocating edge, a surviving slot, matching compact payload and a busy-bit explanation. | Correct source of completion and association of the original dispatch with a Sail action. |
 | [BOOM resident data](../cold/sail/BoomFresh.md) | An aligned, resident word after installation and a sequence of masked stores agrees with the corresponding Sail RAM through a successful integer hit. | Refill value, residency, execution order and queue conditions for unrestricted cores. |
 | [Rocket data path](../cold/sail/RocketFresh.md) | Each byte of an aligned LD hit comes from the latest enabled write to the selected physical cell or its initial contents. | Joint tag and data history, a unique match, store visibility and coherence. |
+
+[`SailBridge.commonRegisters`](../cold/sail/Joint.lean) composes the new BOOM
+lifetime and Rocket fetch results for one integer program. For any two
+prefixes with the same retirement count and initially equal architectural
+reads, all 32 committed register values agree. The clocks, issue times,
+and cancellations can differ. The local BOOM rules and Rocket delivery
+and instruction conditions in the table still apply. The theorem does
+not assert that either machine eventually reaches a given count.
 
 [ClockControl](../cold/sail/ClockControl.lean) checks the ROB controls,
 validity and busy transitions on the five BOOM intervals.
@@ -52,7 +64,7 @@ zstd and about 3 GiB for the separate Lean 4.29 environment.
 
 | Command | What it runs |
 | --- | --- |
-| `make verify-rvfi` | Compile one `ChipyardSystem` archive. Elaborate and simulate one Large BOOM v4 and one Big Rocket independently. Run the native Sail model and project Lean on each trace. Inject two RTL faults and exercise 21 input failures. |
+| `make verify-rvfi` | Compile one `ChipyardSystem` archive. Elaborate and simulate one Large BOOM v4 and one Big Rocket independently. Run the native Sail model and project Lean on each ISA trace. Record a two-hart BOOM handoff. Inject two RTL faults and exercise 21 input failures. |
 | `make verify-sail` | Run the above, elaborate [mixed.yaml](../examples/products/mixed.yaml) from the same archive, compare the simulation and product ALUs in Lean, and compose all ten witnesses with the generated model. |
 | `make verify-fabric-proofs` | Exercise the native graph translator, including rejected graphs, and mutate the manager, shared cache and interconnect. |
 | `make verify-private-cache` | Generate the 64-hart BOOM product and run the private-cache RTL mutation tests. |
@@ -136,9 +148,15 @@ with one another and with their respective Sail executions.
 agreement from the two replay proofs at any common retirement count.
 It requires both logs to pass their own ISA checks, with ordinary
 memory routing for the shared Sail state. The combined regression audits
-447 declarations for unfinished proofs. This still relies on the Sail
+550 declarations for unfinished proofs. This still relies on the Sail
 platform declarations, native evaluation and bit-vector certificates
 reported by the audit.
+
+The [two-BOOM replay](../cold/sail/Concurrent.md#replay-with-two-real-boom-tiles)
+uses the same generator's BOOM tile and an eight-slot manager. Lean
+checks the successful dirty transfers through shared command RAM and
+the receiving D payloads across 1,043 clocks. These are bus observations.
+They add no retirements to the single-hart ISA counts.
 
 | Program | Events per tile | Exercise |
 | --- | ---: | --- |

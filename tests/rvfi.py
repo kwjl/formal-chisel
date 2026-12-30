@@ -36,6 +36,7 @@ def tile(out, core, archive):
     bus = system.negotiate(out, [core], [boundary["endSourceId"]])
     bus["transactions"] = depth
     (out / "tiles.svh").write_text(system.coherent(out, bus, {core: boundary}, assets))
+    return boundary, assets
 
 
 def compile_monitor(out, core):

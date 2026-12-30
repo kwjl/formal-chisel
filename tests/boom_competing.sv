@@ -46,6 +46,32 @@ module test;
   assign resp_data = accepted_data;
   assign resp_error = 0;
 
+  // Passive evidence for the Lean replay. Record every post-reset
+  // clock, live acquisition slot, accepted dirty C beat, memory command
+  // and GrantData transfer. Use the actual D sink to sample its slot.
+  integer trace = 0, client, slot, sink;
+  initial if ($test$plusargs("record")) trace = $fopen("competing.pins", "w");
+  always @(posedge clock) if (trace != 0 && !reset) begin
+    $fdisplay(trace, "T %0d", cycle);
+    for (slot=0; slot<8; slot=slot+1)
+      if (manager.state[slot] != 0 && manager.acquire[slot])
+        $fdisplay(trace, "L %0d %0d %0d", slot, manager.hart[slot], manager.base[slot]);
+    for (client=0; client<2; client=client+1) begin
+      if (auto_buffer_out_c_valid[client] && auto_buffer_out_c_ready[client] &&
+          (auto_buffer_out_c_bits_opcode[client] == 5 || auto_buffer_out_c_bits_opcode[client] == 7))
+        $fdisplay(trace, "C %0d %0d %0d", client, auto_buffer_out_c_bits_address[client],
+          auto_buffer_out_c_bits_data[client]);
+      if (auto_buffer_out_d_valid[client] && auto_buffer_out_d_ready[client] &&
+          auto_buffer_out_d_bits_opcode[client] == 5) begin
+        sink = auto_buffer_out_d_bits_sink[client];
+        $fdisplay(trace, "D %0d %0d %0d %0d %0d", sink, client, manager.base[sink],
+          manager.beat[sink], auto_buffer_out_d_bits_data[client]);
+      end
+    end
+    if (valid && ready && (word || alias_line))
+      $fdisplay(trace, "M %0d %0d %0d %0d", tag, address, wmask, |wmask ? wdata : rdata);
+  end
+
   integer beats = 0, aliases = 0, h, lane, j;
   reg [1:0] main_live, alias_live;
   reg overlap = 0;

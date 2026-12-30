@@ -281,7 +281,9 @@ def private_batch(out, bindings, mixed, extracted=None):
     # CIRCT can elaborate these observation wrappers as independent tops
     # of one compilation unit. Keep bare DUTs out of that unit so Slang
     # never routes a probe through an unrelated top-level instance.
-    probes = {"TagLSU", "MSHRProbe", "PrivateDCacheProbe", "GrantHoldProbe"}
+    # TagLSU is much larger than the cache probes. Sharing it serializes
+    # Load, Permission and HazardBits behind unrelated LSU lowering.
+    probes = {"MSHRProbe", "PrivateDCacheProbe", "GrantHoldProbe"}
     with ThreadPoolExecutor(max_workers=4) as pool:
         for name, code in batch_proofs(out, bindings, mixed, pool=pool, shared_roots=shared,
                                        probe_roots=probes):
