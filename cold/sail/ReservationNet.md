@@ -8,6 +8,12 @@ aligned scalar, AMO and LR/SC profile. It is conditional on the two
 interfaces below. The four finite simulation witnesses have separate
 proofs and do not instantiate those interfaces.
 
+The [parallel extension](Parallel.md) supports simultaneous BOOM and
+Rocket events on distinct lines. It tracks each hart's latest LR and
+allows the offset to change between pairs. [Probe service](ProbeFair.md)
+derives recurring BOOM prober availability from the translated state
+machines under explicit resource service.
+
 ## What is derived
 
 1. [Private stage two](AtomStage.md) determines acceptance, address,

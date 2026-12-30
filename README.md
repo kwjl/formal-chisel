@@ -116,12 +116,16 @@ witnesses for the test program. A separate [Rocket induction](cold/sail/Coupled.
 connects fetch, operands, execution and redirect feedback for arbitrary
 finite prefixes under the integer pipeline assumptions.
 
-[Serviced Rocket programs](cold/sail/RocketProgress.md) of k supported
-integer instructions reach k retirements with Sail register agreement
-by physical clock 5k + 3. The [BOOM reservation proof](cold/sail/ReservationNet.md)
-derives write exclusion and a memory order for serialized streams under
-explicit tag, routing and byte transfer conditions. Full ISA refinement and
-global RVWMO for arbitrary RTL schedules remain open. Lean also checks
+Under [fair instruction and resource service](cold/sail/RocketFair.md),
+Rocket eventually retires each supported integer region with all 32
+register reads matching Sail. [BOOM probe service](cold/sail/ProbeFair.md)
+derives eventual receipt of a charged C head and the corresponding
+number of tail beats after a manager B handshake. The [parallel memory proof](cold/sail/Parallel.md)
+orders simultaneous BOOM and Rocket S2 requests under explicit copy,
+routing, offset and byte transfer conditions. It uses the
+[translated AMO write paths](cold/sail/AtomicWrite.md).
+Full ISA refinement and global RVWMO for arbitrary RTL schedules remain
+open. Lean also checks
 [an AXI read that waits forever](cold/sail/ExternalProgress.md) when
 the environment never returns data. Progress requires external service.
 
@@ -195,7 +199,7 @@ and AXI bridge references.
 
 After `cold/sail/setup.sh --lean`, run
 `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators`.
-The [three-pair comparison](benchmarks/generators-progress.json) uses
+The [three-pair comparison](benchmarks/generators-fair.json) uses
 the [same 64-hart spec](examples/products/boom64.yaml). Both paths
 compile their generators afresh. Scala Chisel generates the reference
 CPU tile. Both paths share the native fabric, direct CIRCT lowering,
@@ -206,22 +210,23 @@ verified products matched.
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 12.010 | 38.479 | 11.755 | 3.204× |
-| CPU seconds | 86.37 | 189.34 | 86.37 | 2.192× |
-| Mean busy cores | 7.19 | 4.92 | 7.36 | — |
-| Peak RSS in GiB | 3.309 | 3.722 | 3.364 | 1.125× |
+| Wall seconds | 12.534 | 39.416 | 11.965 | 3.145× |
+| CPU seconds | 84.29 | 189.93 | 82.48 | 2.253× |
+| Mean busy cores | 6.73 | 4.80 | 6.90 | — |
+| Peak RSS in GiB | 3.062 | 3.776 | 3.116 | 1.233× |
 
 The verified build misses the 100× wall and 10× CPU and memory targets.
 Peak RSS sums the sampled process group and may count shared pages more
-than once. The median native archive compilation took 0.176 s.
+than once. The median native archive compilation took 0.187 s.
 Reuse still elaborates, lowers, links and verifies a new product.
 See [timing and memory accounting](cold/chipyard/GENERATORS.md#verified-generation-and-archive-reuse).
 
-The [interleaved native comparison](benchmarks/native-revision-progress.json)
-measured 16.064 s at `37cf0bb` and 12.154 s with
-[Lean 4.29 modules](cold/chipyard/GENERATORS.md#lean-429-module-mode).
-It used two builds per revision and matched the hardware and generator
-archive. The default build retains Lean 4.19 compatibility.
+The [interleaved native comparison](benchmarks/native-revision-fair.json)
+measured 12.018 s at `b5534c7` and 12.041 s with
+[tuned Lean 4.29 modules](cold/chipyard/GENERATORS.md#lean-elaboration-and-imports).
+Across two builds per revision with identical hardware and generator
+archives, wall time rose 0.2%, CPU time fell 4.3% and peak RSS fell
+6.6%. The default build retains Lean 4.19 compatibility.
 
 ## Chipyard CPUs and integrated systems
 

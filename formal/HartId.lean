@@ -1,4 +1,4 @@
-import Std
+import Std.Tactic.BVDecide
 
 /-! The elaborator specializes the last theorem to its tile count and ID width.
     This concerns the numerical IDs at the tile boundary. -/

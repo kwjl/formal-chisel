@@ -43,6 +43,10 @@ to arbitrary execution of the whole tile.
 
 | Result | What Lean derives | What remains open |
 | --- | --- | --- |
+| [Parallel BOOM and Rocket requests](../cold/sail/Parallel.md) | All accepted requests on the selected S2 ports enter one prefix-stable order. Manager grants imply exclusion. Local byte transfers give load values and atomic updates. | Other ports, misses, speculation, retirement correspondence, offset agreement and deriving the copy and transfer contracts for every writer. |
+| [Atomic updates](../cold/sail/AtomicWrite.md) | The nine AMO.W and AMO.D computations agree with Sail, including lane selection. The proofs follow a BOOM update to SRAM and a Rocket update to pending registers. | All arbitration, forwarding, stalls and eventual publication to other clients. |
+| [Rocket fair service](../cold/sail/RocketFair.md) | A supported integer region eventually retires with all register reads matching Sail under recurring instruction and resource service. | General reset, program image, other instructions and BOOM retirement progress. |
+| [BOOM probe service](../cold/sail/ProbeFair.md) | Under fair resource and channel service a manager B handshake leads to a charged C head and all required tail beats even with arbitrary S2 inputs. | Matching the response address and payload at the manager. |
 | [Rocket progress](../cold/sail/RocketProgress.md) | A serviced region of k supported words reaches k retirements with Sail register agreement by physical clock 5k + 3. | General instruction supply, resource stalls, traps and other instructions. |
 | [DCache stage two](../cold/sail/AtomStage.md) | Both tiles derive LR and SC control, SC result and B-ready exclusion from their translated cones. | Mapping arbitrary retirements to accepted physical requests. |
 | [BOOM reservation history](../cold/sail/ReservationNet.md) | Linked grants, probes, tag comparisons and counters imply write exclusion. Local byte transfer rules give one order for all stream prefixes with finite predecessors and Sail AMO, LR and SC actions. | Serialization, rank and operand origin, hit routing, LR/SC slots and implementing the byte transfer rules across all writers. |
@@ -182,7 +186,7 @@ with one another and with their respective Sail executions.
 agreement from the two replay proofs at any common retirement count.
 It requires both logs to pass their own ISA checks, with ordinary
 memory routing for the shared Sail state. The combined regression audits
-911 declarations for unfinished proofs. This still relies on the Sail
+1,047 declarations for unfinished proofs. This still relies on the Sail
 platform declarations, native evaluation and bit-vector certificates
 reported by the audit.
 

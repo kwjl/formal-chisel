@@ -538,6 +538,41 @@ so subtracting wall medians does not measure proof cost in isolation.
 
 ### Matched native revision check
 
+#### Lean elaboration and imports
+
+For the Lean 4.29 module build, the [driver](build.py) skips deriving
+unused structural sizes for generated records and their equation lemmas
+with `-DgenSizeOf=false -DgenSizeOfSpec=false`. The platform and RVFI
+sources import `Std.Tactic.BVDecide` in place of the full standard library.
+The scheduler uses all module workers during tile elaboration and reserves
+one slot during cache translation. With multiple module workers it uses
+synchronous elaboration within each 4.29 graph worker by default. The
+bit-vector certificates, kernel checks and complete set of 67 generated
+Lean sources remain in both paths.
+
+The [matched comparison](../../benchmarks/native-revision-fair.json)
+used separate release builds, eight single-threaded workers and Lean
+4.29 in both checkouts. Each revision was checked against its own
+three-pair product digest. The archive, specification and hardware
+matched. The proof imports change the verified source digest.
+
+| Native version | Wall seconds in run order | Median wall s | Median CPU s | Median peak RSS GiB |
+| --- | --- | ---: | ---: | ---: |
+| `b5534c7` | 11.974, 12.062 | 12.018 | 86.34 | 3.343 |
+| Tuned modules | 12.145, 11.937 | 12.041 | 82.64 | 3.123 |
+
+Relative to `b5534c7`, median wall time changed by **+0.2%**,
+CPU time by **-4.3%** and peak RSS by **-6.6%**.
+Two runs per revision cannot establish a stable speed difference.
+
+```sh
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 python3 cold/chipyard/bench_revision.py \
+  --baseline /path/to/separate/checkout --label b5534c7 \
+  --baseline-report benchmarks/generators-progress.json \
+  --current-report benchmarks/generators-fair.json \
+  --out build/chipyard/revisions.json
+```
+
 #### Lean 4.29 module mode
 
 Run `cold/sail/setup.sh --lean` once. Leave `LEAN` unset to select the
@@ -562,7 +597,7 @@ of BOOM-64 built in both modes, applying the header transformation to
 each default source reproduced all 67 optimized sources byte for byte.
 
 The [two-checkout comparison](../../benchmarks/native-revision-progress.json)
-ran the previous revision, current twice and previous again. Both used
+ran `37cf0bb`, the original 4.29 mode twice and `37cf0bb` again. Both used
 independent release builds, the same archive bytes, identical hardware,
 the same 67 proof filenames and eight single-threaded Lean workers.
 Each product digest matched its own three-pair report. The header and
@@ -629,7 +664,14 @@ FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 python3 cold/chipyard/bench_revision.py \
 
 #### CPU cost of product verification
 
-The [instrumented Lean 4.29 run](../../benchmarks/lean-cpu-progress.json)
+The [instrumented reuse run](../../benchmarks/lean-cpu-fair.json)
+attributed **65.43 of 87.13 CPU seconds (75.1%)** to Lean and its
+children. The five most expensive modules (`Memory`, `LoadMiss`, `Permission`, `Replay`, `Atomic`)
+took 10.90 CPU seconds combined. The largest Lean process,
+`Memory`, reached 402.0 MiB RSS. The 10× peak target for
+the entire build is 386.7 MiB in the new comparison.
+
+The [earlier Lean 4.29 run](../../benchmarks/lean-cpu-progress.json)
 attributed **68.04 of 89.55 CPU seconds (76.0%)** to Lean and its
 children. The five largest modules were `Memory`, `LoadMiss`, `Match`,
 `Permission` and `Replay`, totaling 11.13 CPU seconds. At the measured
@@ -651,7 +693,7 @@ RSS figures occur at different times and must not be summed.
 
 ```sh
 python3 cold/chipyard/profile_lean.py \
-  --reference benchmarks/generators-progress.json \
+  --reference benchmarks/generators-fair.json \
   --archive build/generators/chipyard.fcgen \
   --out build/chipyard/lean-cpu.json
 ```
@@ -913,14 +955,13 @@ and maximum RSS. This measures one module outside the parallel build.
 | A, executable definitions | 0.991, 0.991, 0.997, 0.993 | 0.992 | 1.035 | 317.8 |
 | B, proof definitions | 0.459, 0.477, 0.472, 0.472 | 0.472 | 0.499 | 311.3 |
 
-The default `FC_LEAN_ELAB_ASYNC=auto` uses asynchronous theorem
-elaboration on selected paths through network and reply verification.
-Other modules run synchronously within each Lean process when the
-module pool is parallel. The scheduler prioritizes the buffer and
-reply dependencies ahead of independent leaves. It reserves one of
-the module slots while the platform or cache translation is active
-and releases it when both finish. A single module worker
-retains Lean's own scheduling. Set `FC_LEAN_ELAB_ASYNC=true` or
+With multiple module workers, `FC_LEAN_ELAB_ASYNC=auto` uses synchronous
+theorem elaboration in Lean 4.29 graph modules. The 4.19 mode enables
+asynchronous elaboration for selected network and reply proofs.
+Buffer and reply dependencies take priority over independent leaves.
+The scheduler reserves one slot during cache translation.
+A single module worker retains Lean's own scheduling.
+Set `FC_LEAN_ELAB_ASYNC=true` or
 `FC_LEAN_ELAB_ASYNC=false` to override all Lean calls on both paths.
 This affects scheduling only. Every verified product still builds its
 own modules from source, including the translated hardware declarations.
@@ -954,7 +995,7 @@ the public CLI reproduced the same digests and proof list.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The latest
-[three-pair measurement](../../benchmarks/generators-progress.json)
+[three-pair measurement](../../benchmarks/generators-fair.json)
 used `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators` on
 an Apple M4 Pro. All nine products matched on hardware and all
 67 Lean files. All cold native archives matched. Times below are wall
@@ -962,34 +1003,35 @@ seconds. The proofs in `make verify-sail` and simulations are separate.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 12.158 | 38.218 | 11.705 |
-| 2 | 12.010 | 38.740 | 11.755 |
-| 3 | 11.959 | 38.479 | 11.812 |
-| Median | **12.010** | **38.479** | **11.755** |
+| 1 | 12.751 | 39.416 | 11.925 |
+| 2 | 12.534 | 39.761 | 12.722 |
+| 3 | 12.182 | 39.245 | 11.965 |
+| Median | **12.534** | **39.416** | **11.965** |
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 12.010 | 38.479 | 11.755 | 3.204× |
-| CPU seconds | 86.37 | 189.34 | 86.37 | 2.192× |
-| Mean busy cores | 7.19 | 4.92 | 7.36 | — |
-| Peak RSS in GiB | 3.309 | 3.722 | 3.364 | 1.125× |
-| Peak macOS footprint in GiB | 1.722 | 3.681 | 1.747 | 2.137× |
-| RSS integral in GiB·s | 24.84 | 65.18 | 24.61 | 2.623× |
+| Wall seconds | 12.534 | 39.416 | 11.965 | 3.145× |
+| CPU seconds | 84.29 | 189.93 | 82.48 | 2.253× |
+| Mean busy cores | 6.73 | 4.80 | 6.90 | — |
+| Peak RSS in GiB | 3.062 | 3.776 | 3.116 | 1.233× |
+| Peak macOS footprint in GiB | 1.690 | 3.736 | 1.683 | 2.211× |
+| RSS integral in GiB·s | 25.38 | 67.22 | 24.64 | 2.649× |
 
-At these Scala medians, the three native budgets are **0.385 s**
-wall, **18.93 CPU seconds** and **0.372 GiB** peak RSS.
+At these Scala medians, the three native budgets are **0.394 s**
+wall, **18.99 CPU seconds** and **0.378 GiB** peak RSS.
 The native path missed all three. Both paths verify the same design and
-proof set. The previous [three-pair test](../../benchmarks/generators-atomics.json)
-used the same workers. Its medians were 15.103 s native, 40.458 s Scala
-and 14.306 s reuse. The
-[interleaved test](#matched-native-revision-check) compares versions
-on the same host in one session.
+proof set. The previous [three-pair test](../../benchmarks/generators-progress.json)
+used the same workers. Its medians were 12.010 s native, 38.479 s Scala
+and 11.755 s reuse. The new native median is 4.4% slower across the
+two sessions. The same-session comparison shows a 0.2% increase.
+The [interleaved test](#matched-native-revision-check) uses
+independent builds on one host.
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.176 s. Extraction took 0.059 s. The median product step took
-  11.711 s. These medians are independent and exclude worker startup.
+  step took 0.187 s. Extraction took 0.074 s. The median product step took
+  12.221 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -1000,7 +1042,7 @@ on the same host in one session.
   previous elaboration is an input to the next product.
 
 Archive compilation took 1.5% of median cold native time.
-Generator reuse took 30.5 times the entire 100× time budget.
+Generator reuse took 30.4 times the entire 100× time budget.
 The largest measured phase combines elaboration, lowering, verification
 and publication. Its timing alone cannot isolate the cost of Lean.
 The [translation and FIFO proof changes](../direct/README.md#typed-slices-and-batched-views)

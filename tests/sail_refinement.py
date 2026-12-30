@@ -157,6 +157,7 @@ def main():
     from sail_advance import advance_views
     from sail_atom_counter import atom_counter_views
     from sail_atom_stage import atom_stage_views
+    from sail_atomic_write import atomic_write_views
     from sail_atomics import MODULES as ATOMIC_MODULES
     from sail_atomics import certificates as atomic_certificates
     from sail_boom_fresh import fresh_views
@@ -170,6 +171,7 @@ def main():
     from sail_recovery import recovery_views
     from sail_retirement import retirement_views
     from sail_rob_reach import rob_reach_views
+    from sail_rocket_fair import rocket_fair_views
     from sail_rocket_fresh import rocket_fresh_views
     from sail_rocket_operands import operand_views
     from sail_rocket_refill import rocket_refill_views
@@ -185,6 +187,8 @@ def main():
     coupled_views(PRODUCT, OUT / "CoupledViews.lean")
     atom_counter_views(PRODUCT, OUT / "AtomCounterViews.lean")
     atom_stage_views(PRODUCT, OUT / "AtomStageViews.lean")
+    atomic_write_views(PRODUCT, OUT / "AtomicWriteViews.lean")
+    rocket_fair_views(PRODUCT, OUT / "RocketFairViews.lean")
 
     retire = OUT / "RetireViews.lean"
     retirement_views(PRODUCT, retire)
@@ -257,6 +261,13 @@ def main():
         "import AtomStage",
         "import ReservationRun",
         "import ReservationProgress",
+        "import ProbeFairTail",
+        "import RocketFairCache",
+        "import RocketFairWitness",
+        "import AtomicWritePath",
+        "import ParallelSail",
+        "import ParallelPublish",
+        "import ParallelExample",
         "import BoomRefillPath",
         "import RocketRefillSail",
         "import ClockSail",
@@ -1160,6 +1171,42 @@ def main():
         "program", "bytes", "amo", "lr", "sc", "opcode", "supported", "sign", "validReply",
         "shape", "replies", "gate", "opportunity", "space", "upstream", "offered", "probes", "retirement",
     ))
+    audit.extend("SailBridge.ProbeFair." + name for name in (
+        "stable", "fill", "draining", "stuck", "history", "ports", "starved", "writeback", "step",
+        "equal", "legal", "available", "bound", "empty", "issued", "visible", "shifted", "receive",
+        "earliest", "drain", "returned", "flow", "immediate", "unblock", "service", "retirement",
+        "waitingCount", "nextBeat", "collected", "complete", "parallel",
+    ))
+    audit.extend("SailBridge.AtomicWrite." + name for name in (
+        "commands", "matching", "sail", "same", "active", "oldData", "lanes", "event", "data",
+        "starts", "put", "bankStep", "captured", "physical", "advances", "page", "pending",
+    ))
+    audit.extend("SailBridge.RocketFair." + name for name in (
+        "emptyScore", "freeScore", "openings", "stationary", "retain", "silent", "missing",
+        "progress", "prefixCount", "completion", "executes", "matchBoom",
+    ))
+    audit.extend("SailBridge.RocketFair.ICache." + name for name in (
+        "valid", "data", "found", "install", "stays", "replyAt", "image", "resident", "service",
+        "profile", "fair", "executes",
+    ))
+    audit.extend("SailBridge.RocketFair.Delayed." + name for name in (
+        "stop", "fixed", "profile", "firstVisit", "numbered", "served", "fair", "executes",
+    ))
+    audit.extend("SailBridge.ReservationNet." + name for name in (
+        "eventShape",
+    ))
+    audit.extend("SailBridge.Parallel.Example." + name for name in ("together", "correct", "offset"))
+    audit.extend("SailBridge.Parallel.Chip." + name for name in (
+        "members", "distinct", "stamp", "bounded", "before", "rocketData", "rocketValid", "reply",
+        "data", "scResult",
+    ))
+    audit.extend("SailBridge.Parallel." + name for name in (
+        "copied", "advance", "start", "keep", "newest", "unique", "resident", "writer", "disjoint",
+        "skip", "separate", "intact", "renewed", "tracked", "scGuard", "unchanged", "changed",
+        "single", "commute", "lineage", "shape", "response", "ahead", "batch", "extend", "order",
+        "program", "bytes", "pairing", "stable", "predecessors", "source", "masked", "amo", "lr", "sc",
+        "narrow", "double", "unlane", "storeOp", "physical", "checked",
+    ))
     audit.extend("SailBridge.ExternalStall." + name for name in (
         "fixed", "connected", "blocked", "impossible", "rawValid", "silent",
     ))
@@ -1331,7 +1378,23 @@ def main():
             SAIL / "ReservationNet.lean",
             SAIL / "ReservationClocks.lean",
             SAIL / "ReservationRun.lean",
+            OUT / "AtomicWriteViews.lean",
+            SAIL / "AtomicWrite.lean",
+            SAIL / "AtomicWritePath.lean",
+            SAIL / "ParallelStage.lean",
+            SAIL / "ParallelGrant.lean",
+            SAIL / "ParallelReserve.lean",
+            SAIL / "ParallelMemory.lean",
+            SAIL / "ParallelOrder.lean",
+            SAIL / "ParallelSail.lean",
+            SAIL / "ParallelPublish.lean",
+            SAIL / "ParallelExample.lean",
             SAIL / "ReservationProgress.lean",
+            SAIL / "ProbeFairWB.lean",
+            SAIL / "ProbeFair.lean",
+            SAIL / "ProbeFairPath.lean",
+            SAIL / "ProbeFairSystem.lean",
+            SAIL / "ProbeFairTail.lean",
             SAIL / "WindowRTLWitness.lean",
             OUT / "QueueRTLViews.lean",
             SAIL / "QueueRTL.lean",
@@ -1350,6 +1413,10 @@ def main():
             SAIL / "RocketLive.lean",
             SAIL / "RocketProgress.lean",
             SAIL / "RocketReady.lean",
+            OUT / "RocketFairViews.lean",
+            SAIL / "RocketFair.lean",
+            SAIL / "RocketFairWitness.lean",
+            SAIL / "RocketFairCache.lean",
             OUT / "RocketFreshViews.lean",
             SAIL / "RocketFresh.lean",
             SAIL / "RocketFreshPath.lean",
@@ -1378,6 +1445,7 @@ def main():
         "allocator and frontend reachability, dirty publication, RVWMO witnesses and Sail RAM, "
         "coupled Rocket control, AMO and LR/SC global orders and DCache counter histories on four pairs, "
         "BOOM reservation ownership and prefix orders, Rocket stream and AXI service progress, "
+        "simultaneous BOOM/Rocket issue orders, AMO write paths and fair probe and fetch service, "
         "mixed integer and memory schedules, scalar Sail RAM effects, sparse retirement ranks, "
         "Sail decoding, sequence and loop refinement"
     )

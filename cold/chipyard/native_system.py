@@ -823,10 +823,10 @@ def _prove_fabric(inputs, lean, platform=None, translated=None):
             events.put((name, code))
 
         while todo or jobs or platform is not None or cache_job is not None:
-            # Tile translation and the independent platform check overlap
-            # these modules. Let already-running jobs finish, but leave
-            # room for the CIRCT graphs while the largest imports are live.
-            limit = max(1, workers - 1) if platform is not None or cache_job is not None else workers
+            # All workers can start on fabric obligations during tile
+            # elaboration. Reserve a slot once the tile snapshot arrives,
+            # while the platform proof and CIRCT imports are live.
+            limit = max(1, workers - 1) if cache_job is not None else workers
             for name in sorted(todo, key=lambda k: (priority.get(k, len(order)), k)):
                 if len(jobs) >= limit:
                     break

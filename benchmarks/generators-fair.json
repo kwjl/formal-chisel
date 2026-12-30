@@ -1,0 +1,264 @@
+{
+  "design": "64 Large BOOM v4 tiles on the native platform",
+  "sha256": "a9436f3c26b7555fe51f1ca8d39df9816fe8123d3945bfd310f820f3d053ce69",
+  "resources": {
+    "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "logical_cpus": 14,
+    "sample_interval_seconds": 0.02,
+    "method": "wait4 user + system CPU seconds of each worker and waited descendants. Peak RSS is the largest simultaneous sum over that worker's process group. Shared mappings may count repeatedly. Sampling can miss short peaks. RSS byte-seconds are estimated from consecutive samples. On Darwin also report the peak summed physical footprint.",
+    "runs": {
+      "native": [
+        {
+          "wall_seconds": 12.751063917006832,
+          "user_seconds": 73.637782,
+          "system_seconds": 11.491092,
+          "cpu_seconds": 85.128874,
+          "mean_cores": 6.676217337947675,
+          "peak_rss_bytes": 3287580672,
+          "rss_bytes_at_peak_by_executable": {
+            "lean": 1602813952,
+            "Python": 966033408,
+            "fc": 3145728,
+            "exiting": 715587584
+          },
+          "rss_byte_seconds": 27603204008.984234,
+          "samples": 457,
+          "peak_footprint_bytes": 1826967976
+        },
+        {
+          "wall_seconds": 12.53359674999956,
+          "user_seconds": 72.676953,
+          "system_seconds": 11.615382,
+          "cpu_seconds": 84.292335,
+          "mean_cores": 6.725310912847339,
+          "peak_rss_bytes": 3249831936,
+          "rss_bytes_at_peak_by_executable": {
+            "lean": 1977122816,
+            "cadical": 49119232,
+            "Python": 922943488,
+            "fc": 3129344,
+            "exiting": 297517056
+          },
+          "rss_byte_seconds": 27250512508.4516,
+          "samples": 454,
+          "peak_footprint_bytes": 1757417272
+        },
+        {
+          "wall_seconds": 12.181924375006929,
+          "user_seconds": 71.600179,
+          "system_seconds": 11.500966,
+          "cpu_seconds": 83.101145,
+          "mean_cores": 6.82167631663308,
+          "peak_rss_bytes": 3362766848,
+          "rss_bytes_at_peak_by_executable": {
+            "lean": 2079555584,
+            "Python": 971849728,
+            "fc": 3129344,
+            "exiting": 308232192
+          },
+          "rss_byte_seconds": 26763436787.58966,
+          "samples": 437,
+          "peak_footprint_bytes": 1814171880
+        }
+      ],
+      "scala": [
+        {
+          "wall_seconds": 39.41582762499456,
+          "user_seconds": 173.953023,
+          "system_seconds": 15.09696,
+          "cpu_seconds": 189.049983,
+          "mean_cores": 4.796296168093618,
+          "peak_rss_bytes": 4054925312,
+          "rss_bytes_at_peak_by_executable": {
+            "java": 3969236992,
+            "Python": 85688320
+          },
+          "rss_byte_seconds": 72180924323.59004,
+          "samples": 1417,
+          "peak_footprint_bytes": 4011217888
+        },
+        {
+          "wall_seconds": 39.76140074999421,
+          "user_seconds": 175.868696,
+          "system_seconds": 14.847613,
+          "cpu_seconds": 190.716309,
+          "mean_cores": 4.796518870126269,
+          "peak_rss_bytes": 4146348032,
+          "rss_bytes_at_peak_by_executable": {
+            "java": 4052697088,
+            "Python": 93650944
+          },
+          "rss_byte_seconds": 73308125356.44957,
+          "samples": 1432,
+          "peak_footprint_bytes": 4102657016
+        },
+        {
+          "wall_seconds": 39.244609083019895,
+          "user_seconds": 175.469565,
+          "system_seconds": 14.463241,
+          "cpu_seconds": 189.932806,
+          "mean_cores": 4.839717108615025,
+          "peak_rss_bytes": 3253174272,
+          "rss_bytes_at_peak_by_executable": {
+            "lean": 2394062848,
+            "check-sv": 744849408,
+            "Python": 114262016
+          },
+          "rss_byte_seconds": 71971237253.12589,
+          "samples": 1403,
+          "peak_footprint_bytes": 3195834736
+        }
+      ],
+      "reuse": [
+        {
+          "wall_seconds": 11.925491374975536,
+          "user_seconds": 71.262895,
+          "system_seconds": 11.039035,
+          "cpu_seconds": 82.30193,
+          "mean_cores": 6.90134497708853,
+          "peak_rss_bytes": 3367157760,
+          "rss_bytes_at_peak_by_executable": {
+            "lean": 2417557504,
+            "Python": 946470912,
+            "fc": 3129344
+          },
+          "rss_byte_seconds": 26386410637.78939,
+          "samples": 430,
+          "peak_footprint_bytes": 1806635384
+        },
+        {
+          "wall_seconds": 12.722075749974465,
+          "user_seconds": 76.258134,
+          "system_seconds": 11.711835,
+          "cpu_seconds": 87.96996899999999,
+          "mean_cores": 6.914749662622985,
+          "peak_rss_bytes": 3329392640,
+          "rss_bytes_at_peak_by_executable": {
+            "lean": 2314797056,
+            "Python": 963313664,
+            "fc": 3129344,
+            "exiting": 48152576
+          },
+          "rss_byte_seconds": 28570854206.00112,
+          "samples": 462,
+          "peak_footprint_bytes": 1841074264
+        },
+        {
+          "wall_seconds": 11.964831958001014,
+          "user_seconds": 71.276169,
+          "system_seconds": 11.201862,
+          "cpu_seconds": 82.478031,
+          "mean_cores": 6.89337144804997,
+          "peak_rss_bytes": 3346219008,
+          "rss_bytes_at_peak_by_executable": {
+            "cadical": 47120384,
+            "lean": 2057043968,
+            "Python": 933330944,
+            "fc": 3129344,
+            "exiting": 305594368
+          },
+          "rss_byte_seconds": 26460178107.386227,
+          "samples": 434,
+          "peak_footprint_bytes": 1805717928
+        }
+      ]
+    },
+    "medians": {
+      "native": {
+        "wall_seconds": 12.53359674999956,
+        "user_seconds": 72.676953,
+        "system_seconds": 11.500966,
+        "cpu_seconds": 84.292335,
+        "mean_cores": 6.725310912847339,
+        "peak_rss_bytes": 3287580672,
+        "rss_byte_seconds": 27250512508.4516,
+        "peak_footprint_bytes": 1814171880
+      },
+      "scala": {
+        "wall_seconds": 39.41582762499456,
+        "user_seconds": 175.469565,
+        "system_seconds": 14.847613,
+        "cpu_seconds": 189.932806,
+        "mean_cores": 4.796518870126269,
+        "peak_rss_bytes": 4054925312,
+        "rss_byte_seconds": 72180924323.59004,
+        "peak_footprint_bytes": 4011217888
+      },
+      "reuse": {
+        "wall_seconds": 11.964831958001014,
+        "user_seconds": 71.276169,
+        "system_seconds": 11.201862,
+        "cpu_seconds": 82.478031,
+        "mean_cores": 6.90134497708853,
+        "peak_rss_bytes": 3346219008,
+        "rss_byte_seconds": 26460178107.386227,
+        "peak_footprint_bytes": 1806635384
+      }
+    },
+    "goals": {
+      "wall_seconds": {
+        "target_factor": 100,
+        "target_max": 0.39415827624994565,
+        "scala_over_native": 3.14481376824222,
+        "met": false
+      },
+      "cpu_seconds": {
+        "target_factor": 10,
+        "target_max": 18.9932806,
+        "scala_over_native": 2.253263075462318,
+        "met": false
+      },
+      "peak_rss_bytes": {
+        "target_factor": 10,
+        "target_max": 405492531.2,
+        "scala_over_native": 1.23340709067169,
+        "met": false
+      }
+    },
+    "lean_module_workers": 8,
+    "lean_num_threads": "1",
+    "lean_modules": true
+  },
+  "seconds": {
+    "native": [
+      12.751063917006832,
+      12.53359674999956,
+      12.181924375006929
+    ],
+    "scala": [
+      39.41582762499456,
+      39.76140074999421,
+      39.244609083019895
+    ],
+    "reuse": [
+      11.925491374975536,
+      12.722075749974465,
+      11.964831958001014
+    ]
+  },
+  "median_seconds": {
+    "native": 12.53359674999956,
+    "scala": 39.41582762499456,
+    "reuse": 11.964831958001014
+  },
+  "speedup": 3.14481376824222,
+  "target_seconds_100x": 0.39415827624994565,
+  "median_phase_seconds": {
+    "native": {
+      "prepare": 0.0738779160019476,
+      "compile_generator": 0.18736312497640029,
+      "elaborate_lower_verify_publish": 12.221453958016355
+    },
+    "scala": {
+      "prepare": 24.78347575000953,
+      "generate_lower_verify": 14.601425250002649,
+      "publish": 0.010209667001618072
+    },
+    "reuse": {
+      "elaborate_lower_verify_publish": 11.903095374989789
+    }
+  },
+  "generator_sha256": "5e8c17c0d3c1637fa7939a022858e95dfdaba0e591a85999b98ccea78c6676f1",
+  "spec": "examples/products/boom64.yaml",
+  "scope": "Native includes source extraction, fc compile-generator and fc elaborate. Scala recompiles and elaborates the tile on the same native platform. Reuse runs fc elaborate against the first archive separately after each pair. All include linked import, fresh platform and RTL Lean checks and publication. Installed compilers excluded."
+}

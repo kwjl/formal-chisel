@@ -1,4 +1,4 @@
-import Std
+import Std.Tactic.BVDecide
 
 /-! A single hart's ordered, nontrapping RVFI observations.
     Natural addressing: byte zero is the byte at addr. Inactive fields

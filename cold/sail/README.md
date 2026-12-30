@@ -32,6 +32,14 @@ exclusion and a prefix order under local service rules. The
 [Rocket progress proof](RocketProgress.md) bounds retirement for a
 serviced integer region. The [AXI proof](ExternalProgress.md) gives
 both a fair-service result and a concrete indefinite wait.
+
+The [parallel order](Parallel.md) includes simultaneous BOOM and Rocket
+S2 events, derives byte exclusion and uses the [masked update
+proofs](AtomicWrite.md). [Fair instruction supply](RocketFair.md)
+allows unbounded finite stalls in the coupled Rocket profile.
+[BOOM probe service](ProbeFair.md) derives recurring prober availability
+and delivery of the C head and tail beats under resource and channel
+fairness.
 Unrestricted RTL reachability, full ISA
 coverage and general RVWMO refinement remain open.
 

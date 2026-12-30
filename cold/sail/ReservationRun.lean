@@ -132,12 +132,14 @@ theorem delivered {n e} (take : sampleAt bus n = some e) (rd : AtomOrder.reads e
   rw [if_neg store]
   exact extract p _ aligned sc
 
-theorem shape {n e} (take : sampleAt bus n = some e) : AtomOrder.well e = true := by
-  have fmt := svc.fields n e take
-  have data := delivered bus svc take
-  obtain ⟨t,_,rfl⟩ := Option.map_eq_some_iff.mp take
-  let p := bus.i n t.hart
-  let r := observe boom (q n) (bus.i n) t
+omit svc in
+theorem eventShape (b : Tiles) (state : File) (i : Inputs) (t : Ticket)
+    (fmt : format (i t.hart))
+    (data : AtomOrder.reads (observe b state i t) = true →
+      (observe b state i t).result = word (i t.hart)) :
+    AtomOrder.well (observe b state i t) = true := by
+  let p := i t.hart
+  let r := observe b state i t
   change format p at fmt
   change AtomOrder.reads r = true → r.result = word p at data
   change AtomOrder.well r = true
@@ -162,6 +164,12 @@ theorem shape {n e} (take : sampleAt bus n = some e) : AtomOrder.well e = true :
     have good := sign p fmt a b c
     simp only [AtomOrder.well,k,Bool.and_eq_true,data (by simp [AtomOrder.reads,k])]
     exact ⟨good,ok⟩
+
+theorem shape {n e} (take : sampleAt bus n = some e) : AtomOrder.well e = true := by
+  have fmt := svc.fields n e take
+  have data := delivered bus svc take
+  obtain ⟨t,_,rfl⟩ := Option.map_eq_some_iff.mp take
+  exact eventShape boom (q n) (bus.i n) t fmt data
 
 omit svc in
 theorem replies {n e} (take : sampleAt bus n = some e) (needed : e.kind ≠ .store) :

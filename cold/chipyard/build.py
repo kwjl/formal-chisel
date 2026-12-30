@@ -90,13 +90,19 @@ def lean(out, filename, code, *, module=False, export=True):
     path = out / filename
     path.write_text(code)
     command = [lean, "-DwarningAsError=true"]
+    if modern:
+        # None of the circuit proofs recurse on generated records. Avoid
+        # deriving structural sizes and their equation lemmas for those
+        # (often very wide) records. Keep constructor equality and all
+        # bit-vector certificate checks.
+        command.extend(["-DgenSizeOf=false", "-DgenSizeOfSpec=false"])
     # Control theorem scheduling within one Lean process independently of
     # the number of proof modules running at once.
     elab_async = os.getenv("FC_LEAN_ELAB_ASYNC", "auto")
     if elab_async not in ("auto", "true", "false"):
         raise ValueError("FC_LEAN_ELAB_ASYNC must be auto, true or false")
     if elab_async == "auto" and module and os.getenv("FC_LEAN_JOBS", "9") != "1":
-        elab_async = "true" if filename in _ASYNC_MODULES else "false"
+        elab_async = "true" if not modern and filename in _ASYNC_MODULES else "false"
     if elab_async != "auto":
         command.append("-DElab.async=" + elab_async)
     env = dict(os.environ, LEAN_ABORT_ON_PANIC="1") if modern else None
