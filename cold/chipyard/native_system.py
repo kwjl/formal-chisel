@@ -792,6 +792,15 @@ def _prove_fabric(inputs, lean, platform=None, translated=None):
         todo, done, jobs = set(proofs), set(), {}
         events = SimpleQueue()
         cache_job = None
+        imports = {}
+
+        def dependencies(name):
+            if name not in imports:
+                imports[name] = {dep + ".lean" for dep in re.findall(r"^import (\w+)", proofs[name], re.MULTILINE)
+                                 if dep != "Std"}
+            return imports[name]
+
+        required_objects = None
         expected = cache_proofs(json.loads(inputs["fabric.json"])["tiles"])
         if platform is not None:
             platform.add_done_callback(events.put)
@@ -821,9 +830,13 @@ def _prove_fabric(inputs, lean, platform=None, translated=None):
             for name in sorted(todo, key=lambda k: (priority.get(k, len(order)), k)):
                 if len(jobs) >= limit:
                     break
-                deps = re.findall(r"^import (\w+)", proofs[name], re.M)
-                if all(dep == "Std" or dep + ".lean" in done for dep in deps):
-                    job = pool.submit(lean, folder, name, proofs[name], module=True)
+                if dependencies(name) <= done:
+                    # Keep every possible import until the final projection
+                    # arrives. After that, leaves only need kernel checking.
+                    if required_objects is None and platform is None and cache_job is None:
+                        required_objects = set().union(*(dependencies(k) for k in proofs))
+                    export = required_objects is None or name in required_objects
+                    job = pool.submit(lean, folder, name, proofs[name], module=True, export=export)
                     jobs[job] = name
                     job.add_done_callback(events.put)
                     todo.remove(name)

@@ -153,10 +153,14 @@ def main():
     integer_views(PRODUCT, faults, faults=True)
     reject_bad_stage(PRODUCT)
     from sail_advance import advance_views
+    from sail_atom_counter import atom_counter_views
+    from sail_atomics import MODULES as ATOMIC_MODULES
+    from sail_atomics import certificates as atomic_certificates
     from sail_boom_fresh import fresh_views
     from sail_boom_refill import refill_modules
     from sail_boom_views import boom_views
     from sail_connected import connected_views
+    from sail_coupled import coupled_views
     from sail_mem_hw import mem_views
     from sail_pipe_rtl import pipe_views
     from sail_queue_rtl import queue_views
@@ -176,6 +180,8 @@ def main():
     rocket_refill_views(PRODUCT, OUT / "RocketRefillViews.lean")
     connected_views(PRODUCT, OUT / "ConnectedViews.lean")
     advance_views(PRODUCT, OUT / "AdvanceViews.lean")
+    coupled_views(PRODUCT, OUT / "CoupledViews.lean")
+    atom_counter_views(PRODUCT, OUT / "AtomCounterViews.lean")
 
     retire = OUT / "RetireViews.lean"
     retirement_views(PRODUCT, retire)
@@ -233,6 +239,13 @@ def main():
         "import ProvenanceWitness",
         "import PublishBus",
         "import RVWMODecode",
+        "import CoupledWitness",
+        "import AtomStateful",
+        "import AtomExamples",
+        "import SailAtomRoute",
+        "import AtomAgreement",
+        "import AtomScheduleWitness",
+        "import AtomScheduleSail",
         "import Concurrent",
         "import Competing",
         "import ExternalWrite",
@@ -1122,6 +1135,14 @@ def main():
         "SailBridge.InFlight.Interleave.Example.rocket",
         "SailBridge.MemHW.crossedBase",
     ]
+    atomic_certificates(OUT / "regression", lines, audit)
+    audit.extend("SailBridge.Coupled." + name for name in (
+        "noReplay", "preserve", "fault", "fanout", "indices", "independent",
+        "stateHW", "drives", "stages", "clocked", "front", "actual",
+        "attached", "initial", "presented", "stays", "advance", "reachable",
+        "operands", "boundary", "refines", "agrees", "Witness.environment", "Witness.schedule",
+        "Witness.result",
+    ))
     # Lean resolves every name. Traverse shared dependencies only once
     # and reject unfinished declarations even in imported libraries.
     lines.append("set_option maxHeartbeats 50000000 in")
@@ -1255,6 +1276,18 @@ def main():
             SAIL / "RVWMOISA.lean",
             SAIL / "RVWMODecode.lean",
             SAIL / "Joint.lean",
+            OUT / "CoupledViews.lean",
+            SAIL / "CoupledControl.lean",
+            SAIL / "Coupled.lean",
+            SAIL / "CoupledSail.lean",
+            SAIL / "CoupledWitness.lean",
+            *(SAIL / (name + ".lean") for name in ATOMIC_MODULES),
+            OUT / "AtomCounterViews.lean",
+            SAIL / "AtomCounter.lean",
+            SAIL / "AtomAgreement.lean",
+            SAIL / "AtomSchedule.lean",
+            SAIL / "AtomScheduleWitness.lean",
+            SAIL / "AtomScheduleSail.lean",
             SAIL / "WindowRTLWitness.lean",
             OUT / "QueueRTLViews.lean",
             SAIL / "QueueRTL.lean",
@@ -1296,6 +1329,7 @@ def main():
         "clock-stream issue histories, dirty refill and installation beats, "
         "tag lifetimes and cancellation, Rocket redirect wiring, AXI memory and concurrent handoffs, "
         "allocator and frontend reachability, dirty publication, RVWMO witnesses and Sail RAM, "
+        "coupled Rocket control, AMO and LR/SC global orders and DCache counter histories on four pairs, "
         "mixed integer and memory schedules, scalar Sail RAM effects, sparse retirement ranks, "
         "Sail decoding, sequence and loop refinement"
     )

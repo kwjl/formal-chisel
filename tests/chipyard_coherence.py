@@ -32,6 +32,8 @@ def handoff(out, bus, bounds, bench="chipyard_coherence_boot.sv", *, assets=None
     bus["transactions"] = 8
     (out / "tiles.svh").write_text(system.coherent(out, bus, bounds, assets or system.HERE))
     monitor = ["-DPAIR_RVFI", "-I", ROOT / "cold/rvfi", ROOT / "formal/RVFIOrder.sv"] if record else []
+    if record:
+        monitor[:0] = [f"-DHART{i}_ROCKET" for i, tile in enumerate(bus["tiles"]) if tile == "rocket"]
     subprocess.run(["iverilog", "-g2012", "-s", "test", "-DRANDOMIZE_REG_INIT",
                     "-DRANDOMIZE_MEM_INIT", "-DRANDOM=32'h0", "-o", "pair", *monitor,
                     *(system.TILE_NAMES[k] + ".sv" for k in bounds), "NativeFabric.sv",

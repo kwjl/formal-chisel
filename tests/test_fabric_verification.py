@@ -58,8 +58,29 @@ class VerificationTest(unittest.TestCase):
             self.addCleanup(target.stop)
 
     @staticmethod
-    def lean(out, name, code, *, module=False):
+    def lean(out, name, code, *, module=False, export=True):
         (out / name).write_text(code)
+
+    def test_export_only_imported_modules(self):
+        # Every leaf is checked. Omit the object only when nothing imports it.
+        cases = {name: "import Std" for name in system.FABRIC_PROOFS}
+        cases["Network.lean"] = "import Slot\nimport Directory\n"
+        cases["AXILive.lean"] = "import Memory\n"
+        cases["GrantOrder.lean"] = "import Network\n"
+        seen = {}
+
+        def check(out, name, code, *, module=False, export=True):
+            self.assertTrue(module)
+            seen[name] = export
+            self.lean(out, name, code, module=module)
+
+        inputs = system._fabric_inputs(system.HERE, ["boom"], 8, {})
+        with patch("fabric_proof.certificates", return_value=cases):
+            result = system._prove_fabric(inputs, check)
+        self.assertEqual(seen.keys(), cases.keys())
+        self.assertEqual({name for name, keep in seen.items() if keep},
+                         {"Slot.lean", "Directory.lean", "Memory.lean", "Network.lean"})
+        self.assertEqual(result, {name: code.encode() for name, code in cases.items()})
 
     def test_fresh_checks(self):
         system.verified_build(self.out, "mixed", 2, {}, self.lean)
@@ -159,7 +180,7 @@ class VerificationTest(unittest.TestCase):
         started = Event()
         calls = []
 
-        def check(out, name, code, *, module=False):
+        def check(out, name, code, *, module=False, export=True):
             if name == "Permission.lean":
                 calls.append(code)
                 started.set()
@@ -195,7 +216,7 @@ class VerificationTest(unittest.TestCase):
             self.assertTrue(released.is_set())
             linked.set()
 
-        def check(out, name, code, *, module=False):
+        def check(out, name, code, *, module=False, export=True):
             if name == "LoadGrant.lean":
                 self.assertTrue(linked.wait(5), "linked import waited for all proofs")
             self.lean(out, name, code)
@@ -227,8 +248,9 @@ class VerificationTest(unittest.TestCase):
         finished = Event()
         calls = []
 
-        def check(out, name, code, *, module=False):
+        def check(out, name, code, *, module=False, export=True):
             if name in ("Buffers.lean", "BufferGraph.lean"):
+                self.assertTrue(export, "a later projection can still add consumers")
                 calls.append(name)
                 if name == "BufferGraph.lean":
                     finished.set()
@@ -240,6 +262,7 @@ class VerificationTest(unittest.TestCase):
             for name in ("BufferGraph.lean", "Buffers.lean"):
                 extracted(name, result[name])
             self.assertTrue(finished.wait(5), "dependent proof stalled behind extraction")
+            result["LoadGrant.lean"] = "import BufferGraph"
             return result
 
         with patch("fabric_proof.cache_certificates", cache), patch.dict(system.os.environ, FC_LEAN_JOBS="1"):
@@ -261,7 +284,7 @@ class VerificationTest(unittest.TestCase):
                 system.verified_build(self.out, "mixed", 2, {}, self.lean)
 
     def test_failing_obligation(self):
-        def reject(out, name, code, *, module=False):
+        def reject(out, name, code, *, module=False, export=True):
             if name == "Monitor.lean":
                 raise RuntimeError("invalid monitor")
             self.lean(out, name, code)

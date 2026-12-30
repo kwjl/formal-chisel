@@ -6,6 +6,10 @@ command RAM. Both harts update two conflicting lines. Lean checks a
 single global order for all 42 ordinary memory operations observed
 before the test stops. A store can retire before another hart can see it.
 
+For the extension to AMOs and LR/SC see the [global atomic
+order](AtomOrder.md). It checks four additional executions, including
+both mixed BOOM and Rocket arrangements.
+
 For example, hart 1 retires a store of 6 at clock 624. Hart 0 reads 5
 nine times between clocks 651 and 683. The next primary-line dirty
 transfer from hart 1 begins at clock 743. Sorting by retirement clock

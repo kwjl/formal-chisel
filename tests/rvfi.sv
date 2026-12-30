@@ -48,11 +48,11 @@ module test;
     end
   end
   `include "retire.svh"
+  `define RVFI_TILE tile_0
   `ifdef BOOM
-    `define RVFI_TILE tile_0
     `include "boom.svh"
-    `undef RVFI_TILE
   `else
     `include "rocket.svh"
   `endif
+  `undef RVFI_TILE
 endmodule

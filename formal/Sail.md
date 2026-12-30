@@ -28,12 +28,26 @@ Retirement time alone fails to explain the data.
 The entire two-hart run is counted separately from the 814
 single-hart ISA steps.
 
+Four further [two-hart simulations](../cold/sail/AtomTrace.md) pair BOOM
+and Rocket in all combinations. They add 410 retirements, including
+165 memory instructions and four failed SC attempts. Lean constructs a
+[global order](../cold/sail/AtomOrder.md) for each pair and proves the
+byte sources, indivisible AMO updates and matching LR for each successful
+SC. These checks use the generated Lean model for the memory instructions.
+They use a separate predictor for arithmetic, control flow and hart IDs.
+The finite witnesses do not extend the count of full-program Sail replays.
+
 The following symbolic results quantify over histories of the indicated
 parts of the translated RTL. The last column identifies the missing link
 to arbitrary execution of the whole tile.
 
 | Result | What Lean derives | What remains open |
 | --- | --- | --- |
+| [Coupled Rocket pipeline](../cold/sail/Coupled.md) | The translated frontend, decode, execution and redirect loop refines the 28-operation program at every finite prefix. | Core reset, supported I-cache image, side controls and absence of conflicting writes. |
+| [Atomic actions](../cold/sail/SailAtom.md) | Sail executes nine AMOs at both widths, LR and SC under explicit port conditions. The three observed atomic words pass the generated decoder. A parameterized match hook uses the history at each SC. | Whole-core register and permission invariants, arbitrary translation and fault behavior. |
+| [Reservations](../cold/sail/AtomTrace.md) | On accepted pin histories every successful SC has a live same-line LR within the counter lifetime. In four simulations the global reservation and hardware decision agree at both SC instructions. | Observation mapping for arbitrary schedules, all conflicting probes and progress. |
+| [Controller induction](../cold/sail/AtomSchedule.lean) | Any finite serialized schedule satisfying the controller and permission links yields an order with valid byte sources and paired SC successes. The [Sail action](../cold/sail/AtomScheduleSail.lean) uses the translated counter and line test. | Obtaining that serialization, permission and response contract and LR/SC mapping from the implementation. |
+| [Atomic order](../cold/sail/AtomOrder.md) | For validated histories each AMO reads and updates one position. Successful SC pairs with a matching LR without intervening writes to the reserved bytes. Failed SC consumes the reservation without changing memory. | Existence of orders for all RTL executions, general preserved program order, devices and external writers. |
 | [BOOM issue and retirement](../cold/sail/Whole.md) | A reset-based stream through three issue banks and five physical writes determines completion sources and prevents retiring a dispatch twice. The guarded integer history executes Sail. | Dispatch to issue wiring, operand forwarding and fetch. |
 | [BOOM allocator](../cold/sail/Provenance.md) | Three lanes, delayed returns and 16 branch masks imply tag exclusion and grant bounds. Reissued tags have an intervening return. | Correct map connections, no spurious frees, issue and operand conditions. |
 | [Rocket instruction delivery](../cold/sail/Advance.md) | Redirects, retries, backpressure, the fetch queue and IBuf preserve the next PC and deliver the uncompressed instruction. | I-cache contents and response contract, projected signal connections, decode and pipeline side conditions. |
@@ -78,8 +92,8 @@ zstd and about 3 GiB for the separate Lean 4.29 environment.
 
 | Command | What it runs |
 | --- | --- |
-| `make verify-rvfi` | Compile one `ChipyardSystem` archive. Elaborate and simulate one Large BOOM v4 and one Big Rocket independently. Run the native Sail model and project Lean on each ISA trace. Record a two-hart BOOM handoff. Inject two RTL faults and exercise 21 input failures. |
-| `make verify-sail` | Run the above, elaborate [mixed.yaml](../examples/products/mixed.yaml) from the same archive, compare the simulation and product ALUs in Lean, compose the ten witnesses with the generated model and check the two-hart memory order and Sail actions. |
+| `make verify-rvfi` | Compile one `ChipyardSystem` archive. Elaborate and simulate one Large BOOM v4 and one Big Rocket independently. Run the native Sail model and project Lean on each ISA trace. Record a two-hart BOOM handoff and four atomic handoffs. Inject two RTL faults and exercise 21 input failures. |
+| `make verify-sail` | Run the above, elaborate [mixed.yaml](../examples/products/mixed.yaml) from the same archive, compare the simulation and product ALUs in Lean, compose the ten witnesses with the generated model and check the ordinary and atomic two-hart orders, DCache reservations and Sail actions. |
 | `make verify-fabric-proofs` | Exercise the native graph translator, including rejected graphs, and mutate the manager, shared cache and interconnect. |
 | `make verify-private-cache` | Generate the 64-hart BOOM product and run the private-cache RTL mutation tests. |
 
@@ -137,8 +151,10 @@ RVFI. It omits source register values, next PC, privilege, trap and
 interrupt reporting. The checker rejects exceptions, unknown observations,
 compressed instructions, loads to x0 in the RTL taps, unaligned transfers
 and unsupported opcode classes. It targets ordinary integer operations,
-branches, jumps and scalar memory in machine mode. Floating-point, vector,
-AMO, LR/SC and system instructions need separate observers and semantics.
+branches, jumps and scalar memory in machine mode. The [two-hart tap](../cold/rvfi/pair.svh) separately handles the atomic
+test image, including AMOADD.D, LR.D, SC.D, fences and the hart ID read.
+Floating-point, vector and general system instructions remain outside
+these observers.
 
 * [Large BOOM v4](../cold/rvfi/boom.svh) has a tied-off trace bus in
   this configuration. The tap saves dispatch PC, instruction and LSQ
@@ -162,7 +178,7 @@ with one another and with their respective Sail executions.
 agreement from the two replay proofs at any common retirement count.
 It requires both logs to pass their own ISA checks, with ordinary
 memory routing for the shared Sail state. The combined regression audits
-663 declarations for unfinished proofs. This still relies on the Sail
+817 declarations for unfinished proofs. This still relies on the Sail
 platform declarations, native evaluation and bit-vector certificates
 reported by the audit.
 

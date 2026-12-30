@@ -59,7 +59,7 @@ _ASYNC_MODULES = frozenset(name + ".lean" for name in (
 ))
 
 
-def lean(out, filename, code, *, module=False):
+def lean(out, filename, code, *, module=False, export=True):
     binary = ROOT / ".tools/lean/bin/lean"
     lean = os.getenv("LEAN") or (str(binary) if binary.exists() else "lean")
     path = out / filename
@@ -82,7 +82,9 @@ def lean(out, filename, code, *, module=False):
         # Closed subterms of SAT certificates are single-use. Avoid emitting
         # helper declarations for each one. Keep kernel and tactic checks on.
         command.append("-Dcompiler.extract_closed=false")
-        command.extend(["--root=" + str(out.resolve()), "-o", path.with_suffix(".olean")])
+        command.append("--root=" + str(out.resolve()))
+        if export:
+            command.extend(["-o", path.with_suffix(".olean")])
     subprocess.run([*command, path], cwd=ROOT, check=True, env=env)
 
 

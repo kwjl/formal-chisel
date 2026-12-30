@@ -66,6 +66,15 @@ class ColdMatrixTest(unittest.TestCase):
                 matrix.lean(Path(tmp), "Proof.lean", "import Std")
             self.assertEqual(run.call_count, 2)
 
+    def test_leaf_checked_without_object(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run") as run:
+            matrix.lean(Path(tmp), "Leaf.lean", "import Std", module=True, export=False)
+            args = run.call_args.args[0]
+            self.assertNotIn("-o", args)
+            self.assertIn("-DwarningAsError=true", args)
+            self.assertEqual(args[-1], Path(tmp) / "Leaf.lean")
+            self.assertTrue(run.call_args.kwargs["check"])
+
     def test_parallel_proof_schedule(self):
         with (tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run") as run,
               patch.dict(os.environ, FC_LEAN_JOBS="8")):

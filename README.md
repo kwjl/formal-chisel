@@ -106,6 +106,16 @@ the Sail decoder and LW or SW action under register and routing
 assumptions. The last alias store has no matching C transfer before
 the test ends.
 
+Four [atomic handoffs](cold/sail/AtomTrace.md) cover both homogeneous
+and both mixed BOOM and Rocket pairs. Lean checks a [global memory
+order](cold/sail/AtomOrder.md) for each run, including AMOADD.D, LR.D
+and both SC.D outcomes. The [parameterized Sail dispatcher](cold/sail/SailAtom.md)
+takes the reservation from the preceding history. The proof also checks
+the decisions against 4,284 private cache samples. These are finite
+witnesses for the test program. A separate [Rocket induction](cold/sail/Coupled.md)
+connects fetch, operands, execution and redirect feedback for arbitrary
+finite prefixes under the integer pipeline assumptions.
+
 Lean [reconstructs 814 retirements](cold/sail/ClockReplay.md) from 3,573
 sampled clocks across ten single-hart simulations. It checks BOOM ROB
 validity, busy bits, head and tail pointers, Rocket pipeline registers
@@ -175,7 +185,7 @@ and AXI bridge references.
 ### Cold builds on 64 Large BOOM v4 harts
 
 Run `FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators` for the
-[three-pair comparison](benchmarks/generators-rvwmo.json) on the
+[three-pair comparison](benchmarks/generators-atomics.json) on the
 [same 64-hart spec](examples/products/boom64.yaml). The cold paths
 compile their generators afresh. Scala Chisel generates the CPU tile.
 Both paths use the same native fabric, direct CIRCT backend, linked
@@ -185,22 +195,23 @@ system file cache stays warm. All nine verified products matched.
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 16.405 | 43.358 | 15.989 | 2.643× |
-| CPU seconds | 128.01 | 233.49 | 126.23 | 1.824× |
-| Peak RSS in GiB | 3.538 | 3.773 | 3.544 | 1.067× |
+| Wall seconds | 15.103 | 40.458 | 14.306 | 2.679× |
+| CPU seconds | 117.45 | 218.65 | 115.41 | 1.862× |
+| Mean busy cores | 7.78 | 5.40 | 7.92 | — |
+| Peak RSS in GiB | 3.510 | 3.926 | 3.509 | 1.118× |
 
 The verified build misses the 100× wall and 10× CPU and memory targets.
 Peak RSS sums the sampled process group and may count shared pages more
-than once. The median native archive compilation took 0.183 s.
+than once. The median native archive compilation took 0.170 s.
 Reuse still elaborates, lowers, links and verifies a new product.
 See [timing and memory accounting](cold/chipyard/GENERATORS.md#verified-generation-and-archive-reuse).
 
-The [previous session](benchmarks/generators-lifetime.json) measured
-15.579 s cold native. In a [separate interleaved comparison](benchmarks/native-revision-rvwmo.json)
-of two builds per revision, the median moved from 15.583 s at
-`73de4f3` to 15.412 s with eleven more proof-only views.
-The ranges overlap. The [isolated measurement](benchmarks/proof-views-rvwmo.json)
-found a 2.93% CPU reduction in six Lean modules.
+The [previous session](benchmarks/generators-rvwmo.json) measured
+16.405 s cold native. In a [separate interleaved comparison](benchmarks/native-revision-atomics.json)
+of two builds per revision, the median moved from 14.961 s at
+`1c586b0` to 14.968 s after suppressing unused Lean object files.
+The time ranges overlap. In a separate [instrumented archive reuse](benchmarks/lean-cpu-atomics.json)
+the 67 Lean processes used 93.31 of 113.48 CPU seconds (82.2%).
 
 ## Chipyard CPUs and integrated systems
 

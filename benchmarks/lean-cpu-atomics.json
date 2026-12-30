@@ -1,0 +1,415 @@
+{
+  "scope": "One instrumented BOOM64 elaboration with the existing archive. CPU attribution only. Concurrent host load and process launch overhead. Separate from matched cold runs.",
+  "generator_sha256": "5e8c17c0d3c1637fa7939a022858e95dfdaba0e591a85999b98ccea78c6676f1",
+  "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "lean_module_workers": 8,
+  "lean_num_threads": 1,
+  "total_cpu_seconds": 113.484744,
+  "lean_cpu_seconds": 93.311463,
+  "modules": [
+    {
+      "module": "Memory",
+      "cpu_seconds": 3.5093,
+      "max_rss_bytes": 443924480,
+      "exported": true
+    },
+    {
+      "module": "Replay",
+      "cpu_seconds": 3.428779,
+      "max_rss_bytes": 388661248,
+      "exported": true
+    },
+    {
+      "module": "Permission",
+      "cpu_seconds": 3.268218,
+      "max_rss_bytes": 386351104,
+      "exported": true
+    },
+    {
+      "module": "Match",
+      "cpu_seconds": 2.9867,
+      "max_rss_bytes": 423837696,
+      "exported": true
+    },
+    {
+      "module": "LoadMiss",
+      "cpu_seconds": 2.963254,
+      "max_rss_bytes": 456884224,
+      "exported": true
+    },
+    {
+      "module": "MemoryRTL",
+      "cpu_seconds": 2.897399,
+      "max_rss_bytes": 380796928,
+      "exported": false
+    },
+    {
+      "module": "ReplyBits",
+      "cpu_seconds": 2.653348,
+      "max_rss_bytes": 358875136,
+      "exported": true
+    },
+    {
+      "module": "Ports",
+      "cpu_seconds": 2.553244,
+      "max_rss_bytes": 376307712,
+      "exported": true
+    },
+    {
+      "module": "Directory",
+      "cpu_seconds": 2.508849,
+      "max_rss_bytes": 384712704,
+      "exported": true
+    },
+    {
+      "module": "LoadLSU",
+      "cpu_seconds": 2.469367,
+      "max_rss_bytes": 442580992,
+      "exported": true
+    },
+    {
+      "module": "HazardBits",
+      "cpu_seconds": 2.405896,
+      "max_rss_bytes": 369672192,
+      "exported": true
+    },
+    {
+      "module": "AXILive",
+      "cpu_seconds": 2.392234,
+      "max_rss_bytes": 392806400,
+      "exported": true
+    },
+    {
+      "module": "Atomic",
+      "cpu_seconds": 2.077869,
+      "max_rss_bytes": 402079744,
+      "exported": true
+    },
+    {
+      "module": "Refill",
+      "cpu_seconds": 2.055156,
+      "max_rss_bytes": 377847808,
+      "exported": true
+    },
+    {
+      "module": "Network",
+      "cpu_seconds": 2.046963,
+      "max_rss_bytes": 401915904,
+      "exported": true
+    },
+    {
+      "module": "Data",
+      "cpu_seconds": 2.012882,
+      "max_rss_bytes": 355188736,
+      "exported": true
+    },
+    {
+      "module": "Writeback",
+      "cpu_seconds": 2.011,
+      "max_rss_bytes": 356089856,
+      "exported": true
+    },
+    {
+      "module": "Transfer",
+      "cpu_seconds": 1.895192,
+      "max_rss_bytes": 360775680,
+      "exported": true
+    },
+    {
+      "module": "Reply",
+      "cpu_seconds": 1.813686,
+      "max_rss_bytes": 394215424,
+      "exported": true
+    },
+    {
+      "module": "GrantOrder",
+      "cpu_seconds": 1.7929,
+      "max_rss_bytes": 388202496,
+      "exported": true
+    },
+    {
+      "module": "Transaction",
+      "cpu_seconds": 1.771225,
+      "max_rss_bytes": 359530496,
+      "exported": true
+    },
+    {
+      "module": "TagBits",
+      "cpu_seconds": 1.764028,
+      "max_rss_bytes": 355942400,
+      "exported": true
+    },
+    {
+      "module": "Snoop",
+      "cpu_seconds": 1.661212,
+      "max_rss_bytes": 349290496,
+      "exported": true
+    },
+    {
+      "module": "BufferGraph",
+      "cpu_seconds": 1.652735,
+      "max_rss_bytes": 326975488,
+      "exported": false
+    },
+    {
+      "module": "Progress",
+      "cpu_seconds": 1.649863,
+      "max_rss_bytes": 362889216,
+      "exported": true
+    },
+    {
+      "module": "Fabric",
+      "cpu_seconds": 1.648664,
+      "max_rss_bytes": 335429632,
+      "exported": true
+    },
+    {
+      "module": "ProbeBase",
+      "cpu_seconds": 1.498734,
+      "max_rss_bytes": 359006208,
+      "exported": true
+    },
+    {
+      "module": "Ingress",
+      "cpu_seconds": 1.496358,
+      "max_rss_bytes": 360169472,
+      "exported": true
+    },
+    {
+      "module": "Platform",
+      "cpu_seconds": 1.455121,
+      "max_rss_bytes": 466436096,
+      "exported": false
+    },
+    {
+      "module": "ReplyA",
+      "cpu_seconds": 1.448771,
+      "max_rss_bytes": 335921152,
+      "exported": true
+    },
+    {
+      "module": "BoomALU",
+      "cpu_seconds": 1.447029,
+      "max_rss_bytes": 330760192,
+      "exported": false
+    },
+    {
+      "module": "Probe",
+      "cpu_seconds": 1.391325,
+      "max_rss_bytes": 385499136,
+      "exported": true
+    },
+    {
+      "module": "Buffers",
+      "cpu_seconds": 1.295709,
+      "max_rss_bytes": 345587712,
+      "exported": true
+    },
+    {
+      "module": "Load",
+      "cpu_seconds": 1.295364,
+      "max_rss_bytes": 400343040,
+      "exported": true
+    },
+    {
+      "module": "Collector",
+      "cpu_seconds": 1.235492,
+      "max_rss_bytes": 367558656,
+      "exported": true
+    },
+    {
+      "module": "ReplyManager",
+      "cpu_seconds": 1.139976,
+      "max_rss_bytes": 358596608,
+      "exported": true
+    },
+    {
+      "module": "Cache",
+      "cpu_seconds": 0.995451,
+      "max_rss_bytes": 328040448,
+      "exported": true
+    },
+    {
+      "module": "Private",
+      "cpu_seconds": 0.947517,
+      "max_rss_bytes": 319799296,
+      "exported": true
+    },
+    {
+      "module": "ProbeUnit",
+      "cpu_seconds": 0.930659,
+      "max_rss_bytes": 323911680,
+      "exported": true
+    },
+    {
+      "module": "Xbar",
+      "cpu_seconds": 0.921045,
+      "max_rss_bytes": 318652416,
+      "exported": false
+    },
+    {
+      "module": "Monitor",
+      "cpu_seconds": 0.919344,
+      "max_rss_bytes": 328843264,
+      "exported": true
+    },
+    {
+      "module": "Latest",
+      "cpu_seconds": 0.870652,
+      "max_rss_bytes": 430735360,
+      "exported": true
+    },
+    {
+      "module": "Selection",
+      "cpu_seconds": 0.856978,
+      "max_rss_bytes": 338788352,
+      "exported": true
+    },
+    {
+      "module": "CacheLink",
+      "cpu_seconds": 0.838709,
+      "max_rss_bytes": 335888384,
+      "exported": true
+    },
+    {
+      "module": "ReplyOrder",
+      "cpu_seconds": 0.82776,
+      "max_rss_bytes": 328220672,
+      "exported": true
+    },
+    {
+      "module": "Tag",
+      "cpu_seconds": 0.768857,
+      "max_rss_bytes": 338542592,
+      "exported": true
+    },
+    {
+      "module": "ProbeClock",
+      "cpu_seconds": 0.762336,
+      "max_rss_bytes": 353419264,
+      "exported": true
+    },
+    {
+      "module": "Hazard",
+      "cpu_seconds": 0.760947,
+      "max_rss_bytes": 326434816,
+      "exported": true
+    },
+    {
+      "module": "Coherence",
+      "cpu_seconds": 0.720846,
+      "max_rss_bytes": 338034688,
+      "exported": true
+    },
+    {
+      "module": "Eviction",
+      "cpu_seconds": 0.707473,
+      "max_rss_bytes": 336707584,
+      "exported": true
+    },
+    {
+      "module": "Wiring",
+      "cpu_seconds": 0.685895,
+      "max_rss_bytes": 317751296,
+      "exported": true
+    },
+    {
+      "module": "ReplyRoute",
+      "cpu_seconds": 0.682459,
+      "max_rss_bytes": 334184448,
+      "exported": true
+    },
+    {
+      "module": "Live",
+      "cpu_seconds": 0.634127,
+      "max_rss_bytes": 326500352,
+      "exported": true
+    },
+    {
+      "module": "Slot",
+      "cpu_seconds": 0.59329,
+      "max_rss_bytes": 328679424,
+      "exported": true
+    },
+    {
+      "module": "Composition",
+      "cpu_seconds": 0.583624,
+      "max_rss_bytes": 329236480,
+      "exported": true
+    },
+    {
+      "module": "Routing",
+      "cpu_seconds": 0.558228,
+      "max_rss_bytes": 328597504,
+      "exported": true
+    },
+    {
+      "module": "Isolation",
+      "cpu_seconds": 0.540989,
+      "max_rss_bytes": 328286208,
+      "exported": true
+    },
+    {
+      "module": "Global",
+      "cpu_seconds": 0.521611,
+      "max_rss_bytes": 353861632,
+      "exported": true
+    },
+    {
+      "module": "TagLoad",
+      "cpu_seconds": 0.517981,
+      "max_rss_bytes": 374669312,
+      "exported": true
+    },
+    {
+      "module": "Flights",
+      "cpu_seconds": 0.472574,
+      "max_rss_bytes": 318996480,
+      "exported": true
+    },
+    {
+      "module": "Grants",
+      "cpu_seconds": 0.433924,
+      "max_rss_bytes": 312868864,
+      "exported": true
+    },
+    {
+      "module": "RVFI",
+      "cpu_seconds": 0.425264,
+      "max_rss_bytes": 366690304,
+      "exported": true
+    },
+    {
+      "module": "LoadGrant",
+      "cpu_seconds": 0.392473,
+      "max_rss_bytes": 403095552,
+      "exported": false
+    },
+    {
+      "module": "CoreLoad",
+      "cpu_seconds": 0.251102,
+      "max_rss_bytes": 384663552,
+      "exported": true
+    },
+    {
+      "module": "CacheLive",
+      "cpu_seconds": 0.207691,
+      "max_rss_bytes": 304496640,
+      "exported": true
+    },
+    {
+      "module": "Transit",
+      "cpu_seconds": 0.205926,
+      "max_rss_bytes": 309755904,
+      "exported": true
+    },
+    {
+      "module": "Visibility",
+      "cpu_seconds": 0.181889,
+      "max_rss_bytes": 319504384,
+      "exported": true
+    }
+  ],
+  "sha256": "4d8d6aa6f75b1dee0f2a0800a503154cb494b85de4760cb4e57a1aa62d865d6a",
+  "method": "macOS wait4 user and system time for fc elaborate and each of the 67 Lean child processes. Individual RSS high-water marks in bytes cannot be summed. Wrapper overhead is included only in the total."
+}

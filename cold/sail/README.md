@@ -19,7 +19,15 @@ the remaining pipeline conditions. The [dirty transfer](Publish.md)
 proof follows a resident writer's stores to a rival load. Separately,
 [the two-hart test](RVWMO.md) checks the combined order, byte sources
 and Sail instruction effects of the 42 regular memory operations in
-one concrete execution. Unrestricted RTL reachability, full ISA
+one concrete execution.
+
+The [coupled Rocket induction](Coupled.md) derives the frontend, operand
+and redirect connections for a restricted integer pipeline. The
+[atomic histories](AtomOrder.md) check a further 165 memory instructions
+across four BOOM and Rocket pairings. They link both SC decisions per
+run to [translated cache logic](AtomTrace.md) and supply the reservation
+history to the [Sail dispatcher](SailAtom.md#supplying-reservation-history-to-the-generated-sc).
+Unrestricted RTL reachability, full ISA
 coverage and general RVWMO refinement remain open.
 
 ## Setup

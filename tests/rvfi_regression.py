@@ -1,7 +1,8 @@
-"""Verify the same dynamic RVFI workloads on single-hart BOOM and Rocket."""
+"""Check individual BOOM and Rocket traces and paired atomic workloads."""
 
 import argparse
 import json
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -115,11 +116,15 @@ def altered_rtl(folder, core, output):
     print(f"PASS {core} RTL mutation rejected at {expected}", flush=True)
 
 
-def check(core, archive, output):
+def check(core, archive, output, shared):
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
         folder = Path(temp)
         boundary, assets = tile(folder, core, archive)
+        # Keep the original modules for all four two-hart compositions.
+        # The fault-injection tests below overwrite only the private copies.
+        shutil.copyfile(folder / (system.TILE_NAMES[core] + ".sv"), shared / (system.TILE_NAMES[core] + ".sv"))
+        shutil.copyfile(assets / "NativeFabric.sv", shared / "NativeFabric.sv")
         from fabric_proof import FORMAL, module_proof
 
         name = core.title() + "ALU"
@@ -154,6 +159,26 @@ def check(core, archive, output):
             for hart in ("hart0.rvfi", "hart1.rvfi"):
                 (output / hart).write_bytes((pair / hart).read_bytes())
         altered_rtl(folder, core, output)
+        return boundary
+
+
+def atomic_pair(shared, boundaries, tiles, output):
+    from chipyard_coherence import handoff
+
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as temp:
+        pair = Path(temp)
+        bounds = {tile: boundaries[tile] for tile in tiles}
+        for kind in bounds:
+            shutil.copy(shared / (system.TILE_NAMES[kind] + ".sv"), pair)
+        if len(bounds) > 1:
+            system.namespace_rocket(pair)
+        bus = system.negotiate(pair, tiles, [bounds[t]["endSourceId"] for t in tiles])
+        shutil.copy(ROOT / "examples/rvfi/atom.hex", pair)
+        handoff(pair, bus, bounds, "atomic_handoff.sv", assets=shared, record=True)
+        for hart in (0, 1):
+            for ext in ("rvfi", "pins"):
+                shutil.copy(pair / f"atom{hart}.{ext}", output)
 
 
 def main():
@@ -162,8 +187,13 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / "build/rvfi/regression")
     args = parser.parse_args()
     output = args.out.resolve()
-    for core in ("rocket", "boom"):
-        check(core, args.generator, output / core)
+    with tempfile.TemporaryDirectory() as temp:
+        shared = Path(temp)
+        boundaries = {core: check(core, args.generator, output / core, shared)
+                      for core in ("rocket", "boom")}
+        for name, tiles in (("rocket", ["rocket", "rocket"]), ("boom", ["boom", "boom"]),
+                            ("mixed", ["boom", "rocket"]), ("reverse", ["rocket", "boom"])):
+            atomic_pair(shared, boundaries, tiles, output / name)
     for name, _, _ in workloads():
         traces = {
             (output / core / f"{name}.txt").read_bytes() for core in ("rocket", "boom")
