@@ -3,9 +3,18 @@
 import json
 
 from comb_proof import extract
-from fabric_proof import FORMAL, module_proof
+from fabric_proof import FORMAL, module_proof, native_boom
 
 SUFFIX = "a32d128s{}k4z4c"
+# Native constant propagation can replace these five wires by literals.
+# The source and the receiving pins are both proved below.
+FETCH_CONSTANTS = {
+    "auto_icache_master_out_a_bits_corrupt": (1, 0),
+    "auto_icache_master_out_a_bits_opcode": (3, 4),
+    "auto_icache_master_out_a_bits_source": (1, 0),
+    "auto_icache_master_out_d_ready": (1, 1),
+}
+RETURN_SOURCE = "auto_anon_in_1_d_bits_source"
 
 
 def xbar_contract():
@@ -27,9 +36,9 @@ def fields(ch, w):
     return result | {"data": 128, "corrupt": 1}
 
 
-def queue_fields(ch, w):
+def queue_fields(ch, w, *, native=False):
     enq, deq = fields(ch, w), fields(ch, w)
-    if w == 3:
+    if w == 3 and not native:
         if ch in "ac":
             del enq["corrupt"]
         if ch == "d":
@@ -47,10 +56,10 @@ def interface(prefix, bits, incoming, ins, outs):
         receive[prefix + "bits_" + k] = width
 
 
-def contracts(w):
+def contracts(w, *, native=False):
     ins, outs, state = {"reset": 1}, {}, {}
     for ch in "abcde":
-        enq, deq = queue_fields(ch, w)
+        enq, deq = queue_fields(ch, w, native=native)
         side = "in" if ch in "ace" else "out"
         other = "out" if side == "in" else "in"
         interface(f"auto_{side}_{ch}_", enq, True, ins, outs)
@@ -63,12 +72,12 @@ def contracts(w):
     return ins, outs, state
 
 
-def refinement(sv, w):
+def refinement(sv, w, *, native=False):
     # One call covers the wrapper, all five FIFOs, and all RAMs. A module
     # that changes its ports, state topology or widths fails the contract.
-    ins, outs, state = contracts(w)
+    ins, outs, state = contracts(w, native=native)
     label = f"buffer{w}"
-    text = extract(sv, "TLBuffer_" + SUFFIX.format(w), ins, outs, label, state=state)
+    text = extract(sv, "TLBuffer_" + SUFFIX.format(w), ins, outs, label, state=state, live=native)
     args = ins | state
     results = outs | state
     argv = {k: f"i{i}" for i, k in enumerate(args)}
@@ -82,7 +91,7 @@ def refinement(sv, w):
     call = label + " " + " ".join(argv.values())
     rules = []
     for ch in "abcde":
-        enq, deq = queue_fields(ch, w)
+        enq, deq = queue_fields(ch, w, native=native)
         side = "in" if ch in "ace" else "out"
         other = "out" if side == "in" else "in"
         src, dst = f"auto_{side}_{ch}_", f"auto_{other}_{ch}_"
@@ -116,9 +125,10 @@ theorem {label}_step {params} :
 """
 
 
-def boundary(tile, units):
-    # The linked tile is the top. Keep its complete body and declare all
-    # children as black boxes using their original ANSI port declarations.
+def boundary(tile, units, transparent=()):
+    # Keep the complete tile and the bodies of the native width widgets
+    # and final passthrough buffer. CIRCT traces through their actual logic.
+    # Other children are cut at their original ANSI port declarations.
     # No instance, net name or expression is parsed to build a proof.
     def start(name):
         key = "\nmodule " + name + "("
@@ -129,7 +139,8 @@ def boundary(tile, units):
     parts = [tile[start("BoomTile") :]]
     for name in units.values():
         begin = start(name)
-        parts.append(tile[begin : tile.index(");", begin) + 2] + "\nendmodule\n")
+        end = tile.index("endmodule", begin) if name in transparent else tile.index(");", begin) + 2
+        parts.append(tile[begin:end] + "\nendmodule\n")
     return "".join(parts)
 
 
@@ -250,7 +261,30 @@ def routes():
     )
 
 
-def links(tile):
+def retained_routes():
+    """Additional TileLink fields retained in the native hierarchy."""
+    enq, deq, _ = contracts(3, native=True)
+    standard = dict(routes())
+    for label, src, dst, bits in (
+        ("buffer3_in", "dcache.auto_out_", "buffer_1.auto_in_", 3),
+        ("fetch_in", "frontend.auto_icache_master_out_", "buffer_2.auto_in_", 1),
+        ("fetch_out", "buffer_2.auto_out_", "tlMasterXbar.auto_anon_in_1_", 1),
+    ):
+        known = set(standard[label])
+        for pin, size in sorted((enq | deq).items()):
+            if not pin.startswith("auto_in_"):
+                continue
+            field = pin[len("auto_in_"):]
+            if bits == 1 and field[0] not in "ad":
+                continue
+            if field.endswith("_bits_source"):
+                size = bits
+            wire = (src + field, dst + field, size) if pin in enq else (dst + field, src + field, size)
+            if wire not in known:
+                yield wire
+
+
+def links(tile, *, native=False):
     # Bind each instance to its expected child type, including children
     # outside the ten data and timing views. Check both sides of the
     # interrupt crossbar and the PTW timing through the same HW graph.
@@ -268,6 +302,21 @@ def links(tile):
         "hellaCacheArb": "HellaCacheArbiter",
     }
     pins = [(f"ptw.{pin}", pin, 1) for pin in ("clock", "reset")]
+    transparent = {}
+    if native:
+        transparent = {"widget": "TLWidthWidget16", "widget_1": "TLWidthWidget16_1",
+                       "buffer_3": "TLBuffer_" + SUFFIX.format(4) + "_1"}
+        units.update(transparent)
+        units.update({
+            "tlSlaveXbar": "TLXbar_SlaveXbar_BoomTile_i0_o0_a1d8s1k1z1u",
+            "broadcast": "BundleBridgeNexus_UInt10",
+            "broadcast_1": "BundleBridgeNexus_UInt32",
+            "broadcast_2": "BundleBridgeNexus_NoOutput_1",
+            "nexus": "BundleBridgeNexus_NoOutput",
+            "nexus_1": "BundleBridgeNexus_TraceAux",
+        })
+        for instance in (*transparent, "tlSlaveXbar"):
+            pins.extend((instance + "." + pin, pin, 1) for pin in ("clock", "reset"))
     for key in ("0_0", "1_0", "1_1", "2_0", "3_0"):
         pins.append(("intXbar.auto_anon_in_" + key, "auto_int_local_in_" + key, 1))
     for i, name in enumerate(("debug", "msip", "mtip", "meip", "seip")):
@@ -279,9 +328,26 @@ def links(tile):
         inputs = {src: w for src, _, w in wires}
         outputs = {dst: w for _, dst, w in wires}
         views.append((name + "HW", inputs, outputs))
+    extra = ""
+    if native:
+        wires = list(retained_routes())
+        inputs = {src: w for src, _, w in wires}
+        outputs = {dst: w for _, dst, w in wires}
+        if len(inputs) != len(wires) or len(outputs) != len(wires):
+            raise ValueError("duplicate retained TileLink pin")
+        views.append(("retainedHW", inputs, outputs))
+        fixed = {"frontend." + pin: f"{value}#{bits}" for pin, (bits, value) in FETCH_CONSTANTS.items()}
+        fixed["tlMasterXbar." + RETURN_SOURCE] = "0#1"
+        if not fixed.keys() <= inputs.keys():
+            raise ValueError("missing native constant endpoint")
+        args = [fixed.get(src, f"p{i}") for i, src in enumerate(inputs)]
+        params = " ".join(f"(p{i} : BitVec {w})" for i, (src, w) in enumerate(inputs.items())
+                          if src not in fixed)
+        extra = (f"\ntheorem retained_links {params} : retainedHW {' '.join(args)} = "
+                 f"({', '.join(args)}) := by rfl\n")
     (first, args, results), *rest = views
     return extract(
-        boundary(tile, units),
+        boundary(tile, units, transparent.values()),
         "BoomTile",
         args,
         results,
@@ -289,19 +355,53 @@ def links(tile):
         slice=True,
         views=rest,
         links=("interruptsAndPTW", units, pins),
-    )
+    ) + extra
+
+
+def corrupt_sources(tile):
+    # The optimized FIFO previously had no A/C corrupt inputs. Prove the
+    # retained inputs are low from the actual DCache producers. The cuts
+    # expose every arbiter state and request valid, never the corrupt bits.
+    inputs = {f"mshrs.mshrs_{i}.io_mem_acquire_valid": 1 for i in range(4)}
+    inputs.update({"mshrs.mmios_0.io_mem_access_valid": 1, "prober.io_rep_valid": 1,
+                   "wb.io_release_valid": 1})
+    for prefix, count in (("mshrs.", 5), ("", 2)):
+        inputs[prefix + "beatsLeft"] = 8
+        inputs.update({prefix + f"state_{i}": 1 for i in range(count)})
+    outputs = {"auto_out_a_bits_corrupt": 1, "auto_out_c_bits_corrupt": 1}
+    fetch = {pin: bits for pin, (bits, _) in FETCH_CONSTANTS.items()}
+    constants = ", ".join(f"{value}#{bits}" for bits, value in FETCH_CONSTANTS.values())
+    logic = extract(tile, "BoomNonBlockingDCache", inputs, outputs, "corruptHW", slice=True, views=[
+        ("fetchConstantsHW", {}, fetch, "BoomFrontend"),
+        ("returnSourceHW", {}, {RETURN_SOURCE: 1}, xbar_contract()["top"]),
+    ])
+    args = " ".join(f"(p{i} : BitVec {w})" for i, w in enumerate(inputs.values()))
+    call = " ".join(f"p{i}" for i in range(len(inputs)))
+    return f"""
+{logic}
+theorem fetch_constants : fetchConstantsHW = ({constants}) ∧ returnSourceHW = 0 := by decide
+
+theorem corrupt_low {args} : corruptHW {call} = (0, 0) := by
+  simp only [corruptHW, Prod.mk.injEq]
+  bv_decide
+"""
 
 
 def certificate(out):
     tile = (out / "BoomTile.sv").read_text()
-    return (FORMAL / "Buffers.lean.in").read_text().replace("@logic@", links(tile))
+    native = native_boom(out)
+    logic = links(tile, native=native)
+    if native:
+        logic += corrupt_sources(tile)
+    return (FORMAL / "Buffers.lean.in").read_text().replace("@logic@", logic)
 
 
 def graph(out):
     # Feed both complete wrappers and their transitive dependencies
     # unchanged to CIRCT, with the emitted memory modules included.
     sv = (out / "BoomTile.sv").read_text().split("module BoomWritebackUnit(", 1)[0]
-    logic = "\n".join(refinement(sv, w) for w in (4, 3))
+    native = native_boom(out)
+    logic = "\n".join(refinement(sv, w, native=native) for w in (4, 3))
     return (FORMAL / "BufferGraph.lean.in").read_text().replace("@logic@", logic)
 
 

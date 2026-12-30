@@ -207,6 +207,29 @@ class HardwareSlice {
     return copy(s, wireDriver(s, wire));
   }
 
+  // Resolve constant data through unchanged pins. Do not follow a cut:
+  // the caller quantifies its replacement independently, even if the
+  // actual driver is constant. Bounded lookup also stops hierarchy loops.
+  IntegerAttr literal(Scope *s, Value v, unsigned fuel = 32) {
+    if (!fuel || s->copies.count(v))
+      return {};
+    if (auto c = v.getDefiningOp<hw::ConstantOp>())
+      return c.getValueAttr();
+    if (auto arg = dyn_cast<BlockArgument>(v)) {
+      if (s->parent && arg.getOwner() == s->mod.getBodyBlock())
+        return literal(s->parent, s->instance.getOperand(arg.getArgNumber()), fuel - 1);
+    } else if (auto inst = v.getDefiningOp<hw::InstanceOp>()) {
+      auto *inside = child(s, inst);
+      auto *term = inside->mod.getBodyBlock()->getTerminator();
+      return literal(inside, term->getOperand(cast<OpResult>(v).getResultNumber()), fuel - 1);
+    } else if (auto mux = v.getDefiningOp<comb::MuxOp>()) {
+      auto a = literal(s, mux->getOperand(1), fuel - 1);
+      if (a && a == literal(s, mux->getOperand(2), fuel - 1))
+        return a;
+    }
+    return {};
+  }
+
   Value copy(Scope *s, Value v) {
     if (auto known = s->copies.lookup(v))
       return known;
@@ -228,12 +251,15 @@ class HardwareSlice {
       auto *inside = child(s, inst);
       auto *term = inside->mod.getBodyBlock()->getTerminator();
       result = copy(inside, term->getOperand(cast<OpResult>(v).getResultNumber()));
+    } else if (v.getDefiningOp<comb::MuxOp>() && literal(s, v)) {
+      result = hw::ConstantOp::create(b, v.getLoc(), literal(s, v).getValue());
     } else {
       auto *op = v.getDefiningOp();
       if (auto reg = dyn_cast<seq::FirRegOp>(op))
         fail("undeclared slice register " + reg.getName());
       if (op->getNumResults() != 1 || op->getNumRegions() ||
-          (!isa<hw::ConstantOp, hw::BitcastOp, hw::ArrayGetOp, hw::ArrayInjectOp>(op) &&
+          (!isa<hw::ConstantOp, hw::AggregateConstantOp, hw::BitcastOp,
+                hw::ArrayGetOp, hw::ArrayCreateOp, hw::ArrayInjectOp>(op) &&
            op->getName().getDialectNamespace() != "comb"))
         fail("unsupported slice dependency " + op->getName().getStringRef());
       IRMapping mapping;

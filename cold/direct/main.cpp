@@ -23,14 +23,16 @@ using namespace circt::firtool;
 
 int main(int argc, char **argv) {
   if (argc < 3) direct::fail("usage: direct events profile [--timing] [--separate-always]");
-  StringRef profile(argv[2]);
+  StringRef profile(argv[2]), observations;
   bool sim = profile == "icarus" || profile == "hw-icarus";
   bool timing = false, separateAlways = false, dumpHW = false;
   bool graph = profile == "hw-graph" || profile == "hw-icarus";
   bool attemptHW = graph || profile == "hw" || profile == "auto";
   for (int i = 3; i < argc; ++i) {
     StringRef arg(argv[i]);
-    if (arg == "--timing" && !timing)
+    if (arg == "--observe-map" && attemptHW && observations.empty() && i + 1 < argc)
+      observations = argv[++i];
+    else if (arg == "--timing" && !timing)
       timing = true;
     else if (arg == "--dump-hw" && attemptHW && !dumpHW)
       dumpHW = true;
@@ -65,7 +67,8 @@ int main(int argc, char **argv) {
       direct::Reader header{data};
       if (header.take(4) != "FCB1") direct::fail("expected FCB1");
       graph |= header.str() == "BoomTile";
-      mod = graph ? direct::boom::construct(ctx, data, top, graphReport, sim)
+      if (!graph && !observations.empty()) direct::fail("observations require the graph backend");
+      mod = graph ? direct::boom::construct(ctx, data, top, graphReport, sim, observations)
                   : direct::native::construct(ctx, data, top);
       profile = "hw";
       if (graph) shared = graphReport.shared;

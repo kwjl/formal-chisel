@@ -199,34 +199,34 @@ and AXI bridge references.
 
 The [native HW/Comb/Seq backend](cold/direct/NATIVE_HW.md) lowers the
 complete pinned Large BOOM v4 hierarchy and NativePlatform without
-constructing FIRRTL. Use the explicit synthesis profile for this path.
+constructing FIRRTL. Use `hw-only` for all 67 product checks.
 
 ```sh
 make hybrid-tools
 target/release/fc compile-generator --top ChipyardSystem --sources .tools/upstream \
   --output build/generators/boom-hw.fcgen
-target/release/fc elaborate build/generators/boom-hw.fcgen --backend hw-synth \
-  --spec examples/products/boom64.yaml --out build/products/boom64-hw-synth
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 \
+  target/release/fc elaborate build/generators/boom-hw.fcgen --backend hw-only \
+  --spec examples/products/boom64.yaml --out build/products/boom64-hw-only
 ```
 
-**This profile has a narrower verification scope.** It requires linked
-CIRCT import and 26 shared platform, memory, fabric and wiring proofs.
-It excludes the 41 private BOOM obligations. See `backend.json` for each
-stage and the exact scope. `fast` remains the default for the established
-67-proof build.
+Both the tile and platform use HW/Comb/Seq. The generator runs the linked
+CIRCT import, 26 shared obligations and 41 BOOM private obligations.
+The earlier `hw-synth` experiment checks only the shared subset. `fast`
+remains the default.
 
-Run `make verify-native-hw` for independent paired Lean 4 checks against
-stock FIRRTL, including the complete 64-hart platform and selected BOOM
-subtrees. Whole-tile equivalence remains open. A checked `--backend hw`
-request for the full tile fails during memory translation, stopping
-publication. `hw-only` retains standard product checks without a reference.
-See [the restrictions and reproduction steps](cold/direct/NATIVE_HW.md#current-equivalence-boundary)
-and [matched native synthesis timings](cold/chipyard/GENERATORS.md#native-hw-synthesis).
+Run `make verify-native-hw` to compare against an independent FIRRTL
+export. Lean checks arbitrary traces for the platform and selected BOOM
+subtrees. The [whole-tile comparison](cold/direct/NATIVE_HW.md#current-equivalence-boundary)
+covers all 58 outputs now and after one edge. Unrestricted trace equivalence remains
+open. A native-only register can feed a nonzero value into a field
+that FIRRTL sets to zero. The strict `hw` comparison blocks publication.
 
-With 26 shared obligations on each side, [three matched cold pairs](benchmarks/boom64-hw-synthesis.json)
-took a median 7.21 seconds natively and 33.31 seconds with Scala.
-Scala used 4.50× the CPU time and 1.52× the peak RSS of the native build.
-Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 make bench-hw-synthesis`.
+Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 make bench-hw-full`
+for [matched 67-module cold builds](cold/chipyard/GENERATORS.md#native-hw-full-verification).
+The [three-pair report](benchmarks/boom64-hw-full.json) measured 15.275 s
+native and 40.061 s Scala. The factors are 2.62× wall, 2.37× CPU and
+1.37× peak RSS. The 100×, 10× and 10× goals remain open.
 
 ### Cold builds on 64 Large BOOM v4 harts
 

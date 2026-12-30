@@ -59,6 +59,8 @@ unsigned width(Type type) {
 struct Options {
   struct View { StringRef name, inputs, outputs, top; };
   SmallVector<View> views;
+  struct Transition { StringRef top, name, inputs, outputs, state, projection; };
+  SmallVector<Transition, 2> transitions;
   unsigned linkBytes = 0;
   StringRef links, reference;
   bool mlir = false;
@@ -71,6 +73,8 @@ struct Options {
   std::vector<string> parameters;
   bool transition = false;
   bool signature = false;
+  bool stateLayout = false;
+  bool live = false;
   std::optional<StringRef> inputs, outputs, state;
   StringRef top, name, path = "-";
 
@@ -101,6 +105,8 @@ struct Options {
           fail("missing hierarchy for view");
         views.push_back({next(), next(), next(), topName});
       }
+      else if (key == "--transition-at")
+        transitions.push_back({next(), next(), next(), next(), next(), next()});
       else if (key == "--watch-row")
         watchRow = true;
       else if (key == "--array-registers")
@@ -117,6 +123,10 @@ struct Options {
         transition = true;
       else if (key == "--signature")
         signature = true;
+      else if (key == "--state-layout")
+        stateLayout = true;
+      else if (key == "--live")
+        live = true;
       else if (key == "--inputs")
         inputs = next();
       else if (key == "--outputs")
@@ -131,10 +141,15 @@ struct Options {
     if (n < argc)
       path = next();
     if (n != argc || top.empty() || (state && !transition))
-      fail("usage: circt-lean [--mlir] [--slice] [--observe] [--watch-row] [--transition] [--signature] [--inputs a:8,b:8] "
+      fail("usage: circt-lean [--mlir] [--slice] [--observe] [--watch-row] [--transition] [--signature] [--state-layout] [--live] [--inputs a:8,b:8] "
            "[--array-registers] [--indexed-arrays] [--outputs y:8] [--state q:8] Top leanName [file]");
+    if (stateLayout && !signature)
+      fail("--state-layout requires --signature");
     if (!views.empty() && !slice)
       fail("additional views require --slice");
+    if (!transitions.empty() && (!transition || slice || observe || signature || select ||
+                                 arrayRegisters || !parameters.empty() || !state))
+      fail("additional transitions require compatible complete transition contracts");
     if (signature && (!transition || slice || watchRow || observe || select ||
                       indexedArrays || inputs || outputs || state))
       fail("--signature requires an unprojected --transition");
@@ -155,6 +170,13 @@ struct Options {
     }
     for (auto v : views)
       validate(v.name);
+    llvm::DenseSet<StringRef> labels{name};
+    for (auto v : transitions) {
+      validate(v.name);
+      if (v.top.empty() || !labels.insert(v.name).second ||
+          (v.projection != "plain" && v.projection != "indexed" && v.projection != "watch"))
+        fail("invalid transition root, duplicate label or unknown projection");
+    }
   }
 };
 
@@ -166,6 +188,8 @@ struct Port {
   StringRef name;
   Value value;
 };
+
+#include "state_layout.h"
 
 // Full transition equivalence uses a nominal ABI, including hierarchical
 // register names. Report the same order used for the Lean definition.
@@ -240,8 +264,10 @@ class Translation {
     Value data, index, address;
     SmallVector<Lane> lanes;
   } row;
+  llvm::DenseMap<Value, Row> splitMemories;
   llvm::DenseMap<Value, Value> otherRows;
   llvm::DenseSet<Value> used;
+  StateLayout layout;
 
 
   // Instance ports are edges, not function calls. In particular a child's
@@ -257,11 +283,11 @@ class Translation {
 
   // Split array drivers are valid only if their assigned slices partition
   // the entire word and they preserve all other bits at the same address.
-  void watch(llhd::SignalOp signal) {
+  Value splitDrivers(llhd::SignalOp signal, Row &target) {
     Value probe;
     SmallVector<seq::FirRegOp> drivers;
-    if (row.data || !clk || signal.getInit())
-      fail("expected one uninitialized split RAM");
+    if (target.data || !clk || signal.getInit())
+      fail("expected an uninitialized split RAM");
     projected.insert(signal);
     for (auto *user : signal.getResult().getUsers()) {
       projected.insert(user);
@@ -271,7 +297,7 @@ class Translation {
         probe = rd.getResult();
       } else if (auto wr = dyn_cast<llhd::AssignOp>(user)) {
         auto r = wr.getValue().getDefiningOp<seq::FirRegOp>();
-        if (!r || wr.getEnable() || r.getPreset() || r.getReset() ||
+        if (!r || wr.getEnable() || r.getPreset() || r.getReset() || r.getIsAsync() ||
             source(r.getClk()) != clk)
           fail("expected direct synchronous split RAM drivers");
         drivers.push_back(r);
@@ -282,6 +308,8 @@ class Translation {
     if (!probe || drivers.empty() || !isa<hw::ArrayType>(probe.getType()))
       fail("expected a split array memory");
     auto t = cast<hw::ArrayType>(probe.getType());
+    if (!isa<IntegerType>(t.getElementType()))
+      fail("expected integer rows in a split RAM");
     unsigned bits = width(t.getElementType());
     if (!llvm::isPowerOf2_64(t.getNumElements()) || t.getNumElements() < 2)
       fail("expected a power-of-two RAM depth");
@@ -291,45 +319,58 @@ class Translation {
         fail("expected RAM hold mux");
       auto write = mux.getTrueValue().getDefiningOp<hw::ArrayInjectOp>();
       if (!write || write.getInput() != probe ||
-          (row.address && write.getIndex() != row.address))
+          (target.address && write.getIndex() != target.address))
         fail("unexpected RAM update or write address");
-      row.address = write.getIndex();
+      if (!write->hasOneUse() || !mux->hasOneUse())
+        fail("split RAM update escapes its driver");
+      for (auto *user : r.getData().getUsers()) {
+        if (user == mux.getOperation()) continue;
+        auto assignment = dyn_cast<llhd::AssignOp>(user);
+        if (!assignment || assignment.getSignal() != signal.getResult())
+          fail("split RAM register escapes its driver");
+      }
+      target.address = write.getIndex();
       auto concat = write.getElement().getDefiningOp<comb::ConcatOp>();
       if (!concat)
         fail("expected a partial memory write");
       projected.insert(r);
       projected.insert(mux);
       projected.insert(write);
-      projected.insert(concat);
+      if (opt.watchRow) projected.insert(concat);
       unsigned pos = bits;
       bool changed = false;
       for (Value part : concat->getOperands()) {
         pos -= width(part.getType());
         auto ex = part.getDefiningOp<comb::ExtractOp>();
         auto old = ex ? ex->getOperand(0).getDefiningOp<hw::ArrayGetOp>() : nullptr;
-        if (old && old->getOperand(0) == probe && old->getOperand(1) == row.address &&
+        if (old && old->getOperand(0) == probe && old->getOperand(1) == target.address &&
             ex.getLowBit() == pos) {
-          projected.insert(ex);
+          if (opt.watchRow) projected.insert(ex);
           continue;
         }
         if (changed)
           fail("expected one replaced memory slice per driver");
-        row.lanes.push_back({pos, mux.getCond(), part});
+        target.lanes.push_back({pos, mux.getCond(), part});
         changed = true;
       }
       if (!changed)
         fail("missing replacement memory slice");
     }
-    llvm::sort(row.lanes, [](Lane a, Lane b) { return a.low < b.low; });
+    llvm::sort(target.lanes, [](Lane a, Lane b) { return a.low < b.low; });
     unsigned offset = 0;
-    for (auto lane : row.lanes) {
+    for (auto lane : target.lanes) {
       if (lane.low != offset)
         fail("overlapping or missing memory slices");
       offset += width(lane.data.getType());
     }
     if (offset != bits)
       fail("incomplete memory slice coverage");
+    return probe;
+  }
 
+  void watch(llhd::SignalOp signal) {
+    auto probe = splitDrivers(signal, row);
+    auto t = cast<hw::ArrayType>(probe.getType());
     auto loc = signal.getLoc();
     row.data = projection.addArgument(t.getElementType(), loc);
     row.index = projection.addArgument(row.address.getType(), loc);
@@ -360,9 +401,19 @@ class Translation {
     if (!mod.getParameters().empty())
       fail("expected a specialized hardware module");
     auto *block = mod.getBodyBlock();
-    if (opt.watchRow)
-      for (auto signal : block->getOps<llhd::SignalOp>())
-        watch(signal);
+    if (opt.watchRow || opt.signature)
+      for (auto signal : block->getOps<llhd::SignalOp>()) {
+        if (opt.watchRow) {
+          watch(signal);
+          continue;
+        }
+        // Full transition mode keeps every physical bit and every read.
+        // The LLHD probe is the single pre-edge state of all slice drivers.
+        Row update;
+        auto probe = splitDrivers(signal, update);
+        splitMemories.try_emplace(probe, std::move(update));
+        addRegister(signal.getName().value_or(""), probe, clk, {});
+      }
     llvm::DenseSet<StringRef> names;
     for (auto &op : *block) {
       if (projected.contains(&op))
@@ -389,6 +440,7 @@ class Translation {
           wires[result] = output;
         auto n = path.size();
         path += name.str() + ".";
+        if (opt.stateLayout) layout.observe(mod, inst, copy, path);
         expand(copy);
         path.resize(n);
       } else {
@@ -409,6 +461,30 @@ class Translation {
     auto label = StringAttr::get(q.getContext(), path + name.str());
     state.push_back({label.getValue(), q});
     regs[q] = reg;
+  }
+
+  // Unpruned combinational children may still expose the Chisel clock
+  // pin. Follow every forwarded port until a provably unused argument.
+  // A read as data, including forwarding to a module output, is illegal.
+  void checkClockUses(Value value) {
+    SmallVector<Value> todo{value};
+    llvm::DenseSet<Value> seen;
+    while (!todo.empty()) {
+      Value v = todo.pop_back_val();
+      if (!seen.insert(v).second) continue;
+      for (auto &use : v.getUses()) {
+        auto *user = use.getOwner();
+        auto *parent = user->getParentOp();
+        if (parent && parent->getName().getStringRef() == "llhd.process")
+          continue; // The monitor-only check below validates the process.
+        auto inst = dyn_cast<hw::InstanceOp>(user);
+        if (!opt.signature || !inst) fail("data use of clock");
+        auto child = modules.lookup(inst.getModuleName());
+        if (!child || use.getOperandNumber() >= child.getBodyBlock()->getNumArguments())
+          fail("unresolved clock connection");
+        todo.push_back(child.getBodyBlock()->getArgument(use.getOperandNumber()));
+      }
+    }
   }
 
   void collect(Operation &op) {
@@ -433,11 +509,7 @@ class Translation {
       return;
     }
     if (kind == "seq.from_clock") {
-      for (auto *user : op.getResult(0).getUsers()) {
-        auto *parent = user->getParentOp();
-        if (!parent || parent->getName().getStringRef() != "llhd.process")
-          fail("data use of clock");
-      }
+      checkClockUses(op.getResult(0));
       return;
     }
     graph.push_back(&op);
@@ -484,7 +556,7 @@ class Translation {
     } else if (!isa<hw::OutputOp>(op) &&
                (op.getNumResults() != 1 || op.getNumRegions() ||
                 (!isa<hw::ConstantOp, hw::AggregateConstantOp, hw::BitcastOp,
-                      hw::ArrayGetOp, hw::ArrayInjectOp>(op) &&
+                      hw::ArrayGetOp, hw::ArrayCreateOp, hw::ArrayInjectOp>(op) &&
                  op.getName().getDialectNamespace() != "comb"))) {
       fail("unsupported operation " + op.getName().getStringRef());
     }
@@ -494,7 +566,7 @@ class Translation {
   // remains a BitVec, including width-one arithmetic with wraparound.
   string read(Value v, bool asBit = false) {
     v = source(v);
-    if (opt.signature && !refs.contains(v))
+    if ((opt.signature || opt.live) && !refs.contains(v))
       emit(v);
     used.insert(v);
     auto it = refs.find(v);
@@ -509,25 +581,42 @@ class Translation {
                  : "(BitVec.ofBool " + ref.text + ")";
   }
 
+  // CIRCT represents ordered writes in a single process as a chain of
+  // array updates. A later writer observes the result of each earlier
+  // writer. Only extend the bounded-index rule to chains rooted in RAM.
+  bool memoryArray(Value v) {
+    for (unsigned depth = 0; depth < 1024; ++depth) {
+      if (regs.contains(v)) return true;
+      if (auto mux = v.getDefiningOp<comb::MuxOp>()) {
+        auto update = mux.getTrueValue().getDefiningOp<hw::ArrayInjectOp>();
+        if (!update || update.getInput() != mux.getFalseValue()) return false;
+        v = mux.getFalseValue();
+      } else if (auto update = v.getDefiningOp<hw::ArrayInjectOp>()) {
+        v = update.getInput();
+      } else return false;
+    }
+    return false;
+  }
+
   // CIRCT packed arrays put index 0 in the least-significant bits.
   // Require total indexing. Compute larger offsets as bit vectors wide
   // enough for the maximum shift, never modulo the address width.
-  string access(Value store, Value index, unsigned bits, Value update = {}) {
+  string access(Value store, Value index, unsigned bits, string update = {}) {
     unsigned w = width(index.getType());
     unsigned total = width(store.getType());
     if (w >= 31 || !bits || total % bits)
       fail("invalid memory width or address size");
     unsigned rows = total / bits;
     bool bounded = rows != (1u << w);
-    if (bounded && (!opt.signature || !isa<seq::FirMemType>(store.getType()) ||
+    if (bounded && (!opt.signature || !memoryArray(store) ||
                     w != llvm::Log2_32_Ceil(rows)))
       fail("expected a power-of-two packed array with a full-width index");
     if (opt.indexedArrays && isa<hw::ArrayType>(store.getType())) {
       auto data = read(store), addr = read(index);
-      if (!update)
+      if (update.empty())
         return data + " " + addr;
       return "(fun (k : BitVec " + to_string(w) + ") => bif k == " + addr +
-             " then " + read(update) + " else " + data + " k)";
+             " then " + update + " else " + data + " k)";
     }
     string word = to_string(bits);
     if (w <= 3 && !bounded) {
@@ -537,8 +626,8 @@ class Translation {
                       word + " " + read(store);
         string test = "(" + read(index) + " == BitVec.ofNat " +
                       to_string(w) + " " + to_string(i) + ")";
-        if (update)
-          table = "(bif " + test + " then " + read(update) + " else " + elem +
+        if (!update.empty())
+          table = "(bif " + test + " then " + update + " else " + elem +
                   ")" + (i ? " ++ " + table : "");
         else if (i == 0)
           table = elem;
@@ -558,18 +647,18 @@ class Translation {
     // or assumption on the externally supplied address is introduced.
     auto guard = [&](string expression) {
       if (!bounded) return expression;
-      auto miss = update ? read(store) : "(BitVec.ofNat " + word + " 0)";
+      auto miss = !update.empty() ? read(store) : "(BitVec.ofNat " + word + " 0)";
       return "(bif BitVec.ult " + read(index) + " (BitVec.ofNat " +
              to_string(w) + " " + to_string(rows) + ") then (" +
              expression + ") else " + miss + ")";
     };
-    if (!update)
+    if (update.empty())
       return guard("BitVec.extractLsb' 0 " + word + " (" + read(store) +
                    " >>> " + offset + ")");
     string mask = "((BitVec.setWidth " + size + " (BitVec.allOnes " + word +
                   ")) <<< " + offset + ")";
     return guard("(" + read(store) + " &&& ~~~" + mask + ") ||| ((BitVec.setWidth " +
-                 size + " " + read(update) + ") <<< " + offset + ")");
+                 size + " " + update + ") <<< " + offset + ")");
   }
 
   // An indexed state keeps each row symbolic. Do not silently coerce
@@ -605,7 +694,7 @@ class Translation {
       return {access(a[0], a[1], bits)};
     if (auto w = dyn_cast<hw::ArrayInjectOp>(op))
       return {access(w.getInput(), w.getIndex(), width(w.getElement().getType()),
-                     w.getElement())};
+                     read(w.getElement()))};
     if (auto rom = dyn_cast<hw::AggregateConstantOp>(op)) {
       // hw.aggregate_constant lists highest index first. Pack directly,
       // so large ROMs need no per-word Lean elaboration.
@@ -684,7 +773,8 @@ class Translation {
                      .Case("comb.mul", " * ")
                      .Case("comb.shl", " <<< ")
                      .Case("comb.shru", " >>> ")
-                     .Case("comb.concat", " ++ ")
+                     // Packed array_create has the highest index first, as in concat.
+                     .Case("comb.concat", " ++ ").Case("hw.array_create", " ++ ")
                      .Default(nullptr);
     if (!token || a.empty())
       fail("unsupported operation " + op->getName().getStringRef());
@@ -735,6 +825,19 @@ class Translation {
   }
 
   string next(Value q) {
+    if (auto it = splitMemories.find(q); it != splitMemories.end()) {
+      const auto &mem = it->second;
+      unsigned bits = width(cast<hw::ArrayType>(q.getType()).getElementType());
+      auto old = "(" + access(q, mem.address, bits) + ")";
+      string data;
+      for (auto lane : llvm::reverse(mem.lanes)) {
+        if (!data.empty()) data += " ++ ";
+        data += "(bif " + read(lane.enable, true) + " then " + read(lane.data) +
+                " else BitVec.extractLsb' " + to_string(lane.low) + " " +
+                to_string(width(lane.data.getType())) + " " + old + ")";
+      }
+      return "(" + access(q, mem.address, bits, "(" + data + ")") + ")";
+    }
     if (q == row.data) {
       string value;
       for (auto lane : row.lanes) {
@@ -751,7 +854,7 @@ class Translation {
       auto wr = writes.lookup(q);
       if (!wr)
         return read(q);
-      auto value = access(q, wr.getAddress(), width(wr.getData().getType()), wr.getData());
+      auto value = access(q, wr.getAddress(), width(wr.getData().getType()), read(wr.getData()));
       if (wr.getEnable())
         value = "bif " + read(wr.getEnable(), true) + " then (" + value +
                 ") else " + read(q);
@@ -810,13 +913,13 @@ public:
     order(outputs, opt.outputs);
     order(state, opt.state);
     string signature;
+    llvm::json::Object abi;
     if (opt.signature) {
       if (clk && clockName.empty())
         fail("unnamed clock");
-      llvm::json::Object abi{
+      abi = llvm::json::Object{
           {"clock", clockName}, {"inputs", signaturePins(inputs)},
           {"outputs", signaturePins(outputs)}, {"state", signaturePins(state)}};
-      llvm::raw_string_ostream(signature) << llvm::json::Value(std::move(abi)) << "\n";
     }
 
     string header = inputs.empty() && state.empty() ? " " : "";
@@ -836,10 +939,10 @@ public:
         for (auto v : op->getResults())
           emit(v);
     };
-    // For a full miter, start from all outputs and register next values.
+    // For a miter or a live traversal, start from every output and next value.
     // A child can expose pins that no parent consumes. Such logic must be
     // checked too, but should not introduce unused Lean let-bindings.
-    if (!opt.signature)
+    if (!opt.signature && !opt.live)
       checkGraph();
 
     auto append = [&](Value v, const string &text) {
@@ -861,8 +964,12 @@ public:
           id = "_" + id;
         header += "(" + id + " : " + leanType(p.value.getType()) + ") ";
       }
-    auto live = std::move(body);
+    if (opt.stateLayout)
+      abi["layout"] = layout.finish(state, used);
     if (opt.signature)
+      llvm::raw_string_ostream(signature) << llvm::json::Value(std::move(abi)) << "\n";
+    auto live = std::move(body);
+    if (opt.signature || opt.live)
       checkGraph();
     return signature + "def " + opt.name.str() + " " + header + ": " + result + " :=\n" +
            live + "  (" + values + ")\n";
@@ -915,6 +1022,9 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
     for (const auto &v : opt.views)
       if (!v.top.empty() && !llvm::is_contained(opts.topModules, v.top.str()))
         opts.topModules.push_back(v.top.str());
+    for (const auto &v : opt.transitions)
+      if (!llvm::is_contained(opts.topModules, v.top.str()))
+        opts.topModules.push_back(v.top.str());
     opts.allowUseBeforeDeclare = false;
     opts.ignoreUnknownModules = false;
     opts.librariesInheritMacros = false;
@@ -926,6 +1036,13 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
       return Topology().emit(*mod, opt.top, opt.reference, opt.name);
     }
     PassManager pm(&ctx);
+    if (opt.signature) {
+      // Re-verifying a complete imported tile after every intermediate
+      // pass dominates large comparisons. Check both the initial Moore
+      // and final HW graphs, preserving the full semantic checks below.
+      if (failed(verify(*mod))) fail("invalid Moore import");
+      pm.enableVerifier(false);
+    }
     populateVerilogToMoorePipeline(pm);
     populateMooreToCorePipeline(pm);
     LlhdToCorePipelineOptions llhd;
@@ -936,6 +1053,8 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
       populateLlhdToCorePipeline(pm, llhd);
     if (failed(pm.run(*mod)))
       fail("cannot lower SystemVerilog");
+    if (opt.signature && failed(verify(*mod)))
+      fail("invalid lowered hardware graph");
   }
   if (opt.slice) {
     // Keep the lowered parent immutable. Each slice owns a separate graph,
@@ -970,7 +1089,21 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
     observeMemory(*mod, opt.top);
   if (opt.select)
     selectPorts(*mod, opt.top, *opt.select);
-  return Translation(opt).run(*mod);
+  // State, port order and the memory projection belong to one top only.
+  // Reuse the immutable lowered design, never a previous translator's state.
+  auto result = Translation(opt).run(*mod);
+  for (auto v : opt.transitions) {
+    auto peer = opt;
+    peer.top = v.top;
+    peer.name = v.name;
+    peer.inputs = v.inputs;
+    peer.outputs = v.outputs;
+    peer.state = v.state;
+    peer.watchRow = v.projection == "watch";
+    peer.indexedArrays = v.projection == "indexed";
+    result += Translation(peer).run(*mod);
+  }
+  return result;
 }
 } // namespace
 

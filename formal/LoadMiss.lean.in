@@ -321,7 +321,7 @@ structure Out where
   dReady : Bit
 
 noncomputable def device (x : Dev) (i : Pins) (rst : Bit) :=
-  let (a,r) := ackHW i.dValid i.source i.r0 i.r1 i.r2 i.r3
+  let (a,r) := missAckHW i.dValid i.source i.r0 i.r1 i.r2 i.r3
   let (s,addr,z,sig,cmd,q,w,en,v,op,sz,src,target,f,h,d) :=
     deviceHW x.phase x.q.addr x.q.size x.q.sign x.q.cmd x.q.ldq x.saved rst i.request
       i.q.addr i.q.size i.q.sign i.q.cmd i.q.ldq i.responseReady i.aReady a i.data
@@ -342,7 +342,7 @@ theorem device_step (x : Dev) (i : Pins) (rst : Bit) :
           (read x.q → y.next.saved = word x.q i.data)))) ∧
     (y.reply.valid = 1 → x.phase = 3 ∧ y.reply.ldq = x.q.ldq ∧
        (aligned x.q → y.reply.data = decode x.q x.saved)) := by
-  dsimp only [getPins,device,deviceHW,ackHW,word,decode,RVFI.extend,Load.read,aligned]
+  dsimp only [getPins,device,deviceHW,missAckHW,word,decode,RVFI.extend,Load.read,aligned]
   bv_decide -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 structure DeviceTrace where

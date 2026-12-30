@@ -158,7 +158,7 @@ theorem read_step (q : Requests) :
     v.1 = (q.metaReady &&& ~~~q.replay) ∧
     (q.valid = 1 → v.1 = 1 → v.2.1 = 1 ∧
      v.2.2.1 = q.idx ++ q.count.extractLsb' 0 2 ∧ v.2.2.2 = q.ways) := by
-  unfold read readHW matchHW
+  unfold read readHW@read_view@ matchHW
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 def mux (mask : BitVec 8) (d : Way → Beat) :=

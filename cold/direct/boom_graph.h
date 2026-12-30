@@ -103,6 +103,7 @@ struct Graph : ShapeReader {
   std::vector<std::pair<E, E>> widths;
   std::vector<E> pending;
   std::vector<std::pair<std::string, E>> preserve;
+  llvm::DenseMap<E, std::string> taps;
   E one, zero;
   unsigned assertions = 0, prints = 0;
 

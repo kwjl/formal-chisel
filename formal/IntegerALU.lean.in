@@ -6,7 +6,7 @@ set_option maxHeartbeats 3000000
 
 @logic@
 def alu (dw : BitVec 1) (fn : BitVec 5) (rhs lhs : BitVec 64) : BitVec 64 :=
-  (dut dw fn rhs lhs)@result@
+  (dut dw fn rhs lhs@timing@)@result@
 
 -- Full-width integer operations of RocketALU. The consumer of these
 -- lemmas uses Sail's own operand reads and architectural destination.

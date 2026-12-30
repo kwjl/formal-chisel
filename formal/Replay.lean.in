@@ -285,11 +285,11 @@ theorem watch (m : MState) (i : MInputs) (s : SState) (a : SInputs)
     tracked (qStep q b) b.k n.req_uop_mem_cmd ∧
     (quiet n → (qStep q b).enq_ptr_value = (qStep q b).deq_ptr_value ∧ (qStep q b).maybe_full = 0) ∧
     (b.k = q.deq_ptr_value → a._main_io_deq_valid = 1 → writes q.watched → intent m.req_uop_mem_cmd) := by
-  dsimp only [joined, qOut, sOut, queueHW, skidHW] at w
+  dsimp only [joined, qOut, sOut, queueHW@queue_regs@, skidHW] at w
   unfold quiet at idle ⊢
   dsimp only [tracked, live, intent, writes] at t
   dsimp only [intent, writes] at carry push
-  dsimp only [tracked, live, intent, writes, qStep, queueHW, updateCmd]
+  dsimp only [tracked, live, intent, writes, qStep, queueHW@queue_regs@, updateCmd]
   bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 theorem skid (m : MState) (i : MInputs) (s : SState) (a : SInputs)
@@ -299,7 +299,7 @@ theorem skid (m : MState) (i : MInputs) (s : SState) (a : SInputs)
     (head : a._main_io_deq_valid = 1 → writes a._main_io_deq_bits_uop_mem_cmd → intent m.req_uop_mem_cmd)
     (idle : quiet n → i._rpq_io_empty = 1 ∧ ¬ ((mOut m i).enq = 1 ∧ i._rpq_io_enq_ready = 1)) :
     pipe (sStep s a) n.req_uop_mem_cmd ∧ (quiet n → (sStep s a).out_valid = 0) := by
-  dsimp only [joined, qOut, sOut, queueHW, skidHW] at w
+  dsimp only [joined, qOut, sOut, queueHW@queue_regs@, skidHW] at w
   unfold quiet at idle ⊢
   dsimp only [pipe, intent, writes] at p
   dsimp only [intent, writes] at carry head
@@ -332,7 +332,7 @@ theorem current (x : Cycle) (ok : invariant x) (w : wired x) : safe x.m x.i := b
   obtain ⟨o, p, _, e⟩ := ok
   have j := w.1 0
   generalize x.q 0 = q at j e
-  dsimp only [joined, sOut, qOut, skidHW, queueHW] at j
+  dsimp only [joined, sOut, qOut, skidHW, queueHW@queue_regs@] at j
   unfold pipe intent writes at p
   unfold quiet at e
   unfold safe quiet intent writes
@@ -368,7 +368,7 @@ theorem initialized (x y : Cycle) (w : wired x) (d : advance x y) (rst : x.i.res
     intro k
     have j := (w.1 k).2.2.2.2.2.2.2.2.2.2.2
     rw [d.2.2 k]
-    dsimp only [qStep, queueHW]
+    dsimp only [qStep, queueHW@queue_regs@]
     rw [← j, rst]
     simp
   unfold invariant

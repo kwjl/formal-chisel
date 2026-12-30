@@ -170,7 +170,7 @@ theorem stable (m p : Write) (row : BitVec 176) (idx ridx : BitVec 6)
     (init : cnt.getLsbD 6 = true) (clear : p.valid = 0)
     (safe : m.valid = 1 → m.idx ≠ idx) :
     (Permission.step m p row idx rst rd ridx cnt).2.2.2.2.2.2 = row := by
-  dsimp only [Permission.step,metadataHW,tagPort,writePinsHW,metaRAM]
+  dsimp only [Permission.step,metadataHW,tagPort,writePinsHW,metaRAM@meta_simp@]
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem write_equiv (s : HState) (i : HInputs) (coh : BitVec 2) (way : BitVec 8) :

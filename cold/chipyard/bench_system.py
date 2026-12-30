@@ -68,9 +68,9 @@ def worker(out, scala):
     rtl = out / "new"
     rtl.mkdir()
     backend = None
-    if scala and os.getenv("FC_BACKEND") == "hw-synth":
+    if scala and os.getenv("FC_BACKEND") in ("hw-only", "hw-synth"):
         from generator import Backend
-        backend = Backend(rtl, "hw-synth")
+        backend = Backend(rtl, os.environ["FC_BACKEND"])
     verified_build(rtl, "boom", 64, {}, lean, upstream=sources, scala_tile=scala, scala_backend=backend)
     if backend:
         backend.record()
@@ -106,8 +106,6 @@ def sample(out, mode, archive=None):
     env = worker_environment(out, scala=mode == "scala")
     if archive and mode != "scala":
         env.setdefault("FC_BACKEND", "fast")
-        if env["FC_BACKEND"] == "hw-only":
-            raise ValueError("Use the checked hw or auto backend for matched generator benchmarks")
     command = [sys.executable, Path(__file__).resolve(), "--worker", mode, "--out", out]
     if archive:
         command.extend(["--archive", archive])
@@ -189,6 +187,15 @@ def backend_report(result):
     requested = os.getenv("FC_BACKEND", "fast")
     if report["requested"] != requested or set(report["stages"]) != {"boom", "NativePlatform"}:
         raise RuntimeError("Missing or unexpected native backend selection")
+    if requested == "hw-only":
+        if (not report["stages"]["boom"].get("synthesis_only")
+                or any(stage.get("backend") != "hw" or {"proof", "fallback", "reference"} & stage.keys()
+                       for stage in report["stages"].values())
+                or manifest["harts"] != 64 or manifest["core"] != "boom"
+                or set(manifest["lean"]) != FABRIC_PROOFS | CACHE_PROOFS | BOOM_PROOFS | {"Platform.lean"}):
+            raise RuntimeError("Incorrect native full-proof audit")
+        system_digest(result)
+        return report
     if requested == "hw-synth":
         synthesis_digest(result)
         return report
@@ -217,8 +224,8 @@ def main():
         else:
             worker(args.out, args.worker == "scala")
         return
-    if os.getenv("FC_BACKEND") == "hw-synth" and not args.generator:
-        parser.error("hw-synth comparison requires --generator")
+    if os.getenv("FC_BACKEND") in ("hw-synth", "hw-only") and not args.generator:
+        parser.error("native HW comparison requires --generator")
     if args.runs < 1:
         parser.error("expected a positive number of runs")
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -241,12 +248,12 @@ def compare(args, archive):
         for mode in order + (["reuse"] if archive else []):
             with tempfile.TemporaryDirectory(dir=args.out.parent.absolute()) as tmp:
                 wall, digest, measurements, resources = sample(Path(tmp), mode, archive)
-                if archive and mode != "scala":
+                if archive and (mode != "scala" or os.getenv("FC_BACKEND") == "hw-only"):
                     observed = backend_report(Path(tmp) / "result")
                     if backend is not None and observed != backend:
                         raise RuntimeError("Native backend decisions changed between runs")
                     backend = observed
-                if archive and os.getenv("FC_BACKEND") == "hw-synth":
+                if archive and os.getenv("FC_BACKEND") in ("hw-only", "hw-synth"):
                     result = Path(tmp) / "result"
                     info = json.loads((result / "manifest.json").read_bytes())
                     hardware.add(digest_files(result, info, hardware_files(info)))
@@ -279,6 +286,15 @@ def compare(args, archive):
                        "All include linked import, fresh platform and RTL Lean checks and publication. "
                        "Installed compilers excluded."),
             )
+        if backend and backend["requested"] == "hw-only":
+            report["hardware_sha256"] = next(iter(hardware))
+            report["scope"] = (
+                "Both frontends use native HW/Comb/Seq, linked import and all 67 fresh Lean modules "
+                "including the 41 BOOM private modules. Native includes source preparation, generator "
+                "compilation and fc elaborate. Scala recompiles and elaborates the same BOOM tile. "
+                "Archive reuse is separate. Installed toolchains and FIRRTL comparison excluded."
+            )
+            report["proofs"] = sorted(FABRIC_PROOFS | CACHE_PROOFS | BOOM_PROOFS | {"Platform.lean"})
         if backend and backend["requested"] == "hw-synth":
             report["hardware_sha256"] = next(iter(hardware))
             report["scope"] = (

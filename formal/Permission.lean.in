@@ -76,7 +76,7 @@ theorem tag_readback (mv : BitVec 1) (mi : BitVec 6) (mw : BitVec 8) (mc : BitVe
       tagPort mv mi mw mc mt pv pi pw pc pt reset rd idx (63 - row) other cnt addr en mode old
     (n,a,b,c,e &&& ~~~w,q,v) = metadataHW mv mi mw mc mt pv pi pw pc pt old row reset rd idx cnt ∧
     (addr = row → en = 1 → mode = 0 → r = old) := by
-  dsimp only [metadataHW, tagPort, writePinsHW, metaRAM]
+  dsimp only [metadataHW, tagPort, writePinsHW, metaRAM@meta_simp@]
   refine ⟨rfl, ?_⟩
   intro haddr hen hmode
   subst addr en mode
@@ -136,7 +136,7 @@ theorem metadata_step (m p : Write) (old : BitVec 176) (row ridx : BitVec 6)
         if row = m.idx ∧ selected m.way k then m.coh ++ m.tag else cell old k
        else if p.valid = 1 ∧ row = p.idx ∧ selected p.way k then p.coh ++ p.tag
        else cell old k) := by
-  unfold step metadataHW tagPort writePinsHW metaRAM cell selected
+  unfold step metadataHW tagPort writePinsHW metaRAM@meta_view@ cell selected
   tag_decide
 
 /-- Any trace through the reset sweep. The first row contents are arbitrary,

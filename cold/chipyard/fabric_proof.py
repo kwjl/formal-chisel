@@ -10,6 +10,18 @@ from comb_proof import extract
 FORMAL = Path(__file__).resolve().parents[2] / "formal"
 
 
+def native_boom(out):
+    """Select the port contract from the linked tile, including in proof snapshots.
+
+    The native graph retains the annotated TLWidthWidget hierarchy. Selecting
+    a contract never exempts its interface or its logic from translation.
+    """
+    with (out / "BoomTile.sv").open("rb") as source:
+        import mmap
+        with mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as rtl:
+            return rtl.find(b"\nmodule TLWidthWidget16(") >= 0
+
+
 def manager_wiring(source, parameters):
     """Compare the two elaborated parents, including every generate iteration.
 
@@ -141,8 +153,68 @@ def view_groups(binding, mixed, params):
     return groups
 
 
+def native_memory_views(binding):
+    """Retain the native metadata pins and both writeback valid outputs."""
+    views = []
+    for view in binding["views"]:
+        fn = view.get("function")
+        if fn == "metaRAM":
+            inputs = view["inputs"] | {"io_read_bits_way_en": 8, "io_read_bits_tag": 20,
+                                       "io_write_bits_tag": 20}
+            view = dict(view, function="metaRAMNative", inputs=inputs)
+        elif fn == "readHW":
+            # The release build shares one named wire for these two pins.
+            # Capture both outputs and independently translate their driver.
+            inputs = {("wb.io_data_req_valid" if k == "wb.io_data_req_valid_0" else k): width
+                      for k, width in view["inputs"].items()}
+            inputs.update({"wb.io_meta_read_valid": 1, "metaReadArb.io_in_5_ready": 1})
+            views.append({"top": view["top"], "function": "readPairHW", "slice": True,
+                          "inputs": {"wb.state": 3, "wb.data_req_cnt": 3},
+                          "outputs": {"wb.io_data_req_valid": 1, "wb.io_meta_read_valid": 1}})
+            view = dict(view, function="readHWNative", inputs=inputs)
+        views.append(view)
+    return dict(binding, views=views)
+
+
 def render_proof(name, binding, params, logic):
     template = (FORMAL / binding["template"]).read_text()
+    functions = {view.get("function") for view in binding.get("views", [])}
+    if "priorityNative" in functions:
+        logic += """
+noncomputable def priorityStep (m : BitVec 24) (tail : BitVec 5)
+    (found : BitVec 1) (idx : BitVec 5) := priorityNative m tail 0 found idx
+
+theorem priority_reset_independent (m : BitVec 24) (tail : BitVec 5)
+    (rst found : BitVec 1) (idx : BitVec 5) :
+    priorityNative m tail rst found idx = priorityStep m tail found idx := by rfl
+"""
+        template = template.replace("[priorityHW,priorityStep,", "[priorityHW,priorityStep,priorityNative,")
+    if "metaRAMNative" in functions:
+        logic += (FORMAL / "NativeMeta.lean.in").read_text() + "\n"
+    if "readHWNative" in functions:
+        logic += (FORMAL / "NativeRead.lean.in").read_text()
+    if "queueRegsHW" in functions:
+        logic += (FORMAL / "NativeReplay.lean.in").read_text()
+    template = (template.replace("@meta_simp@", ", metaRAMNative" if "metaRAMNative" in functions or binding.get("native_tags") else "")
+                .replace("@meta_view@", " metaRAMNative" if "metaRAMNative" in functions else "")
+                .replace("@queue_regs@", ", queueRegsHW" if "queueRegsHW" in functions else "")
+                .replace("@read_view@", " readHWNative" if "readHWNative" in functions else ""))
+    if binding["template"] == "Xbar.lean.in":
+        # The native hierarchy retains the one-bit I-cache D source. Prove
+        # the zero source along with the rest of the routing invariant.
+        full = "auto_anon_in_1_d_bits_source" in binding["outputs"]
+        template = (template.replace("@ic_source@", "ic_d_source, " if full else "")
+                    .replace("@ic_rule@", "ic_d_source = 0 ∧\n    " if full else ""))
+    if binding["template"] == "IntegerALU.lean.in":
+        full = "clock" in binding["inputs"]
+        template = template.replace("@timing@", " 0 0" if full else "")
+        if full:
+            # Prove independence of both timing inputs on all three outputs
+            # before specializing the common arithmetic interface.
+            logic += """
+theorem timing_independent (dw clk rst : BitVec 1) (fn : BitVec 5) (rhs lhs : BitVec 64) :
+    dut dw fn rhs lhs clk rst = dut dw fn rhs lhs 0 0 := by rfl
+"""
     if template.count("@logic@") != 1 or not logic.strip():
         raise ValueError(f"expected exactly one nonempty RTL binding for {name}")
     # Keep the complete CIRCT expression available for reduction and
@@ -164,10 +236,39 @@ def render_proof(name, binding, params, logic):
             .replace("@logic@", logic))
 
 
-def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_roots=(), probe_roots=()):
+def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_roots=(),
+                 probe_roots=(), transition_roots=()):
     """Lower identical parents once within a single immutable RTL snapshot."""
     params = params or {}
     files = {binding["file"] for binding in bindings.values()}
+    # Both exports use the same observation harness and argument order.
+    # The native backend names the preserved scalar edges explicitly.
+    taps = set()
+    if files == {"BoomTile.sv"} and native_boom(out):
+        bindings = {k: native_memory_views(v) if k in ("Permission", "Data") else v
+                    for k, v in bindings.items()}
+        spec = json.loads((FORMAL / "NativeObservations.json").read_text())
+        taps = {k.removeprefix("fc_") for group in spec.values() for k in group}
+        def adjust(view):
+            if view.get("function") == "priorityStep":
+                return dict(view, function="priorityNative", inputs=view["inputs"] | {"reset": 1})
+            if view["top"] == "BranchKillableQueue" and view.get("function") == "queueHW":
+                # The optimized build exposes a packed select tree. In the
+                # native graph, bind the physical validity registers, then
+                # prove the 16-way selector (including its alias) in Lean.
+                inputs = dict(view["inputs"])
+                if inputs.pop("_GEN") != 16:
+                    raise ValueError("unexpected replay queue width")
+                inputs.update({f"valids_{i}": 1 for i in range(15)})
+                return dict(view, function="queueRegsHW", inputs=inputs)
+            if view["top"] not in ("MSHRProbe", "GrantHoldProbe", "TagLSU", "PrivateDCacheProbe"):
+                return view
+            def rename(pins):
+                return {("dut.fc_" + k[4:] if k.startswith("dut.") and k[4:] in taps else k): w
+                        for k, w in pins.items()}
+            return dict(view, inputs=rename(view["inputs"]), outputs=rename(view["outputs"]))
+        bindings = {k: dict(v, native_tags=k == "TagBits", views=[adjust(view) for view in v["views"]]) if "views" in v else v
+                    for k, v in bindings.items()}
     if len(files) != 1:
         raise ValueError("a translation batch must have one source file")
     # Workers pass the same immutable, NUL-terminated bytes to CIRCT.
@@ -182,7 +283,15 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_r
         harness = (FORMAL / path).resolve()
         if not harness.is_relative_to(FORMAL) or harness.suffix != ".sv":
             raise ValueError("expected a verification harness in formal/")
-        sources.append(harness.read_bytes())
+        if taps and path in ("TagObserve.sv", "ReplayObserve.sv"):
+            text = re.sub(r"\bdut\.(\w+)", lambda m: "dut.fc_" + m[1] if m[1] in taps else m[0],
+                          harness.read_text())
+            if path == "ReplayObserve.sv":
+                text = text.replace("output store, output hit);", "output store, output hit, output ready);")
+                text = text.replace("  assign done =", "  assign ready = dut.fc_io_req_sec_rdy_0;\n  assign done =")
+            sources.append(text.encode())
+        else:
+            sources.append(harness.read_bytes())
     sv = b"\n".join(sources)
     del sources
 
@@ -197,7 +306,7 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_r
             batch = (top, key, None if opts["slice"] else name)
             batches.setdefault(batch, (opts, []))[1].append((group, index, ports))
 
-    if shared_roots or probe_roots:
+    if shared_roots or probe_roots or transition_roots:
         # Compatible entry points may share one import. Keep roots with
         # hierarchical observation ports separate, since adding a top can
         # change where a hierarchical reference is lowered. Never combine
@@ -205,8 +314,20 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_r
         if not set(shared_roots).isdisjoint(probe_roots):
             raise ValueError("a probe and its observed design need separate roots")
         merged, labels = {}, {}
+        first_transition = None
         for batch, (opts, spans) in batches.items():
             top, key, _ = batch
+            # Complete clocked tops share a lowering pipeline, with the
+            # state and memory observation checked separately at each top.
+            if (top in transition_roots and not opts["slice"] and opts["state"] is not None
+                    and not any(opts[k] for k in ("parameters", "array_registers", "constants", "observe"))
+                    and not (opts["indexed_arrays"] and opts["watch_row"])):
+                first_transition = first_transition or batch
+                target = merged.setdefault(first_transition, (opts, []))[1]
+                mode = "watch" if opts["watch_row"] else "indexed" if opts["indexed_arrays"] else "plain"
+                for group, i, ports in spans:
+                    target.append((group, i, [(*p, top, opts["state"], mode) for p in ports]))
+                continue
             probe = top in probe_roots
             if not opts["slice"] or (not probe and top not in shared_roots):
                 merged[batch] = opts, spans
@@ -222,7 +343,8 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_r
 
     def lower(top, opts, spans):
         (fn, inputs, outputs, *_), *peers = [p for _, _, ports in spans for p in ports]
-        code = extract(sv, top, inputs, outputs, fn, views=peers, **opts)
+        extra = {"views": peers} if opts["slice"] else {"transitions": peers}
+        code = extract(sv, top, inputs, outputs, fn, **extra, **opts)
         if len(spans) == 1:
             return [code]
         # Split only at the translator's checked declaration boundaries.
@@ -268,6 +390,13 @@ def module_batch(out, bindings, mixed=False, *, params=None):
 
 def module_proof(out, name, binding, mixed=False, *, params=None):
     """Bind a complete source module and check the observed typed interface."""
+    if name in ("BoomALU", "Xbar") and native_boom(out):
+        if name == "BoomALU":
+            binding = dict(binding, inputs=binding["inputs"] | {"clock": 1, "reset": 1},
+                           outputs=binding["outputs"] | {"io_adder_out": 64, "io_cmp_out": 1},
+                           result=".1")
+        else:
+            binding = dict(binding, outputs=binding["outputs"] | {"auto_anon_in_1_d_bits_source": 1})
     return module_batch(out, {name: binding}, mixed, params=params)[name]
 
 
@@ -284,9 +413,10 @@ def private_batch(out, bindings, mixed, extracted=None):
     # TagLSU is much larger than the cache probes. Sharing it serializes
     # Load, Permission and HazardBits behind unrelated LSU lowering.
     probes = {"MSHRProbe", "PrivateDCacheProbe", "GrantHoldProbe"}
+    transitions = {"DataBankProbe", "L1MetadataArray", "ForwardingAgeLogic", "LoadReplyRam"}
     with ThreadPoolExecutor(max_workers=4) as pool:
         for name, code in batch_proofs(out, bindings, mixed, pool=pool, shared_roots=shared,
-                                       probe_roots=probes):
+                                       probe_roots=probes, transition_roots=transitions):
             if name == "ProbeBase":
                 group = probe_proof.split_modules(code)
             elif name == "TagBits":

@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from native_sdq import compare_sdq
+from native_boom_layout import compare_layout
 from native_hw import Events, TOOLS, UPSTREAM, elaborate_tile, hw_equiv, independent, lean
 
 
@@ -27,7 +28,8 @@ BUFFERS = {
     "TLBuffer_a32d128s1k4z4u": [288, 376],
 }
 RAMS = {**QUEUES, **BUFFERS, "FullyPortedRF_3": [32], "BoomDuplicatedDataArray": [256 * 128] * 8}
-UNITS = ("BoomProbeUnit", "BoomWritebackUnit", "PipelinedMultiplier")
+SINGLETONS = ("Queue1_BranchPredictionBundle", "Queue1_BranchPredictionBundle_1")
+UNITS = ("BoomProbeUnit", "BoomWritebackUnit", "PipelinedMultiplier", *SINGLETONS)
 
 
 def compare(root, top, design, compiler, tile):
@@ -50,6 +52,8 @@ def compare(root, top, design, compiler, tile):
                 assert "seq.firmem.read_port" in result.stderr and "seq.firmem.write_port" in result.stderr
             else:
                 assert "seq.compreg" in result.stderr
+                if top in SINGLETONS:
+                    assert "seq.firmem" not in result.stderr
             assert "firrtl." not in result.stderr and "chirrtl." not in result.stderr
             # Compare every implementation file, including all children.
             for name in (folder / "filelist.f").read_text().splitlines():
@@ -60,6 +64,8 @@ def compare(root, top, design, compiler, tile):
     abi = next(line.removeprefix("-- Transition ABI ") for line in code.splitlines()
                if line.startswith("-- Transition ABI "))
     state = json.loads(abi)["state"]
+    if top in SINGLETONS:
+        assert dict(state) == {"maybe_full": 1, "ram": 634}, state
     sizes = sorted(width for name, width in state if name.endswith((".Memory", ".mem")))
     assert state and sizes == RAMS.get(top, []), (top, state)
     assert "theorem transition" in code and "theorem trace" in code
@@ -100,7 +106,8 @@ def run(root, compiler, proofs):
     tile = root / "tile"
     tile.mkdir()
     report = json.loads(subprocess.check_output(
-        [compiler, events, "hw-graph", "--separate-always"], cwd=tile,
+        [compiler, events, "hw-graph", "--separate-always", "--observe-map",
+         Path(__file__).resolve().parents[1] / "formal/NativeObservations.json"], cwd=tile,
     ))
     assert report["backend"] == "hw" and not report["fallback"]
     # This RAM exists in the full MSHR implementation on each path.
@@ -119,6 +126,7 @@ def run(root, compiler, proofs):
             shutil.copyfile(root / top / "HWEquiv.lean", proofs / f"{top}.lean")
     victim = min(QUEUES, key=QUEUES.get)
     corrupt_write(root / victim, victim)
+    compare_layout(tile, reference, proofs or root / "full-tile")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,16 @@
+
+-- The native interface retains two tag hints and a read way hint. Include
+-- them in the translated graph, then prove independence of all responses,
+-- next read pipeline registers and the arbitrary watched cache row.
+noncomputable def metaRAM (rst rd : BitVec 1) (idx : BitVec 6) (wv : BitVec 1)
+    (wi : BitVec 6) (we : BitVec 8) (coh : BitVec 2) (tag : BitVec 20)
+    (row : BitVec 6) (other : BitVec 176) (cnt : BitVec 7) (addr : BitVec 6)
+    (en mode : BitVec 1) (old : BitVec 176) :=
+  metaRAMNative rst rd idx wv wi we coh tag row other 0 0 0 cnt addr en mode old
+
+theorem metadata_hints_independent (rst rd : BitVec 1) (idx : BitVec 6) (wv : BitVec 1)
+    (wi : BitVec 6) (we : BitVec 8) (coh : BitVec 2) (tag : BitVec 20)
+    (row : BitVec 6) (other : BitVec 176) (cnt : BitVec 7) (addr : BitVec 6)
+    (en mode : BitVec 1) (old : BitVec 176) (ways : BitVec 8) (rTag wTag : BitVec 20) :
+    metaRAMNative rst rd idx wv wi we coh tag row other ways rTag wTag cnt addr en mode old =
+      metaRAM rst rd idx wv wi we coh tag row other cnt addr en mode old := by rfl

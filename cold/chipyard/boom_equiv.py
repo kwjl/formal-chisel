@@ -1,0 +1,296 @@
+"""Output and state-cone miters for two independently translated BOOM tiles.
+
+The CIRCT importer emits straight-line Lean with immutable let bindings.
+Slice only that restricted syntax, retaining transitive data dependencies.
+A malformed transition or undeclared input fails instead of becoming a cut.
+"""
+import json
+import re
+
+from state_layout import plan, project
+
+
+_VAR = re.compile(r"\b[iqv]\d+\b")
+
+
+class Transition:
+    def __init__(self, signature, text, name):
+        self.signature = signature
+        self.inputs = {}
+        for prefix, kind in (("i", "inputs"), ("q", "state")):
+            for index, (path, width) in enumerate(signature[kind]):
+                self.inputs[f"{prefix}{index}"] = kind, path, width
+        header = f"def {name} " + (" " if not self.inputs else "") + "".join(
+            f"({v} : BitVec {w}) " for v, (_, _, w) in self.inputs.items())
+        results = signature["outputs"] + signature["state"]
+        types = " × ".join(f"BitVec {w}" for _, w in results)
+        first, *rows, last = text.strip().splitlines()
+        if first.replace("(_", "(") != header + ": " + types + " :=":
+            raise ValueError("unexpected CIRCT transition header")
+        self.nodes = {}
+        for line in rows:
+            key, sep, term = line.removeprefix("  let ").partition(" := ")
+            if not sep or not re.fullmatch(r"v\d+", key) or key in self.nodes:
+                raise ValueError("malformed CIRCT let binding")
+            self.nodes[key] = term
+        # The emitted expression language contains no tuple operations
+        # inside a result. Require an exact, flat return ABI.
+        if not last.startswith("  (") or not last.endswith(")"):
+            raise ValueError("expected a CIRCT result tuple")
+        values = last[3:-1].split(", ")
+        if len(values) != len(results):
+            raise ValueError("unexpected CIRCT result count")
+        self.results = dict(zip([k for k, w in results], values, strict=True))
+        if len(self.results) != len(results):
+            raise ValueError("duplicate CIRCT output or state")
+
+    def cone(self, names):
+        """Collect definitions in their original dependency order."""
+        roots = [self.results[k] for k in names]
+        live = set(_VAR.findall(" ".join(roots)))
+        code = []
+        for key, value in reversed(self.nodes.items()):
+            if key in live:
+                live.remove(key)
+                code.append((key, value))
+                live.update(_VAR.findall(value))
+        if not live <= self.inputs.keys():
+            raise ValueError("unbound or forward CIRCT definition")
+        return list(reversed(code)), roots, {k: self.inputs[k] for k in sorted(live)}
+
+
+def miter(native, reference, mapping, names, *, state=False):
+    """Compare all selected results, universally quantifying their joint support."""
+    native_cone, ref_cone = native.cone(names), reference.cone(names)
+    available = dict(native.signature["state"])
+    widths = dict(reference.signature["state" if state else "outputs"])
+    params = {}
+
+    def parameter(desc):
+        kind, path, width = desc
+        bits = available[path] if kind == "state" else width
+        key = kind, path
+        if key not in params:
+            params[key] = len(params), bits
+        number, size = params[key]
+        if size != bits:
+            raise ValueError("inconsistent input projection")
+        ident = f"x{number}"
+        if width != bits:
+            return project(mapping["memories"][path], ident)
+        return ident
+
+    def definition(cone, hw):
+        code, roots, inputs = cone
+        symbols = {k: parameter(desc) for k, desc in inputs.items()}
+
+        def translate(expr):
+            return _VAR.sub(lambda m: symbols.get(m[0], m[0]), expr)
+
+        body = "".join(f"  let {key} := {translate(value)}\n" for key, value in code)
+        terms = []
+        for name, expr in zip(names, roots, strict=True):
+            term = translate(expr)
+            if hw and state and name in mapping["memories"]:
+                term = project(mapping["memories"][name], "(" + term + ")")
+            terms.append(term)
+        # Concatenate a bank once so bv_decide can share the control
+        # logic for every entry, instead of rebuilding it for each bit.
+        return body + "  (" + (" ++ " if state else ", ").join(terms) + ")"
+
+    hw, ref = definition(native_cone, True), definition(ref_cone, False)
+
+    def binders(body):
+        used = {int(i) for i in re.findall(r"\bx(\d+)\b", body)} if body else set()
+        return "".join(f" ({'_' if body and i not in used else ''}x{i} : BitVec {w})"
+                       for i, w in params.values())
+
+    call = "".join(f" x{i}" for i, _ in params.values())
+    size = sum(widths[name] for name in names)
+    ty = f"BitVec {size}" if state else " × ".join(f"BitVec {widths[name]}" for name in names)
+    ports = [(k, name, w) for (k, name), (_, w) in params.items()]
+    solve = """  dsimp only [hw, firrtl]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst""" if state else """  first
+  | rfl
+  | simp only [hw, firrtl, Prod.mk.injEq] <;> bv_decide"""
+    if hw == ref:
+        solve = "  rfl"
+    return f"""
+-- Joint inputs and current state {json.dumps(ports)}
+-- Ordered results {json.dumps(names)}
+noncomputable def hw{binders(hw)} : {ty} :=
+{hw}
+noncomputable def firrtl{binders(ref)} : {ty} :=
+{ref}
+theorem equal{binders(None)} : hw{call} = firrtl{call} := by
+{solve}
+""", ports
+
+
+def _successor(native, ref, mapping, support):
+    """Discharge the next-state equations of the entire output support.
+
+    Only split along result boundaries. The joint valuation is indexed
+    by (kind, hierarchical name, width) across all generated theorems.
+    """
+    groups = {}
+    widths = dict(ref.signature["state"])
+    for kind, path, bits in sorted(support):
+        if kind == "inputs":
+            continue
+        if widths.get(path) != bits:
+            raise ValueError(f"unmapped output dependency {path}")
+        # Group the ROB valid bits by bank to share the wide enqueue,
+        # exception and branch predicates within one bit-vector miter.
+        if path.startswith("core.rob.rob_val_"):
+            group = path.rsplit("_", 1)[0]
+        elif path.startswith("core.rob."):
+            group = path
+        else:
+            group = path.split(".")[0]
+        groups.setdefault(group, []).append(path)
+
+    pieces, coords, args, binders, rules = [], {}, [], [], []
+    joints = {}
+    for i, fields in enumerate(groups.values()):
+        code, pins = miter(native, ref, mapping, fields, state=True)
+        pieces.append(f"namespace Bank{i}\n{code}end Bank{i}\n")
+        for pin in pins:
+            joints.setdefault(pin, len(joints))
+        call = "".join(f" (x {width} {joints[k, n, width]})" for k, n, width in pins)
+        args.append(f" (Bank{i}.METHOD{call})")
+        rules.append(f"Bank{i}.equal")
+        lo = 0
+        for name in reversed(fields):
+            w = widths[name]
+            coords[name] = f"(BitVec.extractLsb' {lo} {w} p{i})"
+            lo += w
+        binders.append(f" (p{i} : BitVec {lo})")
+    inputs = [name for name, bits in native.signature["inputs"]]
+    use = "".join(" " + (coords[n] if k == "state" else f"(u {w} {inputs.index(n)})")
+                  for k, n, w in support)
+    call = "".join(args)
+    has_inputs = any(k == "inputs" for k, _, _ in support)
+    arg = " (u : Valuation)" if has_inputs else ""
+    apply = " u" if has_inputs else ""
+    pieces.append(f"""
+-- Each valuation index denotes a single wire, shared across all banks.
+-- {json.dumps(list(joints))}
+abbrev Valuation := (width : Nat) → Nat → BitVec width
+noncomputable def observeHW{arg}{"".join(binders)} := hw{use}
+noncomputable def observeRef{arg}{"".join(binders)} := firrtl{use}
+theorem observe_equal{arg}{"".join(binders)} :
+    observeHW{apply}{"".join(f" p{i}" for i in range(len(groups)))} =
+    observeRef{apply}{"".join(f" p{i}" for i in range(len(groups)))} := equal{use}
+theorem after_one_edge (x : Valuation){arg} :
+    observeHW{apply}{call.replace("METHOD", "hw")} =
+    observeRef{apply}{call.replace("METHOD", "firrtl")} := by
+  rw [{", ".join(rules + ["observe_equal"])}]
+""")
+    return "\n".join(pieces)
+
+
+def prove_outputs(a, hw, b, firrtl, digests, out, lean):
+    """All outputs before and after one edge with arbitrary paired state."""
+    mapping = plan(a, b)
+    native, ref = Transition(a, hw, "hw"), Transition(b, firrtl, "firrtl")
+    names = [k for k, _ in b["outputs"]]
+    if not names:
+        raise ValueError("empty output interface")
+    body, support = miter(native, ref, mapping, names)
+    after = _successor(native, ref, mapping, support)
+    code = f"""import Std.Tactic.BVDecide
+-- SHA256 of each ordered SV input {json.dumps(digests, sort_keys=True)}
+-- Every BoomTile output now and after one edge. No induction premise.
+namespace BoomOutputs
+set_option maxRecDepth 16000
+set_option maxHeartbeats 8000000
+{body}
+{after}
+end BoomOutputs
+"""
+    lean(out, "BoomOutputs.lean", code, module=True, export=False)
+    print(f"PASS {len(names)} BOOM outputs now and after one edge, {len(support)} dependencies", flush=True)
+    return out / "BoomOutputs.lean"
+
+
+def state_witnesses(native, ref):
+    """Find a direct refutation of unrestricted next-state equality.
+
+    A native-only register feeds a matched destination whose reference
+    update is a literal. Also recover the source's original hold-or-load
+    update. The guard is universally quantified for the invariant lemma.
+    No assumption on its cone is needed for the counterexample.
+    """
+    widths = dict(ref.signature["state"])
+    available = dict(native.signature["state"])
+    dead = set(ref.signature["layout"]["unused"])
+
+    def literal(t, expr):
+        expr = t.nodes.get(expr, expr)
+        return re.fullmatch(r"BitVec\.ofNat (\d+) (\d+)", expr)
+
+    for dest, bits in widths.items():
+        if dest in dead or available.get(dest) != bits:
+            continue
+        driver = native.results[dest]
+        if not driver.startswith("q") or driver not in native.inputs:
+            continue
+        _, src, n = native.inputs[driver]
+        if src in widths or n != bits:
+            continue
+        value = literal(ref, ref.results[dest])
+        if not value or int(value[1]) != bits:
+            continue
+        update = native.results[src]
+        mux = re.fullmatch(r"\(bif (v\d+) then (q\d+) else (v\d+)\)", update)
+        if not mux or mux[2] != driver or mux[1] not in native.nodes:
+            continue
+        load = literal(native, mux[3])
+        if load and load.groups() == value.groups() and int(value[2]) < (1 << bits):
+            yield src, dest, update, load[0], bits
+
+
+def prove_register_boundary(a, hw, b, firrtl, digests, out, lean):
+    """Check both the unrestricted counterexample and a conditional repair."""
+    plan(a, b)
+    native, ref = Transition(a, hw, "hw"), Transition(b, firrtl, "firrtl")
+    cases = list(state_witnesses(native, ref))
+    if not cases:
+        return []
+    code = ['import Init', '-- SHA256 of each ordered SV input ' + json.dumps(digests, sort_keys=True),
+            'namespace BoomRegisterBoundary']
+    for i, (src, dest, update, value, bits) in enumerate(cases):
+        code.append(f"""
+-- {json.dumps(src)} drives {json.dumps(dest)}
+-- Source next value {update}. Quantify its hold predicate over both values.
+namespace Field{i}
+abbrev Word := BitVec {bits}
+def hw (q : Word) := q
+def firrtl : Word := {value}
+def next (q : Word) (hold : Bool) : Word := bif hold then q else {value}
+
+theorem unrestricted_fails : ¬ (∀ q : Word, hw q = firrtl) := by
+  intro h
+  have bad := h (~~~firrtl)
+  revert bad
+  decide
+
+theorem initial_and_step (hold : Bool) :
+    hw firrtl = firrtl ∧ next firrtl hold = firrtl := by
+  cases hold <;> decide
+
+theorem conditional_trace (holds : List Bool) :
+    hw (holds.foldl next firrtl) = firrtl := by
+  induction holds with
+  | nil => rfl
+  | cons h t ih =>
+    rw [List.foldl_cons, (initial_and_step h).2]
+    exact ih
+end Field{i}
+""")
+    code.append("end BoomRegisterBoundary\n")
+    lean(out, "BoomRegisterBoundary.lean", "\n".join(code), module=True, export=False)
+    print(f"PASS Lean refuted unrestricted field equality for {len(cases)} updates "
+          "and checked their conditional invariants", flush=True)
+    return cases

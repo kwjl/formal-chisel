@@ -1,9 +1,10 @@
 // Synthesis of a hierarchical Chisel stream directly into HW/Comb/Seq.
 #pragma once
-#include "boom_graph.h"
+#include "boom_fold.h"
 #include "boom_ram.h"
 #include "circt/Support/BackedgeBuilder.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/MemoryBuffer.h"
 
 namespace direct::boom {
 
@@ -62,6 +63,22 @@ struct LowerGraph {
     case Expr::Invalid:
       return constant(width);
     case Expr::Prim: {
+      // Fold (x & y) & x, including through an observed intermediate
+      // wire. Preserve every extension/truncation boundary. Without this
+      // step the outer term bypasses the cut that already includes x.
+      if (e->text == "and" && width == 1 && e->args.size() == 2) {
+        for (unsigned i = 0; i < 2; ++i) {
+          E arg = e->args[i], other = e->args[1 - i];
+          auto nested = arg;
+          for (unsigned n = 0; n < 8 && nested && nested->bits().width == 1 &&
+                               nested->kind == Expr::Wire; ++n)
+            nested = nested->drive;
+          if (nested && nested->kind == Expr::Prim && nested->text == "and" &&
+              arg->bits().width == 1 && nested->bits().width == 1 &&
+              other->bits().width == 1 && llvm::is_contained(nested->args, other))
+            return get(arg);
+        }
+      }
       SmallVector<Arg, 3> a;
       for (auto x : e->args)
         a.push_back({get(x), x->bits()});
@@ -107,6 +124,13 @@ struct LowerGraph {
       unsupported(g.id + ": combinational cycle");
     e->busy = true;
     e->result = compute(e, width);
+    if (!g.taps.empty()) {
+      auto tap = g.taps.find(e);
+      if (tap != g.taps.end()) {
+        auto name = b.getStringAttr(tap->second);
+        e->result = hw::WireOp::create(b, e->result, name, hw::InnerSymAttr::get(name));
+      }
+    }
     e->busy = false;
     return e->result;
   }
@@ -124,9 +148,21 @@ struct LowerGraph {
     }
   }
 
-  void ram(Memory &ram) {
+  void ram(Memory &ram, const llvm::DenseSet<E> &needed) {
     std::vector<int> widths;
     ramLeaves(ram.element, [&](E e) { widths.push_back(e->bits().width); });
+    std::vector<bool> live(widths.size());
+    for (auto &a : ram.accesses) {
+      unsigned i = 0;
+      ramLeaves(a.port, [&](E e) {
+        if (needed.contains(e))
+          live[i] = true;
+        ++i;
+      });
+    }
+    for (unsigned i = 0; i < live.size(); ++i)
+      if (!live[i])
+        widths[i] = 0;
     std::vector<RamPort> ports;
     for (auto &a : ram.accesses) {
       bool write = false;
@@ -149,12 +185,41 @@ struct LowerGraph {
           if (bit && bit->kind == Expr::Prim && bit->text == "and" &&
               bit->args.size() == 2 && bit->args[0] == a.enable)
             bit = bit->args[1];
-          p.mask.push_back(defer(bit, 1));
-          p.data.push_back(defer(e->drive, e->bits().width));
+          int width = widths[p.data.size()];
+          p.mask.push_back(defer(bit, width ? 1 : 0));
+          p.data.push_back(defer(e->drive, width));
         });
     }
-    auto data =
-        memory(b, ram.name, ram.depth, ram.sync, ram.ruw, widths, ports);
+    // Only merge ports when the two enables contain complementary terms
+    // of the same one-bit signal. Stop at registers, casts and disjunctions.
+    bool exclusive = false;
+    if (ram.sync && ports.size() == 2 && ports[0].read != ports[1].read &&
+        ports[0].clock == ports[1].clock) {
+      llvm::DenseSet<E> positive[2], negative[2];
+      for (unsigned i = 0; i < 2; ++i) {
+        SmallVector<E> todo{ram.accesses[i].enable};
+        while (!todo.empty()) {
+          auto e = todo.pop_back_val();
+          if (e->bits().width != 1 || !positive[i].insert(e).second)
+            continue;
+          if (e->kind == Expr::Wire && e->drive)
+            todo.push_back(e->drive);
+          if (e->kind != Expr::Prim)
+            continue;
+          if (e->text == "and")
+            todo.append(e->args);
+          else if (e->text == "not" ||
+                   (e->text == "eq" && e->args[1]->kind == Expr::Literal &&
+                    e->args[1]->text == "0"))
+            negative[i].insert(e->args[0]);
+        }
+      }
+      for (unsigned i = 0; i < 2; ++i)
+        for (auto e : negative[i])
+          exclusive |= positive[1-i].contains(e);
+    }
+    auto data = memory(b, ram.name, ram.depth, ram.sync, ram.ruw, widths, ports,
+                       exclusive);
     for (unsigned i = 0; i < ports.size(); ++i) {
       if (!ports[i].read)
         continue;
@@ -185,6 +250,8 @@ struct LowerGraph {
       leaves(instance.ports, [&](E e) {
         if (e->kind == Expr::Input && e->bits().width)
           e->result = op.getResult(out++);
+        if (e->kind == Expr::Input && e->drive && e->bits().width)
+          e->result = fit(e->drive, e->bits().width);
       });
     }
     for (auto &reg : g.regs) {
@@ -209,8 +276,11 @@ struct LowerGraph {
       else
         q->result = seq::CompRegOp::create(b, init, clk, name);
     }
-    for (auto &[name, mem] : g.memories)
-      ram(mem);
+    if (!g.memories.empty()) {
+      auto needed = usedSignals(g);
+      for (auto &[name, mem] : g.memories)
+        ram(mem, needed);
+    }
     for (auto &reg : g.regs) {
       auto q = reg.target;
       if (q->result)
@@ -232,6 +302,15 @@ struct LowerGraph {
       if (e->kind == Expr::Wire && e->bits().width)
         outputs.push_back(get(e));
     });
+    // Synthesis drops assertion-only fanout. Preserve the original
+    // predicate when a proof observes it (e.g. replay permission).
+    SmallVector<std::pair<StringRef, E>> extra;
+    for (auto &[e, name] : g.taps)
+      if (!e->result)
+        extra.emplace_back(name, e);
+    llvm::sort(extra);
+    for (auto [name, e] : extra)
+      get(e);
     block->back().setOperands(outputs);
   }
 };
@@ -303,9 +382,57 @@ inline void annotations(Graphs &lib, const llvm::json::Array &list,
   }
 }
 
+// Stable observation names refer only to existing scalar graph nodes.
+// A path starts at a flattened Chisel name and can follow a wire driver
+// (d) or a numbered operand. No expressions or drivers are supplied by
+// the contract. Insert each identity on the actual fanout before export.
+inline void observe(Graphs &lib, StringRef file) {
+  auto buf = llvm::MemoryBuffer::getFile(file);
+  if (!buf)
+    fail(buf.getError().message());
+  auto json = llvm::json::parse((*buf)->getBuffer());
+  if (!json)
+    fail(llvm::toString(json.takeError()));
+  if (!json->getAsObject())
+    fail("expected graph observation map");
+  for (auto &[mod, taps] : *json->getAsObject()) {
+    if (!lib.count(mod) || !taps.getAsObject())
+      unsupported("unknown observation module " + mod.str());
+    Graph &g = lib.at(mod);
+    llvm::StringMap<E> symbols;
+    for (auto &[name, e] : g.vars)
+      paths(e, name.str(), [&](E leaf, const std::string &key) {
+        auto [it, ok] = symbols.try_emplace(key, leaf);
+        if (!ok && it->second != leaf)
+          it->second = nullptr;
+      });
+    for (auto &[name, path] : *taps.getAsObject()) {
+      auto text = path.getAsString().value_or("");
+      auto [base, rest] = text.split('/');
+      E e = symbols.lookup(base);
+      while (e && !rest.empty()) {
+        auto [step, tail] = rest.split('/');
+        rest = tail;
+        unsigned n;
+        if (step == "d" && e->kind == Expr::Wire)
+          e = e->drive;
+        else if (!step.getAsInteger(10, n) && n < e->args.size())
+          e = e->args[n];
+        else
+          unsupported("invalid observation operand " + text);
+      }
+      if (!e || e->aggregate() || e->bits().width <= 0 ||
+          e->kind == Expr::Input || e->kind == Expr::Reg ||
+          e->kind == Expr::Port || !StringRef(name).starts_with("fc_") ||
+          symbols.count(name) || !g.taps.try_emplace(e, name.str()).second)
+        unsupported(g.id + ": missing, ambiguous or duplicate tap " + text);
+    }
+  }
+}
+
 inline mlir::ModuleOp construct(MLIRContext &ctx, StringRef data,
                                 StringRef &top, Report &report,
-                                bool simulation) {
+                                bool simulation, StringRef observations = {}) {
   Reader r{data};
   if (r.take(4) != "FCB1")
     fail("expected FCB1");
@@ -445,6 +572,10 @@ inline mlir::ModuleOp construct(MLIRContext &ctx, StringRef data,
     if (iteration > 512)
       unsupported("width inference did not converge");
   }
+  if (!observations.empty())
+    observe(lib, observations);
+  if (!simulation)
+    propagateOutputs(order);
   b.setInsertionPointToEnd(root->getBody());
   for (auto g : order) {
     SmallVector<hw::PortInfo> ports;

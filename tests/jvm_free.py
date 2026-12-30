@@ -213,7 +213,7 @@ def main():
             if expected != {p.name for p in out_dir.glob("*.lean")}:
                 raise SystemExit(f"Unexpected detached proof set for {name}")
         synthesis = work / "detached/boom64-hw"
-        subprocess.run([driver, "elaborate", package, "--backend", "hw-synth",
+        subprocess.run([driver, "elaborate", package, "--backend", "hw-only",
                         "--spec", ROOT / "examples/products/boom64.yaml",
                         "--out", synthesis], cwd=work, env=env, check=True)
         report = json.loads((synthesis / "backend.json").read_bytes())
@@ -221,9 +221,9 @@ def main():
         if (set(stages) != {"NativePlatform", "boom"} or
                 any(stage["backend"] != "hw" or "reference" in stage or "fallback" in stage
                     for stage in stages.values()) or
-                {p.name for p in synthesis.glob("*.lean")} != FABRIC_PROOFS | CACHE_PROOFS | {"Platform.lean"}):
+                {p.name for p in synthesis.glob("*.lean")} != FABRIC_PROOFS | cache_proofs(["boom"]) | {"Platform.lean"}):
             raise SystemExit("Unexpected detached native HW backend or proof set")
-        print("PASS: detached native BOOM-64 synthesis, shared fabric and wiring checks")
+        print("PASS: detached native BOOM-64, shared and private checks")
         detached = work / "detached/boom64"
         # The detached package also carries the notices of its unused
         # adapter presets. Check both bundles against their own inputs.

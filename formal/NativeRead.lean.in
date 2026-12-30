@@ -1,0 +1,25 @@
+
+-- BOOM exposes its two writeback valid outputs separately. Check the
+-- equality of their actual drivers for every register value, and prove
+-- that the prefetch ready input has no effect with this prefetcher.
+theorem writeback_valid_pair (state count : BitVec 3) :
+    (readPairHW state count).1 = (readPairHW state count).2 := by rfl
+
+def readHW (idx : BitVec 6) (count : BitVec 3) (ways : BitVec 8)
+    (valid metaReady replay : BitVec 1) (replayAddr : BitVec 40)
+    (lsu lane : BitVec 1) (lsuAddr : BitVec 40)
+    (responding lsuReady probeReady probe missReady miss : BitVec 1) :=
+  readHWNative idx count ways valid metaReady replay replayAddr lsu lane lsuAddr
+    responding lsuReady probeReady probe missReady miss valid 0
+
+theorem native_read_pins (idx : BitVec 6) (state count : BitVec 3) (ways : BitVec 8)
+    (metaReady replay : BitVec 1) (replayAddr : BitVec 40)
+    (lsu lane : BitVec 1) (lsuAddr : BitVec 40)
+    (responding lsuReady probeReady probe missReady miss prefetchReady : BitVec 1) :
+    readHWNative idx count ways (readPairHW state count).1 metaReady replay replayAddr
+        lsu lane lsuAddr responding lsuReady probeReady probe missReady miss
+        (readPairHW state count).2 prefetchReady =
+      readHW idx count ways (readPairHW state count).1 metaReady replay replayAddr
+        lsu lane lsuAddr responding lsuReady probeReady probe missReady miss := by
+  rw [← writeback_valid_pair]
+  simp only [readHW, readHWNative, Bool.and_false]

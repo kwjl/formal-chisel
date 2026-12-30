@@ -67,6 +67,40 @@ class SystemDigestTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "proof set"):
                 synthesis_digest(root)
 
+    @patch.dict(os.environ, {"FC_BACKEND": "hw-only"})
+    def test_native_full_scope(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            proofs = sorted(FABRIC_PROOFS | CACHE_PROOFS | BOOM_PROOFS | {"Platform.lean"})
+            self.assertEqual(len(proofs), 67)
+            self.assertEqual(len(BOOM_PROOFS), 41)
+            stages = {"boom": {"backend": "hw", "synthesis_only": True},
+                      "NativePlatform": {"backend": "hw"}}
+            audit = {"requested": "hw-only", "stages": stages}
+            names = ["BoomTile.sv", "filelist.f", "bootrom.bin", "fabric.json", "system.dtb", "system.dts"]
+            for name in names + proofs:
+                (root / name).write_bytes(name.encode())
+
+            def save():
+                (root / "backend.json").write_text(json.dumps(audit))
+                info = {"rtl": ["BoomTile.sv"], "core": "boom", "harts": 64, "lean": proofs,
+                        "sha256": {n: hashlib.sha256((root / n).read_bytes()).hexdigest()
+                                   for n in [*names, *proofs, "backend.json"]}}
+                (root / "manifest.json").write_text(json.dumps(info))
+
+            save()
+            self.assertEqual(backend_report(root), audit)
+            stages["boom"]["reference"] = "release"
+            save()
+            with self.assertRaisesRegex(RuntimeError, "full-proof audit"):
+                backend_report(root)
+            del stages["boom"]["reference"]
+            proofs.remove("TagBits.lean")
+            (root / "TagBits.lean").unlink()
+            save()
+            with self.assertRaisesRegex(RuntimeError, "full-proof audit"):
+                backend_report(root)
+
     def test_backend_audit(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, FC_BACKEND="auto"):
             root = Path(folder)

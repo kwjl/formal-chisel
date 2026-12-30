@@ -34,7 +34,7 @@ theorem route
          dc_b_source, dc_b_address, dc_b_mask, dc_b_data, dc_b_corrupt, dc_c_ready, dc_d_valid,
          dc_d_opcode, dc_d_param, dc_d_size, dc_d_source, dc_d_sink, dc_d_denied, dc_d_data,
          dc_d_corrupt, dc_e_ready, ic_a_ready, ic_d_valid, ic_d_opcode, ic_d_param, ic_d_size,
-         ic_d_sink, ic_d_denied, ic_d_data, ic_d_corrupt, n_beatsLeft, n_readys_mask, n_holdDC,
+         ic_d_sink, ic_d_denied, ic_d_data, ic_d_corrupt, @ic_source@n_beatsLeft, n_readys_mask, n_holdDC,
          n_holdIC) :=
       xbarHW reset bus_a_ready bus_b_valid bus_b_opcode bus_b_param bus_b_size bus_b_source bus_b_address
       bus_b_mask bus_b_data bus_b_corrupt bus_c_ready bus_d_valid bus_d_opcode bus_d_param
@@ -104,7 +104,7 @@ theorem route
     ic_d_sink = bus_d_sink ∧
     ic_d_denied = bus_d_denied ∧
     ic_d_data = bus_d_data ∧
-    ic_d_corrupt = bus_d_corrupt := by
+    @ic_rule@ic_d_corrupt = bus_d_corrupt := by
   unfold locked at lock
   unfold locked xbarHW
   bv_decide

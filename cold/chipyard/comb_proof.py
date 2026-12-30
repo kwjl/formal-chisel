@@ -42,11 +42,13 @@ def extract(
     *,
     state: dict[str, int] | None = None,
     mlir: bool = False,
+    live: bool = False,
     watch_row: bool = False,
     array_registers: bool = False,
     indexed_arrays: bool = False,
     slice: bool = False,
     views=(),
+    transitions=(),
     links=None,
     topology=None,
     observe: bool = False,
@@ -67,6 +69,10 @@ def extract(
     cmd = [TRANSLATOR, "--inputs", _contract(inputs), "--outputs", _contract(outputs)]
     if state is not None:
         cmd.extend(["--transition", "--state", _contract(state)])
+    if live:
+        # Child outputs unused by this parent are still checked by CIRCT,
+        # but do not introduce dead let-bindings into the Lean certificate.
+        cmd.append("--live")
     for key, value in (parameters or {}).items():
         cmd.extend(["--parameter", f"{key}={value}"])
     if constants:
@@ -87,6 +93,9 @@ def extract(
         else:
             cmd.append("--view")
         cmd.extend([label, _contract(args), _contract(results)])
+    for label, args, results, parent, registers, projection in transitions:
+        cmd.extend(["--transition-at", parent, label, _contract(args), _contract(results),
+                    _contract(registers), projection])
     if topology is not None:
         cmd.extend(["--topology", topology])
     if links is not None:

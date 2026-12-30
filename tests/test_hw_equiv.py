@@ -78,6 +78,30 @@ class HWEquivalenceTest(unittest.TestCase):
             self.prove(*rtl)
         self.assertIn(b"counterexample", err.exception.stdout + err.exception.stderr)
 
+    def test_output_support(self):
+        import boom_equiv
+        design = """module Top(input clock, a, output y);
+          logic q;
+          assign y = q;
+          always @(posedge clock) q <= a;
+        endmodule"""
+        for directory in [self.native, self.reference]:
+            (directory / "Top.sv").write_text(design)
+
+        def compare():
+            a, x, h = hw_equiv._translate(self.native, "Top", "hw", layout=True)
+            b, y, r = hw_equiv._translate(self.reference, "Top", "firrtl", layout=True)
+            return boom_equiv.prove_outputs(a, x, b, y, {"hw": h, "firrtl": r}, self.root, build.lean)
+
+        self.assertIn("theorem after_one_edge", compare().read_text())
+        # Current observations still agree. Only the next value differs.
+        (self.native / "Top.sv").write_text(design.replace("<= a;", "<= ~a;"))
+        run = subprocess.run
+        with patch("subprocess.run", lambda *a, **kw: run(*a, **(kw | {"capture_output": True}))):
+            with self.assertRaises(subprocess.CalledProcessError) as err:
+                compare()
+        self.assertIn(b"counterexample", err.exception.stdout + err.exception.stderr)
+
     def test_history(self):
         proof = self.prove(CANDIDATE)
         self.assertIn('"state": [["a", 8], ["b", 8]]', proof)
@@ -91,7 +115,7 @@ class HWEquivalenceTest(unittest.TestCase):
 
     def test_hierarchy(self):
         for folder in (self.native, self.reference):
-            (folder / "filelist.f").write_text("Item.v\nTop.sv\n")
+            (folder / "filelist.f").write_text("./Item.v\nTop.sv\n")
             (folder / "Item.v").write_text(CHILD)
         proof = self.prove(PARENT, PARENT)
         self.assertIn('"state": [["left.y", 8], ["right.y", 8]]', proof)

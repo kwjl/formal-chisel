@@ -8,16 +8,20 @@ from pathlib import Path
 from comb_proof import TRANSLATOR
 
 
-def _translate(folder: Path, top: str, name: str):
+def _translate(folder: Path, top: str, name: str, *, layout=False):
     filelist = folder / "filelist.f"
     files = filelist.read_text().splitlines() if filelist.exists() else sorted(
         item.name for item in folder.iterdir() if item.suffix in (".sv", ".v")
     )
+    # Release CIRCT writes the inline Verilog resource as ./plusarg_reader.v.
+    # Permit one current-directory prefix, still rejecting paths and escapes.
+    files = [f.removeprefix("./") for f in files]
     if not files or any(Path(f).name != f or not f.endswith((".sv", ".v")) for f in files):
         raise ValueError(f"Invalid equivalence file list for {top}")
     rtl = b"\n".join((folder / f).read_bytes() for f in files)
+    flags = ["--state-layout"] if layout else []
     result = subprocess.run(
-        [TRANSLATOR, "--transition", "--signature", top, name, "-"],
+        [TRANSLATOR, "--transition", "--signature", *flags, top, name, "-"],
         input=rtl, capture_output=True, timeout=60, check=False,
     )
     if result.returncode:
@@ -214,14 +218,25 @@ def prove(native: Path, reference: Path, top: str, out: Path, lean):
     other interface and reference state fields are aligned by exact name
     and width. Native-only registers require a separate simulation theorem.
     """
-    sig, hw, hw_digest = _translate(native, top, "hw")
-    expected, firrtl, ref_digest = _translate(reference, top, "firrtl")
+    full = top == "BoomTile"
+    sig, hw, hw_digest = _translate(native, top, "hw", layout=full)
+    expected, firrtl, ref_digest = _translate(reference, top, "firrtl", layout=full)
     digests = {"hw": hw_digest, "firrtl": ref_digest}
+    if full and sig["state"] != expected["state"]:
+        from boom_equiv import prove_register_boundary
+        cases = prove_register_boundary(sig, hw, expected, firrtl, digests, out, lean)
+        if cases:
+            src, dest, _, value, _ = cases[0]
+            raise ValueError(f"Lean refuted unrestricted next-state equality for {len(cases)} "
+                             f"BOOM fields. {dest} samples {src} while FIRRTL sets {value}. "
+                             "Whole-tile trace equivalence remains unproved.")
     if sig == expected:
         code = _proof(top, sig, hw, firrtl, digests)
     elif (dict(sig, state=expected["state"]) == expected and
-          all(field in sig["state"] for field in expected["state"])):
+          set(map(tuple, expected["state"])) <= set(map(tuple, sig["state"]))):
         code = _extension(top, sig, expected, hw, firrtl, digests)
     else:
-        raise ValueError(f"CIRCT transition signature mismatch for {top}: {sig} vs {expected}")
+        detail = (f'{len(sig["state"])} vs {len(expected["state"])} state fields'
+                  if full else f"{sig} vs {expected}")
+        raise ValueError(f"CIRCT transition signature mismatch for {top}: {detail}")
     lean(out, "HWEquiv.lean", code, module=True, export=False)

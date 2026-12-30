@@ -301,7 +301,10 @@ class Backend:
 
     def lower(self, role, top, events, directory, *flags):
         def run(destination, profile):
-            result = subprocess.check_output([DIRECT, events, profile, *flags], cwd=destination)
+            args = [DIRECT, events, profile, *flags]
+            if top == "BoomTile" and profile in ("hw", "auto") and self.profile != "hw-synth":
+                args.extend(["--observe-map", ROOT / "formal/NativeObservations.json"])
+            result = subprocess.check_output(args, cwd=destination)
             print(result.decode().rstrip(), flush=True)
             report = json.loads(result)
             # Only auto and hw emit a capability decision.

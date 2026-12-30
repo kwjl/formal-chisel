@@ -347,9 +347,10 @@ selected under `hw` or `auto`, Lean checks all outputs and next-register
 values from independent imports of the two SV exports, then proves equal
 finite traces from corresponding initial states. Extra native state
 eliminated by reference optimization must be irrelevant to these results
-for every possible value. Full BOOM equivalence is still blocked by
-singleton and masked memory representations. A failed comparison stops
-publication. No path requires a textual FIRRTL round trip.
+for every possible value. The full BOOM comparison now translates both
+hierarchies. It finds [a counterexample to unrestricted next-state equality](../direct/NATIVE_HW.md#current-equivalence-boundary).
+A failed comparison stops publication. For the complete 67-module
+product check on the pinned BOOM system use `--backend hw-only`. No path requires a textual FIRRTL round trip.
 
 Identical eligible definitions can
 share work **within one product**. The compiled generator does not store
@@ -458,13 +459,15 @@ CVA6 or Shuttle, configure the [external core inputs](../../LICENSING.md).
 | `make verify-protocol-adapters` | Queued AXI4 bridge, multi-line fabric, interleaved RAM responses, typed CPU links, negative proof tests and private runner tests with public fixtures. |
 | `make boot-protocol-adapters` | Verilator 5 tests for CVA6 snoops, contended AMOs, LR/SC and dirty line handoff to Ibex and CVA6. |
 | `make boot-generators` | Public CLI tests plus Verilator 5 boot from AXI, peripheral reset, word and byte writes, readback and MSIP. Set `VERILATOR` if needed. |
-| `make verify-native-hw` | Check paired HW and FIRRTL exports on fresh BOOM and Rocket leaves and a stateful example. Reject mutated RTL. |
+| `make verify-native-hw` | Check paired BOOM and Rocket modules, BOOM tile observations, state layout and counterexamples against FIRRTL. |
+| `make verify-native-private` | Build BOOM-64 with all 67 checks, then reject six mutations in the emitted tile. |
 | `make check-jvm-free` | Offline compiler rebuild with Java, Scala and firtool launch blocked. Removes the source trees and platform files in an isolated copy, then uses the archive for multiple specs and compares BOOM-64 outputs. |
 | `make verify-meta` | Chisel, CDE and Diplomacy evaluator tests and scoped Lean proofs. |
 | `make verify-direct` | Optimized versus release lowering, invalid inputs and the Scala reference. Requires Scala tools. |
 | `make check-chipyard-native-systems` | Native systems through HW import plus coherence and boot regressions. The default public matrix includes 13 configurations. |
 | `make verify-rvfi` | Build one archive, simulate single-hart BOOM and Rocket products, compare actual retirements with Sail and replay each trace in Lean. |
 | `make verify-sail` | Also build a mixed system, prove the simulation and product ALUs agree, and compose with [generated Sail semantics](../../formal/Sail.md). |
+| `make bench-hw-full` | Both frontends use HW/Comb/Seq and all 67 product checks, including the 41 BOOM private modules. |
 | `make bench-hw-synthesis` | Both frontends use HW/Comb/Seq with identical 26-proof synthesis coverage. |
 | `make bench-generators` | Matched time, CPU and memory measurements for cold builds and reuse. The Scala comparison needs the reference JDK and dependencies. |
 
@@ -1056,6 +1059,49 @@ Two observations per setting and varying host load limit this estimate.
 An additional cold build using the environment setting directly through
 the public CLI reproduced the same digests and proof list.
 
+### Native HW full verification
+
+Run the [64-hart Large BOOM v4 spec](../../examples/products/boom64.yaml)
+through Scala Chisel and the JVM-free generator with the same downstream
+HW/Comb/Seq pipeline, linked import, publication and 67-module Lean 4 gate.
+
+```sh
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 make bench-hw-full
+```
+
+The [three alternating cold pairs](../../benchmarks/boom64-hw-full.json)
+also include one reuse measurement after each pair. Every native cold
+sample starts with fresh source preparation and generator compilation.
+Scala rebuilds macros, classes and its driver. Compiler installation,
+paired FIRRTL qualification, simulations and Sail are outside the timer.
+The OS file cache stays warm. Neither path reuses a circuit, RTL or
+proof object. Hardware and proof digests agreed across all nine products.
+The native generator archive also matched across all cold compilations.
+
+| Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
+| --- | ---: | ---: | ---: | ---: |
+| Wall seconds | 15.275 | 40.061 | 14.325 | 2.62× |
+| CPU seconds | 76.579 | 181.226 | 73.208 | 2.37× |
+| Mean busy cores | 5.013 | 4.553 | 5.079 | — |
+| Peak RSS in GiB | 2.778 | 3.816 | 2.797 | 1.37× |
+
+All three goals remain open. These Scala medians put the targets at
+0.401 seconds wall, 18.123 seconds CPU and 0.382 GiB peak RSS. CPU
+includes waited descendants. RSS sums simultaneous process samples
+every 20 ms. Shared mappings can count multiple times and short peaks
+can be missed. The host has 14 logical CPUs.
+
+Native preparation and generator compilation took 0.062 and 0.174
+seconds respectively. The median elapsed time for elaboration through
+publication was 14.968 seconds. Private CIRCT views now share four
+imports instead of eight, including independent transition roots.
+The proof inputs are still extracted from the exact linked tile on
+each build. The [earlier fast FIRRTL measurement](#verified-generation-and-archive-reuse)
+was quicker at 11.980 seconds native. Different worker settings,
+observation wires, retained RTL and changed proof terms prevent isolating
+a backend cost from these separate runs. The 26-module measurements
+below use a smaller verification scope.
+
 ### Native HW synthesis
 
 The [three-pair report](../../benchmarks/boom64-hw-synthesis.json) measures
@@ -1115,7 +1161,7 @@ an Apple M4 Pro. All nine products matched on hardware and all
 67 Lean files. All cold native archives matched. Times below are wall
 seconds. That revision used `auto`. Both event streams fell back to
 `fast` for annotations on BoomTile and an unsupported expression on
-NativePlatform. The current full-proof benchmark selects `fast` directly. The comparison measures the complete JVM-free compiler
+NativePlatform. The `bench-generators` target selects `fast` directly. The comparison measures the complete JVM-free compiler
 and the Lean import changes. It does not exercise native HW lowering on
 the 64-hart product. The proofs in `make verify-sail` and simulations are separate.
 

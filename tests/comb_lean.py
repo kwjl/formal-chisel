@@ -312,6 +312,20 @@ def tests():
         "splitStep",
     )
 
+    # A single Slang compilation may host unrelated full transitions. The
+    # watched row must not change the state layout of either plain peer.
+    group = [("splitStep", split[2], split[3], "Split", {"planes": 8}, "watch"),
+             ("pairStep", pair[2], pair[3], "Pair", {"right.q": 8, "left.q": 8}, "plain")]
+    joined = (EDGE + SPLIT + HIER, *edge[1:])
+    grouped = hw.extract(*joined, state=state, transitions=group)
+    assert grouped == (hw.extract(*edge, state=state)
+                       + hw.extract(*split, state={"planes": 8}, watch_row=True)
+                       + hw.extract(*pair, state=group[1][4]))
+    reject("interface", *joined, state=state,
+           transitions=[group[0], (*group[1][:4], {"missing": 8}, "plain")])
+    reject("duplicate label", *joined, state=state, transitions=[group[0], group[0]])
+    reject("complete transition", *joined, transitions=group)
+
     def broadcast():
         return hw.extract(BROADCAST, "Fanout", {}, {"lanes": 6}, "fanoutHW",
                           constants=True, parameters={"N": 3, "mask": "3'h7"})
@@ -370,6 +384,16 @@ def tests():
     with ThreadPoolExecutor(max_workers=4) as pool:
         assert all(source == reference for source in pool.map(graph, range(12)))
     reject("interface", *pair, state={"right.q": 8, "missing.q": 8})
+    # A live traversal may omit dead lets from Lean, but every unconsumed
+    # child result must still pass the hardware graph and operator checks.
+    unused = """module Child(input [7:0] x, y, output [7:0] z, extra);
+      assign z = x + y; assign extra = x / y;
+    endmodule
+    module Top(input [7:0] x, y, output [7:0] z);
+      Child c(.x(x), .y(y), .z(z), .extra());
+    endmodule"""
+    reject("unsupported operation comb.divu", unused, "Top", {"x": 8, "y": 8}, {"z": 8},
+           "dead", live=True)
     reject("no split RAM", *edge, state=state, watch_row=True)
     reject(
         "overlapping",

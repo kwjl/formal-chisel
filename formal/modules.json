@@ -3157,7 +3157,7 @@
       {
         "top": "PrivateDCacheProbe",
         "slice": true,
-        "function": "ackHW",
+        "function": "missAckHW",
         "inputs": {
           "dut.auto_out_d_valid": 1,
           "dut.auto_out_d_bits_source": 3,

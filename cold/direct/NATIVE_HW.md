@@ -71,7 +71,7 @@ Do not transfer a proof between specifications.
 
 ## Native synthesis of the 64-hart product
 
-The experimental `hw-synth` profile builds the [64-hart Large BOOM v4
+The `hw-only` profile builds the [64-hart Large BOOM v4
 specification](../../examples/products/boom64.yaml) using fresh CDE and
 Diplomacy results. The archive is reusable for other homogeneous
 Large BOOM configurations. It contains generator programs and sources
@@ -83,8 +83,9 @@ make hybrid-tools
 fc=target/release/fc
 "$fc" compile-generator --top ChipyardSystem --sources .tools/upstream \
   --output build/generators/boom-hw.fcgen
-"$fc" elaborate build/generators/boom-hw.fcgen --backend hw-synth \
-  --spec examples/products/boom64.yaml --out build/products/boom64-hw-synth
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 \
+  "$fc" elaborate build/generators/boom-hw.fcgen --backend hw-only \
+  --spec examples/products/boom64.yaml --out build/products/boom64-hw-only
 ```
 
 Read the ordered `filelist.f` from the product directory, with
@@ -95,18 +96,35 @@ NativePlatform stages must both select `hw`. The hardware manifest
 covers `backend.json`, the ordered RTL, the device tree, boot bytes,
 fabric description and Lean files. A failed check prevents publication.
 
-**Verification scope matters.** The synthesis profile checks the linked
-SystemVerilog and requires all 26 shared proofs, including the RAM path,
-manager, AXI, cache, TileLink wiring and platform obligations. Its explicit
-audit marks private BOOM checks and FIRRTL equivalence false. The
-normal 67-proof system digest rejects this product. A regular `hw-only`
-request still requires the private CPU proofs. Those contracts currently
-fail on the native tile because its private ports, RAM organization and
-surviving state differ from the optimized FIRRTL implementation. For
-example the native three-bit-source TileLink buffer retains subfields
-that the reference prunes. Neither `hw` nor `auto` can certify the whole
-BOOM tile at present. A failure during proof translation is fatal even
-in automatic mode. Use `fast` for the established private checks.
+### Private checks on the native tile
+
+The standard product gate requires linked SV import and all 67 Lean
+modules. The older `hw-synth` experiment still selects only the 26 shared
+obligations and fails the 67-module benchmark digest. Use
+`make bench-hw-full` for the complete gate. Neither cold comparison
+generates FIRRTL or runs the paired backend qualification.
+
+* [NativeObservations.json](../../formal/NativeObservations.json) maps
+  the pinned Chisel names to observation wires, including the LSU store
+  forwarder and kill logic. A slash follows a driver (`d`) or selects a
+  zero-based operand. For the LSU kill tree the native comparator cuts
+  partition the 76 arbitrary bits differently. The theorem still
+  quantifies over every assignment. Keep this contract under review
+  when updating BOOM or Chisel, especially anonymous temporaries.
+* The compiler inserts an identity on the existing signal fanout,
+  before optimization. It preserves predicates whose only previous user
+  was a simulation assertion. No external driver is added to the tile.
+  [Proof views](../chipyard/fabric_proof.py) use these names in the
+  observation harnesses and the corresponding CIRCT input cuts.
+  Extra timing pins, tag-array ports and separate writeback pins are
+  checked by additional independence or equality theorems. The replay
+  adapter proves the selector for the 15 physical slots and the padded
+  index on the native queue.
+* The same immutable import can supply distinct transition roots and
+  multiple slice views. Each transition gets its own input, output and
+  state contract. Unlisted drivers still cause extraction to fail.
+  [Negative tests](../../tests/native_buffer_proof.py) exercise corrupt
+  bits, queue payload, routing, timing inputs and selector mutations.
 
 ### How the tile is lowered
 
@@ -138,6 +156,12 @@ in automatic mode. Use `fast` for the established private checks.
    order with vector element zero at the low end. It constructs Seq
    memories, address, clock, per-port enables and independent write masks.
    Mask boundaries determine the largest legal uniform lane size.
+   A single asynchronous row becomes a feedback register. A common
+   clock and complementary enable terms permit a shared synchronous
+   read/write port. [Graph simplifications](boom_fold.h) keep the union
+   of all live read lanes, forward exact constant outputs and specialize
+   unreset flops with unconditional constant drivers. The last rule picks
+   the driven constant for the otherwise unspecified initial value.
    `seq.firmem` is an operation of the Seq dialect. These designs exercise
    combinational reads and registered reads with a guarded address,
    separate read and write ports and synchronous writes. The inference
@@ -154,20 +178,49 @@ in automatic mode. Use `fast` for the established private checks.
 
 ### Current equivalence boundary
 
-The native hierarchy and the release hierarchy differ in dead-field
-elimination, memory port merging and internal naming. The whole-tile
-translator fails closed on the native frontend's single-row queue
-(`ram_1x1334`) and on LLHD split-write logic for the release data cache
-tag array (`tag_array_64x176`). A complete proof would need validated
-address semantics for singleton storage, masked and multiple writers,
-and a relation for differently encoded state. Deleting comparisons of
-unmatched outputs or adding assumptions about reachable states would
-change the property.
+Both complete SV hierarchies now import as clocked transition graphs.
+[The paired test](../../tests/native_boom_layout.py) uses the same fresh
+64-hart event stream for both backends. It checks the clock, all 29
+data inputs, all 58 outputs and the proposed [state correspondence](#checking-full-tile-state-layouts).
+Lean checks ten field projections for differently packed RAMs. Six
+reference-only state variables have no consumers in the translated
+outputs or next states.
+
+[The output comparison](../chipyard/boom_equiv.py) follows dependencies
+through the straight-line Lean terms emitted by CIRCT. It retains every
+let binding reachable from the requested result, in dependency order.
+Each side gets the same valuation for matching pins and state paths.
+The translator and this syntactic slicing step are trusted. Lean checks
+the resulting bit-vector equations. See `build/native-hw/BoomOutputs.lean`.
+The theorem `equal` covers every current output. The union of their
+dependencies contains 118 state fields. Seven groups of next-state
+equations cover all 118 fields. Grouping by bank lets a single bit-vector
+decision share the ROB enqueue, exception and branch predicates. The
+theorem `after_one_edge` feeds the checked successor values to the
+observers, using a common valuation across all banks. It proves equality
+of every output again after one edge. This bound matters because those
+registers depend on additional state on the following edge.
+
+**An unrestricted simulation using this state map is false.** For example,
+`lsu.dis_uops_0_bits_debug_tsrc` samples the three-bit native register
+`core.rename_stage.r_uop_debug_tsrc`. The reference assigns zero.
+The source has no reset and can either hold its old value or load zero.
+With an initial value of seven, the matched destination updates disagree.
+`BoomRegisterBoundary.lean` checks 12 such counterexamples and proves the
+corresponding conditional invariants for arbitrary sequences of hold
+decisions, given zero initialization. This condition does not follow
+from the reset port alone. This internal mismatch does not establish
+divergence of the architectural outputs.
+
+For `hw` and `auto` the comparison therefore blocks publication. A proof
+of all traces needs a state relation justified at initialization and
+preserved across all remaining state updates. The paired tests and
+the 41 private properties do not supply that induction.
 
 [The RAM and hierarchy regression](../../tests/native_boom_ram.py) requires
 byte equality between native files in the full tile and those under
 comparison for the selected subtrees. It checks three TileLink buffer
-hierarchies, all five channel queues at four-bit source width, the probe
+hierarchies, two single-row prediction queues, all five channel queues at four-bit source width, the probe
 and writeback units, a pipelined multiplier, a register file and the
 duplicated data array. It also compares the actual 17-row store data
 RAMs and rejects a corrupted RAM write. Reference subtrees are independently
@@ -376,3 +429,51 @@ designs include the same executable startup in every sample. They
 exclude generator compilation, elaboration, linked import and all Lean
 work. The checked `hw` CLI does both exports and a proof. These figures
 cannot forecast its end-to-end latency or that of an entire CPU.
+
+## Checking full-tile state layouts
+
+The native and release exports can disagree on register counts and RAM
+widths because each compiler eliminates different dead fields. Use the
+two split SV directories from the **same** BOOM event stream to check
+the proposed state relation.
+
+```sh
+python3 tests/test_state_layout.py
+python3 tests/native_boom_layout.py --native "$native" --reference "$release" \
+  --proofs build/native-boom-layout
+```
+
+The translator imports both complete hierarchies with `SYNTHESIS`
+defined. In `--transition --signature` mode it verifies the initial
+Moore and final HW graphs. It follows each forwarded clock through
+instance ports and rejects a clock used as data. Unused clock pins on
+combinational modules are permitted only if the connection chain ends
+in unused arguments.
+
+A split masked RAM can import as one LLHD signal with several independent
+drivers. The [translator](circt-lean.cpp) checks that they share a clock
+and write address, preserve every other slice of the same pre-edge
+word, and partition that word without a gap or overlap. It merges the
+enabled slices into one replacement word. Every physical bit and every
+read remains in the transition. The separate `--watch-row` mode is
+excluded from this comparison. Several writes in one procedural block
+follow the order of the imported array updates, including when their
+addresses coincide. Ordered register arrays of non-power-of-two depth
+use the same widened offsets and bounds checks as the single-port RAMs.
+
+The additional `--state-layout` option records [field evidence](state_layout.h)
+from the imported graph. For a narrowed memory it follows a child read
+port to the corresponding parent output, including the exact offset and
+width of each extraction. The [layout checker](../chipyard/state_layout.py)
+matches these named paths. It rejects missing fields, conflicting aliases,
+overlaps, incomplete reference coverage and changes to depth. A missing
+reference-side binder can be omitted from the relation only when its value
+is unused in every reference output and every next state. That dependence
+check is part of the trusted translator.
+
+`StateLayout.lean` proves the packed projection agrees with the individual
+field reads on every row. It also proves each reference word has a native
+preimage. These are representation lemmas. Whole-tile trace equivalence
+additionally needs a proof that each transition preserves an appropriate
+relation. The bounded output theorem and the layout checker alone
+cannot discharge that obligation.
