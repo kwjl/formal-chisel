@@ -500,26 +500,26 @@ Both verified paths use eight concurrent Lean module workers with
 produced matching verified digests. Elapsed times varied across repeats,
 so these trials do not establish an optimal worker count.
 
-The [recorded run](../../benchmarks/cold-matrix.json) on an Apple M4 Pro
-used the hardware and verification sources at `3be3244`. All 16 products
-matched on hardware. The eight verified products matched the complete
-digest from the [earlier verified benchmark](../../benchmarks/generators-retirement.json).
-This run uses a different schedule and worker settings. Background load
-varied over the run. The time column lists every observation in round
-order. All remaining columns show medians.
+The [four-round run](../../benchmarks/cold-matrix-operands.json) on an
+Apple M4 Pro uses automatic scheduling for both verified products. All
+16 products matched on hardware. All eight verified products matched
+the full 67-source digest from the [previous run](../../benchmarks/cold-matrix.json).
+Some earlier measurements varied considerably under background load.
+Compare within the same run to estimate speedup. Wall times are listed
+in round order. Other columns show medians.
 
 | Build | Wall seconds by round | Wall s | CPU s | Busy cores | Peak RSS GiB | Peak footprint GiB |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| JVM-free | 4.16, 4.22, 3.29, 3.29 | 3.725 | 8.58 | 2.30 | 0.763 | 0.717 |
-| Scala | 40.26, 42.57, 32.32, 32.28 | 36.291 | 126.30 | 3.54 | 3.452 | 3.392 |
-| JVM-free + Lean | 17.97, 29.91, 31.42, 15.66 | 23.940 | 193.37 | 8.18 | 3.972 | 1.862 |
-| Scala + Lean | 49.43, 74.31, 53.46, 44.02 | 51.446 | 290.93 | 5.65 | 3.760 | 3.696 |
+| JVM-free | 3.18, 3.09, 3.01, 3.02 | 3.058 | 7.05 | 2.29 | 0.763 | 0.717 |
+| Scala | 28.93, 29.46, 30.69, 29.79 | 29.624 | 107.28 | 3.62 | 3.839 | 3.782 |
+| JVM-free + Lean | 14.09, 14.69, 13.54, 14.16 | 14.127 | 121.17 | 8.58 | 3.939 | 1.809 |
+| Scala + Lean | 38.21, 40.24, 39.31, 40.83 | 39.778 | 219.49 | 5.52 | 3.796 | 3.736 |
 
 | Timed JVM-free path | Scala baseline | Speed | CPU efficiency | Peak RSS efficiency |
 | --- | --- | ---: | ---: | ---: |
-| JVM-free | Scala | 9.74× | 14.72× | 4.53× |
-| JVM-free + Lean | Scala + Lean | 2.15× | 1.50× | 0.947× |
-| JVM-free + Lean | Scala | 1.52× | 0.653× | 0.869× |
+| JVM-free | Scala | 9.686× | 15.221× | 5.033× |
+| JVM-free + Lean | Scala + Lean | 2.816× | 1.811× | 0.963× |
+| JVM-free + Lean | Scala | 2.097× | 0.885× | 0.974× |
 
 Each factor divides the Scala median by the JVM-free median. CPU time
 counts user and system time for the build and its waited descendants.
@@ -529,24 +529,32 @@ more than once. The separate macOS footprint column is informative.
 Sampling every 20 ms can miss short peaks.
 
 Against Scala without Lean the target budgets for a verified JVM-free
-build are **0.363 wall seconds**,
-**12.63 CPU seconds** and **0.345 GiB peak RSS**.
-Even the measured JVM-free generation-only path takes
-10.3 times the entire 100× wall budget. Its process-group RSS
-is 2.2 times the peak memory budget. At each generation-only JVM-free
-peak the linked SystemVerilog importer (`check-sv`) alone accounted for
-714–716 MiB, more than twice the 353.4 MiB budget. During verified JVM-free
-builds the Lean workers accounted for 2.65–2.98 GiB at the sampled peaks.
-The difference between wall times includes overlap and contention with
-verification.
+build are **0.296 wall seconds**, **10.73 CPU seconds** and
+**0.384 GiB peak RSS**. The generation-only JVM-free path takes
+10.3 times this wall budget and uses 2.0 times the memory budget.
+At the sampled generation peaks `check-sv` alone accounted for
+714–717 MiB. During verification the Lean workers accounted for
+2.63–3.06 GiB at peak RSS. Parallel verification overlaps elaboration,
+so subtracting wall medians does not measure proof cost in isolation.
 
 ### Tuning Lean CPU usage
 
-Use `FC_LEAN_ELAB_ASYNC=false make bench-cold-matrix` to run both
-verified builds with synchronous theorem elaboration inside each Lean
-process. Independent modules still run in parallel. The setting accepts
-`true` or `false` and otherwise defaults to Lean's own scheduling when
-unset. The main four-round report above used the default.
+The default `FC_LEAN_ELAB_ASYNC=auto` uses asynchronous theorem
+elaboration on selected paths through network and reply verification.
+Other modules run synchronously within each Lean process when the
+module pool is parallel. The scheduler prioritizes the buffer and
+reply dependencies ahead of independent leaves. A single module worker
+retains Lean's own scheduling. Set `FC_LEAN_ELAB_ASYNC=true` or
+`FC_LEAN_ELAB_ASYNC=false` to override all Lean calls on both paths.
+This affects scheduling only. Every verified product still builds its
+own modules from source, including the translated hardware declarations.
+
+The [CIRCT proof importer](../direct/README.md) now shares immutable
+input bytes between workers. In an isolated comparison of three runs
+per version on the same BOOM tile, the median peak RSS of the cache
+certificate process fell from 1033 to 924 MiB. All 47 generated sources
+were byte identical. Median CPU time was 8.15 and 8.17 seconds.
+The stage result does not predict the full build's RSS peak.
 
 In a [separate trial](../../benchmarks/cold-matrix-lean.json) the JVM-free
 worker rebuilt from sources four times with eight workers and two Lean

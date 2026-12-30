@@ -774,15 +774,18 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
                  llvm::raw_ostream &diagnostics) {
   // The contract prefix travels separately from RTL so a large pin map
   // does not consume the operating system's command-line argument limit.
-  string contract;
+  StringRef contract;
+  llvm::SourceMgr sources;
   if (opt.linkBytes) {
     if (opt.linkBytes >= buffer->getBufferSize())
       fail("truncated wiring input");
-    contract = buffer->getBuffer().take_front(opt.linkBytes).str();
-    buffer = llvm::MemoryBuffer::getMemBufferCopy(buffer->getBuffer().drop_front(opt.linkBytes));
-  }
-  llvm::SourceMgr sources;
-  sources.AddNewSourceBuffer(std::move(buffer), llvm::SMLoc());
+    // Keep the complete input alive for both views. The suffix still
+    // ends at the original buffer's trailing NUL.
+    contract = buffer->getBuffer().take_front(opt.linkBytes);
+    auto rtl = buffer->getBuffer().drop_front(opt.linkBytes);
+    sources.AddNewSourceBuffer(llvm::MemoryBuffer::getMemBuffer(rtl), llvm::SMLoc());
+  } else
+    sources.AddNewSourceBuffer(std::move(buffer), llvm::SMLoc());
   DialectRegistry registry;
   mlir::func::registerInlinerExtension(registry);
   MLIRContext ctx(registry, MLIRContext::Threading::DISABLED);
@@ -874,9 +877,9 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
 // The extraction workers share the SDK image without spawning a process
 // per cone. Each call owns a new context, Slang invocation and pass manager.
 // ctypes copies the returned string before this thread issues another call.
-extern "C" __attribute__((visibility("default"))) const char *
-fc_circt_lean(int argc, const char *const *argv, const char *text, size_t len,
-              int *failed) noexcept {
+static const char *translateWorker(int argc, const char *const *argv,
+                                   StringRef text, bool terminated,
+                                   int *failed) noexcept {
   static thread_local string result;
   result.clear();
   *failed = 1;
@@ -885,8 +888,10 @@ fc_circt_lean(int argc, const char *const *argv, const char *text, size_t len,
     string diagnostics;
     llvm::raw_string_ostream stream(diagnostics);
     try {
-      result = translate(opt, llvm::MemoryBuffer::getMemBufferCopy(
-                                  StringRef(text, len), "<circuit>"), stream);
+      auto buffer = terminated
+                        ? llvm::MemoryBuffer::getMemBuffer(text, "<circuit>")
+                        : llvm::MemoryBuffer::getMemBufferCopy(text, "<circuit>");
+      result = translate(opt, std::move(buffer), stream);
       *failed = 0;
     } catch (const std::exception &e) {
       result = diagnostics + e.what();
@@ -895,6 +900,21 @@ fc_circt_lean(int argc, const char *const *argv, const char *text, size_t len,
     result = e.what();
   }
   return result.c_str();
+}
+
+// The original ABI permits a byte span with no readable byte at text[len].
+extern "C" __attribute__((visibility("default"))) const char *
+fc_circt_lean(int argc, const char *const *argv, const char *text, size_t len,
+              int *failed) noexcept {
+  return translateWorker(argc, argv, StringRef(text, len), false, failed);
+}
+
+// Borrowed input. The caller keeps text[0..len] immutable until return,
+// including a terminating NUL at text[len] (excluded from len).
+extern "C" __attribute__((visibility("default"))) const char *
+fc_circt_lean_z(int argc, const char *const *argv, const char *text, size_t len,
+                int *failed) noexcept {
+  return translateWorker(argc, argv, StringRef(text, len), true, failed);
 }
 
 int main(int argc, char **argv) {

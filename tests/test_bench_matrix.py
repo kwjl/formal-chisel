@@ -66,6 +66,19 @@ class ColdMatrixTest(unittest.TestCase):
                 matrix.lean(Path(tmp), "Proof.lean", "import Std")
             self.assertEqual(run.call_count, 2)
 
+    def test_parallel_proof_schedule(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run") as run,
+              patch.dict(os.environ, FC_LEAN_JOBS="8")):
+            os.environ.pop("FC_LEAN_ELAB_ASYNC", None)
+            for name, flag in (("Reply", "true"), ("LoadMiss", "false")):
+                matrix.lean(Path(tmp), name + ".lean", "import Std", module=True)
+                args = run.call_args.args[0]
+                self.assertIn("-DElab.async=" + flag, args)
+                self.assertIn("-DwarningAsError=true", args)
+            os.environ["FC_LEAN_JOBS"] = "1"
+            matrix.lean(Path(tmp), "LoadMiss.lean", "import Std", module=True)
+            self.assertFalse(any(str(arg).startswith("-DElab.async=") for arg in run.call_args.args[0]))
+
     def test_generation_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)

@@ -205,6 +205,16 @@ numbers of quiet observations. [RetireLanes](RetireLanes.lean) constructs
 a paired BOOM commit and Rocket retry for any supported word under the
 [retirement conditions](../../formal/Sail.md#retirement-histories).
 
+### Pipeline and physical register proofs
+
+[The reachability proof](Reach.md) tracks Rocket's pipeline and register
+file over overlapping issues. [The BOOM proof](BoomOperands.md) tracks
+operand reads, physical writes and both rename maps for a serial schedule,
+plus two instructions completing out of order. [CoreAgreement](CoreAgreement.lean)
+compares the final physical registers of both projections through the same
+Sail run. See [the theorem boundaries](../../formal/Sail.md#pipeline-reachability-and-operand-provenance)
+before applying these results to a different configuration.
+
 ### Sparse retirement and 64-bit order
 
 [Cycles.simulates](Lanes.lean) lifts `Path.simulates` to a list of physical

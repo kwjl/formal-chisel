@@ -14,7 +14,10 @@ def _translate():
     library = TRANSLATOR.with_suffix(".so")
     if not library.is_file():
         return None
-    fn = ctypes.CDLL(str(library)).fc_circt_lean
+    lib = ctypes.CDLL(str(library))
+    # ctypes passes bytes as a NUL-terminated char * and retains the
+    # immutable object through this call. Older libraries copy the span.
+    fn = getattr(lib, "fc_circt_lean_z", lib.fc_circt_lean)
     fn.argtypes = [
         ctypes.c_int,
         ctypes.POINTER(ctypes.c_char_p),
@@ -31,7 +34,7 @@ def _contract(ports):
 
 
 def extract(
-    sv: str,
+    sv: str | bytes,
     top: str,
     inputs: dict[str, int],
     outputs: dict[str, int],
@@ -56,6 +59,11 @@ def extract(
     in register order. State follows data inputs and next state follows the
     current outputs. The default purely combinational contract rejects flops.
     """
+    raw = sv.encode() if isinstance(sv, str) else sv
+    # Pass the exact byte length to the C ABI, including for callers
+    # whose Python objects might otherwise override __len__.
+    if type(raw) is not bytes:
+        raise TypeError("expected str or immutable bytes for CIRCT input")
     cmd = [TRANSLATOR, "--inputs", _contract(inputs), "--outputs", _contract(outputs)]
     if state is not None:
         cmd.extend(["--transition", "--state", _contract(state)])
@@ -87,20 +95,19 @@ def extract(
         records.extend(f"{sink}={source}:{width}" for sink, source, width in pins)
         if not pins or any("\n" in line for line in records):
             raise ValueError("invalid wiring contract")
-        contract = "\n".join(records)
-        cmd.extend(["--links", label, str(len(contract.encode()))])
-        sv = contract + sv
+        contract = "\n".join(records).encode()
+        cmd.extend(["--links", label, str(len(contract))])
+        raw = contract + raw
     if mlir:
         cmd.append("--mlir")
     cmd.extend([top, name, "-"])
+    if b"\0" in raw or any("\0" in str(arg) for arg in cmd):
+        raise ValueError("unexpected NUL in source, declaration or interface")
     fn = _translate()
     if fn is not None:
         args = [str(arg).encode() for arg in cmd]
-        if any(b"\0" in arg for arg in args):
-            raise ValueError("unexpected NUL in declaration or interface")
         argv = (ctypes.c_char_p * len(args))(*args)
         failed = ctypes.c_int()
-        raw = sv.encode()
         text = fn(len(args), argv, raw, len(raw), ctypes.byref(failed)).decode()
         if failed.value:
             raise ValueError(f"CIRCT cannot translate {top}: {text}")
@@ -108,8 +115,7 @@ def extract(
     try:
         proc = subprocess.run(
             cmd,
-            input=sv,
-            text=True,
+            input=raw,
             capture_output=True,
             check=False,
             timeout=30,
@@ -119,5 +125,5 @@ def extract(
             "missing circt-lean tool, rebuild with make direct-tools"
         ) from err
     if proc.returncode:
-        raise ValueError(f"CIRCT cannot translate {top}: {proc.stderr}")
-    return proc.stdout
+        raise ValueError(f"CIRCT cannot translate {top}: {proc.stderr.decode(errors='replace')}")
+    return proc.stdout.decode()

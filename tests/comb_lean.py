@@ -164,6 +164,9 @@ def shared_lowering():
                 release.set()
             assert list(stream) == [("A", expected["A"])]
             assert lower.call_count == 2
+            first, second = [call.args[0] for call in lower.call_args_list]
+            assert type(first) is bytes and first is second
+            assert first == REPLICAS.encode() + b"\n" + (folder / "peer.sv").read_bytes()
         for bad, reason in (
             (dict(view, proof_only="false"), "boolean proof_only"),
             (dict(view, outputs={"y0": 8}), "distinct outputs"),
@@ -203,6 +206,16 @@ endmodule
     opts = ("Buses", {"k": 1}, {"z": 1}, "passHW")
     links = ("routes", units, pins)
     valid = hw.extract(sv, *opts, slice=True, links=links)
+    # The command and the shared library must accept the same byte
+    # sequences, including a UTF-8 comment and a wiring contract prefix.
+    raw = ("// λ\n" + sv).encode()
+    for worker in (hw._translate(), None):
+        with patch.object(hw, "_translate", return_value=worker):
+            assert hw.extract(raw, *opts, slice=True, links=links) == valid
+            reject("NUL", raw + b"\0", *opts, slice=True, links=links)
+            reject("NUL", sv + "\0", *opts, slice=True)
+            reject("NUL", raw, *opts, slice=True, links=("routes", {"a\0": "Leaf"}, pins))
+            reject("NUL", raw, *opts[:-1], "truncated\0name", slice=True)
     reject("unexpected module", sv, *opts, slice=True,
            links=("routes", dict(units, high="Other"), pins))
     reject("out of bounds", sv, *opts, slice=True,

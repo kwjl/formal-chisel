@@ -151,12 +151,21 @@ def main():
     faults = OUT / "IntegerFaults.lean"
     integer_views(PRODUCT, faults, faults=True)
     reject_bad_stage(PRODUCT)
+    from sail_boom_operands import boom_operand_views
+    from sail_reach import reach_views
     from sail_retirement import retirement_views
+    from sail_rocket_operands import operand_views
 
     retire = OUT / "RetireViews.lean"
     retirement_views(PRODUCT, retire)
     retire_faults = OUT / "RetireFaults.lean"
     retirement_views(PRODUCT, retire_faults, faults=True)
+    rocket_inputs = OUT / "RocketOperandViews.lean"
+    boom_inputs = OUT / "BoomOperandViews.lean"
+    reach = OUT / "ReachViews.lean"
+    operand_views(PRODUCT, rocket_inputs)
+    boom_operand_views(PRODUCT, boom_inputs)
+    reach_views(PRODUCT, reach)
     # Each standalone certificate scopes its own options. The additional
     # address folds also need enough depth outside those namespaces.
     lines = [
@@ -167,6 +176,11 @@ def main():
         "import MixedChecks",
         "import RetireTrace",
         "import RetireLanes",
+        "import RocketOperands",
+        "import BoomOperands",
+        "import ReachOperands",
+        "import BoomReorder",
+        "import CoreAgreement",
         "open SailBridge.Sequence",
         "set_option maxRecDepth 8192",
         "set_option maxHeartbeats 4000000",
@@ -269,6 +283,26 @@ def main():
         "#print axioms SailBridge.Retirement.History.agree",
         "#print axioms SailBridge.Retirement.paired",
         "#print axioms SailBridge.Retirement.Attempt.fromExe",
+        "#print axioms SailBridge.Retirement.Attempt.fromOperands",
+        "#print axioms SailBridge.Retirement.Attempt.fromBoomOperands",
+        "#print axioms SailBridge.Reach.drain",
+        "#print axioms SailBridge.Reach.source",
+        "#print axioms SailBridge.Retirement.Attempt.fromFile",
+        "#print axioms SailBridge.Retirement.RocketOperands.wb_effect",
+        "#print axioms SailBridge.Retirement.Operands.mispredict",
+        "#print axioms SailBridge.Retirement.Operands.rollback",
+        "#print axioms SailBridge.Retirement.BoomReach.refines",
+        "#print axioms SailBridge.Retirement.BoomReach.reversed",
+        "#print axioms SailBridge.Reach.throughput",
+        "#print axioms SailBridge.Reach.shift",
+        "#print axioms SailBridge.Reach.forwarded",
+        "#print axioms SailBridge.Reach.refines",
+        "#print axioms SailBridge.Reach.coldStart",
+        "#print axioms SailBridge.Reach.generated",
+        "#print axioms SailBridge.Reach.Overlap.three",
+        "#print axioms SailBridge.Reach.filesAgree",
+        "#print axioms SailBridge.Reach.overlapAgreement",
+        "#print axioms SailBridge.Retirement.BoomReach.twoWriters",
     ]
     check = OUT / "GeneratedCheck.lean"
     check.write_text("\n".join(lines) + "\n")
@@ -303,6 +337,17 @@ def main():
             SAIL / "Execution.lean",
             SAIL / "RetireTrace.lean",
             SAIL / "RetireLanes.lean",
+            rocket_inputs,
+            SAIL / "RocketOperands.lean",
+            boom_inputs,
+            SAIL / "BoomOperands.lean",
+            reach,
+            SAIL / "Reach.lean",
+            SAIL / "ReachOperands.lean",
+            SAIL / "SpecMap.lean",
+            SAIL / "BoomReach.lean",
+            SAIL / "BoomReorder.lean",
+            SAIL / "CoreAgreement.lean",
             SAIL / "Stuttering.lean",
             SAIL / "Lanes.lean",
             SAIL / "PacketLoop.lean",
@@ -313,7 +358,8 @@ def main():
     subprocess.run([SAIL / "setup.sh", "--lean", check, *modules], check=True)
     print(
         "PASS mixed 28-operation integer refinement, Rocket decode through writeback, "
-        "BOOM ALU lanes, ROB and retirement histories, hardware mutation witnesses, "
+        "overlapping Rocket pipeline, BOOM ALUs, ROB, rename maps and reversed writeback, "
+        "operand provenance and physical register agreement, hardware mutation witnesses, "
         "load port, sparse retirement ranks, Sail decoding, sequence and loop refinement"
     )
 

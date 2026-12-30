@@ -347,6 +347,39 @@ MEM data, WB instruction and RF address, plus BOOM physical write data,
 ROB predication and the logical destination. No mutation changes a
 published product.
 
+## Pipeline reachability and operand provenance
+
+Run `make verify-sail` to regenerate these cuts from the mixed product,
+run the native Sail comparison, and check the Lean modules in a new
+module directory. [The runner](../tests/sail_refinement.py) prints the
+axiom sets. The proofs use two-state bit vectors, including native
+decision procedures. Generic CIRCT translation, the choice and wiring
+of cuts, RAM semantics and the generated Sail model remain trusted.
+
+The following results use the 28-operation `Mixed.legal` predicate.
+They strengthen the single-instruction contracts above.
+
+| Lean result | Hardware statement | Remaining conditions |
+| --- | --- | --- |
+| [Reach.source](../cold/sail/Reach.lean) | A Rocket retirement at cycle t+3 came from an accepted decode at t with the same PC and instruction, including when other instructions stall or replay. | The integer writeback data claim also requires the legal word and no colliding response. |
+| [Reach.generated](../cold/sail/ReachOperands.lean) | A Rocket stream with bubbles or consecutive issues agrees with the Sail register image after n+3 clocks. The transition feeds back 29 fields, the physical file and the translated execute result. | A clean empty start, regular inputs and the program image at decode. Four bubbles with a clean final edge establish the initial pipeline condition. Start the comparison with the post-drain file. |
+| [BoomReach.refines](../cold/sail/BoomReach.lean) | The reset rename maps, a free tag and an initialized file suffice for a serial schedule of any finite length. The proof derives source values and maintains two map banks. | The schedule chooses tags and ready head metadata. No competing writes or recovery. |
+| [BoomReach.reversed](../cold/sail/BoomReorder.lean) | Two independent reads can issue before the older write, with younger writeback first and both retirements in order. | Two distinct free tags. The younger source fields exclude the older destination. |
+| [Reach.filesAgree](../cold/sail/CoreAgreement.lean) | Both physical files agree through their architectural read functions on the same prefix, with bubbles removed for BOOM. | The clean Rocket and serial BOOM conditions above. The retirement count is derived. |
+
+See the [Rocket operands](../cold/sail/RocketOperands.md),
+[clock induction](../cold/sail/Reach.md) and [BOOM operands and map updates](../cold/sail/BoomOperands.md).
+The tests alter the Rocket bypass selector and physical read address
+and cross BOOM source tags and register responses. The Rocket tests
+establish changed behavior in Lean. The BOOM tests require the native
+translator to reject unequal replicas.
+
+These projections leave open the refinement from every reachable
+whole-tile state, general speculation and memory ordering, instruction
+fetch, traps, privilege changes, and the remaining instruction classes.
+The local BOOM rollback and misprediction equations alone say nothing
+about the history that created each checkpoint.
+
 ## Proof chain and assumptions
 
 1. The [generic translator](../cold/direct/README.md#translating-circt-modules-to-lean) imports SystemVerilog

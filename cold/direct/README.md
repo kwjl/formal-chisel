@@ -249,7 +249,14 @@ The [Python wrapper](../chipyard/comb_proof.py) loads the same native code
 through `circt-lean.so` and falls back to the command when only the executable
 is installed. Every call builds a fresh context and graph. The worker never
 reuses a previous translation. The shared library avoids loading the SDK
-afresh for each cone. [Isolated measurements](../../benchmarks/sail-translation.json)
+afresh for each cone. Parallel proofs of a tile share one immutable byte
+string containing the tile and its harnesses. The `fc_circt_lean_z` entry
+point borrows this storage until the call returns. It requires a readable
+NUL at `text[len]`, outside the input span. The original `fc_circt_lean`
+entry point still copies a span of exactly `len` bytes. The Python wrapper
+rejects embedded NULs on both library and command paths.
+
+[Isolated measurements](../../benchmarks/sail-translation.json)
 compare both paths with the earlier printed-MLIR importer. Contracts select typed pins, state and observations.
 Python supplies the expected interfaces and assembles the proof obligations.
 The ALUs, retirement counter, AXI memory controller

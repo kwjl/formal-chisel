@@ -162,8 +162,7 @@ def compare(rounds, dest):
             samples[mode].append(usage)
             phases[mode].append(times)
     data = report(samples)
-    if "FC_LEAN_ELAB_ASYNC" in os.environ:
-        data["lean_elab_async"] = os.environ["FC_LEAN_ELAB_ASYNC"]
+    data["lean_elab_async"] = os.getenv("FC_LEAN_ELAB_ASYNC", "auto")
     data.update(
         spec=str(bench.SPEC.relative_to(ROOT)), spec_sha256=hashlib.sha256(bench.SPEC.read_bytes()).hexdigest(),
         sha256=digests, orders=orders, proofs=obligations,

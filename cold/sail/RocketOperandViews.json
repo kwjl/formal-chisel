@@ -1,0 +1,80 @@
+{
+  "capture": {
+    "top": "RocketOperandProbe",
+    "inputs": {
+      "dut.ibuf.io_inst_0_bits_inst_bits": 32,
+      "dut.ibuf.io_inst_0_bits_rvc": 1,
+      "dut.ibuf.io_inst_0_bits_replay": 1,
+      "dut.bpu.io_xcpt_if": 1,
+      "dut.bpu.io_debug_if": 1,
+      "dut.csr.io_interrupt": 1,
+      "dut.csr.io_status_isa": 32,
+      "dut.ibuf.io_inst_0_bits_inst_rs1": 5,
+      "dut.csr.io_decode_0_fp_illegal": 1,
+      "dut.csr.io_decode_0_read_illegal": 1,
+      "dut.csr.io_decode_0_write_illegal": 1,
+      "dut.csr.io_decode_0_system_illegal": 1,
+      "dut.csr.io_decode_0_virtual_access_illegal": 1,
+      "dut.csr.io_decode_0_virtual_system_illegal": 1,
+      "dut.io_fpu_illegal_rm": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt0_pf_inst": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt0_gf_inst": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt0_ae_inst": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt1_pf_inst": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt1_gf_inst": 1,
+      "dut.ibuf.io_inst_0_bits_xcpt1_ae_inst": 1,
+      "dut.ibuf.io_inst_0_bits_inst_rs2": 5,
+      "dut.ibuf.io_inst_0_bits_raw": 32,
+      "stalled": 1,
+      "wen": 1,
+      "rd": 5,
+      "wr": 64,
+      "dut.ex_reg_valid": 1,
+      "dut.ex_ctrl_wxd": 1,
+      "dut.ex_reg_inst": 32,
+      "dut.mem_reg_valid": 1,
+      "dut.mem_ctrl_wxd": 1,
+      "dut.mem_reg_inst": 32,
+      "dut.mem_ctrl_mem": 1,
+      "dut.rf_ext.R1_data": 64,
+      "dut.rf_ext.R0_data": 64,
+      "dut.ex_reg_rs_bypass_0": 1,
+      "dut.ex_reg_rs_lsb_0": 2,
+      "dut.ex_reg_rs_msb_0": 62,
+      "dut.ex_reg_rs_bypass_1": 1,
+      "dut.ex_reg_rs_lsb_1": 2,
+      "dut.ex_reg_rs_msb_1": 62
+    },
+    "outputs": {
+      "dut.ex_reg_rs_bypass_0.next": 1,
+      "dut.ex_reg_rs_lsb_0.next": 2,
+      "dut.ex_reg_rs_msb_0.next": 62,
+      "dut.ex_reg_rs_bypass_1.next": 1,
+      "dut.ex_reg_rs_lsb_1.next": 2,
+      "dut.ex_reg_rs_msb_1.next": 62,
+      "dut.rf_ext.R1_addr": 5,
+      "dut.rf_ext.R1_en": 1,
+      "dut.rf_ext.R0_addr": 5,
+      "dut.rf_ext.R0_en": 1,
+      "dut.rf_ext.W0_addr": 5,
+      "dut.rf_ext.W0_en": 1,
+      "dut.rf_ext.W0_data": 64
+    }
+  },
+  "expand": {
+    "top": "Rocket_IBuf",
+    "inputs": {
+      "io_imem_bits_data": 32,
+      "io_imem_bits_pc": 40,
+      "_reg": 1,
+      "buf_data": 32
+    },
+    "outputs": {
+      "io_inst_0_bits_inst_bits": 32,
+      "io_inst_0_bits_inst_rs1": 5,
+      "io_inst_0_bits_inst_rs2": 5,
+      "io_inst_0_bits_rvc": 1,
+      "io_inst_0_bits_raw": 32
+    }
+  }
+}

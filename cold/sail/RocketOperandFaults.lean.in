@@ -1,0 +1,10 @@
+-- ADD x1,x1,x2 sees a live EX result for x1. The correct selector
+-- is 1 and the first physical read address is the complement of 1.
+private def good := capture 0x002080b3 0 0 0 0 0 0x0014112d 1 0 0 0 0 0 0 0 0 0 0 0 0 0
+  2 0x002080b3 0 0 0 0 1 1 0x002080b3 0 0 0 0 0 0 0 0 0 0 0 0
+
+private def bad := faultyCapture 0x002080b3 0 0 0 0 0 0x0014112d 1 0 0 0 0 0 0 0 0 0 0 0 0 0
+  2 0x002080b3 0 0 0 0 1 1 0x002080b3 0 0 0 0 0 0 0 0 0 0 0 0
+
+example : good.2.1 = 1 ∧ bad.2.1 = 2 := by decide
+example : good.2.2.2.2.2.2.1 = 30 ∧ bad.2.2.2.2.2.2.1 = 29 := by decide

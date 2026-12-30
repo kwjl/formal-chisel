@@ -170,7 +170,9 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_r
     files = {binding["file"] for binding in bindings.values()}
     if len(files) != 1:
         raise ValueError("a translation batch must have one source file")
-    sv = (out / files.pop()).read_text()
+    # Workers pass the same immutable, NUL-terminated bytes to CIRCT.
+    # Avoid encoding the entire tile independently on every thread.
+    sources = [(out / files.pop()).read_bytes()]
     harnesses = {}
     for binding in bindings.values():
         paths = binding.get("harness", [])
@@ -180,7 +182,9 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_r
         harness = (FORMAL / path).resolve()
         if not harness.is_relative_to(FORMAL) or harness.suffix != ".sv":
             raise ValueError("expected a verification harness in formal/")
-        sv += "\n" + harness.read_text()
+        sources.append(harness.read_bytes())
+    sv = b"\n".join(sources)
+    del sources
 
     batches = {}
     declarations = {name: [] for name in bindings}
@@ -354,8 +358,8 @@ def cache_certificates(out, *, extracted=None):
     if extracted:
         for name, code in proofs.items():
             extracted(name, code)
-    # The native imports release the GIL and can share one immutable SV
-    # string. Keep the private worker separate from the jobs it awaits.
+    # The native imports release the GIL and share immutable SV bytes.
+    # Keep the private worker separate from the jobs it awaits.
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = {}
         if "boom" in bus["tiles"]:

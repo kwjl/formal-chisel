@@ -100,14 +100,13 @@ Lean checks six single-hart traces with 390 retirements. It uses the
 generated Sail decoder and execution functions for 28 distinct instruction
 words. Separately, the [register instruction proof](formal/Sail.md#register-instruction-refinement)
 covers arbitrary finite sequences of 28 RV64I register, immediate and
-word operations, excluding three Zicbop prefetch patterns. It uses a
-reference register file. The [Rocket proof](cold/sail/RocketHW.lean)
-follows accepted instructions from decode into execution, MEM and
-writeback. The [BOOM proof](cold/sail/RetireLanes.lean) covers the three
-integer ALU response lanes, physical write ports and ROB commit logic.
-[Retirement histories](formal/Sail.md#retirement-histories)
-agree with Sail on PC and all 32 integer registers under explicit
-operand, ownership, fetch and pipeline conditions.
+word operations, excluding three Zicbop prefetch patterns.
+[The physical register proof](formal/Sail.md#pipeline-reachability-and-operand-provenance)
+compares Rocket's overlapping pipeline and a serial BOOM schedule on
+the same instruction stream. Lean derives the consumed operands from
+physical files and older producers. A separate BOOM proof covers two
+instructions with younger writeback first. These are proofs of selected
+RTL paths under explicit input and scheduling conditions.
 The [loop proof](cold/sail/PacketLoop.lean)
 allows idle cycles, sparse retirement lanes and 64-bit order wraparound.
 Full-core refinement still requires each pipeline to satisfy the
@@ -126,23 +125,23 @@ and AXI bridge references.
 ### Cold builds on 64 Large BOOM v4 harts
 
 Run `make bench-cold-matrix` for [three cold comparisons](cold/chipyard/GENERATORS.md#comparing-generation-and-verification).
-The [four-round report](benchmarks/cold-matrix.json) measures generation
-alone, Lean 4 verification on both paths and the cost of replacing
-Scala generation with a verified JVM-free build. The table shows the
-last comparison using medians. Higher ratios are better.
+The [four-round report](benchmarks/cold-matrix-operands.json) measures
+16 fresh products. Each factor divides the Scala median by the JVM-free
+median. Targets are 100× wall time, 10× CPU time and 10× peak RSS.
 
-| Metric | JVM-free with Lean | Scala without Lean | Scala / native | Goal |
-| --- | ---: | ---: | ---: | ---: |
-| Wall time | 23.940 s | 36.291 s | 1.516× | 100× |
-| CPU time | 193.366 s | 126.304 s | 0.653× | 10× |
-| Peak summed RSS | 3.972 GiB | 3.452 GiB | 0.869× | 10× |
+| Timed JVM-free path | Scala baseline | Speed | CPU efficiency | Peak RSS efficiency |
+| --- | --- | ---: | ---: | ---: |
+| JVM-free | Scala | 9.686× | 15.221× | 5.033× |
+| JVM-free + Lean | Scala + Lean | 2.816× | 1.811× | 0.963× |
+| JVM-free + Lean | Scala | 2.097× | 0.885× | 0.974× |
 
-All 16 hardware digests matched. The eight verified builds checked the
-same 67 Lean files. Both paths use the native fabric and direct CIRCT.
-The Scala reference compiles the CPU tile from source. The verified
-JVM-free build missed all three goals against Scala without Lean.
-An [optional Lean scheduling setting](cold/chipyard/GENERATORS.md#tuning-lean-cpu-usage)
-reduced median CPU time by 17.7% in a separate four-build trial.
+The verified native build took **14.127 s**, consumed
+**121.17 CPU seconds** and peaked at **3.939 GiB** summed RSS.
+Only generation without Lean met the CPU target. The RTL digests
+matched across all 16 builds. The eight verified builds checked the
+same 67 Lean files. Both paths share the native fabric and direct CIRCT
+backend. Scala Chisel recompiles the CPU tile. The separate Sail suite,
+simulations and tool installation are outside these times.
 
 #### Earlier comparison with Lean on both paths
 

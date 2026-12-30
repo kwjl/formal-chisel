@@ -802,8 +802,9 @@ def _prove_fabric(inputs, lean, platform=None, translated=None):
         order = """Memory Slot Ports Directory Transaction Ingress Fabric Data ProbeBase
                    Replay RVFI Load Refill LoadMiss Permission HazardBits ProbeUnit Snoop
                    Routing Selection AXILive Progress Network Composition Transfer GrantOrder
-                   Collector Grants Match Probe Private ReplyBits ProbeClock LoadLSU Writeback
-                   Buffers TagBits ReplyA""".split()
+                   Buffers Transit ReplyRoute ReplyManager Collector Grants Match Probe Private
+                   ReplyBits ProbeClock LoadLSU Writeback Cache CacheLink CacheLive
+                   Isolation Wiring Live Coherence TagBits ReplyA""".split()
         priority = {name + ".lean": i for i, name in enumerate(order)}
 
         def extracted(name, code):

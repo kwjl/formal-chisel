@@ -48,6 +48,17 @@ def configurations(args):
     return list(dict.fromkeys(jobs))
 
 
+# When proof modules already run in parallel, nested Lean elaboration
+# spends more CPU and heap on the independent RTL cones. Keep asynchronous
+# elaboration on the long dependency chains through Network and Reply.
+_ASYNC_MODULES = frozenset(name + ".lean" for name in (
+    "Slot", "Ports", "Memory", "Directory", "Ingress", "Fabric", "Routing", "Selection", "Transaction",
+    "AXILive", "Progress", "Network", "Composition", "Transfer", "GrantOrder", "Collector", "Match",
+    "ProbeBase", "Probe", "Buffers", "Transit", "ProbeClock", "ReplyRoute", "ReplyManager", "Reply",
+    "Global", "Latest", "LoadGrant",
+))
+
+
 def lean(out, filename, code, *, module=False):
     binary = ROOT / ".tools/lean/bin/lean"
     lean = os.getenv("LEAN") or (str(binary) if binary.exists() else "lean")
@@ -56,10 +67,12 @@ def lean(out, filename, code, *, module=False):
     command = [lean, "-DwarningAsError=true"]
     # Control theorem scheduling within one Lean process independently of
     # the number of proof modules running at once.
-    elab_async = os.getenv("FC_LEAN_ELAB_ASYNC")
-    if elab_async is not None:
-        if elab_async not in ("true", "false"):
-            raise ValueError("FC_LEAN_ELAB_ASYNC must be true or false")
+    elab_async = os.getenv("FC_LEAN_ELAB_ASYNC", "auto")
+    if elab_async not in ("auto", "true", "false"):
+        raise ValueError("FC_LEAN_ELAB_ASYNC must be auto, true or false")
+    if elab_async == "auto" and module and os.getenv("FC_LEAN_JOBS", "9") != "1":
+        elab_async = "true" if filename in _ASYNC_MODULES else "false"
+    if elab_async != "auto":
         command.append("-DElab.async=" + elab_async)
     env = None
     if module:
