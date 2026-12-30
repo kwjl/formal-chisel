@@ -500,25 +500,25 @@ Both verified paths use eight concurrent Lean module workers with
 produced matching verified digests. Elapsed times varied across repeats,
 so these trials do not establish an optimal worker count.
 
-The [four-round run](../../benchmarks/cold-matrix-clocks.json) on an
+The [four-round run](../../benchmarks/cold-matrix-fresh.json) on an
 Apple M4 Pro produced 16 matching hardware digests. All eight verified
 products also matched on all 67 Lean sources. The specification, archive,
-hardware and CDE digests match the [previous run](../../benchmarks/cold-matrix-memory.json).
-The verified digest changed with the proof-only definitions in the BOOM views.
+hardware and CDE digests match the [previous run](../../benchmarks/cold-matrix-clocks.json).
+The verified digest changed with the proof-only definitions for the controllers.
 Wall times are listed in round order. Other columns show medians.
 
 | Build | Wall seconds by round | Wall s | CPU s | Busy cores | Peak RSS GiB | Peak footprint GiB |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| JVM-free | 3.31, 3.04, 3.22, 3.22 | 3.223 | 7.22 | 2.28 | 0.763 | 0.716 |
-| Scala | 29.96, 29.65, 30.79, 31.41 | 30.375 | 109.65 | 3.62 | 3.592 | 3.534 |
-| JVM-free + Lean | 15.62, 15.31, 15.75, 16.62 | 15.683 | 123.98 | 7.85 | 3.561 | 1.652 |
-| Scala + Lean | 41.48, 42.07, 43.28, 41.73 | 41.897 | 226.83 | 5.41 | 3.672 | 3.366 |
+| JVM-free | 3.59, 3.19, 3.00, 3.06 | 3.124 | 7.24 | 2.31 | 0.763 | 0.716 |
+| Scala | 30.98, 30.94, 29.73, 29.53 | 30.337 | 109.64 | 3.62 | 3.028 | 2.965 |
+| JVM-free + Lean | 16.91, 15.69, 15.89, 14.95 | 15.789 | 124.28 | 7.80 | 3.555 | 1.644 |
+| Scala + Lean | 44.09, 42.71, 40.37, 40.40 | 41.550 | 223.80 | 5.39 | 3.783 | 3.726 |
 
 | Timed JVM-free path | Scala baseline | Speed | CPU efficiency | Peak RSS efficiency |
 | --- | --- | ---: | ---: | ---: |
-| JVM-free | Scala | 9.424× | 15.196× | 4.706× |
-| JVM-free + Lean | Scala + Lean | 2.671× | 1.829× | 1.031× |
-| JVM-free + Lean | Scala | 1.937× | 0.884× | 1.009× |
+| JVM-free | Scala | 9.711× | 15.138× | 3.969× |
+| JVM-free + Lean | Scala + Lean | 2.632× | 1.801× | 1.064× |
+| JVM-free + Lean | Scala | 1.921× | 0.882× | 0.852× |
 
 Each factor divides the Scala median by the JVM-free median. CPU time
 counts user and system time for the build and its waited descendants.
@@ -528,18 +528,35 @@ more than once. The separate macOS footprint column is informative.
 Sampling every 20 ms can miss short peaks.
 
 Against Scala without Lean the target budgets for a verified JVM-free
-build are **0.304 wall seconds**, **10.97 CPU seconds** and
-**0.359 GiB peak RSS**. The generation-only JVM-free path takes
-10.6 times this wall budget and uses 2.1 times the memory budget.
+build are **0.303 wall seconds**, **10.96 CPU seconds** and
+**0.303 GiB peak RSS**. The generation-only JVM-free path takes
+10.3 times this wall budget and uses 2.5 times the memory budget.
 At the sampled generation peaks `check-sv` alone accounted for
-714–716 MiB. During verification the Lean workers accounted for
-2.65–2.67 GiB at peak RSS. Parallel verification overlaps elaboration,
+714–715 MiB. During verification the Lean workers accounted for
+2.33–2.64 GiB at peak RSS. Parallel verification overlaps elaboration,
 so subtracting wall medians does not measure proof cost in isolation.
 
 ### Matched native revision check
 
-The [interleaved comparison](../../benchmarks/native-revision-clocks.json)
-uses separate release binaries for `186fe02` and the updated proof sources.
+The [interleaved comparison](../../benchmarks/native-revision-fresh.json)
+built `5ff7178`, the controller changes twice, then `5ff7178` again.
+All runs used separate fresh work directories and the same executable
+dependencies. The two revisions used distinct release binaries. The
+archive and hardware matched, and each revision reproduced its own
+matrix digest for the verified product.
+
+| Native version | Wall seconds in run order | Median wall s | Median CPU s | Median peak RSS GiB |
+| --- | --- | ---: | ---: | ---: |
+| `5ff7178` | 15.204, 14.772 | 14.988 | 115.21 | 3.526 |
+| Controller changes | 14.789, 14.733 | 14.761 | 115.46 | 3.574 |
+
+The 0.227 s improvement in the median lies within the run variation.
+CPU time and RSS both increased slightly. In the four-round matrix the
+verified native median rose from 15.683 to 15.789 s. These samples do
+not establish a consistent efficiency gain.
+
+The [earlier comparison](../../benchmarks/native-revision-clocks.json)
+used separate release binaries for `186fe02` and `5ff7178`.
 It measured the same specification, generator archive and hardware in
 all four cold runs. Each version reproduced the verified digest of its
 own four-round matrix. The proof file names match between versions.
@@ -550,9 +567,9 @@ own four-round matrix. The proof file names match between versions.
 | Proof definitions | 14.457, 14.692 | 14.575 | 113.70 | 3.522 |
 
 The paired median difference is 0.246 s and 1.81 CPU seconds in favor
-of the updated build. Both ranges overlap. The larger cold matrix had
+of `5ff7178`. Both ranges overlap. The larger cold matrix had
 a slower native median than the previous report (15.683 versus 15.012 s).
-The [isolated proof test](#tuning-lean-cpu-usage) shows a CPU saving in
+The [isolated earlier proof test](#tuning-lean-cpu-usage) shows a CPU saving in
 the changed modules. These small samples cannot establish a repeatable
 end-to-end speedup.
 
@@ -576,12 +593,38 @@ and run from the new checkout.
 
 ```sh
 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=2 python3 cold/chipyard/bench_revision.py \
-    --baseline /path/to/previous --label 186fe02 --out build/chipyard/revisions.json
+    --baseline /path/to/previous --label 5ff7178 --out build/chipyard/revisions.json
 ```
 
 ### Tuning Lean CPU usage
 
-Six BOOM proof modules now omit executable code for 16 translated
+The product generator skips executable code for nine more translated
+controller functions. In `Ports` these are the rotating selector, port
+transition and memory issue logic. In `Replay` they cover the two queues,
+enqueue and MSHR connection. In `Monitor` they cover request decisions
+and reservations. Dependent definitions are marked `noncomputable`.
+Removing the markers from the old and new generated Lean files gives
+identical sources in a 64-hart comparison. This reduces code generation
+while retaining all kernel checks. Product proofs still require a fresh
+build. The separate Sail checks use executable views for clock replay.
+
+An [isolated check of the three controllers](../../benchmarks/proof-views-fresh.json)
+measured **3.0% less CPU time**. The median wall time fell from 7.390
+to 7.191 s, and median CPU time from 6.445 to 6.251 s. Median peak RSS
+for the largest process stayed within 0.2 MiB. There were two runs per
+version. The [whole-build test](#matched-native-revision-check) includes
+all dependent proofs and generation, where that saving was too small to
+distinguish from variation.
+
+To reproduce the isolated test, generate the 64-hart product at `5ff7178`
+and the current revision. In order, check the old sources, the new
+sources twice, then the old sources again. Each pass checks `Monitor`,
+`Ports` and `Replay` serially in separate empty directories with
+Lean 4.19.0. Each imports only `Std.Tactic.BVDecide`. The report lists
+the options, two-thread setting and source hashes. CPU and maximum
+process RSS come from macOS `wait4`. Wall times sum the three processes.
+
+The earlier six BOOM proof modules omit executable code for 16 translated
 functions. The [registry](../../formal/modules.json) marks these
 functions `proof_only`. Their callers in the proof templates are
 `noncomputable` too. Lean can still unfold the same bodies and check the
@@ -664,37 +707,37 @@ the public CLI reproduced the same digests and proof list.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The
-[67-module benchmark](../../benchmarks/generators-clocks.json)
-on an Apple M4 Pro measured **2.64× cold**. All nine outputs agreed on
+[67-module benchmark](../../benchmarks/generators-fresh.json)
+on an Apple M4 Pro measured **2.76× cold**. All nine outputs agreed on
 the complete comparison digest, which also matched the verified
 four-round run above. Reuse and cold native timing ranges overlap.
 The three pairs show no clear reuse speedup. Times are wall seconds.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 17.419 | 42.111 | 15.059 |
-| 2 | 15.373 | 40.280 | 15.348 |
-| 3 | 15.361 | 40.588 | 14.967 |
-| Median | **15.373** | **40.588** | **15.059** |
+| 1 | 15.284 | 42.984 | 15.833 |
+| 2 | 15.041 | 41.512 | 14.444 |
+| 3 | 14.877 | 40.763 | 14.756 |
+| Median | **15.041** | **41.512** | **14.756** |
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| CPU seconds | 120.90 | 215.70 | 120.68 | 1.784× |
-| Mean busy cores | 7.85 | 5.31 | 7.88 | — |
-| Peak RSS in GiB | 3.533 | 3.834 | 3.527 | 1.085× |
-| Peak macOS footprint in GiB | 1.612 | 3.793 | 1.651 | 2.353× |
-| RSS integral in GiB·s | 36.82 | 76.63 | 36.69 | 2.081× |
+| CPU seconds | 116.48 | 220.01 | 115.11 | 1.889× |
+| Mean busy cores | 7.70 | 5.32 | 7.96 | — |
+| Peak RSS in GiB | 3.512 | 3.832 | 3.536 | 1.091× |
+| Peak macOS footprint in GiB | 1.624 | 3.791 | 1.642 | 2.334× |
+| RSS integral in GiB·s | 35.62 | 78.47 | 34.95 | 2.203× |
 
-At these Scala medians, the three native budgets are **0.406 s**
-wall, **21.57 CPU seconds** and **0.383 GiB** peak RSS.
+At these Scala medians, the three native budgets are **0.415 s**
+wall, **22.00 CPU seconds** and **0.383 GiB** peak RSS.
 The native path missed all three. Both paths incur the cost of verifying
 the same design and proof set.
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.175 s. Extraction took 0.061 s. The median product step took
-  15.078 s. These medians are independent and exclude worker startup.
+  step took 0.181 s. Extraction took 0.056 s. The median product step took
+  14.762 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -704,8 +747,8 @@ the same design and proof set.
   product. All three cold archives must be byte-identical. No output from a
   previous elaboration is an input to the next product.
 
-Archive compilation took 1.1% of median cold native time.
-Generator reuse took 37.1 times the entire 100× time budget.
+Archive compilation took 1.2% of median cold native time.
+Generator reuse took 35.5 times the entire 100× time budget.
 The largest measured phase combines elaboration, lowering, verification
 and publication. Its timing alone cannot isolate the cost of Lean.
 The [translation and FIFO proof changes](../direct/README.md#typed-slices-and-batched-views)
@@ -901,7 +944,7 @@ and temporary object size for single-use SAT certificates. All theorems
 and certificates are still checked. Each product starts with an empty
 Lean module directory. Checked imports are shared only inside the build.
 
-The [bindings](../../formal/modules.json) explicitly mark 17 views as
+The [bindings](../../formal/modules.json) explicitly mark 43 views as
 `proof_only`, including three previously marked by position in templates.
 The definitions are available for reduction and proof checking without
 generating executable code for them. ALU fault tests still evaluate

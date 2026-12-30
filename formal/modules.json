@@ -758,6 +758,7 @@
       {
         "top": "BranchKillableQueue_1",
         "function": "skidHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "out_valid": 1,
@@ -786,6 +787,7 @@
       {
         "top": "BranchKillableQueue",
         "function": "queueHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "enq_ptr_value": 4,
@@ -898,6 +900,7 @@
       {
         "top": "MSHRProbe",
         "function": "linkHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.reset": 1,
@@ -914,6 +917,7 @@
       {
         "top": "BranchKillableQueue_1",
         "function": "pushHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "io_enq_valid": 1,
@@ -1100,6 +1104,7 @@
       {
         "top": "NativeRequestDecision",
         "function": "decideHW",
+        "proof_only": true,
         "inputs": {
           "take": 1,
           "continuation": 1,
@@ -1126,6 +1131,7 @@
       {
         "top": "NativeReservation",
         "function": "reservationHW",
+        "proof_only": true,
         "inputs": {
           "reset": 1,
           "new_request": 1,
@@ -3709,6 +3715,7 @@
       {
         "top": "NativeRotate",
         "function": "rotateHW",
+        "proof_only": true,
         "inputs": {
           "mask": "depth",
           "start": "ptr"
@@ -3738,6 +3745,7 @@
       {
         "top": "NativePort",
         "function": "portStepHW",
+        "proof_only": true,
         "inputs": {
           "b_slot_q": "ptr",
           "i_slot_q": "ptr",
@@ -3780,6 +3788,7 @@
       {
         "top": "NativeMemoryIssue",
         "function": "memoryHW",
+        "proof_only": true,
         "inputs": {
           "chosen": "ptr",
           "cursor": "ptr",

@@ -149,7 +149,7 @@ def io_resp_data (s : State) (i : Inputs) :=
 
 -- Read all operands from the same pre-edge state. Nest bit updates in
 -- priority order so the outer update wins when two indices alias.
-def step (s : State) (i : Inputs) : State :=
+noncomputable def step (s : State) (i : Inputs) : State :=
   let run := !i.reset
   let start := run && push s i
   let store := i.io_wmask != 0#16

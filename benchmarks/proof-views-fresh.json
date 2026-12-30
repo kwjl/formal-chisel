@@ -1,0 +1,128 @@
+{
+  "scope": "Isolated serial checks of three BOOM-64 controller modules importing only Std.Tactic.BVDecide. Each module uses an empty temporary directory. Only noncomputable markers differ. Excludes hardware generation, dependent modules and the Sail suite.",
+  "units": {
+    "cpu": "user and system seconds",
+    "wall": "elapsed seconds",
+    "rss": "maximum resident bytes of one process"
+  },
+  "base": "5ff7178",
+  "order": [
+    "old",
+    "new",
+    "new",
+    "old"
+  ],
+  "toolchain": "Lean 4.19.0",
+  "options": [
+    "-DwarningAsError=true",
+    "-DElab.async=false",
+    "-Dcompiler.extract_closed=false"
+  ],
+  "LEAN_NUM_THREADS": 2,
+  "runs": [
+    {
+      "kind": "old",
+      "modules": {
+        "Monitor": {
+          "sha256": "4b6bc00b08dc38eb7adb397dbf6653d4dbbba64d7e607a9d1027b2fcb90383cc",
+          "wall": 1.0065286250028294,
+          "cpu": 0.8637099999999999,
+          "rss": 325484544
+        },
+        "Ports": {
+          "sha256": "a0cd8fdeabc6ef345334fb9161e0e7e68760fe0858f4d53446d1cfc91de86e9b",
+          "wall": 2.8169020409986842,
+          "cpu": 2.3210360000000003,
+          "rss": 374767616
+        },
+        "Replay": {
+          "sha256": "06e451f9e1b600c1e9c16a3ae3c30bdab88dca898dde830ded7fc3d00a36f1bb",
+          "wall": 3.571209749992704,
+          "cpu": 3.27101,
+          "rss": 399441920
+        }
+      },
+      "wall": 7.394640415994218,
+      "cpu": 6.455756,
+      "rss": 399441920
+    },
+    {
+      "kind": "new",
+      "modules": {
+        "Monitor": {
+          "sha256": "b4dfb15f5474ab0f98d4af31853c919ed7c3240970a94548a1cedc71bc7931bd",
+          "wall": 0.9754596669808961,
+          "cpu": 0.827587,
+          "rss": 328138752
+        },
+        "Ports": {
+          "sha256": "fab9371cb917a24691d5c50828b52d6820f20e1441af2819ad14d4c638817913",
+          "wall": 2.7023721669975203,
+          "cpu": 2.196488,
+          "rss": 373063680
+        },
+        "Replay": {
+          "sha256": "f2db2ae9002aa533eed65bb9b93ad2ef56b968106b7d81f166a0ff1e04a15445",
+          "wall": 3.5056404169881716,
+          "cpu": 3.210854,
+          "rss": 399310848
+        }
+      },
+      "wall": 7.183472250966588,
+      "cpu": 6.234929,
+      "rss": 399310848
+    },
+    {
+      "kind": "new",
+      "modules": {
+        "Monitor": {
+          "sha256": "b4dfb15f5474ab0f98d4af31853c919ed7c3240970a94548a1cedc71bc7931bd",
+          "wall": 0.9665031250042375,
+          "cpu": 0.835011,
+          "rss": 327548928
+        },
+        "Ports": {
+          "sha256": "fab9371cb917a24691d5c50828b52d6820f20e1441af2819ad14d4c638817913",
+          "wall": 2.699457834009081,
+          "cpu": 2.2020790000000003,
+          "rss": 374833152
+        },
+        "Replay": {
+          "sha256": "f2db2ae9002aa533eed65bb9b93ad2ef56b968106b7d81f166a0ff1e04a15445",
+          "wall": 3.532353000016883,
+          "cpu": 3.230068,
+          "rss": 394526720
+        }
+      },
+      "wall": 7.198313959030202,
+      "cpu": 6.267158,
+      "rss": 394526720
+    },
+    {
+      "kind": "old",
+      "modules": {
+        "Monitor": {
+          "sha256": "4b6bc00b08dc38eb7adb397dbf6653d4dbbba64d7e607a9d1027b2fcb90383cc",
+          "wall": 1.0164213750103954,
+          "cpu": 0.8664299999999999,
+          "rss": 327286784
+        },
+        "Ports": {
+          "sha256": "a0cd8fdeabc6ef345334fb9161e0e7e68760fe0858f4d53446d1cfc91de86e9b",
+          "wall": 2.8138229589967523,
+          "cpu": 2.313142,
+          "rss": 369557504
+        },
+        "Replay": {
+          "sha256": "06e451f9e1b600c1e9c16a3ae3c30bdab88dca898dde830ded7fc3d00a36f1bb",
+          "wall": 3.5548883749870583,
+          "cpu": 3.2554689999999997,
+          "rss": 394149888
+        }
+      },
+      "wall": 7.385132708994206,
+      "cpu": 6.435041,
+      "rss": 394149888
+    }
+  ]
+}

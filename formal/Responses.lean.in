@@ -48,7 +48,7 @@ def refill_valid (s : State) (i : Inputs) : Bool :=
 def refill_address (s : State) (i : Inputs) : BitVec 32 :=
   ((s.sector i.mem_resp_tag) ++ 0#4)
 
-def step (s : State) (i : Inputs) : State where
+noncomputable def step (s : State) (i : Inputs) : State where
   local_valid := (if (!i.reset) then ((i.valid && i.ready) && (!i.mem_valid)) else (if i.reset then false else s.local_valid))
   local_error := (if (!i.reset) && (i.valid && i.ready) && (!i.mem_valid) then i.error else s.local_error)
   local_tag := (if (!i.reset) && (i.valid && i.ready) && (!i.mem_valid) then i.tag else s.local_tag)

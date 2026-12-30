@@ -2,8 +2,8 @@
 
 Use `make verify-sail` to compare retirement from generated tiles with
 the RISC-V Sail simulator and check program execution against the
-generated Lean RV64D decoder and dispatcher. The six single-hart runs
-cover 390 retirements. The [program proof](../cold/sail/Execution.lean)
+generated Lean RV64D decoder and dispatcher. The eight single-hart runs
+cover 428 retirements. The [program proof](../cold/sail/Execution.lean)
 relates each checked sequence to Sail under explicit virtual memory
 conditions. The [local simulation theorem](../cold/sail/Stuttering.lean)
 covers arbitrary finite paths of a transition system satisfying its
@@ -16,8 +16,27 @@ ALU operations, with the Zicbop dispatch exception detailed below.
 The [retirement proof](#retirement-histories) composes the translated
 pipeline observations with Sail for this subset. The
 [clock replay](#checking-the-whole-tile-observations) derives retirement
-from sampled control pins on 1,451 real tile clocks and proves a
-conditional Sail result at every retirement boundary in the six runs.
+from sampled control pins on 1,745 real tile clocks and proves a
+conditional Sail result at every retirement boundary in the eight runs.
+
+The following symbolic results quantify over histories of the indicated
+parts of the translated RTL. The last column identifies the missing link
+to arbitrary execution of the whole tile.
+
+| Result | What Lean derives | What remains open |
+| --- | --- | --- |
+| [BOOM ROB](../cold/sail/RobReach.md) | From a reset clock, every architectural commit has an allocating edge, a surviving slot, matching compact payload and a busy-bit explanation. | Correct source of completion and association of the original dispatch with a Sail action. |
+| [BOOM resident data](../cold/sail/BoomFresh.md) | An aligned, resident word after installation and a sequence of masked stores agrees with the corresponding Sail RAM through a successful integer hit. | Refill value, residency, execution order and queue conditions for unrestricted cores. |
+| [Rocket data path](../cold/sail/RocketFresh.md) | Each byte of an aligned LD hit comes from the latest enabled write to the selected physical cell or its initial contents. | Joint tag and data history, a unique match, store visibility and coherence. |
+
+[ClockControl](../cold/sail/ClockControl.lean) checks the ROB controls,
+validity and busy transitions on the four BOOM intervals.
+[ClockPipe](../cold/sail/ClockPipe.lean) proves a reachability
+result for the sampled Rocket pipeline. [LastStore](../cold/sail/LastStore.lean)
+checks the architectural origin of the bytes at both cores' actual return
+buses for the recorded runs. For each load it derives the physical
+Sail RAM read from the state reached just before that instruction. These results do not imply that arbitrary
+core inputs meet the single-cache premises above.
 
 ## Reproduce the checks
 
@@ -31,7 +50,7 @@ zstd and about 3 GiB for the separate Lean 4.29 environment.
 | Command | What it runs |
 | --- | --- |
 | `make verify-rvfi` | Compile one `ChipyardSystem` archive. Elaborate and simulate one Large BOOM v4 and one Big Rocket independently. Run the native Sail model and project Lean on each trace. Inject two RTL faults and exercise 21 input failures. |
-| `make verify-sail` | Run the above, elaborate [mixed.yaml](../examples/products/mixed.yaml) from the same archive, compare the simulation and product ALUs in Lean, and compose all six witnesses with the generated model. |
+| `make verify-sail` | Run the above, elaborate [mixed.yaml](../examples/products/mixed.yaml) from the same archive, compare the simulation and product ALUs in Lean, and compose all eight witnesses with the generated model. |
 | `make verify-fabric-proofs` | Exercise the native graph translator, including rejected graphs, and mutate the manager, shared cache and interconnect. |
 | `make verify-private-cache` | Generate the 64-hart BOOM product and run the private-cache RTL mutation tests. |
 
@@ -108,7 +127,7 @@ AMO, LR/SC and system instructions need separate observers and semantics.
 
 [The regression](../tests/rvfi_regression.py) writes program, observations
 and Lean evidence under `build/rvfi/regression/{boom,rocket}/`. Each tile
-retires 195 instructions including reset. The two runs must agree with
+retires 214 instructions including reset. The two runs must agree with
 one another and with their respective Sail executions.
 
 | Program | Events per tile | Exercise |
@@ -116,6 +135,7 @@ one another and with their respective Sail executions.
 | Loads | 16 | Doubleword store and load, signed and unsigned bytes, byte overwrite, unsigned halfword and register arithmetic |
 | Cold | 13 | Cold load, register arithmetic and bitwise operations |
 | Wrap | 166 | Forty store/load iterations, taken and fall-through branch, queue and ROB reuse |
+| Overlay | 19 | Overlapping byte, halfword, word and doubleword stores, then loads from two lines |
 
 The two corrupted designs flip Rocket store data and alter BOOM integer
 writeback. The checker must reject them at orders 5 and 7 respectively.
@@ -424,13 +444,18 @@ handling other instructions and faults, and modeling concurrent harts.
 
 [Clock replay](../cold/sail/ClockReplay.md) uses raw post-reset clocks
 from Icarus, including bubbles and cycles with no retirement. The mixed
-product supplies the translated logic for BOOM ROB readiness, Rocket WB
-and the retirement counter. Lean checks each mask against the observed
-outputs and follows BOOM busy updates across adjacent edges. Dispatch,
+product supplies the translated logic for BOOM ROB readiness and LSU
+selection, Rocket decode through WB, and the retirement counter. Lean
+checks each mask against the observed outputs, then checks state
+continuity across adjacent edges in `*_rob` and `*_pipe`. Dispatch,
 writeback, memory owner and store timing checks reconstruct the events
 without consulting the ISA result. The generated `*_clocks` proofs cover
 each prefix, including a cut between two active BOOM lanes. They derive
 load data and the post-store byte map under a flat RAM routing condition.
+Each `*_fresh` theorem connects the physical return to the most recent
+covering store for each byte and Sail's pre-load RAM. The observations
+include only one retired BOOM refill response. The
+[breakdown by source](../cold/sail/ClockReplay.md) counts all 102 loads.
 
 The symbolic results behind the schedule rules have different scopes.
 
@@ -443,8 +468,10 @@ The symbolic results behind the schedule rules have different scopes.
 These proofs and simulations leave a gap between reachable whole-core
 states and the local schedule hypotheses. For example, the LSU projection
 cannot distinguish two response tags differing only in bit 5. A lifetime
-invariant must exclude an old response after reassignment. The alias
-result alone does not demonstrate a failing execution.
+invariant must exclude an old response after reassignment. Replay checks
+all six pointer bits and rejects a wrap-bit mutation. This stronger
+check succeeds on the recorded intervals. The alias result alone does
+not demonstrate a failing execution.
 
 ## Proof chain and assumptions
 

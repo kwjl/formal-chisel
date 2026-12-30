@@ -21,7 +21,7 @@ theorem transmitted {f : Nat → Beat} (w : Wire f) {a b : Nat} {v : Beat}
   subst n
   exact ⟨time,word⟩
 
-def output (sys : System) (h : Client) (j : Id) (k : Refill.K) (d : Nat) :=
+noncomputable def output (sys : System) (h : Client) (j : Id) (k : Refill.K) (d : Nat) :=
   delivered (sys.net.x h d j) (sys.net.result d j k)
 
 -- A successful dirty handoff from the outgoing private data array to

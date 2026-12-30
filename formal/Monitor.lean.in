@@ -32,7 +32,7 @@ structure Event where
 
 def source (m : Reservation) (e : Event) := if e.own = 1 then m else e.peer
 
-def edge (m : Reservation) (e : Event) :=
+noncomputable def edge (m : Reservation) (e : Event) :=
   let r := source m e
   let (_, _, pass, _, mutate, fresh) := decideHW e.take e.continuation e.clean e.isC
     e.op e.atomic e.addr e.size r.valid r.addr r.size
@@ -48,7 +48,7 @@ theorem reservation_outputs (m : Reservation) (e : Event) (fresh mutate : BitVec
     out.1 = m.valid ∧ out.2.1 = m.addr ∧ out.2.2.1 = m.size := by
   exact ⟨rfl,rfl,rfl⟩
 
-def clock (m : Reservation) (e : Event) : Reservation :=
+noncomputable def clock (m : Reservation) (e : Event) : Reservation :=
   let x := edge m e
   ⟨x.1, x.2.1, x.2.2.1⟩
 
@@ -99,7 +99,7 @@ def Unbroken (a : BitVec 32) (z : BitVec 4) : List Event → Prop
       ((SetLR e ∧ e.replyAddr = a ∧ e.replySize = z) ∨
        (¬SetLR e ∧ ¬Clears e a ∧ Unbroken a z es))
 
-def run (m : Reservation) (rst : Event) : List Event → Reservation
+noncomputable def run (m : Reservation) (rst : Event) : List Event → Reservation
   | [] => clock m rst
   | e :: es => clock (run m rst es) e
 

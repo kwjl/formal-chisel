@@ -109,13 +109,13 @@ structure SOutputs where
   cmd : BitVec 5
 
 
-def sStep (s : SState) (i : SInputs) : SState :=
+noncomputable def sStep (s : SState) (i : SInputs) : SState :=
   let y := skidHW s.out_valid s.out_uop_mem_cmd i.reset i.io_deq_ready i._main_io_deq_valid i._main_io_empty
     i._main_io_deq_bits_uop_mem_cmd i.io_brupdate_b1_mispredict_mask i._main_io_deq_bits_uop_br_mask
     i.out_uop_br_mask i.io_flush i._main_io_deq_bits_uop_uses_ldq i.out_uop_uses_ldq
   ⟨y.1,y.2.1⟩
 
-def sOut (s : SState) (i : SInputs) : SOutputs :=
+noncomputable def sOut (s : SState) (i : SInputs) : SOutputs :=
   let y := (skidHW s.out_valid s.out_uop_mem_cmd i.reset i.io_deq_ready i._main_io_deq_valid i._main_io_empty
     i._main_io_deq_bits_uop_mem_cmd i.io_brupdate_b1_mispredict_mask i._main_io_deq_bits_uop_br_mask
     i.out_uop_br_mask i.io_flush i._main_io_deq_bits_uop_uses_ldq i.out_uop_uses_ldq).2.2
@@ -151,13 +151,13 @@ def updateCmd (s : QState) (i : QInputs) (k : BitVec 4) (old : BitVec 5) :=
     (i.io_flush = 0 ∨ i.io_enq_bits_uop_uses_ldq = 0)
   then i.io_enq_bits_uop_mem_cmd else old
 
-def qStep (s : QState) (i : QInputs) : QState :=
+noncomputable def qStep (s : QState) (i : QInputs) : QState :=
   let y := queueHW s.enq_ptr_value s.deq_ptr_value s.maybe_full i.reset i.io_enq_valid i.io_enq_bits_uop_mem_cmd
     i.io_deq_ready i.io_brupdate_b1_mispredict_mask i.io_enq_bits_uop_br_mask i.io_flush
     i.io_enq_bits_uop_uses_ldq i.valids
   ⟨y.1,y.2.1,y.2.2.1,updateCmd s i i.k s.watched⟩
 
-def qOut (s : QState) (i : QInputs) : QOutputs :=
+noncomputable def qOut (s : QState) (i : QInputs) : QOutputs :=
   let y := (queueHW s.enq_ptr_value s.deq_ptr_value s.maybe_full i.reset i.io_enq_valid i.io_enq_bits_uop_mem_cmd
     i.io_deq_ready i.io_brupdate_b1_mispredict_mask i.io_enq_bits_uop_br_mask i.io_flush
     i.io_enq_bits_uop_uses_ldq i.valids).2.2.2

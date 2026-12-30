@@ -22,7 +22,7 @@ def crossHW (ba sent ia da reset br ir dr ack same : BitVec 1) (b j : Index) :=
   let matched := probeMatchHW ba sent bf same
   (probeHitHW ack matched b j, ifire, dfire)
 
-def portHW (b i d : Index) (ba sent ia da reset br ir dr take ack same cw : BitVec 1)
+noncomputable def portHW (b i d : Index) (ba sent ia da reset br ir dr take ack same cw : BitVec 1)
     (bm im dm : Mask) (beat last : BitVec 2) :=
   let (_,_,_,bf,_,_) := handshakeHW ba sent ia da reset br ir dr
   portStepHW b i d ba sent ia da reset br ir dr take ack (probeMatchHW ba sent bf same)
@@ -123,16 +123,16 @@ structure Memory where
   slot : Index
   valid : BitVec 1
 
-def memory (s : State) (p : Pins) : Memory :=
+noncomputable def memory (s : State) (p : Pins) : Memory :=
   let m := memoryHW s.chosen s.cursor s.mem_busy p.reset p.ready p.issuable
   ⟨m.1, m.2.1, m.2.2.1, m.2.2.2.1, m.2.2.2.2⟩
 
-def ports (s : State) (p : Pins) :=
+noncomputable def ports (s : State) (p : Pins) :=
   portHW s.b_slot_q s.i_slot_q s.d_slot_q s.b_active_q s.b_sent_q s.i_active_q s.d_active_q
     p.reset p.b_ready p.i_ready p.d_ready p.take p.c_ack p.line_match p.cw
     p.b_req p.i_req p.d_req p.d_beat p.d_last
 
-def step (s : State) (p : Pins) : State :=
+noncomputable def step (s : State) (p : Pins) : State :=
   let v := ports s p
   let m := memory s p
   ⟨v.1, v.2.1, v.2.2.1, v.2.2.2.1, v.2.2.2.2.1, v.2.2.2.2.2.1, v.2.2.2.2.2.2.1,

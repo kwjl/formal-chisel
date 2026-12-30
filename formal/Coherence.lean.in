@@ -60,8 +60,8 @@ theorem handoff (z : Network) (fair : Fair z) (h : Client) (j : Id) (t : Nat)
 -- and input stream. The manager transition relation shares these ports.
 def System := Σ hardware : Netlist.Execution, Circuit hardware.trace.axi
 
-abbrev System.l2 (s : System) := s.fst.trace
-def System.net (s : System) : Network := ⟨s.l2.axi, s.snd, s.l2.wiring⟩
+noncomputable abbrev System.l2 (s : System) := s.fst.trace
+noncomputable def System.net (s : System) : Network := ⟨s.l2.axi, s.snd, s.l2.wiring⟩
 
 def delivered (s : Slot) (old : BitVec 128) :=
   (sectorHW old 0 0 0 0 s.write_op_q s.payload_q s.mask_q

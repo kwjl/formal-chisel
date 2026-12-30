@@ -145,13 +145,14 @@ def main():
     check_counterexample(
         FORMAL, "RVFIOrder", bindings["RVFIOrder"], "retire[0]", "retire[2]"
     )
-    modules = [order, PRODUCT / "Data.lean", PRODUCT / "Load.lean"]
+    modules = [order, PRODUCT / "Data.lean", PRODUCT / "Load.lean", PRODUCT / "Permission.lean"]
     product_sources = modules[1:] + [PRODUCT / "RVFI.lean"]
     views = OUT / "IntegerViews.lean"
     integer_views(PRODUCT, views)
     faults = OUT / "IntegerFaults.lean"
     integer_views(PRODUCT, faults, faults=True)
     reject_bad_stage(PRODUCT)
+    from sail_boom_fresh import fresh_views
     from sail_boom_views import boom_views
     from sail_mem_hw import mem_views
     from sail_pipe_rtl import pipe_views
@@ -159,6 +160,8 @@ def main():
     from sail_reach import reach_views
     from sail_recovery import recovery_views
     from sail_retirement import retirement_views
+    from sail_rob_reach import rob_reach_views
+    from sail_rocket_fresh import rocket_fresh_views
     from sail_rocket_operands import operand_views
     from sail_window_rtl import window_views
 
@@ -171,6 +174,9 @@ def main():
     reach = OUT / "ReachViews.lean"
     operand_views(PRODUCT, rocket_inputs)
     boom_views(PRODUCT, OUT)
+    fresh_views(PRODUCT, OUT / "BoomFreshViews.lean")
+    rocket_fresh_views(PRODUCT, OUT / "RocketFreshViews.lean")
+    rob_reach_views(PRODUCT, OUT / "RobReachViews.lean")
     mem_views(PRODUCT, OUT / "MemHWViews.lean")
     window_views(PRODUCT, OUT / "WindowRTLViews.lean")
     queue_views(PRODUCT, OUT / "QueueRTLViews.lean")
@@ -205,6 +211,10 @@ def main():
         "import PipeRTLHazard",
         "import ScalarExecution",
         "import ClockGuards",
+        "import LastStore",
+        "import BoomFreshQueue",
+        "import RocketFreshPath",
+        "import RobReachTrace",
         "open SailBridge.Sequence",
         "set_option maxRecDepth 8192",
         "set_option maxHeartbeats 4000000",
@@ -278,6 +288,22 @@ def main():
                 f"  SailBridge.Memory.Scalar.certify {alu}_correct decoded{name} {label}_replay",
                 f"    {ns}.checked (by decide) (by decide)",
             ])
+            lines.extend([
+                f"theorem {label}_fresh : SailBridge.Memory.Scalar.Readback {kind} {label}_pins",
+                f"    {alu}.alu program{name} {ns}.rtl :=",
+                f"  SailBridge.Memory.Scalar.readback {alu}_correct decoded{name} {label}_replay",
+                "    (by decide) (by decide) (by native_decide)",
+            ])
+            if core == "rocket":
+                lines.extend([
+                    f"theorem {label}_pipe : SailBridge.ClockPipe.Reached {label}_pins :=",
+                    "  SailBridge.ClockPipe.reaches _ (by native_decide)",
+                ])
+            else:
+                lines.extend([
+                    f"theorem {label}_rob : SailBridge.ClockReplay.Banks.Reached {label}_pins :=",
+                    "  SailBridge.ClockReplay.Banks.reaches _ (by native_decide)",
+                ])
             for lemma in ("load_value", "load_step", "store_step"):
                 lines.append(
                     f"def {label}_{lemma} := @SailBridge.{lemma} _ _ {ns}.checked"
@@ -303,6 +329,26 @@ def main():
             f"example : SailBridge.ClockReplay.replay {kind} "
             f"(SailBridge.ClockReplay.changePin {label}_pins {field}) = none := by native_decide"
         )
+    # Keep the retirements intact. Corrupt one payload bit on every
+    # active short, forwarded or refill transfer, or corrupt the full
+    # LDQ tag by flipping its wrap bit. Also corrupt a Rocket stage.
+    for label, enable, field, bit in (
+        ("BoomOverlay", 2, 12, 28),  # unrelated valid bit
+        ("BoomWrap", 2, 24, 3),  # wrong tail
+        ("BoomLoads", 2, 65, 0),  # partial row
+        ("BoomCold", 2, 70, 0),  # exception delay
+        ("BoomOverlay", 37, 41, 0),
+        ("BoomLoads", 48, 54, 0),
+        ("BoomCold", 42, 46, 0),
+        ("BoomWrap", 48, 49, 5),
+        ("RocketLoads", 17, 21, 0),
+        ("RocketWrap", 26, 28, 2),
+    ):
+        kind = "true" if label.startswith("Boom") else "false"
+        lines.append(
+            f"example : SailBridge.ClockReplay.replay {kind} "
+            f"(SailBridge.ClockReplay.damage {label}_pins {enable} {field} {bit}) = none := by native_decide"
+        )
     # Even when the two recorded traces are corrupted identically and
     # still pass Agreement, the independent semantics must reject them.
     for trace, index, fields in (
@@ -327,12 +373,85 @@ def main():
         if digest != manifest["sha256"][source.name]:
             raise ValueError(f"stale product input {source}")
     audit = [
-        "BoomLoads_clocks",
-        "BoomCold_clocks",
-        "BoomWrap_clocks",
-        "RocketLoads_clocks",
-        "RocketCold_clocks",
-        "RocketWrap_clocks",
+        *(f"{tile}{name}_{proof}" for tile in ("Boom", "Rocket")
+          for name, _, _ in workloads() for proof in ("clocks", "fresh")),
+        *(f"Rocket{name}_pipe" for name, _, _ in workloads()),
+        *(f"Boom{name}_rob" for name, _, _ in workloads()),
+        "SailBridge.ClockReplay.Banks.adjacent",
+        "SailBridge.ClockReplay.Banks.reaches",
+        "SailBridge.Memory.Scalar.readback",
+        "SailBridge.RobReach.cancelled",
+        "SailBridge.RobReach.connected",
+        "SailBridge.RobReach.crossedIndex",
+        "SailBridge.RobReach.commitLink",
+        "SailBridge.RobReach.valids",
+        "SailBridge.RobReach.transition",
+        "SailBridge.RobReach.pointerStep",
+        "SailBridge.RobReach.fieldBus",
+        "SailBridge.RobReach.capture",
+        "SailBridge.RobReach.stored",
+        "SailBridge.RobReach.delayOK",
+        "SailBridge.RobReach.readPort",
+        "SailBridge.RobReach.latestWrite",
+        "SailBridge.RobReach.modeStep",
+        "SailBridge.RobReach.resetState",
+        "SailBridge.RobReach.origin",
+        "SailBridge.RobReach.fileHistory",
+        "SailBridge.RobReach.retained",
+        "SailBridge.RobReach.fromOwner",
+        "SailBridge.RobReach.published",
+        "SailBridge.RobReach.retired",
+        "SailBridge.BoomFresh.chooses",
+        "SailBridge.BoomFresh.addressed",
+        "SailBridge.BoomFresh.crossed",
+        "SailBridge.BoomFresh.input",
+        "SailBridge.BoomFresh.positioned",
+        "SailBridge.BoomFresh.store",
+        "SailBridge.BoomFresh.unique",
+        "SailBridge.BoomFresh.updated",
+        "SailBridge.BoomFresh.fresh",
+        "SailBridge.BoomFresh.shifted",
+        "SailBridge.BoomFresh.enabled",
+        "SailBridge.BoomFresh.progress",
+        "SailBridge.BoomFresh.trace",
+        "SailBridge.BoomFresh.installed",
+        "SailBridge.BoomFresh.loaded",
+        "SailBridge.BoomFresh.preserved",
+        "SailBridge.BoomFresh.writes",
+        "SailBridge.BoomFresh.consume",
+        "SailBridge.BoomFresh.backing",
+        "SailBridge.BoomFresh.execute",
+        "SailBridge.BoomFresh.fromHistory",
+        "SailBridge.RocketFresh.localCell",
+        "SailBridge.RocketFresh.connected",
+        "SailBridge.RocketFresh.updated",
+        "SailBridge.RocketFresh.history",
+        "SailBridge.RocketFresh.overwritten",
+        "SailBridge.RocketFresh.wrongHigh",
+        "SailBridge.RocketFresh.tagUpdate",
+        "SailBridge.RocketFresh.tagHistory",
+        "SailBridge.RocketFresh.matchWay",
+        "SailBridge.RocketFresh.readPins",
+        "SailBridge.RocketFresh.sampled",
+        "SailBridge.RocketFresh.sampledTag",
+        "SailBridge.RocketFresh.chosen",
+        "SailBridge.RocketFresh.routed",
+        "SailBridge.RocketFresh.fresh",
+        "SailBridge.RocketFresh.priority",
+        "SailBridge.RocketFresh.lastWriter",
+        "SailBridge.RocketFresh.writeback",
+        "SailBridge.ClockReplay.physical",
+        "SailBridge.ClockReplay.producer",
+        "SailBridge.ClockPipe.start",
+        "SailBridge.ClockPipe.reachable",
+        "SailBridge.ClockPipe.decodeSource",
+        "SailBridge.ClockPipe.reaches",
+        "SailBridge.Memory.Scalar.cell",
+        "SailBridge.Memory.Scalar.lastLane",
+        "SailBridge.Memory.Scalar.firstRead",
+        "SailBridge.Memory.Scalar.suffix",
+        "SailBridge.Memory.Scalar.newest",
+        "SailBridge.Memory.Scalar.freshLoads",
         "SailBridge.ClockReplay.scheduled",
         "SailBridge.ClockReplay.wbReady",
         "SailBridge.ClockReplay.nextBit",
@@ -633,23 +752,37 @@ def main():
             SAIL / "Interleave.lean",
             SAIL / "MixedSchedule.lean",
             SAIL / "MixedWitness.lean",
+            SAIL / "ClockPipe.lean",
+            SAIL / "ClockReturn.lean",
             SAIL / "ClockControl.lean",
             SAIL / "ClockReplay.lean",
             SAIL / "ClockGuards.lean",
             SAIL / "ByteRAM.lean",
             SAIL / "ByteMerge.lean",
             SAIL / "ScalarExecution.lean",
+            SAIL / "LastStore.lean",
             OUT / "WindowRTLViews.lean",
             SAIL / "WindowRTL.lean",
             SAIL / "WindowRTLPath.lean",
+            OUT / "RobReachViews.lean",
+            SAIL / "RobReach.lean",
+            SAIL / "RobReachMemory.lean",
+            SAIL / "RobReachTrace.lean",
             SAIL / "WindowRTLWitness.lean",
             OUT / "QueueRTLViews.lean",
             SAIL / "QueueRTL.lean",
             SAIL / "QueueRTLArb.lean",
             SAIL / "QueueRTLTrace.lean",
+            OUT / "BoomFreshViews.lean",
+            SAIL / "BoomFresh.lean",
+            SAIL / "BoomFreshTrace.lean",
+            SAIL / "BoomFreshQueue.lean",
             OUT / "PipeRTLViews.lean",
             SAIL / "PipeRTL.lean",
             SAIL / "PipeRTLHazard.lean",
+            OUT / "RocketFreshViews.lean",
+            SAIL / "RocketFresh.lean",
+            SAIL / "RocketFreshPath.lean",
             SAIL / "Stuttering.lean",
             SAIL / "Lanes.lean",
             SAIL / "PacketLoop.lean",
@@ -665,7 +798,9 @@ def main():
         "operand provenance and physical register agreement, hardware mutation witnesses, "
         "guarded reorder schedules, aligned LD and SD paths, pending reads and stores, "
         "whole-tile clock log replay, BOOM ROB and LSU transitions, Rocket scoreboard and load interlock, "
-        "mixed integer and memory schedules, scalar Sail RAM effects, sparse retirement ranks, Sail decoding, sequence and loop refinement"
+        "ROB reset histories, Rocket pipeline continuity, physical RAM histories, last-writer load bytes, "
+        "mixed integer and memory schedules, scalar Sail RAM effects, sparse retirement ranks, "
+        "Sail decoding, sequence and loop refinement"
     )
 
 

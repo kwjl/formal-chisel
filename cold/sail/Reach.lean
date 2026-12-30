@@ -84,7 +84,7 @@ structure Pins where
   redirect : Bit
   killed : Bit
 
-noncomputable def tick (q : Pipe) (i : Input) : Pins :=
+def tick (q : Pipe) (i : Input) : Pins :=
   let f := fun j => i.faults.extractLsb' j 1
   let (xv,xw,xp,xm,xe,xc,xf,xj,mv,mw,mp,mm,me,mc,mf,mj,mr,md,wv,ww,wp,wm,we,wc,
         wr,wd,flush,replay,error,retire,en,addr,data,redir,kill) :=

@@ -35,6 +35,11 @@ fe031ae3
 def workloads():
     words = (ROOT / "examples/rvfi/loads.hex").read_text().split()
     yield "Loads", words, len(words)
+    # Partially overwrite a negative doubleword with SH, SB, SW, then
+    # revisit it after writing a second cache line. Check signed and
+    # unsigned loads, including the earlier contents of untouched bytes.
+    overlay = (ROOT / "examples/rvfi/overlay.hex").read_text().split()
+    yield "Overlay", overlay, len(overlay)
     yield "Cold", COLD.split(), len(COLD.split())
     yield "Wrap", WRAP.split(), 2 + 40 * 4 + 1
 
