@@ -17,7 +17,8 @@ struct RamPort {
 inline std::vector<std::vector<mlir::Value>>
 memory(mlir::ImplicitLocOpBuilder &b, llvm::StringRef name, int depth,
        bool sync, int ruw, llvm::ArrayRef<int> widths,
-       llvm::ArrayRef<RamPort> ports, bool exclusive = false) {
+       llvm::ArrayRef<RamPort> ports, bool exclusive = false,
+       mlir::Value writeMode = {}) {
   using namespace circt;
   using mlir::Value;
   auto collision = seq::symbolizeRUW(ruw);
@@ -203,7 +204,7 @@ memory(mlir::ImplicitLocOpBuilder &b, llvm::StringRef name, int depth,
       Value select = comb::MuxOp::create(b, enable, addr, address(read), false);
       Value active = comb::OrOp::create(b, read.enable, enable);
       Value row = seq::FirMemReadWriteOp::create(
-          b, mem, select, port.clock, active, packed, enable, wmask);
+          b, mem, select, port.clock, active, packed, writeMode ? writeMode : enable, wmask);
       unpack(1 - index, row);
     } else {
       seq::FirMemWriteOp::create(b, mem, addr, port.clock, enable, packed, wmask);

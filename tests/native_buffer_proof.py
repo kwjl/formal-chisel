@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
 
 import buffers_proof
+import fabric_proof
 from build import lean
 from fabric_proof import FORMAL, module_proof, native_boom
 
@@ -37,6 +39,25 @@ def reject(out, name, code, expected):
                 return
         raise AssertionError(f"unexpected Lean failure for {name}: {diagnostics[:1000]}") from exc
     raise AssertionError(f"accepted {name}")
+
+
+def shared_buffers(out, bindings):
+    """Check the product's joint DCache import against standalone translation."""
+    imports = []
+    extract = fabric_proof.extract
+
+    def counted(sv, top, *args, **kwargs):
+        imports.append(top)
+        return extract(sv, top, *args, **kwargs)
+
+    with (ThreadPoolExecutor(max_workers=1) as pool,
+          patch.object(fabric_proof, "extract", counted),
+          patch.object(buffers_proof, "extract", counted)):
+        links = pool.submit(buffers_proof.native_links, out)
+        proofs = fabric_proof.private_batch(
+            out, {"Refill": bindings["Refill"]}, False, buffer_links=links)
+    assert imports.count("BoomNonBlockingDCache") == 1, imports
+    return proofs["Buffers.lean"]
 
 
 def check(product, out):
@@ -77,7 +98,12 @@ def check(product, out):
         if body.count(before) != 1:
             raise AssertionError(f"stale mutation in {module}")
         tile.write_text(source[:start] + body.replace(before, after) + source[end:])
-        reject(out, module, proofs[proof](out), theorem)
+        code = proofs[proof](out)
+        if module == "BoomNonBlockingDCache":
+            shared = shared_buffers(out, bindings)
+            assert shared == code, "batched corrupt-bit proof differs from standalone"
+            code = shared
+        reject(out, module, code, theorem)
 
 
 if __name__ == "__main__":

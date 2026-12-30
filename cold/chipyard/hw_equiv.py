@@ -211,36 +211,36 @@ end HWEquiv
 
 
 def prove(native: Path, reference: Path, top: str, out: Path, lean):
-    """Check all outputs and reference registers over arbitrary native initial states.
+    """Check output traces and the feedback state from corresponding initial states.
 
     Inputs are complete split SV products, each reimported from scratch.
     The clock is implicit in each edge and must have the same name. All
-    other interface and reference state fields are aligned by exact name
-    and width. Native-only registers require a separate simulation theorem.
+    other interface fields use exact names and widths. The BOOM proof
+    compares the complete observable state and projects repacked memories.
     """
     full = top == "BoomTile"
     sig, hw, hw_digest = _translate(native, top, "hw", layout=full)
     expected, firrtl, ref_digest = _translate(reference, top, "firrtl", layout=full)
+    digests = {"hw": hw_digest, "firrtl": ref_digest}
+    if full and sig["state"] != expected["state"]:
+        # In the pinned BOOM synthesis builds the register layouts differ.
+        # Require closure over every observable field of both imports. Any
+        # failed projection, bank or wiring proof aborts publication.
+        from boom_equiv import prove_outputs
+        from state_layout import plan, proof
+        mapping = plan(sig, expected)
+        lean(out, "StateLayout.lean", proof(mapping, digests), module=True, export=False)
+        prove_outputs(sig, hw, expected, firrtl, digests, out, lean, complete=True)
+        (out / "BoomFullTrace.lean").replace(out / "HWEquiv.lean")
+        return
     # Local lets are specific to each implementation, outside the boundary ABI.
     sig.pop("let_widths", None)
     expected.pop("let_widths", None)
-    digests = {"hw": hw_digest, "firrtl": ref_digest}
-    if full and sig["state"] != expected["state"]:
-        from boom_equiv import prove_register_boundary
-        cases = prove_register_boundary(sig, hw, expected, firrtl, digests, out, lean)
-        if cases:
-            src, dest, _, value, _ = cases[0]
-            raise ValueError(f"Lean refuted unrestricted next-state equality for {len(cases)} "
-                             f"BOOM fields. {dest} samples {src} while FIRRTL sets {value}. "
-                             "Whole-tile trace equivalence remains unproved.")
     if sig == expected:
         code = _proof(top, sig, hw, firrtl, digests)
     elif (dict(sig, state=expected["state"]) == expected and
           set(map(tuple, expected["state"])) <= set(map(tuple, sig["state"]))):
         code = _extension(top, sig, expected, hw, firrtl, digests)
     else:
-        detail = (f'{len(sig["state"])} vs {len(expected["state"])} state fields. '
-                  "Whole-tile trace equivalence from reset remains unproved."
-                  if full else f"{sig} vs {expected}")
-        raise ValueError(f"CIRCT transition signature mismatch for {top}: {detail}")
+        raise ValueError(f"CIRCT transition signature mismatch for {top}: {sig} vs {expected}")
     lean(out, "HWEquiv.lean", code, module=True, export=False)

@@ -3,6 +3,7 @@
 // with inferred widths and register feedback across conditional statements.
 #pragma once
 #include "boom_ops.h"
+#include "llvm/ADT/MapVector.h"
 #include <deque>
 
 namespace direct::boom {
@@ -100,6 +101,14 @@ struct Graph : ShapeReader {
   std::map<StringRef, Memory> memories;
   llvm::DenseMap<StringRef, E> vars;
   llvm::DenseMap<E, E> declaredUnder;
+  // With an invalid default, ExpandWhens uses the first valid drive
+  // for the entire arm. Later drives in this arm must depend only on
+  // their local guards, even when two sibling whens have no else.
+  struct DriveScope {
+    E guard;
+    llvm::SmallMapVector<E, E, 4> first;
+  };
+  DriveScope *arm = nullptr;
   std::vector<std::pair<E, E>> widths;
   std::vector<E> pending;
   std::vector<std::pair<std::string, E>> preserve;
@@ -387,7 +396,7 @@ struct Graph : ShapeReader {
       }
       return;
     }
-    if (dest->kind == Expr::Reg)
+    if (dest->kind == Expr::Reg || dest->kind == Expr::Wire)
       if (auto scope = declaredUnder.lookup(dest))
         enable = localEnable(enable, scope);
     if (dest->kind == Expr::Input && !src)
@@ -404,6 +413,11 @@ struct Graph : ShapeReader {
         dest->mask = !enable       ? one
                      : !dest->mask ? enable
                                    : prim("or", {dest->mask, enable});
+    }
+    if (arm && dest->kind == Expr::Wire && src->kind != Expr::Invalid &&
+        (!dest->drive || dest->drive->kind == Expr::Invalid)) {
+      arm->first.insert({dest, nullptr});
+      declaredUnder[dest] = arm->guard;
     }
     if (enable && dest->drive && dest->drive->kind != Expr::Invalid) {
       // Coercion is to the sink type on both branches, before selection.
@@ -447,13 +461,42 @@ struct Graph : ShapeReader {
     }
     if (k == 8) {
       auto c = expr();
-      for (int branch = 0; branch < 2; ++branch) {
-        auto n = count();
-        if (!n)
-          continue;
-        auto test = conjunction(enable, branch ? prim("not", {c}) : c);
+      auto parent = arm;
+      DriveScope yes{conjunction(enable, c), {}};
+      arm = &yes;
+      for (auto n = count(); n; --n)
+        statement(lib, yes.guard, depth + 1);
+      auto n = count();
+      if (n) {
+        for (auto &[dest, value] : yes.first) {
+          declaredUnder.erase(dest);
+          value = std::exchange(dest->drive, nullptr);
+        }
+        DriveScope no{conjunction(enable, prim("not", {c})), {}};
+        arm = &no;
         while (n--)
-          statement(lib, test, depth + 1);
+          statement(lib, no.guard, depth + 1);
+        for (auto [dest, value] : yes.first) {
+          auto other = dest->drive;
+          if (!other || other->kind == Expr::Invalid)
+            dest->drive = value;
+          else {
+            auto mux = make(Expr::Mux, dest->type);
+            mux->widthVar = dest->widthVar;
+            mux->args = {c, value, other};
+            dest->drive = mux;
+          }
+        }
+        for (auto entry : no.first)
+          yes.first.insert(entry);
+      }
+      arm = parent;
+      for (auto [dest, value] : yes.first) {
+        if (parent) {
+          declaredUnder[dest] = parent->guard;
+          parent->first.insert({dest, nullptr});
+        } else
+          declaredUnder.erase(dest);
       }
       return;
     }

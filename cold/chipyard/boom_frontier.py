@@ -71,7 +71,7 @@ def _definitions_and_goal(body):
     return original, statement
 
 
-def _ram_miter(native, ref, name, body, pins):
+def _ram_miter(native, ref, name, body, pins, *, split_commands=None):
     """Prove the original RAM miter by congruence of the imported update.
 
     Dynamic shifts for three partial writes to 2,880 bits are expensive to
@@ -98,14 +98,19 @@ def _ram_miter(native, ref, name, body, pins):
             i = leaves.setdefault(key, len(leaves))
             return f"z{i}"
 
+        def command(term):
+            if split_commands:
+                term = split_commands(term, typed, dependent, control)
+            return wires.sub(cmd_wire, term)
+
         for row in rows:
             if not row.startswith("  let "):
-                writes.append(wires.sub(cmd_wire, row))
+                writes.append(command(row))
                 break
-            key, term = row.removeprefix("  let ").split(" := ")
+            key, term = row.removeprefix("  let ").split(" := ", 1)
             if dependent.intersection(wires.findall(term)):
                 dependent.add(key)
-                writes.append(f"  let {key} := " + wires.sub(cmd_wire, term))
+                writes.append(f"  let {key} := " + command(term))
             else:
                 control.append(row)
         types = ["Bool" if typed[v] == 0 else f"BitVec {typed[v]}" for v in leaves]
@@ -168,7 +173,7 @@ def _alu_miter(body, pins):
             if not row.startswith("  let "):
                 result = row
                 break
-            name, term = row.removeprefix("  let ").split(" := ")
+            name, term = row.removeprefix("  let ").split(" := ", 1)
             defs[name] = term
         roots = [n for n, term in defs.items()
                  if term.startswith("bif v") and "(bif (BitVec.getLsbD x" in term and "BitVec.replicate 32" in term]

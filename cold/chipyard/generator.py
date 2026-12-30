@@ -340,6 +340,13 @@ class Backend:
             if not proof.is_file():
                 raise ValueError(f"{top}: missing native equivalence certificate")
             if directory != self.out:
+                if top == "BoomTile":
+                    # Publish the imported Lean modules and their state
+                    # manifest beside the root certificate. The split RTL
+                    # workspace is temporary, including compiled objects.
+                    for pattern in ("Boom*.lean", "StateLayout.lean", "Boom*Trace.json"):
+                        for path in directory.glob(pattern):
+                            path.replace(self.out / path.name)
                 proof = proof.replace(self.out / f"HWEquiv_{role}.lean")
             decision.update(reference="release", proof=proof.name)
         self.stages[role] = decision

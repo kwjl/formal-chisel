@@ -98,6 +98,9 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
       return;
     unsigned holds = 0, localMuxes = 0;
     bool specialized = false;
+    const bool directInput =
+        q->drive->kind == Expr::Input && !drivers.count(q->drive);
+    bool forwarded = directInput;
     E literal = nullptr;
     // Conservatively stop on large cones and cycles. Only a local
     // through-wire mux arm may witness exact, full-width self feedback.
@@ -183,7 +186,7 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
         });
       return e->kind == Expr::Literal || e->kind == Expr::Input;
     };
-    bool scalarEnable = true;
+    bool scalarEnable = true, onlyInvalid = true;
     auto visit = [&](auto &&self, E e, bool local, unsigned depth) -> bool {
       if (!e || depth > 96 || !budget)
         return false;
@@ -195,11 +198,14 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
         return true;
       }
       if (e->kind == Expr::Invalid || e->kind == Expr::Literal) {
+        onlyInvalid &= e->kind == Expr::Invalid;
         // LowerGraph::compute already resolves Invalid to a width-sized
         // zero. This also admits narrow zero arms of one-hot selects.
         if (e->kind == Expr::Invalid || zeroLiteral(e))
           e = g->zero;
-        else if (e->bits().width != width)
+        else if (e->bits().width != width &&
+                 (!forwarded || e->bits().sign || e->bits().width <= 0 ||
+                  e->bits().width > width))
           return false;
         if (!literal)
           literal = e;
@@ -225,6 +231,9 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
             // locally computed output still uses normal Invalid lowering.
             if (local && (!pin->drive || pin->drive->kind == Expr::Invalid))
               return false;
+            if (local && (pin->drive->kind != Expr::Input ||
+                          drivers.count(pin->drive)))
+              forwarded = false;
             specialized = true;
             return self(self, pin, false, depth + 1);
           });
@@ -254,16 +263,20 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
     };
     if (!visit(visit, q->drive, true, 0) || !literal)
       return;
-    // Keep direct samples of module inputs as interface registers.
-    // A producer output or a locally computed value may still fold.
-    if (!holds && q->drive->kind == Expr::Input && !drivers.count(q->drive))
+    // Preserve direct interface samples unless every caller transparently
+    // forwards a port. In that case the full driver walk has checked the
+    // same literal for every wrapper, including unsigned zero extension.
+    if (directInput && !forwarded)
       return;
     if (holds && !scalarEnable)
       return;
     // The reference can retain Boolean gates for nested feedback or a
     // direct local zero load. Only resolve a single hold-low mux if the
     // zero was derived through input bindings or Boolean simplification.
-    if (width == 1 && holds &&
+    // A bank with several write ports and only invalid loads has no
+    // defined payload. Synthesis picks zero on every such load.
+    bool unusedLane = holds == 1 && localMuxes > 1 && onlyInvalid && !specialized;
+    if (width == 1 && holds && !unusedLane &&
         (holds != 1 || localMuxes != 1 || (literal == g->zero && !specialized)))
       return;
     auto local = g->make(Expr::Literal, literal->bits());
@@ -277,6 +290,44 @@ inline void propagateOutputs(ArrayRef<Graph *> modules, StringRef top) {
   while (!ready.empty()) {
     auto [g, reg] = ready.pop_back_val();
     resolve(g, *reg);
+  }
+  // A capability bit tied low by a sibling unit masks the consumer.
+  // An equality check on a register can also be disabled by a wrapper.
+  // Require agreement across all callers, and retain the actual data
+  // registers. A masked slot may still hold nonconstant dispatch data.
+  for (auto g : modules) {
+    for (auto &op : g->pool) {
+      if (op.kind != Expr::Prim || op.text != "and" || op.bits().width != 1 ||
+          op.args.size() != 2 || g->taps.contains(&op))
+        continue;
+      for (unsigned i = 0; i < 2; ++i) {
+        auto &arg = op.args[i];
+        auto other = op.args[1 - i];
+        if (arg->kind != Expr::Input || arg->bits().width != 1)
+          continue;
+        auto it = callers.find(arg);
+        if (it != callers.end() && llvm::all_of(it->second, [&](E pin) {
+              if (pin->drive && drivers.count(pin->drive)) {
+                auto val = constant(pin);
+                return val && zeroLiteral(val);
+              }
+              if (other->kind != Expr::Prim || other->text != "eq" ||
+                  !llvm::any_of(other->args, [](E v) { return v->kind == Expr::Reg; }))
+                return false;
+              E input = pin;
+              for (int n = 0; input && input->kind == Expr::Wire && n < 64; ++n)
+                input = input->drive;
+              if (!input || input->kind != Expr::Input)
+                return false;
+              auto upstream = callers.find(input);
+              return upstream != callers.end() && llvm::all_of(upstream->second, [&](E source) {
+                auto val = constant(source);
+                return val && zeroLiteral(val);
+              });
+            }))
+          arg = g->zero;
+      }
+    }
   }
   for (auto g : modules)
     std::erase_if(g->regs, [](const Register &reg) {

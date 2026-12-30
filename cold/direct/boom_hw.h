@@ -193,9 +193,11 @@ struct LowerGraph {
     // Only merge ports when the two enables contain complementary terms
     // of the same one-bit signal. Stop at registers, casts and disjunctions.
     bool exclusive = false;
+    E writeMode = nullptr;
     if (ram.sync && ports.size() == 2 && ports[0].read != ports[1].read &&
         ports[0].clock == ports[1].clock) {
-      llvm::DenseSet<E> positive[2], negative[2];
+      llvm::DenseSet<E> positive[2];
+      SmallVector<E> negative[2];
       for (unsigned i = 0; i < 2; ++i) {
         SmallVector<E> todo{ram.accesses[i].enable};
         while (!todo.empty()) {
@@ -211,15 +213,22 @@ struct LowerGraph {
           else if (e->text == "not" ||
                    (e->text == "eq" && e->args[1]->kind == Expr::Literal &&
                     e->args[1]->text == "0"))
-            negative[i].insert(e->args[0]);
+            negative[i].push_back(e->args[0]);
         }
       }
       for (unsigned i = 0; i < 2; ++i)
         for (auto e : negative[i])
-          exclusive |= positive[1-i].contains(e);
+          if (positive[1-i].contains(e)) {
+            exclusive = true;
+            // The common complement is the port direction, even during
+            // idle cycles. The full enable still selects the address and
+            // qualifies every access. Break ties by expression traversal order.
+            if (ports[i].read && !writeMode)
+              writeMode = e;
+          }
     }
     auto data = memory(b, ram.name, ram.depth, ram.sync, ram.ruw, widths, ports,
-                       exclusive);
+                       exclusive, writeMode ? defer(writeMode, 1) : Value{});
     for (unsigned i = 0; i < ports.size(); ++i) {
       if (!ports[i].read)
         continue;

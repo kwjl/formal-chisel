@@ -215,28 +215,29 @@ CIRCT import, 26 shared obligations and 41 BOOM private obligations.
 The earlier `hw-synth` experiment checks only the shared subset. `fast`
 remains the default.
 
-Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=4 LEAN_NUM_THREADS=1 make verify-native-hw`
-to compare fresh native and FIRRTL exports. The [whole-tile comparison](cold/direct/NATIVE_HW.md#current-equivalence-boundary)
-now checks all 58 outputs through edge 3 from corresponding state,
-including a reset followed by two active edges. The original ROB-empty
-and `mepc` mismatches are fixed. Of the 546 former upstream reads, the
-compiler eliminated 27. Lean checks that their original equations
-clear them on reset and keep them zero. It also checks all 519 live
-updates and another 1,649 updates that feed them. The ROB proof covers
-all finite traces with shared commands after three reset edges, even
-from independent ROB power-up states. The all-output trace proof still needs agreement on
-5,920 deeper state reads each cycle. Strict `hw` blocks publication while
-this remains open.
+Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make verify-native-hw`
+to compare fresh native and FIRRTL exports. The
+[whole-tile proof](cold/direct/NATIVE_HW.md#closing-the-full-tile-trace)
+checks all 58 outputs over arbitrary finite traces from corresponding
+state, including traces beginning with reset. It checks all 5,920
+former open reads and follows their inputs until the 17,289-field
+state relation closes. Lean also replays the previous issue-slot
+counterexample without masking the busy bit. Both raw busy and valid
+are zero. The proof covers the synthesized tile in the 64-hart design.
+It requires matching initial observable state. Independently chosen
+power-up bits and whole-system ISA correctness remain separate questions.
 
-Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 make bench-hw-full`
+Use `--backend hw` for a fresh paired proof inside the build.
+`--backend hw-only` runs the 67 product checks without generating a
+FIRRTL reference.
+
+Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-full`
 for [matched 67-module cold builds](cold/chipyard/GENERATORS.md#native-hw-full-verification).
-The [six-worker report](benchmarks/boom64-hw-full.json) measured 13.274 s
-native and 39.918 s Scala. With `FC_LEAN_JOBS=8`, the
-[eight-worker report](benchmarks/boom64-hw-full-8.json) measured
-11.442 s native and 36.596 s Scala. The eight-worker ratios are
-3.20× wall, 2.48× CPU and 1.27× peak RSS. Both paths use the same
-native backend. The paired FIRRTL qualification runs separately.
-The 100×, 10× and 10× goals remain open.
+Across [three pairs](benchmarks/boom64-hw-full-8.json) the median
+JVM-free build took 11.002 s and Scala took 37.367 s.
+The ratios were 3.40× wall, 2.57× CPU and 1.31× peak RSS. Both frontends
+use the same native backend. The paired FIRRTL qualification runs
+separately. The 100×, 10× and 10× goals remain open.
 
 ### Cold builds on 64 Large BOOM v4 harts
 

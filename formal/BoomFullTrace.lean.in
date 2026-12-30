@@ -1,0 +1,47 @@
+-- Every one of the former cut inputs now comes from the feedback state.
+-- In particular, no agreement premise about later reads is needed.
+theorem closedStep (q : State) (u pad x y : Valuation) :
+    native q (u, pad, x) = reference q (u, pad, y) := by
+  rw [transition]
+  rfl
+
+-- Pads carry the native-only bits of repacked RAMs. Their values may
+-- vary at every step. The retention and completeness theorems above
+-- permit the actual wide words to supply these bits at each edge.
+abbrev Stimulus := Valuation × Valuation
+
+def drives (openValues : Nat → Valuation) : List Stimulus → List Drive
+  | [] => []
+  | (u, pad) :: xs => (u, pad, openValues xs.length) :: drives openValues xs
+
+-- Keep induction parametric so that reducing the empty trace never
+-- needs to unfold either implementation of the 17,289 state updates.
+theorem bisimulation (f g : Circuit)
+    (edge : ∀ (q : State) (u pad x y : Valuation),
+      f q (u, pad, x) = g q (u, pad, y)) (q : State) (inputs : List Stimulus) (x y : Nat → Valuation) :
+    simulate f q (drives x inputs) = simulate g q (drives y inputs) := by
+  induction inputs generalizing q with
+  | nil => rfl
+  | cons i is ih =>
+    rcases i with ⟨u, p⟩
+    simp only [drives, simulate]
+    rw [edge q u p (x is.length) (y is.length), ih]
+
+theorem closedTrace (q : State) (inputs : List Stimulus) (x y : Nat → Valuation) :
+    simulate native q (drives x inputs) = simulate reference q (drives y inputs) :=
+  bisimulation native reference closedStep q inputs x y
+
+-- The public trace interface needs only primary inputs and the omitted
+-- bits of the native memories. The choice for the unused argument is
+-- immaterial by closedTrace.
+def run (c : Circuit) (q : State) (inputs : List Stimulus) :=
+  simulate c q (drives (fun _ _ _ => 0) inputs)
+
+theorem equivalence (q : State) (xs : List Stimulus) :
+    run native q xs = run reference q xs :=
+  closedTrace q xs _ _
+
+theorem fromReset (q : State) (u p : Valuation) (_reset : resetPin u = 1)
+    (xs : List Stimulus) :
+    run native q ((u, p) :: xs) = run reference q ((u, p) :: xs) :=
+  equivalence q _

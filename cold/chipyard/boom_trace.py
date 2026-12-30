@@ -179,7 +179,7 @@ end BoomResetState
 
 
 def prove_issue_boundary(a, hw, b, firrtl, digests, out, lean):
-    """Check the difference in raw issue state together with its validity bit."""
+    """Replay both raw bits without masking the operand when its slot is invalid."""
     native, ref = Transition(a, hw, "hw"), Transition(b, firrtl, "firrtl")
     initial = {
         "core.alu_iss_unit.col_0.io_dis_uops_0_ready_REG": 1,
@@ -200,10 +200,12 @@ def prove_issue_boundary(a, hw, b, firrtl, digests, out, lean):
     flag = "core.fp_rename_stage.busytable.wakeups_wu_bits_REG_rebusy"
     slot = "core.alu_iss_unit.col_0.slots_13."
     outputs = (slot + "slot_valid", slot + "slot_uop_prs1_busy")
-    body = replay(native, ref, plan(a, b), initial, flag, outputs, 0, reset_update=True)
+    if flag in native.results or flag in ref.results:
+        raise ValueError("unexpected wakeup rebusy flag in issue replay")
+    body = replay(native, ref, plan(a, b), initial, None, outputs, 0, reset_update=True)
     code = f"""import Init
 -- SHA256 of each ordered SV input {json.dumps(digests, sort_keys=True)}
--- Reset high, all other inputs zero. The native flag is {flag}.
+-- Reset high, all other inputs zero. Neither export retains {flag}.
 -- Shared initial assignments {json.dumps(initial, sort_keys=True)}. Other bits zero.
 -- Next state, high to low {json.dumps(outputs)}.
 namespace BoomIssueBoundary
@@ -212,16 +214,10 @@ set_option maxHeartbeats 32000000
 set_option maxRecDepth 48000
 {body}
 
-theorem reset : native 1 = 1 ∧ reference = 0 ∧ native 0 = reference := by
+theorem reset : native = 0 ∧ reference = 0 := by
   decide +kernel
-
--- The stale operand bit is in an invalid slot at this edge.
-theorem invalid : BitVec.getLsbD (native 1) 1 = false ∧
-    BitVec.getLsbD reference 1 = false := by
-  rw [reset.1, reset.2.1]
-  decide
 end
 end BoomIssueBoundary
 """
     lean(out, "BoomIssueBoundary.lean", code, module=True, export=False)
-    print("LIMIT raw issue busy differs on reset, both slot-valid bits are zero", flush=True)
+    print("PASS raw issue busy and validity both zero in the former reset counterexample", flush=True)

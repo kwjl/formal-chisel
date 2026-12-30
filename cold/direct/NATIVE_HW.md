@@ -96,6 +96,26 @@ NativePlatform stages must both select `hw`. The hardware manifest
 covers `backend.json`, the ordered RTL, the device tree, boot bytes,
 fabric description and Lean files. A failed check prevents publication.
 
+To run the paired qualification inside the product build, use the same
+archive and change the backend and output directory.
+
+```sh
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 \
+  "$fc" elaborate build/generators/boom-hw.fcgen --backend hw \
+  --spec examples/products/boom64.yaml --out build/products/boom64-hw-paired
+```
+
+The paired build performs an additional release lowering and checks
+the state correspondence freshly. `HWEquiv_boom.lean` is its root
+certificate. The generator publishes the bank sources, wiring modules
+and state reports beside it. The 64-hart qualification publishes 261
+Lean sources. Of these, 67 are the regular product checks, one compares
+`NativePlatform` and 193 compare `BoomTile`. The latter include 179
+register banks, ten wiring modules, the layout and output proofs, the
+intermediate composition and the final trace theorem. The
+[cold comparison](../chipyard/GENERATORS.md#native-hw-full-verification)
+times the `hw-only` product path.
+
 ### Private checks on the native tile
 
 The standard product gate requires linked SV import and all 67 Lean
@@ -144,6 +164,12 @@ generates FIRRTL or runs the paired backend qualification.
    scope enable writes. This distinction affects the redirect queue index
    after a BOOM flush. [The conditional register regression](../../tests/test_boom_ops.py)
    compares both local and nested updates with stock FIRRTL.
+   An initially invalid wire also needs a local scope. The first real
+   assignment supplies the default for its own arm. A sibling arm starts
+   with the original invalid default. [Tests for nested conditions](../../tests/test_boom_whens.py)
+   check this choice against FIRRTL on both combinational and sampled
+   results. Flattening these guards changed the frontend redirect PC and
+   LSU wakeup data on some input states.
 3. [The builder](boom_hw.h) shares identical definitions within the
    current invocation. It compares encoded ports and complete body bytes,
    allowing instance references to compare by their canonical child.
@@ -181,8 +207,12 @@ generates FIRRTL or runs the paired backend qualification.
    uninitialized simulation. The simulation profile skips the pass.
    `seq.firmem` is an operation of the Seq dialect. These designs exercise
    combinational reads and registered reads with a guarded address,
-   separate read and write ports and synchronous writes. The inference
-   rules target the observed BOOM access patterns. More general CHIRRTL
+   separate read and write ports and synchronous writes. A read and
+   write port can share storage when their enables contain complementary
+   factors. The mutually exclusive factor drives the direction bit. The
+   full enables still control access and address selection. This keeps
+   the I-cache and page walker's registered mode aligned on idle cycles.
+   The inference rules target the observed BOOM access patterns. More general CHIRRTL
    port-use inference, asynchronous reset networks and analog signals
    are outside the contract.
 5. The exporter retains named `DontTouch` signals and passes the inline
@@ -195,11 +225,18 @@ generates FIRRTL or runs the paired backend qualification.
 
 ### Current equivalence boundary
 
-Both complete SV hierarchies now import as clocked transition graphs.
+The [closed trace proof](../../formal/BoomFullTrace.lean.in) compares
+the two synthesized `BoomTile` exports over every finite input trace from
+corresponding state. This includes traces beginning with synchronous
+reset. The compared state covers the complete sequential support of
+the outputs. The value of a register outside this support cannot change
+an observation in either imported transition.
+
+Both complete SV hierarchies import as clocked transition graphs.
 [The paired test](../../tests/native_boom_layout.py) uses the same fresh
 64-hart event stream for both backends. It checks the clock, all 29
 data inputs, all 58 outputs and the proposed [state correspondence](#checking-full-tile-state-layouts).
-The two imports contain 56,944 native and 35,042 reference state fields.
+The two imports contain 55,515 native and 35,042 reference state fields.
 Lean checks ten field projections for differently packed RAMs. Nine
 reference-only state variables have no consumers in the translated
 outputs or next states.
@@ -208,7 +245,12 @@ outputs or next states.
 through the straight-line Lean terms emitted by CIRCT. It retains every
 let binding reachable from the requested result, in dependency order.
 Each side gets the same valuation for matching pins and state paths.
-The translator and this syntactic slicing step are trusted. Lean checks
+The CIRCT import, two-state translation, syntactic slicing and the
+mapping of pins and packed fields to Lean arguments are trusted. The
+large bit-vector checks use Lean's `bv_decide` with its native certificate
+checker. For example, `#print axioms` on the core register proof in
+bank 9 includes a native `bv_decide` dependency with Lean 4.29.
+The concrete reset replays separately use `decide +kernel`. Lean checks
 the resulting bit-vector equations. See `build/native-hw/BoomOutputs.lean`.
 The theorem `equal` covers every current output. The union of their
 dependencies contains 118 state fields. Seven groups of next-state
@@ -251,9 +293,11 @@ is separate from verification of the connected system.
 | `BoomResetEmpty.lean` and `BoomResetTime.lean` | ROB empty and time agree at edge 2 after sampling reset high and then low |
 | `BoomRobTrace.lean` | Empty agrees for arbitrary-length paired ROB commands after three reset edges |
 | `BoomResetState.lean` | Repaired `mepc` replay and equal trap updates for arbitrary corresponding inputs and state |
-| `BoomReadBank*.lean` | All 519 upstream updates and the 1,649 updates that supply them |
-| `BoomReadTrace.lean` | All 58 outputs through edge 3, all 546 historical coordinates after reset and one further edge, and a conditional trace with 2,286 feedback registers or memories |
-| `BoomIssueBoundary.lean` | A differing busy bit in a slot that both designs mark invalid at reset |
+| `BoomIssueBoundary.lean` | Both the valid bit and raw source busy bit are zero in the former reset counterexample |
+| `BoomReadBank*.lean` | 179 groups of register or memory updates behind the 118 immediate fields |
+| `BoomReadTrace.lean` | Four-edge prefix for all outputs, with 8,206 fields in feedback |
+| `BoomWiring*.lean` | Repacked RAMs, state coordinates and actual arguments to all deeper feedback comparisons |
+| `BoomFullTrace.lean` | All 58 outputs and final observable state for arbitrary finite traces, with 17,289 fields and no remaining open reads |
 
 [Closed projections](../chipyard/closed_trace.py) follow consumers of
 every differently represented state field in **both** designs, including
@@ -369,7 +413,8 @@ circuit. This does not compare the entire old design to the new one.
 | 1 | 118 | Seven groups of output register updates |
 | 2 | 519 | Twelve upstream groups, including CSR and rename |
 | 3 | 1,649 | Twenty-three further groups, including the LSU and ROB RAM |
-| 4 | 5,920 | Open read values, shared per cycle in the unbounded theorem |
+| 4 | 5,920 | The complete previous read set, checked in 33 groups |
+| Remaining support | 9,083 | Fixed point of both output cones, in 111 further groups |
 
 [The composition](../chipyard/boom_upstream.py) derives the sets by
 following the actual inputs of both imported transitions. Every register
@@ -381,46 +426,91 @@ RAM write command from the 2,880-bit storage update. Lean must reduce
 both factorizations to the original imported functions. No ALU result
 or RAM write is supplied as an assumed equality.
 
-Two memories feeding the third layer have narrower reference rows.
-The feedback state keeps the projected bits. Arbitrary padding supplies
-the remaining native bits on each cycle. Lean proves both round trips.
-Projecting the reconstructed word gives the stored field values for
-any padding, and reconstructing a native word from its projection and
-its own padding returns the original. The same padding sequence is
-used in the two comparisons. Only the projected fields reach the
-reference logic.
+#### Issue-slot reset and all 5,920 reads
 
-The [trace theorem](../../formal/BoomReadTrace.lean.in) feeds back all
-2,286 checked updates. Its bounded result starts from corresponding
-state with arbitrary inputs, so it includes synchronous reset followed
-by any two active edges. Only the initial values of the 5,920 open reads
-must match for this result. Later open reads may disagree. The explicit
-`upstream` theorem compares the 519 values after the first and second
-edges. The unbounded `trace` theorem requires matching open reads at
-**every** edge. The initial-state map and three-edge prefix do not
-establish this property.
+The original replay put a native-only floating-point `rebusy` register
+high at power-up. That changed the raw busy flag for source 1 in
+integer issue column 0, slot 13. The slot was invalid on reset. The
+[synthesis pass](boom_fold.h) now follows transparent forwarding through
+the wrappers, requiring every instance to supply the same constant.
+It can also remove a capability check gated by a constant zero, without
+changing the data stored in the slot. The former independent wakeup
+sample disappears. The [replay](../chipyard/boom_trace.py) retains the
+other input assignments. Lean checks the raw valid and busy bits, with
+no validity mask. The universal update proof also checks this register
+over all corresponding states and inputs.
 
-#### Remaining whole-tile obligation
+The [depth-four interface](../../formal/BoomDeep.json) identifies the
+previous 5,920 read coordinates by sorted names and native widths, using
+the same encoding as the 546-field audit. These cover 93,603 bits in
+revision `abfa808`. The new fourth layer reaches 5,885 directly. The other
+35 moved to greater depth after constant propagation. The comparison
+includes them in the fourth group so the check covers every original
+coordinate. All 5,920 updates are taken from the current imports.
+To reproduce the baseline, pass the split exports from `abfa808` to
+`python3 tests/check_boom_baseline.py --deep OLD_HW FIRRTL`. The
+checker verifies both ordered SV digests and traverses the old graphs
+directly from the output pins, independently of the proof groups.
 
-`BoomReadTrace.json` lists the precise unresolved interface and the
-transitive sequential support. Following the fan-in to a fixed point
-visits 17,902 state fields, including 325 native-only fields. This
-syntactic count does not establish their observability. At the next
-depth beyond the 5,920 fields, 141 newly reached registers have no
-matching reference register.
+The [four-edge theorem](../../formal/BoomReadTrace.lean.in) is an
+intermediate regression with 3,401 deeper inputs. It can vary these
+inputs independently after the initial state. Its proof checks a
+reset followed by three active edges as a special case.
 
-A [concrete replay](../chipyard/boom_trace.py) shows why simple state
-equality cannot be used throughout. A native floating-point wakeup
-`rebusy` bit can make the first source operand busy in integer issue
-column 0, slot 13, on the reset edge. Lean computes native busy 1 and
-reference busy 0. Both slot-valid bits are zero. A proof must establish
-that any stale data is unobservable until overwritten, or otherwise
-relate the two issue pipelines. This witness is internal. It does
-not demonstrate divergent tile outputs.
+#### Closing the full tile trace
 
-The strict `hw` and `auto` comparisons continue to block publication
-on the unresolved whole-tile state relation. Run `make verify-native-hw`
-to reproduce the checked scope above.
+[The fixed-point traversal](../chipyard/boom_complete.py) starts at all
+58 outputs and follows next-state dependencies in both hierarchies. It
+rejects unmatched state, missing updates, duplicate fields and unexpected
+consumers. The closed proof adds 5,251 [core](../chipyard/boom_tail_core.py)
+fields, 848 [cache, LSU and page walker](../chipyard/boom_tail_cache.py)
+fields, 728 [frontend](../chipyard/boom_tail_fetch.py) fields and 2,256
+[predictor](../chipyard/boom_tail_bpd.py) fields to the 8,206 already
+checked. There is one successor for each of the 17,289 feedback fields.
+
+The [RAM comparisons](../chipyard/boom_wide.py) can use arbitrary rows
+for read proofs and compare the complete enable, address and payload
+expressions for writes. Lean checks the instantiation against the original
+terms. This avoids bit-blasting a full 131,072-bit instruction data array
+just to compare logic consuming one row. The predictor proof checks the
+commands for all 16 BIM arrays together. Changing a factored definition
+or the original equality goal fails the proof generation checks.
+
+Ten memories have narrower reference rows. The feedback state stores
+their projected bits. The proof accepts arbitrary native padding on
+every edge. Lean checks that projecting a restored word gives the
+retained bits for every padding choice. Restoring the projection of a
+native word with its own omitted bits gives back the original word.
+The same reconstructed argument supplies the native memory and its
+FIRRTL projection. No initial value is required for discarded bits.
+
+Each Lean `Compared` value contains two results and the equality theorem
+for those results. The wiring modules apply these theorems to the
+actual bank arguments. The [root theorem](../../formal/BoomFullTrace.lean.in)
+composes the pairs into a state transition. `closedStep` and
+`closedTrace` permit independent, arbitrary values for the unused
+open-read argument. The public `run` interface needs only the initial
+observable state, input sequence and RAM padding. `equivalence` covers
+all finite lengths. `fromReset` specializes it to an asserted reset
+on the first edge. The induction takes two arbitrary transition functions
+and their one-step theorem. This keeps Lean from expanding both tile
+implementations while checking the empty trace.
+
+The two compositions can run concurrently after their common banks
+finish. The closed composition splits its pin lists across nine modules
+with one common layout. The regression independently compares the union
+of state reads in every generated miter to the complete set of successor
+fields and checks the ordering and SV digests of every bank.
+
+Reproduce with
+`FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make verify-native-hw`.
+Inspect `build/native-hw/BoomFullTrace.json` for the input hashes, state
+partition and empty open-read list. A failed check blocks strict
+publication. The product uses 64 instances of the same tile definition.
+The theorem concerns that tile and its pins. It does not establish
+convergence from unrelated power-up states, four-state simulation
+equivalence, system-wide ISA refinement or coherence of the connected
+64-hart system.
 
 [The RAM and hierarchy regression](../../tests/native_boom_ram.py) requires
 byte equality between native files in the full tile and those under

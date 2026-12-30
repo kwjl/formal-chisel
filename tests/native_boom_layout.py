@@ -11,7 +11,7 @@ import state_layout
 
 
 def check_reset_coverage(out: Path, outputs, digests):
-    """Keep the prefix claim tied to one pair of tiles and every output name."""
+    """Require the same complete interface and RTL for all assembled results."""
     def header(name, prefix):
         with (out / (name + ".lean")).open() as stream:
             for row in stream:
@@ -44,13 +44,41 @@ def check_reset_coverage(out: Path, outputs, digests):
             header("BoomReadTrace", "-- Former registers high to low ") != baseline["removed"] or
             header("BoomReadTrace", "-- Open state reads per edge ") != report["open_reads"]):
         raise AssertionError("wrong historical or open BOOM read interface")
-    for name in ("BoomResetState", "BoomIssueBoundary", "BoomReadTrace",
-                 *report["updates"], *report["next_updates"]):
+    full = json.loads((out / "BoomFullTrace.json").read_text())
+    if (full["digests"] != digests or [n for n, _ in full["outputs"]] != outputs
+            or full["open_reads"] or header("BoomFullTrace", "-- Open state reads per edge ")
+            or header("BoomWiring", "-- Open state reads per edge ")):
+        raise AssertionError("incomplete or stale BOOM trace proof")
+    banks = (report["updates"] | report["next_updates"] | report["deep_updates"]
+             | full["tail_updates"])
+    for name in ("BoomResetState", "BoomIssueBoundary", "BoomReadTrace", "BoomFullTrace",
+                 *full["wiring"], *banks):
         if header(name, "-- SHA256 of each ordered SV input ") != digests:
             raise AssertionError(f"different RTL in {name}")
-    for name, fields in (report["updates"] | report["next_updates"]).items():
+    for name, fields in banks.items():
         if fields != header(name, "-- Ordered results "):
             raise AssertionError(f"bank layout mismatch in {name}")
+    # Reconstruct the feedback set from the generated miter interfaces,
+    # independently of the traversal that emitted the JSON partition.
+    def entries(name, prefix):
+        with (out / (name + ".lean")).open() as stream:
+            for row in stream:
+                if row.startswith(prefix):
+                    yield json.loads(row[len(prefix):])
+
+    direct = list(entries("BoomOutputs", "-- Ordered results "))[1:]
+    reads = {n for name in ("BoomOutputs", *banks)
+             for pins in entries(name, "-- Joint inputs and current state ")
+             for kind, n, _ in pins if kind == "state"}
+    first = [*direct, *report["updates"].values(), *report["next_updates"].values(),
+             *report["deep_updates"].values()]
+    initial = full["initial_fields"]
+    rest = [n for fields in full["tail_updates"].values() for n in fields]
+    if (initial != [n for fields in first for n in fields] or reads != set(initial + rest)
+            or len(initial) != 8206 or len(initial) + len(rest) != full["closed_fields"]
+            or len(set(initial + rest)) != full["closed_fields"]
+            or not {n for n, _ in report["open_reads"]}.issubset(rest)):
+        raise AssertionError("unaccounted BOOM feedback state")
     if header("BoomRobTrace", "-- Ordered SV input SHA256 ") != {
             "hw": digests["hw"], "reference": digests["firrtl"]}:
         raise AssertionError("ROB proof used a different tile")
@@ -103,7 +131,7 @@ def compare_layout(native: Path, reference: Path, out: Path):
     boom_trace.prove_issue_boundary(*models, out, lean)
     closed_trace.prove_closed(*models, out, lean)
     bounded_trace.prove_tilelink(*models, out, lean)
-    boom_equiv.prove_outputs(*models, out, lean, upstream=True)
+    boom_equiv.prove_outputs(*models, out, lean, complete=True)
     reset_trace.prove_reset(*models, out, lean)
     rob_trace.prove(native, reference, out, lean)
     check_reset_coverage(out, [name for name, _ in models[2]["outputs"]], models[4])

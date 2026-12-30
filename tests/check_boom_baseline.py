@@ -1,4 +1,4 @@
-"""Reproduce the historical 546-read interface from two split RTL exports."""
+"""Reproduce the historical 546- or 5,920-read interface from split RTL."""
 
 import argparse
 import hashlib
@@ -47,9 +47,31 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("old_hw", type=Path)
     parser.add_argument("firrtl", type=Path)
+    parser.add_argument("--deep", action="store_true",
+                        help="recompute the 5,920 reads from abfa808 instead of the 546 from f2ea2cc")
     args = parser.parse_args()
     a, hw, digest = hw_equiv._translate(args.old_hw, "BoomTile", "hw", layout=True)
-    b, firrtl, _ = hw_equiv._translate(args.firrtl, "BoomTile", "firrtl", layout=True)
+    b, firrtl, ref_digest = hw_equiv._translate(args.firrtl, "BoomTile", "firrtl", layout=True)
+    if args.deep:
+        expected = json.loads((Path(__file__).resolve().parents[1] / "formal/BoomDeep.json").read_text())
+        if expected["digests"] != {"hw": digest, "firrtl": ref_digest}:
+            raise SystemExit("ordered BOOM exports differ from the historical inputs")
+        native = boom_equiv.Transition(a, hw, "hw")
+        ref = boom_equiv.Transition(b, firrtl, "firrtl")
+        # Walk the old graphs directly, independently of SAT bank grouping
+        # and the extra coordinates retained by the new composition.
+        roots = {n for n, _ in b["outputs"]}
+        visited = set(roots)
+        for _ in range(4):
+            reads = {n for t in (native, ref) for k, n, _ in t.cone(sorted(roots))[2].values()
+                     if k == "state"}
+            roots = reads - visited
+            visited.update(roots)
+        boom_upstream.check_deep_interface(native, roots, expected)
+        if not set(expected["additional"]) <= roots:
+            raise SystemExit("unexpected additional field in the historical BOOM read set")
+        print(f"PASS reproduced {len(roots)} BOOM reads from split RTL")
+        raise SystemExit(0)
     record = baseline(a, hw, b, firrtl, digest)
     path = Path(__file__).resolve().parents[1] / "formal/BoomUpstream.json"
     if json.dumps(record, indent=2) + "\n" != path.read_text():

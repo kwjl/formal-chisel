@@ -237,7 +237,7 @@ theorem timing_independent (dw clk rst : BitVec 1) (fn : BitVec 5) (rhs lhs : Bi
 
 
 def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_roots=(),
-                 probe_roots=(), transition_roots=()):
+                 probe_roots=(), transition_roots=(), raw_views=()):
     """Lower identical parents once within a single immutable RTL snapshot."""
     params = params or {}
     files = {binding["file"] for binding in bindings.values()}
@@ -380,7 +380,7 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_r
         for name in list(declarations):
             if None not in declarations[name]:
                 logic = "\n".join(declarations.pop(name))
-                yield name, render_proof(name, bindings[name], params, logic)
+                yield name, logic if name in raw_views else render_proof(name, bindings[name], params, logic)
     if declarations:
         raise ValueError("missing typed hardware views")
 
@@ -401,11 +401,14 @@ def module_proof(out, name, binding, mixed=False, *, params=None):
     return module_batch(out, {name: binding}, mixed, params=params)[name]
 
 
-def private_batch(out, bindings, mixed, extracted=None):
+def private_batch(out, bindings, mixed, extracted=None, *, buffer_links=None):
     import probe_proof
     import tag_proof
 
     proofs = {}
+    if buffer_links is not None:
+        import buffers_proof
+        bindings = bindings | {"Buffers": {"file": "BoomTile.sv", "views": [buffers_proof.corrupt_view()]}}
     shared = {"BoomNonBlockingDCache", "BoomMSHRFile",
               "BranchKillableQueue", "BranchKillableQueue_1"}
     # CIRCT can elaborate these observation wrappers as independent tops
@@ -415,9 +418,15 @@ def private_batch(out, bindings, mixed, extracted=None):
     # Load, Permission and HazardBits behind unrelated LSU lowering.
     probes = {"MSHRProbe", "PrivateDCacheProbe", "GrantHoldProbe"}
     transitions = {"DataBankProbe", "L1MetadataArray", "ForwardingAgeLogic", "LoadReplyRam"}
+    raw = ("Buffers",) if buffer_links is not None else ()
+    dcache = None
     with ThreadPoolExecutor(max_workers=4) as pool:
         for name, code in batch_proofs(out, bindings, mixed, pool=pool, shared_roots=shared,
-                                       probe_roots=probes, transition_roots=transitions):
+                                       probe_roots=probes, transition_roots=transitions, raw_views=raw):
+            if name in raw:
+                # Waiting here would hold up unrelated ready Lean modules.
+                dcache = code
+                continue
             if name == "ProbeBase":
                 group = probe_proof.split_modules(code)
             elif name == "TagBits":
@@ -428,6 +437,13 @@ def private_batch(out, bindings, mixed, extracted=None):
                 if extracted:
                     extracted(key, source)
                 proofs[key] = source
+    if buffer_links is not None:
+        if not dcache:
+            raise ValueError("missing DCache corrupt-bit view")
+        key = "Buffers.lean"
+        proofs[key] = buffers_proof.joined_certificate(buffer_links.result(), dcache)
+        if extracted:
+            extracted(key, proofs[key])
     return proofs
 
 
@@ -508,7 +524,15 @@ def cache_certificates(out, *, extracted=None, shared_only=False):
             keys = ("LoadLSU", "Load", "ProbeBase", "Data", "Permission", "HazardBits",
                     "TagBits", "Replay", "LoadMiss", "Refill", "ReplyBits", "ReplyA")
             private = {k: bindings.pop(k) for k in keys}
-            results[pool.submit(private_batch, out, private, mixed, extracted)] = None
+            # Native Buffers uses the very same complete DCache import as
+            # the private data, reply and refill views. Run only the
+            # independent frontend and wiring imports on the other worker.
+            buffer_links = None
+            if native_boom(out):
+                del jobs["Buffers.lean"]
+                buffer_links = pool.submit(buffers_proof.native_links, out)
+            results[pool.submit(private_batch, out, private, mixed, extracted,
+                                buffer_links=buffer_links)] = None
         results.update({pool.submit(f, out): name for name, f in jobs.items()})
         for name, binding in bindings.items():
             if not shared_only and binding.get("tile") in bus["tiles"]:

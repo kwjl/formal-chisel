@@ -98,6 +98,7 @@ verify-native-hw: hybrid-tools
 	python3 tests/test_reset_trace.py
 	python3 tests/test_rob_trace.py
 	python3 tests/test_boom_ops.py
+	python3 tests/test_boom_whens.py
 	python3 tests/native_hw.py --proofs build/native-hw
 	python3 tests/native_boom_ram.py --proofs build/native-hw
 

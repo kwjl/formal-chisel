@@ -1,6 +1,7 @@
 """Translate the BOOM tile wiring and buffer and crossbar transitions via CIRCT."""
 
 import json
+import re
 
 from comb_proof import extract
 from fabric_proof import FORMAL, module_proof, native_boom
@@ -130,11 +131,15 @@ def boundary(tile, units, transparent=()):
     # and final passthrough buffer. CIRCT traces through their actual logic.
     # Other children are cut at their original ANSI port declarations.
     # No instance, net name or expression is parsed to build a proof.
+    starts = {name: [] for name in ("BoomTile", *units.values())}
+    for declaration in re.finditer(r"\nmodule ([\w$]+)\(", tile):
+        if declaration[1] in starts:
+            starts[declaration[1]].append(declaration.start())
+
     def start(name):
-        key = "\nmodule " + name + "("
-        if tile.count(key) != 1:
+        if len(starts[name]) != 1:
             raise ValueError(f"expected one {name} in BoomTile.sv")
-        return tile.index(key)
+        return starts[name][0]
 
     parts = [tile[start("BoomTile") :]]
     for name in units.values():
@@ -358,7 +363,7 @@ def links(tile, *, native=False):
     ) + extra
 
 
-def corrupt_sources(tile):
+def corrupt_view():
     # The optimized FIFO previously had no A/C corrupt inputs. Prove the
     # retained inputs are low from the actual DCache producers. The cuts
     # expose every arbiter state and request valid, never the corrupt bits.
@@ -369,13 +374,19 @@ def corrupt_sources(tile):
         inputs[prefix + "beatsLeft"] = 8
         inputs.update({prefix + f"state_{i}": 1 for i in range(count)})
     outputs = {"auto_out_a_bits_corrupt": 1, "auto_out_c_bits_corrupt": 1}
+    return dict(top="BoomNonBlockingDCache", inputs=inputs, outputs=outputs,
+                function="corruptHW", slice=True)
+
+
+def constant_views():
     fetch = {pin: bits for pin, (bits, _) in FETCH_CONSTANTS.items()}
+    return [("fetchConstantsHW", {}, fetch, "BoomFrontend"),
+            ("returnSourceHW", {}, {RETURN_SOURCE: 1}, xbar_contract()["top"])]
+
+
+def corrupt_checks(logic):
+    inputs = corrupt_view()["inputs"]
     constants = ", ".join(f"{value}#{bits}" for bits, value in FETCH_CONSTANTS.values())
-    logic = extract(tile, "BoomNonBlockingDCache", inputs, outputs, "corruptHW",
-                    slice=True, module_closure=True, views=[
-        ("fetchConstantsHW", {}, fetch, "BoomFrontend"),
-        ("returnSourceHW", {}, {RETURN_SOURCE: 1}, xbar_contract()["top"]),
-    ])
     args = " ".join(f"(p{i} : BitVec {w})" for i, w in enumerate(inputs.values()))
     call = " ".join(f"p{i}" for i in range(len(inputs)))
     return f"""
@@ -388,19 +399,44 @@ theorem corrupt_low {args} : corruptHW {call} = (0, 0) := by
 """
 
 
+def _render(logic):
+    return (FORMAL / "Buffers.lean.in").read_text().replace("@logic@", logic)
+
+
+def native_links(out):
+    """Run the independent tile and frontend imports alongside the cache batch."""
+    tile = (out / "BoomTile.sv").read_bytes()
+    wiring = links(tile.decode(), native=True)
+    (label, ins, outs, top), *rest = constant_views()
+    constants = extract(tile, top, ins, outs, label, slice=True, module_closure=True, views=rest)
+    return wiring, constants
+
+
+def joined_certificate(links_and_constants, dcache):
+    wiring, constants = links_and_constants
+    return _render(wiring + corrupt_checks(dcache + constants))
+
+
 def certificate(out):
+    """Standalone path used by the per-module mutation tests."""
     tile = (out / "BoomTile.sv").read_text()
     native = native_boom(out)
     logic = links(tile, native=native)
     if native:
-        logic += corrupt_sources(tile)
-    return (FORMAL / "Buffers.lean.in").read_text().replace("@logic@", logic)
+        view = corrupt_view()
+        code = extract(tile, view["top"], view["inputs"], view["outputs"], view["function"],
+                       slice=True, module_closure=True, views=constant_views())
+        logic += corrupt_checks(code)
+    return _render(logic)
 
 
 def graph(out):
     # Feed both complete wrappers and their transitive dependencies
     # unchanged to CIRCT, with the emitted memory modules included.
-    sv = (out / "BoomTile.sv").read_text().split("module BoomWritebackUnit(", 1)[0]
+    sv = (out / "BoomTile.sv").read_bytes()
+    end = sv.find(b"module BoomWritebackUnit(")
+    if end >= 0:
+        sv = sv[:end]
     native = native_boom(out)
     logic = "\n".join(refinement(sv, w, native=native) for w in (4, 3))
     return (FORMAL / "BufferGraph.lean.in").read_text().replace("@logic@", logic)

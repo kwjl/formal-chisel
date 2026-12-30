@@ -132,7 +132,10 @@ def hold_pair(values, mode, width=5, *, reverse=False):
     if mode in ("masked", "unmasked"):
         mask = literal(0) if mode == "masked" else ref("other")
         load = prim("and", prim("and", mask, ref("other")), load)
-    if mode == "narrow-zero":
+    wrapped = mode in ("forward", "gate")
+    if wrapped:
+        body += drive(ref("state"), ref("d"))
+    elif mode == "narrow-zero":
         body += drive(ref("state"), b"\5" + word(1) + blob("0"))
     elif mode == "constant-mux":
         arms = prim("mux", ref("other"), literal(0), literal(0))
@@ -149,7 +152,16 @@ def hold_pair(values, mode, width=5, *, reverse=False):
         gate = literal(0) if mode == "disabled-write" else ref("other")
         guard = prim("and", ref("other"), gate)
         body += b"\x08" + guard + word(1) + drive(ref("state"), literal(1)) + word(0)
-    child = module("Hold", ports, body + drive(ref("q"), ref("state")))
+    result = ref("state")
+    if mode == "gate":
+        result = prim("and", ref("enable"), prim("eq", ref("state"), ref("other")))
+    child = module("Hold", ports, body + drive(ref("q"), result))
+    if wrapped:
+        pin = b"\x02" + ref("inner")
+        body = b"\x04" + blob("inner") + blob("Hold")
+        for n in ("clock", "enable", "other", "d"):
+            body += drive(pin + blob(n), ref(n))
+        child += module("Wrapper", ports, body + drive(ref("q"), pin + blob("q")))
     cascade = mode == "cascade"
     if cascade:
         masked = prim("and", ref("other"), prim("and", ref("d"), literal(0)))
@@ -161,12 +173,19 @@ def hold_pair(values, mode, width=5, *, reverse=False):
     body = b"\x02" + blob("live") + data + ref("clock")
     body += drive(ref("live"), prim("not", ref("d"))) + drive(ref("z"), ref("live"))
     for name, value in zip(("left", "right"), values, strict=True):
-        kind = "Producer" if cascade and name == "left" else "Hold"
+        kind = "Wrapper" if wrapped else "Hold"
+        if cascade and name == "left":
+            kind = "Producer"
         body += b"\x04" + blob(name) + blob(kind)
         pin = b"\x02" + ref(name)
         for n in ("clock", "enable", "other"):
-            body += drive(pin + blob(n), ref(n))
+            tied = mode == "gate" and n == "enable" and value is not None
+            body += drive(pin + blob(n), literal(value) if tied else ref(n))
         source = literal(value) if value is not None else ref("d")
+        if mode == "forward" and value is not None:
+            source = b"\x05" + word(2) + blob(str(value))
+        if mode == "gate":
+            source = ref("d")
         if cascade and name == "right":
             sibling = b"\x02" + ref("left") + blob("q")
             source = prim("mux", ref("other"), sibling, source)
@@ -179,7 +198,8 @@ def hold_pair(values, mode, width=5, *, reverse=False):
         body += drive(ref(name + "_q"), pin + blob("q"))
     keep = [{"class": "firrtl.transforms.DontTouchAnnotation", "target": "~Top|Hold>state"}]
     meta = blob(json.dumps(keep if mode == "preserve" else []))
-    return b"FCB1" + blob("Top") + meta + word(2 + cascade) + child + module("Top", ports, body)
+    return (b"FCB1" + blob("Top") + meta + word(2 + cascade + wrapped)
+            + child + module("Top", ports, body))
 
 
 class GraphTest(unittest.TestCase):
@@ -275,6 +295,24 @@ class GraphTest(unittest.TestCase):
                     self.assertNotIn("state <=", (root / "hw-graph/Producer.sv").read_text())
                     self.assertEqual("state <=" in (root / "hw-graph/Hold.sv").read_text(),
                                      other is None)
+
+    def test_wrapped_inputs(self):
+        # A narrow literal is zero-extended through the wrapper. The gate
+        # instead masks a comparison on a live, independently loaded flop.
+        for mode, value, keep in (("forward", 3, False), ("forward", 2, True),
+                                  ("forward", None, True), ("gate", 0, False),
+                                  ("gate", None, True)):
+            with self.subTest(mode=mode, value=value), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "wrapped"
+                gate = mode == "gate"
+                events = hold_pair((0 if gate else 3, value), mode, width=1 if gate else 5)
+                compare(root, "Top", events, sequential=True, backend="hw-graph")
+                sv = (root / "hw-graph/Hold.sv").read_text()
+                if gate:
+                    self.assertIn("state <= d", sv)
+                    self.assertEqual("assign q = 1'h0" in sv, not keep)
+                else:
+                    self.assertEqual("state <=" in sv, keep)
 
     def test_conditional_regnext(self):
         # BoomCore samples flush.bits.ftq_idx inside when(RegNext(flush.valid)).

@@ -2,7 +2,7 @@
 
 Grouping only determines SAT problem sizes. Operands are the actual
 transition inputs and mapped state, with no guessed constants. The joint
-step feeds all three layers back to their consumers on every subsequent edge.
+step feeds all four layers back to their consumers on every subsequent edge.
 """
 
 from collections import defaultdict
@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 
+import boom_deep
 import boom_frontier
 from boom_equiv import miter
 
@@ -74,25 +75,41 @@ def _check(modules, out, lean):
     def verify(m):
         name, fields, _, code = m
         lean(out, name + ".lean", code, module=True)
+        # The consumer imports only the public proofs and noncomputable
+        # definitions in the .olean files. Lean
+        # 4.29 also writes private tactic data and interpreter IR, sometimes
+        # hundreds of MiB per bank. Release that unused scratch immediately.
+        for suffix in (".olean.private", ".olean.server", ".ir"):
+            (out / (name + suffix)).unlink(missing_ok=True)
         print(f"PASS {name} updates for {len(fields)} upstream reads", flush=True)
 
     # The largest cones can exceed 1 GiB per Lean process. The combined
     # theorem imports only freshly compiled banks, after all have passed.
     def priority(m):
         name, fields, _, code = m
-        execute = name.startswith("BoomReadBankFront") and boom_frontier._group(fields[0]) == "Execute"
+        execute = ((name.startswith("BoomReadBankFront") and
+                    boom_frontier._group(fields[0]) == "Execute")
+                   or (name.startswith("BoomReadBankDeep") and
+                       boom_deep._group(fields[0]) == "Ex"))
         return not execute, -len(code)
 
-    workers = max(1, min(4, int(os.getenv("FC_LEAN_JOBS", "4"))))
+    workers = max(1, min(8, int(os.getenv("FC_LEAN_JOBS", "4"))))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(verify, sorted(modules, key=priority)))
 
 
-def _coordinates(layout, widths, value):
+def _coordinates(layout, widths, value, balanced=False):
     """Invert exactly the product and high-to-low concatenation in each miter."""
     coords, types = {}, []
-    for i, (fields, _) in enumerate(layout):
-        word = value + ".2" * i + (".1" if i + 1 < len(layout) else "")
+    def paths(root, size):
+        if size == 1:
+            return [root]
+        mid = size // 2
+        return paths(root + ".1", mid) + paths(root + ".2", size - mid)
+
+    words = paths(value, len(layout)) if balanced else [
+        value + ".2" * i + (".1" if i + 1 < len(layout) else "") for i in range(len(layout))]
+    for (fields, _), word in zip(layout, words, strict=True):
         lo = 0
         for name in reversed(fields):
             if name in coords:
@@ -101,15 +118,22 @@ def _coordinates(layout, widths, value):
             coords[name] = f"(BitVec.extractLsb' {lo} {w} {word})"
             lo += w
         types.append(f"BitVec {lo}")
-    return coords, " × ".join(types)
+    return coords, _tree(types, "({} × {})") if balanced else " × ".join(types)
 
 
-def _product(calls, equality):
-    if not equality:
-        return "(" + ",\n    ".join(calls) + ")"
+def _tree(items, fmt):
+    if not items:
+        raise ValueError("empty bank tree")
+    if len(items) == 1:
+        return items[0]
+    mid = len(items) // 2
+    return fmt.format(_tree(items[:mid], fmt), _tree(items[mid:], fmt))
+
+
+def _product(calls):
     result = calls[-1]
     for term in reversed(calls[:-1]):
-        result = f"pairEq ({term}) ({result})"
+        result = f"joinBanks ({term}) ({result})"
     return result
 
 
@@ -175,14 +199,19 @@ def retiredStep (q : Retired) (rst : BitVec 1) : Retired :=
 """ + (_ROOT / "formal/BoomRetired.lean.in").read_text()
 
 
-def _composition(native, ref, mapping, layout, support, modules, deep, digests, previous):
+def _composition(native, ref, mapping, layout, support, modules, deep, last, digests, previous, *, shards=None):
     widths = dict(ref.signature["state"])
     inputs = {path: i for i, (path, _) in enumerate(native.signature["inputs"])}
     sources = [(fields, pins) for _, fields, pins, _ in modules]
     outer = [(fields, pins) for _, fields, pins, _ in deep]
+    final_layout = [(fields, pins) for _, fields, pins, _ in last]
     first, _ = _coordinates(layout, widths, "q.1")
     second, ty = _coordinates(sources, widths, "q.2")
     third, far = _coordinates(outer, widths, "z.1")
+    closed = shards is not None
+    fourth, extra = _coordinates(final_layout, widths, "d", balanced=closed)
+    if not fourth.keys() >= _sources(layout + sources + outer):
+        raise ValueError("incomplete depth-four feedback")
     if second.keys() != _sources(layout) or third.keys() != _sources(layout + sources):
         raise ValueError("incomplete upstream feedback")
     external, pad, restore = {}, {}, []
@@ -198,8 +227,8 @@ def _composition(native, ref, mapping, layout, support, modules, deep, digests, 
                     term = term.replace(" q.1", " q")
             elif level >= 1 and path in second and bits == widths[path]:
                 term = second[path]
-            elif level >= 2 and path in third:
-                term = third[path]
+            elif (level >= 2 and path in third) or (level >= 3 and path in fourth):
+                term = third[path] if path in third else fourth[path]
                 if bits != widths[path]:
                     if path not in pad:
                         index = len(pad)
@@ -207,7 +236,7 @@ def _composition(native, ref, mapping, layout, support, modules, deep, digests, 
                         restore.append(_restore(f"Ram{index}", mapping["memories"][path]))
                     j = pad[path]
                     term = f"(Ram{j}.restore {term} (z.2 {bits} {j}))"
-            elif level == 3 and path not in first and path not in second:
+            elif level == 4 and path not in first and path not in second:
                 index = external.setdefault((path, bits), len(external))
                 term = f"(x {bits} {index})"
             else:
@@ -219,15 +248,20 @@ def _composition(native, ref, mapping, layout, support, modules, deep, digests, 
     banks = [(f"BoomOutputs.Bank{i}", args(pins, 1)) for i, (_, pins) in enumerate(layout)]
     producers = [(name, args(pins, 2)) for name, _, pins, _ in modules]
     final = [(name, args(pins, 3)) for name, _, pins, _ in deep]
-    imports = "".join(f"import {name}\n" for name, _ in producers + final)
+    boundary = [(name, args(pins, 4)) for name, _, pins, _ in last]
+    imports = "".join(f"import {name}\n" for name, _ in producers + final + boundary)
     frontier = [[name, w] for name, w in external]
+    if closed and frontier:
+        raise ValueError(f"unbound state in BOOM closed trace: {frontier[0]}")
+    ns = "BoomFullTrace" if closed else "BoomReadTrace"
+    header = f"-- SHA256 of each ordered SV input {json.dumps(digests, sort_keys=True)}"
     code = [f"""import BoomOutputs
-{imports}
+{"" if closed else imports}
 -- SHA256 of each ordered SV input {json.dumps(digests, sort_keys=True)}
 -- External input order {json.dumps(native.signature['inputs'])}
 -- Padding order {json.dumps(list(pad))}
 -- Open state reads per edge {json.dumps(frontier)}
-namespace BoomReadTrace
+namespace {ns}
 open BoomOutputs
 set_option maxRecDepth 90000
 set_option maxHeartbeats 72000000
@@ -235,31 +269,102 @@ abbrev Sources := {ty}
 abbrev Registers := BankState × Sources
 abbrev Far := {far}
 abbrev Back := Far × Valuation
+abbrev Deep := {extra}
+
+-- Each equal theorem specifies both original circuits. Inferring their
+-- applications from the theorem lets Lean elaborate every pin list once.
+structure Compared (α : Type) where
+  hw : α
+  ref : α
+  agrees : hw = ref
+
+def checked {{α : Type}} {{x y : α}} (h : x = y) : Compared α := ⟨x, y, h⟩
+
+def joinBanks {{α β : Type}} (a : Compared α) (b : Compared β) : Compared (α × β) :=
+  ⟨(a.hw, b.hw), (a.ref, b.ref), pairEq a.agrees b.agrees⟩
 """, *restore]
+    if closed:
+        shards["BoomWiring"] = "\n".join(code) + f"\nend {ns}\n"
+        # Export the large pin lists in independent public modules, keeping
+        # linear binder elaboration and the kernel stack bounded per worker.
+        # Every wire still mentions the bank's exact checked theorem.
+        header_vars = [("q", "Registers"), ("u", "Valuation"), ("z", "Back"), ("d", "Deep")]
+        pieces, bundle, size = [], [], 0
+        def flush():
+            name = f"BoomWiring{len(pieces)}"
+            deps = "".join(f"import {k}\n" for k, _ in bundle)
+            defs = "\n".join(t for _, t in bundle)
+            shards[name] = f"""import BoomWiring
+{deps}
+{header}
+namespace {ns}
+open BoomOutputs
+set_option maxRecDepth 90000
+set_option maxHeartbeats 72000000
+{defs}
+end {ns}
+"""
+            pieces.append(name)
+            bundle.clear()
+
+        for j, (name, args_text) in enumerate(boundary):
+            if size >= 320000:
+                flush()
+                size = 0
+            used = set(re.findall(r"\b[quzd]\b", args_text))
+            params = " ".join(f"({'' if k in used else '_'}{k} : {t})" for k, t in header_vars)
+            bits = sum(widths[n] for n in last[j][1])
+            bundle.append((name, f"noncomputable def wire{j} {params} : Compared (BitVec {bits}) :=\n"
+                                 f"  checked ({name}.equal{args_text})\n"))
+            size += len(args_text)
+        if bundle:
+            flush()
+        required = ["BoomWiring", *pieces, *(n for n, _ in producers + final)]
+        code = ["".join(f"import {n}\n" for n in required) + f"""
+{header}
+-- Open state reads per edge []
+namespace {ns}
+open BoomOutputs
+set_option maxRecDepth 90000
+set_option maxHeartbeats 72000000
+"""]
     layers = [("observe", calls, "Observation"), ("update", banks, "BankState"),
-              ("supply", producers, "Sources"), ("advance", final, "Far")]
+              ("supply", producers, "Sources"), ("advance", final, "Far"),
+              ("feed", boundary, "Deep")]
     for i, (label, terms, result) in enumerate(layers):
-        variables = ["q", "u", "z", "x"][:max(2, i + 1)]
+        variables = ["q", "u", "z", "d", "x"][:max(2, i + 1)]
         call = " ".join(variables)
-        used = set(re.findall(r"\b[quzx]\b", "".join(a for _, a in terms)))
-        types = {"q": "BankState" if i == 0 else "Registers", "z": "Back"}
-        for suffix, method in (("HW", "hw"), ("Ref", "firrtl"), ("Eq", "equal")):
-            eq = suffix == "Eq"
-            binders = " ".join(
-                f"({'_' if not eq and v not in used else ''}{v} : {types.get(v, 'Valuation')})"
+        used = set(re.findall(r"\b[quzdx]\b", "".join(a for _, a in terms)))
+        types = {"q": "BankState" if i == 0 else "Registers", "z": "Back", "d": "Deep"}
+        def binders(skip):
+            return " ".join(
+                f"({'_' if skip and v not in used else ''}{v} : {types.get(v, 'Valuation')})"
                 for v in variables)
-            body = _product([f"{n}.{method}{a}" for n, a in terms], eq)
-            if eq:
-                code.append(f"theorem {label}Eq {binders} : {label}HW {call} = {label}Ref {call} :=\n  {body}\n")
-            else:
-                code.append(f"noncomputable def {label}{suffix} {binders} : {result} :=\n  {body}\n")
+        if closed and i == 4:
+            body = _tree([f"wire{j} q u z d" for j in range(len(boundary))],
+                         "joinBanks ({}) ({})")
+            used = set("quzd")
+        else:
+            body = _product([f"checked ({n}.equal{a})" for n, a in terms])
+        code.append(f"""noncomputable def {label}Pair {binders(True)} : Compared {result} :=
+  {body}
+noncomputable def {label}HW {binders(False)} := ({label}Pair {call}).hw
+noncomputable def {label}Ref {binders(False)} := ({label}Pair {call}).ref
+theorem {label}Eq {binders(False)} : {label}HW {call} = {label}Ref {call} :=
+  ({label}Pair {call}).agrees
+""")
     code.append((_ROOT / "formal/BoomReadTrace.lean.in").read_text())
     code.append(_retired(previous, native.signature))
-    code.append("end BoomReadTrace\n")
+    if closed and not previous["removed"]:
+        pin = list(map(tuple, native.signature["inputs"])).index(("reset", 1))
+        code.append(f"def resetPin (u : Valuation) : BitVec 1 := u 1 {pin}\n")
+    if closed:
+        code.append((_ROOT / "formal/BoomFullTrace.lean.in").read_text())
+    code.append(f"end {ns}\n")
     return "\n".join(code), frontier
 
 
-def _reachability(native, ref, layers, frontier):
+def _reachability(native, ref, layers, frontier, additional=()):
     """Check the partition against sequential fan-in on *both* imports.
 
     Count syntactic support only. This is independent of bank grouping and
@@ -278,6 +383,10 @@ def _reachability(native, ref, layers, frontier):
             _, _, pins = t.cone(roots)
             reads.update(n for k, n, _ in pins.values() if k == "state")
         todo = reads - visited
+        if len(counts) == 3:
+            if set(additional) & (todo | visited):
+                raise ValueError("redundant historical BOOM reads")
+            todo.update(additional)
         if len(counts) < len(expected) and todo != expected[len(counts)]:
             raise ValueError(f"wrong BOOM sequential support at depth {len(counts) + 1}")
         if todo:
@@ -304,21 +413,60 @@ def _audit(native, ref, fields):
     return prior
 
 
-def prove(native, ref, mapping, layout, support, digests, out, lean):
+def check_deep_interface(native, fields, prior):
+    widths = dict(native.signature["state"])
+    ordered = sorted((name, widths[name]) for name in fields)
+    digest = hashlib.sha256(json.dumps(ordered, separators=(",", ":")).encode()).hexdigest()
+    if len(fields) != prior["count"] or digest != prior["sha256"]:
+        raise ValueError("depth-four read set or widths changed from abfa808")
+
+
+def prove(native, ref, mapping, layout, support, digests, out, lean, *, complete=False):
     fields = _sources(layout)
     previous = _audit(native, ref, fields)
     modules = _prepare(native, ref, mapping, fields, digests)
     next_fields = _sources(layout + [(fields, pins) for _, fields, pins, _ in modules])
     deep = boom_frontier._prepare(native, ref, mapping, next_fields, digests)
-    code, frontier = _composition(native, ref, mapping, layout, support, modules, deep, digests, previous)
+    level4 = _sources(layout + [(names, pins) for _, names, pins, _ in modules + deep])
+    additional = []
+    if "revision" in previous:
+        # Exact (path, native width) set in abfa808's open_reads report.
+        historical = json.loads((_ROOT / "formal/BoomDeep.json").read_text())
+        # A few former depth-four fields only occur further downstream
+        # after constant propagation. Still check every historical field.
+        additional = historical["additional"]
+        level4.update(additional)
+        check_deep_interface(native, level4, historical)
+    last = boom_deep._prepare(native, ref, mapping, level4, digests)
+    code, frontier = _composition(native, ref, mapping, layout, support, modules, deep, last,
+                                  digests, previous)
     first = {n for bank, _ in layout for n in bank}
-    closure = _reachability(native, ref, [first, fields, next_fields], frontier)
-    _check(modules + deep, out, lean)
-    lean(out, "BoomReadTrace.lean", code, module=True, export=False)
+    closure = _reachability(native, ref, [first, fields, next_fields, level4], frontier, additional)
+    if complete:
+        import boom_complete
+        tail, shards, full, audit = boom_complete.assemble(
+            native, ref, mapping, layout, support, modules, deep, last, digests, previous)
+    _check(modules + deep + last + (tail if complete else []), out, lean)
+    # Both compositions depend on the banks, never on each other. Start
+    # the intermediate proof while checking the full trace's pin lists.
+    def check_prefix():
+        lean(out, "BoomReadTrace.lean", code, module=True, export=False)
+
+    if complete and int(os.getenv("FC_LEAN_JOBS", "4")) > 1:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            prefix = pool.submit(check_prefix)
+            boom_complete.check_wiring(out, lean, shards, full, audit, reserved=1)
+            prefix.result()
+    else:
+        check_prefix()
+        if complete:
+            boom_complete.check_wiring(out, lean, shards, full, audit)
     report = {"digests": digests, "baseline": previous,
               "updates": {n: fields for n, fields, _, _ in modules},
               "next_updates": {n: fields for n, fields, _, _ in deep},
+              "additional": additional,
+              "deep_updates": {n: fields for n, fields, _, _ in last},
               "open_reads": frontier, "sequential_support": closure}
     (out / "BoomReadTrace.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"PASS {len(fields)} upstream updates, {len(previous['removed'])} eliminated reads, "
-          f"{len(next_fields)} further updates, {len(frontier)} deeper reads still open", flush=True)
+          f"{len(next_fields)} further updates, {len(level4)} depth-four updates, {len(frontier)} reads at next depth", flush=True)

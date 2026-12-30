@@ -341,19 +341,21 @@ supported operations, tradeoffs, proof assumptions and test cases.
 | `hw-only` | Strict native HW/Comb/Seq with standard product checks and no reference generation |
 | `hw-synth` | Homogeneous Large BOOM synthesis, no FIRRTL, linked import and 26 shared Lean obligations |
 
-An explicit option overrides `FC_BACKEND`. See `backend.json` in the
-product for the actual decisions and certificate names. When HW is
-selected under `hw` or `auto`, Lean checks all outputs and next-register
-values from independent imports of the two SV exports, then proves equal
-finite traces from corresponding initial states. Extra native state
-eliminated by reference optimization must be irrelevant to these results
-for every possible value. The full BOOM comparison now translates both
-hierarchies. The [paired proofs](../direct/NATIVE_HW.md#accounting-for-all-546-upstream-reads)
-cover the repaired ROB and trap updates and all 58 outputs through three
-edges from corresponding state. The arbitrary-length tile theorem still
-requires agreement on 5,920 deeper state reads every cycle.
-A failed comparison stops publication. For the complete 67-module
-product check on the pinned BOOM system use `--backend hw-only`. No path requires a textual FIRRTL round trip.
+An explicit option overrides `FC_BACKEND`. See `backend.json` for the
+selection and certificate names. With `hw` or a native selection under
+`auto`, Lean compares two independent SystemVerilog exports over arbitrary
+finite traces from corresponding state. For BOOM this means the 17,289
+state fields that can feed an output, including the projections of ten
+repacked memories. The [fixed-point proof](../direct/NATIVE_HW.md#closing-the-full-tile-trace)
+checks all 58 outputs. A failed comparison blocks publication.
+
+To qualify the pinned BOOM product, use
+`FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1` and
+`fc elaborate` with `--backend hw`. This operation is substantially
+more expensive than the standard 67 checks. Inspect `HWEquiv_boom.lean`
+and `BoomFullTrace.json` in the paired product. `--backend hw-only`
+keeps the 67 checks and skips paired qualification.
+No path requires a textual FIRRTL round trip.
 
 Identical eligible definitions can
 share work **within one product**. The compiled generator does not store
@@ -1069,50 +1071,41 @@ through Scala Chisel and the JVM-free generator with the same downstream
 HW/Comb/Seq pipeline, linked import, publication and 67-module Lean 4 gate.
 
 ```sh
-FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 make bench-hw-full
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-full
 ```
 
-The reports for [six workers](../../benchmarks/boom64-hw-full.json)
-and [eight workers](../../benchmarks/boom64-hw-full-8.json) each contain
-three alternating cold pairs and one reuse measurement after each pair.
-Every native cold sample starts with fresh source preparation and
-generator compilation. Scala rebuilds macros, classes and its driver.
+The [eight-worker report](../../benchmarks/boom64-hw-full-8.json)
+contains three alternating cold pairs and a reuse measurement after
+each pair. Every cold sample starts with fresh source preparation
+and generator compilation. Scala rebuilds macros, classes and its driver.
 Compiler installation, paired FIRRTL qualification, simulations and
 Sail are outside the timer. The OS file cache stays warm. Neither path
 reuses a circuit, RTL or proof object. The reuse runs start from the
 compiled JVM-free generator. Hardware and proof digests agreed across
-all 18 products. The native generator archive also matched across
-all cold compilations.
+all nine products. The native archive matched across cold compilations.
 
-| Lean workers | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
-| ---: | --- | ---: | ---: | ---: | ---: |
-| 6 | Wall seconds | 13.274 | 39.918 | 13.020 | 3.01× |
-| 6 | CPU seconds | 73.992 | 179.330 | 72.924 | 2.42× |
-| 6 | Mean busy cores | 5.506 | 4.480 | 5.634 | — |
-| 6 | Peak RSS in GiB | 2.402 | 3.812 | 2.417 | 1.59× |
-| 8 | Wall seconds | 11.442 | 36.596 | 11.151 | 3.20× |
-| 8 | CPU seconds | 66.765 | 165.299 | 70.033 | 2.48× |
-| 8 | Mean busy cores | 5.835 | 4.555 | 6.219 | — |
-| 8 | Peak RSS in GiB | 2.389 | 3.035 | 2.416 | 1.27× |
+| Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
+| --- | ---: | ---: | ---: | ---: |
+| Wall seconds | 11.002 | 37.367 | 10.702 | 3.40× |
+| CPU seconds | 65.954 | 169.613 | 66.172 | 2.57× |
+| Mean busy cores | 5.995 | 4.539 | 6.129 | — |
+| Peak RSS in GiB | 2.337 | 3.052 | 2.338 | 1.31× |
 
 CPU includes waited descendants. RSS sums simultaneous process samples
 every 20 ms. Shared mappings can count multiple times and short peaks
 can be missed. The host has 14 logical CPUs.
 
-With six workers, native preparation and compilation took median times
-of 0.058 and 0.177 seconds. Elaboration through publication took 12.979
-seconds. At the same worker count, revision `f2ea2cc` measured 13.026
-seconds overall, 71.549 CPU seconds and 2.510 GiB peak RSS. Median elapsed
-time rose 1.9%, CPU rose 3.4% and sampled peak RSS fell 4.3%. The runs
-include changes to both the generated tile and Lean startup. They do
-not isolate either contribution.
+On the native path, preparation took a median 0.061 s, compilation
+0.167 s and elaboration through publication
+10.694 s. The last phase dominates. Timings for individual
+phases are separate medians.
 
-The eight-worker run was fastest on this host. Its native medians
-were 13.8% lower in elapsed time and 9.8% lower in CPU time than the
-six-worker run, with a similar peak RSS. Scala also ran faster, and
-its sampled memory peak varied appreciably between runs. Compare
-the ratios within each worker setting.
+With eight workers, revision `abfa808` measured 11.442 seconds overall,
+66.765 CPU seconds and 2.389 GiB peak RSS. On the updated tile, native
+wall time fell 3.8%, CPU fell 1.2% and sampled peak RSS
+fell 2.2%. The runs include changes to generated RTL and
+host load. The [six-worker archive](../../benchmarks/boom64-hw-full.json)
+also predates the issue-slot fix.
 
 The [Lean driver](build.py) supplies the public import paths for
 `Init` and `Std` from the installed Lean 4.29 toolchain via `--setup`.
@@ -1122,13 +1115,22 @@ Lean resolves generated dependencies in the fresh product directory
 and checks every generated source. Custom toolchains keep their own
 lookup behavior.
 
-All three goals remain open. The six-worker Scala medians put the
-targets at 0.399 seconds wall, 17.933 seconds CPU and 0.381 GiB peak RSS.
-At each six-worker native memory peak the linked `check-sv` process alone
-used 1.14 GiB. Reducing the number of simultaneous Lean jobs cannot close
-that gap. On this host even perfect use of 14 logical CPUs for 0.399
-seconds would allow only 5.59 CPU seconds. To reach both time targets,
-the work in elaboration, import and verification must shrink substantially.
+All three goals remain open. The Scala medians put the targets at
+0.374 seconds wall, 16.961 seconds CPU and 0.305 GiB peak RSS.
+Even perfect use of 14 logical CPUs at this wall target allows only
+5.23 CPU seconds. The linked import and Lean checks exceed that budget.
+
+The [buffer and cache proofs](fabric_proof.py) now share one import
+of `BoomNonBlockingDCache`. The independent frontend and bus views can
+run concurrently. In [three alternating pairs](../../benchmarks/boom64-hw-dcache.json)
+on this same tile, regenerating the 47 cache sources took median times
+of 2.084 s with the separate imports from `abfa808` and 1.941 s with
+the shared import. CPU went from 6.067 to 5.332 seconds and peak RSS
+from 905 to 748 MiB. Each fresh process regenerated all 67 sources
+and compared them byte for byte with the verified product after timing.
+This measures extraction alone. Use `python3 cold/chipyard/bench_closure.py
+--worker closure` on the same product with the two versions of
+`buffers_proof.py` and `fabric_proof.py` to repeat the comparison.
 
 The private proof translator now [selects the required modules](../direct/README.md)
 from the freshly generated tile before repeated Slang imports. All

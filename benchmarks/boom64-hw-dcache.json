@@ -1,0 +1,115 @@
+{
+  "scope": "Three alternating pairs on the same native hw-only tile, 47 cache sources, fresh process per sample. All 67 sources regenerated and byte-checked after timing. Excludes Lean compilation and linked import.",
+  "separate_revision": "abfa808",
+  "tile_sha256": "81d0905bf543c441ffb0bcd1f654981061203744f64f91380d4c6287b338485d",
+  "medians": {
+    "separate": {
+      "wall_seconds": 2.084425666980678,
+      "cpu_seconds": 6.066965,
+      "peak_rss_bytes": 948928512
+    },
+    "batched": {
+      "wall_seconds": 1.941240457992535,
+      "cpu_seconds": 5.332302,
+      "peak_rss_bytes": 784662528
+    }
+  },
+  "runs": [
+    {
+      "mode": "separate",
+      "wall_seconds": 2.1057202910014894,
+      "cpu_seconds": 6.057143,
+      "peak_rss_bytes": 948928512,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    },
+    {
+      "mode": "batched",
+      "wall_seconds": 1.9300905000127386,
+      "cpu_seconds": 5.3717749999999995,
+      "peak_rss_bytes": 784121856,
+      "roots": [
+        "BoomFrontend",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    },
+    {
+      "mode": "batched",
+      "wall_seconds": 1.9536642089951783,
+      "cpu_seconds": 5.310562,
+      "peak_rss_bytes": 784662528,
+      "roots": [
+        "BoomFrontend",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    },
+    {
+      "mode": "separate",
+      "wall_seconds": 2.084425666980678,
+      "cpu_seconds": 6.082864,
+      "peak_rss_bytes": 954613760,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    },
+    {
+      "mode": "separate",
+      "wall_seconds": 2.080074458004674,
+      "cpu_seconds": 6.066965,
+      "peak_rss_bytes": 947175424,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    },
+    {
+      "mode": "batched",
+      "wall_seconds": 1.941240457992535,
+      "cpu_seconds": 5.332302,
+      "peak_rss_bytes": 796524544,
+      "roots": [
+        "BoomFrontend",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    }
+  ]
+}

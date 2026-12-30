@@ -1,0 +1,155 @@
+"""Joint checks for the BOOM predictor memories and their shared fetch logic."""
+
+import re
+
+import boom_deep
+import boom_wide
+from boom_equiv import _VAR
+from boom_frontier import _definitions_and_goal
+
+
+_WIDE = 1024
+_WIRE = re.compile(r"\b[xv]\d+\b")
+
+
+def _pack(leaves, path="cmd"):
+    """A balanced product keeps projections shallow even for all 16 columns."""
+    if len(leaves) == 1:
+        (expr, typ), index = leaves[0]
+        return typ, expr, [f"  let z{index} := {path}"]
+    mid = len(leaves) // 2
+    t1, x1, y1 = _pack(leaves[:mid], path + ".1")
+    t2, x2, y2 = _pack(leaves[mid:], path + ".2")
+    return f"({t1} × {t2})", f"({x1}, {x2})", y1 + y2
+
+
+def _bim_miter(native, ref, fields, body, pins):
+    """Check the common fetch logic once for all bimodal predictor writes.
+
+    The command contains the narrow register updates and every non-memory
+    operand of each column write. Lean checks equality of those commands,
+    the decomposition of both imported definitions and equality of the
+    two stores for the same command and old columns.
+    """
+    original, statement = _definitions_and_goal(body)
+    args = statement.split(" : hw")[0]
+    call = "".join(f" x{i}" for i in range(len(pins)))
+    widths = dict(ref.signature["state"])
+    parts = [original]
+    arrays = {f"x{i}": w for i, (_, n, w) in enumerate(pins) if n in fields and w >= _WIDE}
+    memargs = "".join(f" ({k} : BitVec {w})" for k, w in arrays.items())
+    memcall = "".join(f" {k}" for k in arrays)
+    size = sum(widths[n] for n in fields)
+
+    for model, label in ((native, "hw"), (ref, "firrtl")):
+        text = original[original.index(f"noncomputable def {label} "):].splitlines()
+        rows = []
+        for row in text[1:]:
+            if not row.startswith("  let "):
+                break
+            rows.append(row)
+        result = text[len(rows) + 1].strip()
+        types = dict(zip(model.nodes, model.signature["let_widths"], strict=True))
+        types.update((f"x{i}", w) for i, (_, _, w) in enumerate(pins))
+        leaves = {}
+
+        def operand(expr, typ):
+            return f"z{leaves.setdefault((expr, typ), len(leaves))}"
+
+        def wire(m):
+            key = m[0]
+            if key in arrays:
+                return key
+            typ = "Bool" if not types[key] else f"BitVec {types[key]}"
+            return operand(key, typ)
+
+        # Follow the balanced result packing in boom_equiv.miter. Stop
+        # immediately at a subtree containing only ordinary registers.
+        def split(names, term):
+            if all(widths[n] < _WIDE for n in names):
+                return operand(term, f"BitVec {sum(widths[n] for n in names)}")
+            if len(names) == 1:
+                return _WIRE.sub(wire, term)
+            mid = len(names) // 2
+            depth = 0
+            for i, c in enumerate(term):
+                depth += (c == '(') - (c == ')')
+                if depth == 1 and term.startswith(' ++ ', i):
+                    left = split(names[:mid], term[1:i])
+                    right = split(names[mid:], term[i + 4:-1])
+                    return f"({left} ++ {right})"
+            raise ValueError("unexpected predictor result concatenation")
+
+        store = split(fields, result)
+        typ, cmd, lets = _pack(list(leaves.items()))
+        header = text[0].rsplit(" : ", 1)[0].replace(f"def {label} ", f"def {label}Cmd ")
+        active = set(_WIRE.findall("\n".join(rows) + cmd))
+        header = _WIRE.sub(lambda m: m[0] if m[0] in active else "_" + m[0], header)
+        parts.append(f"""{header} : {typ} :=
+{chr(10).join(rows)}
+  {cmd}
+noncomputable def {label}Store{memargs} (cmd : {typ}) : BitVec {size} :=
+{chr(10).join(lets)}
+  {store}
+""")
+    parts.append(f"""theorem commands{args} : hwCmd{call} = firrtlCmd{call} := by
+  simp only [hwCmd, firrtlCmd, Prod.mk.injEq]
+  all_goals bv_decide (maxSteps := 200000) (timeout := 60) -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+theorem equal{statement} := by
+  change hwStore{memcall} (hwCmd{call}) = firrtlStore{memcall} (firrtlCmd{call})
+  rw [commands]
+  rfl
+""")
+    return "\n".join(parts)
+
+
+def _shared(model, name):
+    """Collect high-fan-in updates sharing the same fetch address logic.
+
+    The 128-input threshold is a batching heuristic only. Every generated
+    equality retains all its input operands regardless of grouping.
+    """
+    live = set()
+    todo = list(_VAR.findall(model.results[name]))
+    pins = 0
+    while todo:
+        key = todo.pop()
+        if key in live:
+            continue
+        live.add(key)
+        if key in model.nodes:
+            todo.extend(_VAR.findall(model.nodes[key]))
+        else:
+            pins += 1
+            if pins > 128:
+                return True
+    return False
+
+
+def _prepare(native, ref, mapping, names, digests):
+    widths = dict(ref.signature["state"])
+
+    def group_by(name):
+        if not name.startswith("frontend.bpd."):
+            raise ValueError(f"not a predictor state field: {name}")
+        if widths[name] >= _WIDE:
+            return "Shared" if ".bim." in name else "RAM_" + name
+        if _shared(native, name) or _shared(ref, name):
+            return "Shared"
+        path = name.split(".")
+        group = path[3] if len(path) > 3 else "bim"
+        if group == "loop":
+            return path[2] + group + ("A" if path[4] in ("columns_0", "columns_1") else "B")
+        return group
+
+    def factor(group, fields, body, pins):
+        if group == "Shared":
+            return _bim_miter(native, ref, fields, body, pins)
+        if group.startswith("RAM_"):
+            return boom_wide._ram_miter(native, ref, fields[0], body, pins)
+        if group in ("bim", "btb", "tage"):
+            return boom_wide.read_miter(body, pins)
+        return body
+
+    return boom_deep._prepare_banks(native, ref, mapping, names, digests,
+                                    group_by, "BoomReadBankBpd", factor)
