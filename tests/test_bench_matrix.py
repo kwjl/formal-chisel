@@ -83,8 +83,14 @@ class ColdMatrixTest(unittest.TestCase):
             self.assertIn("-DwarningAsError=true", run.call_args.args[0])
             self.assertEqual(import_copy(src, out).read_text(), code)
             self.assertEqual(src.read_text(), build.module_source(code))
-            self.assertTrue(src.read_text().startswith("module\npublic import Data\npublic import Std."))
+            self.assertTrue(src.read_text().startswith(build.MODULE_HEADER + "public import Data\npublic import Std."))
             self.assertEqual(product_source(out / src.name), code)
+            src.write_text(build.module_source(code, compact=False))
+            self.assertEqual(product_source(src), code)
+            src.write_text(build.module_source(code).replace("import Init.ByCases", "import Init"))
+            with self.assertRaisesRegex(ValueError, "unexpected generated"):
+                product_source(src)
+            src.write_text(build.module_source(code))
             src.write_text(src.read_text().replace("@[expose] ", ""))
             with self.assertRaisesRegex(ValueError, "unexpected generated"):
                 product_source(src)

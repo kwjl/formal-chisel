@@ -3,19 +3,53 @@
 
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cold/chipyard"))
 from bench_revision import compare
-from bench_system import BOOM_PROOFS, CACHE_PROOFS, FABRIC_PROOFS, system_digest
+from bench_system import (
+    BOOM_PROOFS,
+    CACHE_PROOFS,
+    FABRIC_PROOFS,
+    backend_report,
+    system_digest,
+)
 from bench_views import check_sources
 from profile_lean import collect
 
 
 class SystemDigestTest(unittest.TestCase):
+    def test_backend_audit(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, FC_BACKEND="auto"):
+            root = Path(folder)
+            stage = {"backend": "fast", "fallback": "memory"}
+            report = {"requested": "auto", "stages": {"boom": stage, "NativePlatform": stage}}
+
+            def save():
+                data = json.dumps(report).encode()
+                (root / "backend.json").write_bytes(data)
+                info = {"lean": [], "sha256": {"backend.json": hashlib.sha256(data).hexdigest()}}
+                (root / "manifest.json").write_text(json.dumps(info))
+
+            save()
+            self.assertEqual(backend_report(root), report)
+            (root / "backend.json").write_text("{}")
+            with self.assertRaisesRegex(RuntimeError, "Manifest"):
+                backend_report(root)
+            del stage["fallback"]
+            save()
+            with self.assertRaisesRegex(RuntimeError, "fallback"):
+                backend_report(root)
+            stage.update(backend="hw", proof="HWEquiv.lean")
+            save()
+            with self.assertRaisesRegex(RuntimeError, "equivalence"):
+                backend_report(root)
+
     def test_lean_profile_coverage(self):
         rows = [{"module": "A.lean", "cpu_seconds": 1}, {"module": "B.lean", "cpu_seconds": 2}]
         names = ["A.lean", "B.lean"]

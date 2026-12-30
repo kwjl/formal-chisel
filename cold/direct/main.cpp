@@ -1,4 +1,4 @@
-#include "ir.h"
+#include "native_hw.h"
 #include "pipeline.h"
 #include "circt/Firtool/Firtool.h"
 #include "circt/Dialect/HW/HWDialect.h"
@@ -25,25 +25,27 @@ int main(int argc, char **argv) {
   if (argc < 3) direct::fail("usage: direct events profile [--timing] [--separate-always]");
   StringRef profile(argv[2]);
   bool sim = profile == "icarus";
-  bool timing = false, separateAlways = false;
+  bool timing = false, separateAlways = false, dumpHW = false;
+  bool attemptHW = profile == "hw" || profile == "auto";
   for (int i = 3; i < argc; ++i) {
     StringRef arg(argv[i]);
     if (arg == "--timing" && !timing)
       timing = true;
+    else if (arg == "--dump-hw" && attemptHW && !dumpHW)
+      dumpHW = true;
     else if (arg == "--separate-always" && !separateAlways)
       separateAlways = true;
     else
       direct::fail("unexpected argument");
   }
-  if (!sim && profile != "fast" && profile != "stock" && profile != "release")
+  if (!sim && !attemptHW && profile != "fast" && profile != "stock" && profile != "release")
     direct::fail("unknown pipeline");
   auto strategy = llvm::hardware_concurrency(8);
   llvm::parallel::strategy = strategy;
   llvm::DefaultThreadPool pool(strategy);
   mlir::MLIRContext ctx(mlir::MLIRContext::Threading::DISABLED);
   ctx.setThreadPool(pool);
-  ctx.loadDialect<chirrtl::CHIRRTLDialect, emit::EmitDialect,
-      firrtl::FIRRTLDialect, hw::HWDialect, comb::CombDialect,
+  ctx.loadDialect<emit::EmitDialect, hw::HWDialect, comb::CombDialect,
       seq::SeqDialect, om::OMDialect, sv::SVDialect, verif::VerifDialect,
       ltl::LTLDialect, debug::DebugDialect, sim::SimDialect>();
 
@@ -53,7 +55,23 @@ int main(int argc, char **argv) {
   if (!buf) direct::fail(buf.getError().message());
   StringRef top;
   unsigned shared = 0;
-  auto mod = direct::construct(ctx, (*buf)->getBuffer(), top, profile == "fast", shared);
+  mlir::ModuleOp mod;
+  std::string fallback;
+  if (attemptHW) {
+    try {
+      mod = direct::native::construct(ctx, (*buf)->getBuffer(), top);
+      profile = "hw";
+      if (dumpHW) mod.print(llvm::errs());
+    } catch (const direct::native::Unsupported &e) {
+      if (profile == "hw") direct::fail("native HW unsupported: " + e.why);
+      fallback = e.why;
+      profile = "fast";
+    }
+  }
+  if (!mod) {
+    ctx.loadDialect<chirrtl::CHIRRTLDialect, firrtl::FIRRTLDialect>();
+    mod = direct::construct(ctx, (*buf)->getBuffer(), top, profile == "fast", shared);
+  }
   auto built = Clock::now();
   FirtoolOptions opts;
   opts.setOutputFilename(".").setBuildMode(FirtoolOptions::BuildModeRelease)
@@ -71,12 +89,14 @@ int main(int argc, char **argv) {
   }
   lowering.setAsAttribute(mod);
   mlir::PassManager pm(&ctx);
-  pm.enableVerifier(profile == "release");
+  pm.enableVerifier(profile == "release" || profile == "hw");
   mlir::DefaultTimingManager tm;
   tm.setEnabled(timing);
   auto scope = tm.getRootScope();
   if (timing) pm.enableTiming(scope);
-  if (profile == "fast" || sim)
+  if (profile == "hw") {
+    pm.nest<hw::HWModuleOp>().addPass(mlir::createCSEPass());
+  } else if (profile == "fast" || sim)
     populateBoomPipeline(pm, opts);
   else if (failed(populatePreprocessTransforms(pm, opts)) ||
       failed(populateCHIRRTLToLowFIRRTL(pm, opts)) ||
@@ -91,7 +111,11 @@ int main(int argc, char **argv) {
   auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
   llvm::outs() << "{\"mlir_ms\":" << ms(built - start)
                << ",\"passes_ms\":" << ms(done - built)
-               << ",\"shared_modules\":" << shared << "}\n";
+               << ",\"shared_modules\":" << shared;
+  if (attemptHW)
+    llvm::outs() << ",\"backend\":" << llvm::json::Value(profile)
+                 << ",\"fallback\":" << llvm::json::Value(fallback);
+  llvm::outs() << "}\n";
   llvm::outs().flush();
   // This single-shot compiler can reclaim the entire context at process exit.
   std::exit(0);

@@ -82,6 +82,11 @@ verify-generators: hybrid-tools
 	python3 tests/library_ir.py
 	python3 tests/generators.py
 
+.PHONY: verify-native-hw
+verify-native-hw: hybrid-tools
+	python3 tests/test_hw_equiv.py
+	python3 tests/native_hw.py
+
 .PHONY: verify-core-skills
 verify-core-skills: verify-generators
 	python3 tests/core_skills.py

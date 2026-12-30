@@ -71,6 +71,12 @@ enum Action {
         /// Product directory. Defaults to build/products/<spec name>.
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Use optimized FIRRTL (fast), stock FIRRTL (release), native HW checked
+        /// against FIRRTL (hw), or checked HW with a reported FIRRTL fallback (auto).
+        /// Strict hw-only skips the FIRRTL comparison and keeps linked RTL and
+        /// product Lean checks. Overrides FC_BACKEND.
+        #[arg(long, value_parser = ["fast", "release", "hw", "hw-only", "auto"])]
+        backend: Option<String>,
         #[arg(long, default_value = "systemverilog", value_parser = ["systemverilog"])]
         emit: String,
         /// Every published product requires Lean verification.
@@ -407,6 +413,7 @@ fn main() -> Result<()> {
             generator,
             spec,
             out,
+            backend,
             ..
         } => {
             let data = fs::read(&spec).with_context(|| format!("reading {}", spec.display()))?;
@@ -420,6 +427,9 @@ fn main() -> Result<()> {
             std::io::Seek::rewind(&mut stream)?;
             let mut cmd = generator_driver();
             cmd.arg("elaborate").stdin(stream);
+            if let Some(profile) = backend {
+                cmd.arg("--backend").arg(profile);
+            }
             if let Some(path) = out {
                 cmd.arg("--out").arg(path);
             }

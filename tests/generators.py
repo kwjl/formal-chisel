@@ -83,18 +83,36 @@ def test(work, boot):
             raise AssertionError((args, proc.returncode, proc.stdout, proc.stderr))
         return proc.stdout
 
-    def product(lib, spec, output, fail=None):
+    def product(lib, spec, output, fail=None, *, backend=None):
         if isinstance(spec, dict):
             (work / "current.json").write_text(json.dumps(spec))
             spec = work / "current.json"
-        run("elaborate", lib, "--spec", spec, "--out", output, fail=fail)
+        flags = ["--backend", backend] if backend else []
+        log = run("elaborate", lib, "--spec", spec, "--out", output, *flags, fail=fail)
         if fail:
             return
         manifest = json.loads((output / "manifest.json").read_text())
         assert manifest["lean"] and manifest["rtl"]
+        selected = json.loads((output / "backend.json").read_text())
+        assert selected["requested"] == (backend or env.get("FC_BACKEND", "fast"))
+        assert "backend.json" in manifest["sha256"]
+        for stage in selected["stages"].values():
+            if selected["requested"] == "hw-only":
+                assert stage["backend"] == "hw" and "reference" not in stage and "proof" not in stage
+                assert all(not name.startswith("HWEquiv") for name in manifest["lean"])
+                assert log.count('"mlir_ms"') == len(selected["stages"])
+            elif stage["backend"] == "hw":
+                assert stage["reference"] == "release"
+                assert stage["proof"] in manifest["lean"]
+                assert "theorem trace" in (output / stage["proof"]).read_text()
+            elif selected["requested"] == "auto":
+                assert stage["backend"] == "fast" and stage["fallback"]
+            else:
+                assert stage["backend"] == selected["requested"]
         for n, digest in manifest["sha256"].items():
             assert hashlib.sha256((output / n).read_bytes()).hexdigest() == digest
         assert not list(output.rglob("*.fcb"))
+        return selected["stages"]
 
     module = work / "xor.fcgen"
     inputs = work / "inputs"
@@ -141,9 +159,17 @@ def test(work, boot):
     ras = work / "ras.fcgen"
     run("compile-generator", "--top", "BoomRAS", "--sources",
         ROOT / ".tools/upstream/boom/src/main/scala/v4/ifu/bpd/ras.scala", "--output", ras)
+    # Dynamic vector indexing currently requires the FIRRTL lowering.
+    # The explicit CLI selection must override even a strict environment.
+    env["FC_BACKEND"] = "hw"
+    rejected = work / "unsupported"
+    product(ras, EX / "products/ras16.yaml", rejected, "native HW unsupported")
+    product(ras, EX / "products/ras16.yaml", rejected, "native HW unsupported", backend="hw-only")
+    assert not rejected.exists()
     for entries in (16, 32):
         out = work / f"ras{entries}"
-        product(ras, EX / f"products/ras{entries}.yaml", out)
+        stages = product(ras, EX / f"products/ras{entries}.yaml", out, backend="auto" if entries == 16 else "fast")
+        assert stages["module"]["backend"] == "fast"
         ports = json.loads((out / "ports.json").read_text())
         assert ports["io_read_idx"]["width"] == (entries - 1).bit_length()
     print("PASS two return-stack depths from one upstream BOOM generator")
@@ -152,7 +178,26 @@ def test(work, boot):
     run("compile-generator", "--sources", EX / "ProductRegister.scala",
         "--top", "ProductRegister", "--output", dev)
     reg = work / "reg"
-    product(dev, {"module": {"parameters": {"initial": 37}}}, reg)
+    stages = product(dev, {"module": {"parameters": {"initial": 37}}}, reg)
+    assert stages["module"]["backend"] == "hw"
+    native = work / "native"
+    product(dev, {"module": {"parameters": {"initial": 37}}}, native, backend="hw-only")
+    assert (reg / "ProductRegister.sv").read_bytes() == (native / "ProductRegister.sv").read_bytes()
+    assert (native / "Interface.lean").read_bytes() == (reg / "Interface.lean").read_bytes()
+    # An unsuccessful native certificate must fail even under auto.
+    # A fallback to FIRRTL would bypass the failing miter.
+    published = (reg / "manifest.json").read_bytes()
+    reject = work / "reject-equivalence"
+    reject.write_text('#!/bin/sh\ncase "$*" in *HWEquiv.lean*) echo "rejected miter";; esac\nexit 1\n')
+    reject.chmod(0o755)
+    env["LEAN"] = str(reject)
+    product(dev, {"module": {"parameters": {"initial": 18}}}, reg, "rejected miter", backend="auto")
+    assert published == (reg / "manifest.json").read_bytes()
+    if "LEAN" in os.environ:
+        env["LEAN"] = os.environ["LEAN"]
+    else:
+        del env["LEAN"]
+    del env["FC_BACKEND"]
     subprocess.run(["iverilog", "-g2012", "-s", "test", "-Ptest.INITIAL=37", "-o",
                     work / "reg.sim", "ProductRegister.sv", ROOT / "tests/product_register.sv"],
                    cwd=reg, check=True)
@@ -168,7 +213,11 @@ def test(work, boot):
     summary = json.loads(run("inspect-generator", lib))
     assert summary["interface"]["peripheral"]["top"] == "ProductRegister"
     for filename in ("rocket.json", "mixed.yaml", "peripheral.yaml"):
-        product(lib, EX / "products" / filename, work / filename.split(".")[0])
+        stages = product(lib, EX / "products" / filename, work / filename.split(".")[0], backend="auto")
+        if filename == "peripheral.yaml":
+            assert stages["peripheral"]["backend"] == "hw"
+            assert stages["peripheral"]["proof"] == "HWEquiv_peripheral.lean"
+            assert stages["NativePlatform"]["backend"] == stages["rocket"]["backend"] == "fast"
     mixed = work / "mixed"
     bus = json.loads((mixed / "fabric.json").read_text())
     assert bus["tiles"] == ["rocket", "rocket", "boom"]

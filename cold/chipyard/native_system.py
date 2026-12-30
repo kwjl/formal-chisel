@@ -84,14 +84,16 @@ def elaborate_tile(kind, count, work, out, upstream, scala_tile):
     return json.loads(report.read_text())["design"]["boundary"]
 
 
-def lower_tile(kind, work, out, profile):
-    args = [TOOLS / "direct", work / "events.fcb", profile]
+def lower_tile(kind, work, out, profile, backend=None):
+    events = work / "events.fcb"
     # Large BOOM's LSU and collapsing issue queues otherwise put thousands
     # of temporaries into one procedure. Bound the dataflow state per process
     # in the linked Slang import, with the same export for both frontends.
-    if kind == "boom" and profile == "fast":
-        args.append("--separate-always")
-    subprocess.run(args, cwd=work, check=True)
+    flags = ["--separate-always"] if kind == "boom" and profile in ("fast", "auto") else []
+    if backend:
+        backend.lower(kind, TILE_NAMES[kind], events, work, *flags)
+    else:
+        subprocess.run([TOOLS / "direct", events, profile, *flags], cwd=work, check=True)
     with (out / f"{TILE_NAMES[kind]}.sv").open("wb") as rtl:
         for i, name in enumerate((work / "filelist.f").read_text().splitlines()):
             if i:
@@ -156,7 +158,10 @@ def platform(work, out, bus, *, product=None):
         else:
             cmd = ["--generate", events, name, HERE / (name + ".scala")]
         subprocess.run([TOOLS / "chisel", *cmd, *args], check=True)
-        subprocess.run([TOOLS / "direct", events, "fast"], cwd=directory, check=True)
+        if product:
+            product.backend.lower(name, name, events, directory)
+        else:
+            subprocess.run([TOOLS / "direct", events, "fast"], cwd=directory, check=True)
         return contents(directory)
 
     raw = (out / "bootrom.bin").read_bytes()
@@ -498,7 +503,8 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, produ
                        for k in dict.fromkeys(tiles) if k not in product.adapters}
             for kind, future in futures.items():
                 boundaries[kind] = future.result()
-                lowerings.append(pool.submit(lower_tile, kind, work / kind, out, "fast"))
+                lowerings.append(pool.submit(lower_tile, kind, work / kind, out,
+                                              product.backend.profile, product.backend))
                 files.append(TILE_NAMES[kind] + ".sv")
             limits = [product.limits[k] if k in product.adapters else boundaries[k]["endSourceId"]
                       for k in tiles]

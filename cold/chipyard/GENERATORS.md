@@ -253,7 +253,7 @@ YAML / JSON ── schema and parameter checks ───────────
                               │
                    fresh Chisel elaboration events
                               │
-                    direct FIRRTL dialect MLIR
+                 native HW/Comb/Seq or FIRRTL MLIR
                               │
                  CIRCT transforms and SV export
                               │
@@ -329,8 +329,25 @@ device tree and boot ROM together. The linker also checks the exported
 
 Each elaboration creates temporary binary Chisel events. The
 [direct backend](../direct/README.md) constructs CIRCT operations through
-C++ MLIR APIs, verifies initial IR and runs the FIRRTL, HW and SV passes.
-There is no textual FIRRTL round trip. Identical eligible definitions can
+C++ MLIR APIs. The [backend guide](../direct/NATIVE_HW.md) covers
+supported operations, tradeoffs, proof assumptions and test cases.
+
+| `fc elaborate --backend` | Behavior |
+| --- | --- |
+| `fast` (default) | Optimized in-memory FIRRTL lowering |
+| `release` | Stock FIRRTL reference with pass verification |
+| `hw` | Strict native HW/Comb/Seq plus a separate stock FIRRTL comparison in Lean |
+| `auto` | Checked HW when supported, with per-stream fallback to `fast` |
+| `hw-only` | Strict native HW/Comb/Seq with standard product checks and no reference generation |
+
+An explicit option overrides `FC_BACKEND`. See `backend.json` in the
+product for the actual decisions and certificate names. When HW is
+selected under `hw` or `auto`, Lean checks all outputs and next-register
+values from independent imports of the two SV exports, then proves equal
+finite traces from any common initial state. A failed comparison stops
+publication. No path requires a textual FIRRTL round trip.
+
+Identical eligible definitions can
 share work **within one product**. The compiled generator does not store
 the resulting hardware. The fast backend uses the stock width solver on
 a smaller constraint graph with a full-graph fallback. BOOM emits separate
@@ -437,6 +454,7 @@ CVA6 or Shuttle, configure the [external core inputs](../../LICENSING.md).
 | `make verify-protocol-adapters` | Queued AXI4 bridge, multi-line fabric, interleaved RAM responses, typed CPU links, negative proof tests and private runner tests with public fixtures. |
 | `make boot-protocol-adapters` | Verilator 5 tests for CVA6 snoops, contended AMOs, LR/SC and dirty line handoff to Ibex and CVA6. |
 | `make boot-generators` | Public CLI tests plus Verilator 5 boot from AXI, peripheral reset, word and byte writes, readback and MSIP. Set `VERILATOR` if needed. |
+| `make verify-native-hw` | Check paired HW and FIRRTL exports on fresh BOOM and Rocket leaves and a stateful example. Reject mutated RTL. |
 | `make check-jvm-free` | Offline compiler rebuild with Java, Scala and firtool launch blocked. Removes the source trees and platform files in an isolated copy, then uses the archive for multiple specs and compares BOOM-64 outputs. |
 | `make verify-meta` | Chisel, CDE and Diplomacy evaluator tests and scoped Lean proofs. |
 | `make verify-direct` | Optimized versus release lowering, invalid inputs and the Scala reference. Requires Scala tools. |
@@ -537,6 +555,41 @@ At the sampled generation peaks `check-sv` alone accounted for
 so subtracting wall medians does not measure proof cost in isolation.
 
 ### Matched native revision check
+
+#### Smaller Lean imports with automatic backend selection
+
+The 4.29 module path uses `prelude` and specific private imports for
+tactics, lists, arithmetic and propositions. This avoids loading unrelated
+parts of `Init` in each process. The product still checks freshly generated
+representations of the actual circuits. SAT certificates and kernel
+checking are unchanged. [Sail replay](../../tests/sail_boom_refill.py)
+accepts only an exact match to either supported generated header before
+restoring legacy imports in a scratch copy.
+
+The [interleaved comparison](../../benchmarks/native-revision-hw.json)
+uses eight workers, one Lean thread per worker, separate release builds
+and the same SDK. The hardware, generator, spec and proof names matched.
+Only the generated headers changed in the 67 Lean files. The newer
+generator also probes each event stream for HW support before selecting
+the optimized FIRRTL path on this spec.
+
+| Native version | Wall seconds in run order | Median wall s | Median CPU s | Median peak RSS GiB |
+| --- | --- | ---: | ---: | ---: |
+| `02a0a68` | 12.727, 12.718 | 12.723 | 86.72 | 3.101 |
+| Explicit prelude | 11.893, 12.346 | 12.119 | 83.90 | 2.714 |
+
+The median changes were **-4.7% wall time**,
+**-3.2% CPU time** and **-12.5% peak RSS**.
+There are only two observations per revision. Treat small differences
+as inconclusive.
+
+```sh
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 python3 cold/chipyard/bench_revision.py \
+  --baseline /path/to/separate/checkout --label 02a0a68 \
+  --baseline-report benchmarks/generators-fair.json \
+  --current-report benchmarks/generators-hw.json \
+  --out build/chipyard/revisions.json
+```
 
 #### Lean elaboration and imports
 
@@ -664,12 +717,20 @@ FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 python3 cold/chipyard/bench_revision.py \
 
 #### CPU cost of product verification
 
-The [instrumented reuse run](../../benchmarks/lean-cpu-fair.json)
+The [explicit prelude profile](../../benchmarks/lean-cpu-hw.json)
+attributed **65.68 of 88.43 CPU seconds (74.3%)** to Lean and its
+children. The largest modules by CPU time (`Memory`, `LoadMiss`, `Permission`, `Replay`, `LoadLSU`)
+took 11.25 CPU seconds combined. The largest Lean process,
+`Memory`, reached 359.3 MiB RSS. The new 10× peak target for
+the entire build is 390.2 MiB. This is a separate instrumented
+reuse run. It cannot attribute wall time to individual stages that overlap.
+
+The [previous reuse run](../../benchmarks/lean-cpu-fair.json)
 attributed **65.43 of 87.13 CPU seconds (75.1%)** to Lean and its
 children. The five most expensive modules (`Memory`, `LoadMiss`, `Permission`, `Replay`, `Atomic`)
 took 10.90 CPU seconds combined. The largest Lean process,
 `Memory`, reached 402.0 MiB RSS. The 10× peak target for
-the entire build is 386.7 MiB in the new comparison.
+that entire build was 386.7 MiB.
 
 The [earlier Lean 4.29 run](../../benchmarks/lean-cpu-progress.json)
 attributed **68.04 of 89.55 CPU seconds (76.0%)** to Lean and its
@@ -693,7 +754,7 @@ RSS figures occur at different times and must not be summed.
 
 ```sh
 python3 cold/chipyard/profile_lean.py \
-  --reference benchmarks/generators-fair.json \
+  --reference benchmarks/generators-hw.json \
   --archive build/generators/chipyard.fcgen \
   --out build/chipyard/lean-cpu.json
 ```
@@ -995,43 +1056,46 @@ the public CLI reproduced the same digests and proof list.
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
 the first compiled generator after each pair. The latest
-[three-pair measurement](../../benchmarks/generators-fair.json)
+[three-pair measurement](../../benchmarks/generators-hw.json)
 used `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators` on
 an Apple M4 Pro. All nine products matched on hardware and all
 67 Lean files. All cold native archives matched. Times below are wall
-seconds. The proofs in `make verify-sail` and simulations are separate.
+seconds. The native generator used `auto`. Both event streams fell back
+to `fast`, for annotations on BoomTile and an unsupported expression on
+NativePlatform. The comparison measures the complete JVM-free compiler
+and the Lean import changes. It does not exercise native HW lowering on
+the 64-hart product. The proofs in `make verify-sail` and simulations are separate.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 12.751 | 39.416 | 11.925 |
-| 2 | 12.534 | 39.761 | 12.722 |
-| 3 | 12.182 | 39.245 | 11.965 |
-| Median | **12.534** | **39.416** | **11.965** |
+| 1 | 11.980 | 38.410 | 11.445 |
+| 2 | 11.571 | 38.460 | 11.176 |
+| 3 | 12.149 | 38.533 | 11.339 |
+| Median | **11.980** | **38.460** | **11.339** |
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 12.534 | 39.416 | 11.965 | 3.145× |
-| CPU seconds | 84.29 | 189.93 | 82.48 | 2.253× |
-| Mean busy cores | 6.73 | 4.80 | 6.90 | — |
-| Peak RSS in GiB | 3.062 | 3.776 | 3.116 | 1.233× |
-| Peak macOS footprint in GiB | 1.690 | 3.736 | 1.683 | 2.211× |
-| RSS integral in GiB·s | 25.38 | 67.22 | 24.64 | 2.649× |
+| Wall seconds | 11.980 | 38.460 | 11.339 | 3.210× |
+| CPU seconds | 81.49 | 182.82 | 79.52 | 2.243× |
+| Mean busy cores | 6.80 | 4.75 | 7.03 | — |
+| Peak RSS in GiB | 2.659 | 3.811 | 2.690 | 1.433× |
+| Peak macOS footprint in GiB | 1.557 | 3.770 | 1.579 | 2.421× |
+| RSS integral in GiB·s | 22.05 | 63.26 | 21.21 | 2.869× |
 
-At these Scala medians, the three native budgets are **0.394 s**
-wall, **18.99 CPU seconds** and **0.378 GiB** peak RSS.
+At these Scala medians, the three native budgets are **0.385 s**
+wall, **18.28 CPU seconds** and **0.381 GiB** peak RSS.
 The native path missed all three. Both paths verify the same design and
-proof set. The previous [three-pair test](../../benchmarks/generators-progress.json)
-used the same workers. Its medians were 12.010 s native, 38.479 s Scala
-and 11.755 s reuse. The new native median is 4.4% slower across the
-two sessions. The same-session comparison shows a 0.2% increase.
-The [interleaved test](#matched-native-revision-check) uses
-independent builds on one host.
+proof set. The previous [three-pair test](../../benchmarks/generators-fair.json)
+used the same workers. Its medians were 12.534 s native, 39.416 s Scala
+and 11.965 s reuse. The
+[interleaved test](#matched-native-revision-check) compares versions
+on the same host in one session.
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.187 s. Extraction took 0.074 s. The median product step took
-  12.221 s. These medians are independent and exclude worker startup.
+  step took 0.174 s. Extraction took 0.062 s. The median product step took
+  11.627 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -1042,7 +1106,7 @@ independent builds on one host.
   previous elaboration is an input to the next product.
 
 Archive compilation took 1.5% of median cold native time.
-Generator reuse took 30.4 times the entire 100× time budget.
+Generator reuse took 29.5 times the entire 100× time budget.
 The largest measured phase combines elaboration, lowering, verification
 and publication. Its timing alone cannot isolate the cost of Lean.
 The [translation and FIFO proof changes](../direct/README.md#typed-slices-and-batched-views)

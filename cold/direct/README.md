@@ -6,7 +6,13 @@ and statements into a temporary FCB1 event stream. FCB1 describes **one
 resolved design**. Changing a product parameter requires elaborating the
 generator again. The reusable generator artifact lives upstream of this step.
 
-[The builder](ir.h) creates FIRRTL dialect operations through the CIRCT C++
+[The native HW builder](NATIVE_HW.md) can bypass FIRRTL entirely for
+supported event streams. The checked product mode independently runs the
+stock FIRRTL exporter to prove two-state equivalence in Lean. Use
+`fc elaborate --backend hw-only` for generation without either FIRRTL pass.
+The low-level direct command performs only the requested lowering.
+
+[The default builder](ir.h) creates FIRRTL dialect operations through the CIRCT C++
 API in one MLIR context. There is no textual FIRRTL pass between generator
 and backend. It creates module signatures first, builds bodies in parallel,
 and verifies the initial IR. The fast path shares eligible private definitions
@@ -16,6 +22,11 @@ is reused across products.
 
 ## Pipeline choices
 
+* `hw` constructs HW, Comb and Seq operations directly from fresh events.
+  Unsupported streams fail before export. Add `--dump-hw` to inspect the
+  initial graph. See [semantics and restrictions](NATIVE_HW.md).
+* `auto` tries `hw` and uses `fast` on a capability rejection. JSON
+  output identifies the choice and fallback reason.
 * `release` runs the stock FIRRTL pipeline with the pass verifier enabled.
   Use it as a correctness reference for the optimized path.
 * `fast` runs the [specialized pass sequence](pipeline.h) for the supported

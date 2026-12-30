@@ -26,6 +26,7 @@ from sources import ROOT
 
 CHISEL = system.TOOLS / "chisel"
 DIRECT = system.TOOLS / "direct"
+BACKENDS = ("fast", "release", "hw", "hw-only", "auto")
 OLD_FORMAT = "formal-chisel/generator/1"
 FORMAT = "formal-chisel/generator/2"
 SYSTEM = "ChipyardSystem"
@@ -288,8 +289,58 @@ def system_expression(spec, adapters, transactions):
     return PREFIX % transactions + " ++ ".join(chain) + SUFFIX, count
 
 
+class Backend:
+    """One product may have several independently lowered Chisel event streams."""
+
+    def __init__(self, out, profile=None):
+        self.profile = os.getenv("FC_BACKEND", "fast") if profile is None else profile
+        if self.profile not in BACKENDS:
+            raise ValueError(f"FC_BACKEND must be one of {', '.join(BACKENDS)}")
+        self.out = out
+        self.stages = {}
+
+    def lower(self, role, top, events, directory, *flags):
+        def run(destination, profile):
+            result = subprocess.check_output([DIRECT, events, profile, *flags], cwd=destination)
+            print(result.decode().rstrip(), flush=True)
+            report = json.loads(result)
+            # Only auto and hw emit a capability decision.
+            selected = report.get("backend", profile if profile in ("fast", "release") else None)
+            allowed = ("hw", "fast") if profile == "auto" else (profile,)
+            if selected not in allowed:
+                raise ValueError(f"{top}: invalid backend decision {selected!r} for {profile}")
+            return selected, report.get("fallback")
+
+        selected, fallback = run(directory, "hw" if self.profile == "hw-only" else self.profile)
+        decision = {"top": top, "backend": selected}
+        if self.profile == "auto" and selected == "fast":
+            if not isinstance(fallback, str) or not fallback.strip():
+                raise ValueError(f"{top}: missing FIRRTL fallback reason")
+            decision["fallback"] = fallback
+        if selected == "hw" and self.profile != "hw-only":
+            # Only capability rejection inside direct can trigger fallback.
+            # A failed reference export, translation or proof aborts publication.
+            import hw_equiv
+
+            with tempfile.TemporaryDirectory() as tmp:
+                reference = Path(tmp)
+                run(reference, "release")
+                hw_equiv.prove(directory, reference, top, directory, lean)
+            proof = directory / "HWEquiv.lean"
+            if not proof.is_file():
+                raise ValueError(f"{top}: missing native equivalence certificate")
+            if directory != self.out:
+                proof = proof.replace(self.out / f"HWEquiv_{role}.lean")
+            decision.update(reference="release", proof=proof.name)
+        self.stages[role] = decision
+
+    def record(self):
+        dump(self.out / "backend.json", {"requested": self.profile, "stages": self.stages})
+
+
 class Product:
-    def __init__(self, spec, assets, out):
+    def __init__(self, spec, assets, out, *, backend=None):
+        self.backend = backend or Backend(out)
         fields(spec, ("name", "config", "cores", "cache", "memory", "interconnect",
                       "peripheral", "adapterParameters", "axiDepths"), "system")
         adapters = cpu.available(assets)
@@ -329,7 +380,7 @@ class Product:
             self.peripheral = {"top": top, "address": base}
             device = assets / "peripheral"
             device.mkdir()
-            lower_module(assets, image, device, opts.get("parameters", {}))
+            lower_module(assets, image, device, opts.get("parameters", {}), self.backend, "peripheral", top)
             inputs = {"clock": 1, "reset": 1, "io_valid": 1, "io_address": 12,
                       "io_wdata": 128, "io_wmask": 16}
             outputs = {"io_rdata": 128, "io_error": 1}
@@ -412,7 +463,7 @@ def interface_proof(out, top, expected):
     return "\n".join([*proof, "end ModuleInterface", ""])
 
 
-def lower_module(work, image, out, params):
+def lower_module(work, image, out, params, backend, role, top):
     if not isinstance(params, dict):
         raise ValueError("parameters must be a mapping")
     bindings = []
@@ -423,12 +474,12 @@ def lower_module(work, image, out, params):
         bindings.append(f"{key}={val}")
     events = work / "events.fcb"
     subprocess.run([CHISEL, "--run-module", events, image, *bindings], check=True)
-    subprocess.run([DIRECT, events, "fast"], cwd=out, check=True)
+    backend.lower(role, top, events, out)
 
 
-def emit_module(work, assets, out, top, spec):
+def emit_module(work, assets, out, top, spec, backend):
     fields(spec, ("name", "parameters", "portWidths"), "module")
-    lower_module(work, assets / "module.ir", out, spec.get("parameters", {}))
+    lower_module(work, assets / "module.ir", out, spec.get("parameters", {}), backend, "module", top)
     proof = interface_proof(out, top, spec.get("portWidths", {}))
     with ThreadPoolExecutor(max_workers=1) as pool:
         job = pool.submit(lean, out, "Interface.lean", proof)
@@ -436,7 +487,7 @@ def emit_module(work, assets, out, top, spec):
         job.result()
 
 
-def elaborate(archive, spec, dest):
+def elaborate(archive, spec, dest, *, profile=None):
     fields(spec, ("system", "module"), "spec")
     if len(spec) != 1:
         raise ValueError("expected one system or module specification")
@@ -453,19 +504,21 @@ def elaborate(archive, spec, dest):
         assets, out = work / "inputs", work / "output"
         assets.mkdir()
         out.mkdir()
+        backend = Backend(out, profile)
         meta = read_generator(archive, assets)
         top = meta["top"]
         if (kind == "system") != (top == SYSTEM):
             raise ValueError(f"wrong specification kind for generator {top}")
         dump(out / "product.json", {"name": product_name, "spec": spec, "generator": meta})
         if top == SYSTEM:
-            product = Product(options, assets, out)
+            product = Product(options, assets, out, backend=backend)
             count = len(product.tiles)
             core = product.tiles[0] if len(set(product.tiles)) == 1 else "mixed"
             top = system.verified_build(out, core, count, {}, lean, product=product)
         else:
             core, count = top, 0
-            emit_module(work, assets, out, top, options)
+            emit_module(work, assets, out, top, options, backend)
+        backend.record()
         if meta["format"] == FORMAT:
             shutil.copyfile(assets / licensing.BUNDLE, out / licensing.BUNDLE)
         else:
@@ -488,6 +541,7 @@ def main():
     actions.add_parser("inspect").add_argument("archive", type=Path)
     emit = actions.add_parser("elaborate")
     emit.add_argument("--out", type=Path)
+    emit.add_argument("--backend", choices=BACKENDS)
     emit.add_argument("archive", type=Path)
     args = parser.parse_args()
     try:
@@ -498,7 +552,7 @@ def main():
         elif args.action == "inspect":
             print(json.dumps(inspect_generator(args.archive), indent=2))
         else:
-            elaborate(args.archive, json.load(sys.stdin), args.out)
+            elaborate(args.archive, json.load(sys.stdin), args.out, profile=args.backend)
     except (OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile,
             subprocess.CalledProcessError) as error:
         raise SystemExit(f"generator: {error}") from error

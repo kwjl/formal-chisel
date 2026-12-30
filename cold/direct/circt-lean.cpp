@@ -9,6 +9,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSwitch.h"
+#include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SourceMgr.h"
 #include "mlir/Dialect/Func/Extensions/InlinerExtension.h"
@@ -69,6 +70,7 @@ struct Options {
   std::optional<StringRef> select;
   std::vector<string> parameters;
   bool transition = false;
+  bool signature = false;
   std::optional<StringRef> inputs, outputs, state;
   StringRef top, name, path = "-";
 
@@ -113,6 +115,8 @@ struct Options {
         observe = true;
       else if (key == "--transition")
         transition = true;
+      else if (key == "--signature")
+        signature = true;
       else if (key == "--inputs")
         inputs = next();
       else if (key == "--outputs")
@@ -127,10 +131,13 @@ struct Options {
     if (n < argc)
       path = next();
     if (n != argc || top.empty() || (state && !transition))
-      fail("usage: circt-lean [--mlir] [--slice] [--observe] [--watch-row] [--transition] [--inputs a:8,b:8] "
+      fail("usage: circt-lean [--mlir] [--slice] [--observe] [--watch-row] [--transition] [--signature] [--inputs a:8,b:8] "
            "[--array-registers] [--indexed-arrays] [--outputs y:8] [--state q:8] Top leanName [file]");
     if (!views.empty() && !slice)
       fail("additional views require --slice");
+    if (signature && (!transition || slice || watchRow || observe || select ||
+                      indexedArrays || inputs || outputs || state))
+      fail("--signature requires an unprojected --transition");
     auto validate = [](StringRef s) {
       if (s.empty() || !llvm::isAlpha(s.front()) ||
           !llvm::all_of(s, [](char ch) { return llvm::isAlnum(ch) || ch == '_'; }))
@@ -159,6 +166,21 @@ struct Port {
   StringRef name;
   Value value;
 };
+
+// Full transition equivalence uses a nominal ABI, including hierarchical
+// register names. Report the same order used for the Lean definition.
+llvm::json::Array signaturePins(SmallVectorImpl<Port> &ports) {
+  llvm::sort(ports, [](Port a, Port b) { return a.name < b.name; });
+  StringRef last;
+  llvm::json::Array pins;
+  for (auto p : ports) {
+    if (p.name.empty() || p.name.ends_with(".") || p.name == last)
+      fail("unnamed or duplicate hardware port or register");
+    pins.emplace_back(llvm::json::Array{p.name, width(p.value.getType())});
+    last = p.name;
+  }
+  return pins;
+}
 
 // If given, the interface is an exact name/width contract and an ABI order.
 void order(SmallVectorImpl<Port> &actual, std::optional<StringRef> contract) {
@@ -702,6 +724,7 @@ public:
     if (!module)
       fail("unexpected top module");
     auto type = module.getModuleType();
+    StringRef clockName;
     auto *block = module.getBodyBlock();
     auto end = dyn_cast<hw::OutputOp>(block->getTerminator());
     if (!end)
@@ -715,6 +738,7 @@ public:
         if (!opt.transition || clk)
           fail("expected at most one clock and --transition");
         clk = value;
+        clockName = type.getInputName(i);
         continue;
       }
       inputs.push_back({type.getInputName(i), value});
@@ -729,6 +753,15 @@ public:
     order(inputs, opt.inputs);
     order(outputs, opt.outputs);
     order(state, opt.state);
+    string signature;
+    if (opt.signature) {
+      if (clk && clockName.empty())
+        fail("unnamed clock");
+      llvm::json::Object abi{
+          {"clock", clockName}, {"inputs", signaturePins(inputs)},
+          {"outputs", signaturePins(outputs)}, {"state", signaturePins(state)}};
+      llvm::raw_string_ostream(signature) << llvm::json::Value(std::move(abi)) << "\n";
+    }
 
     string header = inputs.empty() && state.empty() ? " " : "";
     string result, values;
@@ -765,7 +798,7 @@ public:
           id = "_" + id;
         header += "(" + id + " : " + leanType(p.value.getType()) + ") ";
       }
-    return "def " + opt.name.str() + " " + header + ": " + result + " :=\n" +
+    return signature + "def " + opt.name.str() + " " + header + ": " + result + " :=\n" +
            body + "  (" + values + ")\n";
   }
 };

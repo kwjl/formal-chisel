@@ -1,0 +1,11 @@
+module:
+  name: register
+  parameters:
+    initial: 37
+  portWidths:
+    io_valid: 1
+    io_address: 12
+    io_wdata: 128
+    io_wmask: 16
+    io_rdata: 128
+    io_error: 1

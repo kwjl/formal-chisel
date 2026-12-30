@@ -98,6 +98,10 @@ def worker_environment(out, *, scala, verify=True):
 
 def sample(out, mode, archive=None):
     env = worker_environment(out, scala=mode == "scala")
+    if archive and mode != "scala":
+        env.setdefault("FC_BACKEND", "auto")
+        if env["FC_BACKEND"] == "hw-only":
+            raise ValueError("Use the checked hw or auto backend for matched generator benchmarks")
     command = [sys.executable, Path(__file__).resolve(), "--worker", mode, "--out", out]
     if archive:
         command.extend(["--archive", archive])
@@ -149,6 +153,25 @@ def digest_files(result, info, names):
     return fingerprint.hexdigest()
 
 
+def backend_report(result):
+    """Keep the native capability decisions visible even when RTL matches."""
+    manifest = json.loads((result / "manifest.json").read_bytes())
+    digest_files(result, manifest, ["backend.json"])
+    report = json.loads((result / "backend.json").read_bytes())
+    requested = os.getenv("FC_BACKEND", "auto")
+    if report["requested"] != requested or set(report["stages"]) != {"boom", "NativePlatform"}:
+        raise RuntimeError("Missing or unexpected native backend selection")
+    for stage in report["stages"].values():
+        if requested == "auto":
+            if stage["backend"] not in ("hw", "fast") or (stage["backend"] == "fast" and not stage.get("fallback")):
+                raise RuntimeError("Unreported fallback on the native path")
+        elif stage["backend"] != requested:
+            raise RuntimeError("Unexpected fallback on the native path")
+        if stage["backend"] == "hw" and stage.get("proof") not in manifest["lean"]:
+            raise RuntimeError("Missing HW equivalence proof on the native path")
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=3)
@@ -177,12 +200,18 @@ def compare(args, archive):
     phases = {k: [] for k in times}
     usage = {k: [] for k in times}
     digests = set()
+    backend = None
     for run in range(args.runs):
         # Keep the two cold builds adjacent, alternating first position.
         order = ["scala", "native"] if run % 2 else ["native", "scala"]
         for mode in order + (["reuse"] if archive else []):
             with tempfile.TemporaryDirectory(dir=args.out.parent.absolute()) as tmp:
                 wall, digest, measurements, resources = sample(Path(tmp), mode, archive)
+                if archive and mode != "scala":
+                    observed = backend_report(Path(tmp) / "result")
+                    if backend is not None and observed != backend:
+                        raise RuntimeError("Native backend decisions changed between runs")
+                    backend = observed
                 phases[mode].append(measurements)
                 usage[mode].append(resources)
                 times[mode].append(wall)
@@ -201,10 +230,11 @@ def compare(args, archive):
                           for phase in samples[0]} for k, samples in phases.items()}}
         if archive:
             report.update(
+                backend=backend,
                 generator_sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
                 spec=str(SPEC.relative_to(ROOT)),
                 scope=("Native includes source extraction, fc compile-generator and fc elaborate. "
-                       "Scala recompiles and elaborates the tile on the same native platform. "
+                       "Scala recompiles and elaborates the tile with fast FIRRTL on the same native platform. "
                        "Reuse runs fc elaborate against the first archive separately after each pair. "
                        "All include linked import, fresh platform and RTL Lean checks and publication. "
                        "Installed compilers excluded."),

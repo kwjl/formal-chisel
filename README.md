@@ -195,38 +195,55 @@ the negotiated contract. The [proof guide](formal/Fabric.md#direct-hardware-tran
 distinguishes functional proofs from comparisons with frozen manager
 and AXI bridge references.
 
+### FIRRTL-optional backend
+
+Use [`fc elaborate --backend hw`](cold/direct/NATIVE_HW.md) for supported
+unsigned datapaths, registers and hierarchies. The product comes from
+direct HW/Comb/Seq construction. A separate stock FIRRTL run feeds a
+Lean proof of output and next-state equality and arbitrary finite trace
+agreement. `hw-only` skips the reference and keeps standard product
+checks. `auto` records each native selection or fallback in
+`backend.json`. The default remains optimized in-memory FIRRTL.
+
+Run `make verify-native-hw` for the paired proofs on seven standalone
+BOOM and Rocket leaves and an overlapping-write example. This coverage
+does not extend to the full tile. [The comparison guide](cold/direct/NATIVE_HW.md)
+includes the two-state assumptions and unsupported constructs.
+
 ### Cold builds on 64 Large BOOM v4 harts
 
 After `cold/sail/setup.sh --lean`, run
 `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators`.
-The [three-pair comparison](benchmarks/generators-fair.json) uses
+The [three-pair comparison](benchmarks/generators-hw.json) uses
 the [same 64-hart spec](examples/products/boom64.yaml). Both paths
 compile their generators afresh. Scala Chisel generates the reference
 CPU tile. Both paths share the native fabric, direct CIRCT lowering,
 linked SystemVerilog import and 67 freshly checked Lean 4.29 sources.
 The separate Sail suite, simulation and tool installation are outside
 the timers. The operating system file cache stays warm. All nine
-verified products matched.
+verified products matched. Automatic selection recorded FIRRTL fallback
+for both BoomTile and NativePlatform. These timings measure the complete
+JVM-free build with optimized FIRRTL and the smaller Lean imports.
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 12.534 | 39.416 | 11.965 | 3.145× |
-| CPU seconds | 84.29 | 189.93 | 82.48 | 2.253× |
-| Mean busy cores | 6.73 | 4.80 | 6.90 | — |
-| Peak RSS in GiB | 3.062 | 3.776 | 3.116 | 1.233× |
+| Wall seconds | 11.980 | 38.460 | 11.339 | 3.210× |
+| CPU seconds | 81.49 | 182.82 | 79.52 | 2.243× |
+| Mean busy cores | 6.80 | 4.75 | 7.03 | — |
+| Peak RSS in GiB | 2.659 | 3.811 | 2.690 | 1.433× |
 
 The verified build misses the 100× wall and 10× CPU and memory targets.
 Peak RSS sums the sampled process group and may count shared pages more
-than once. The median native archive compilation took 0.187 s.
+than once. The median native archive compilation took 0.174 s.
 Reuse still elaborates, lowers, links and verifies a new product.
 See [timing and memory accounting](cold/chipyard/GENERATORS.md#verified-generation-and-archive-reuse).
 
-The [interleaved native comparison](benchmarks/native-revision-fair.json)
-measured 12.018 s at `b5534c7` and 12.041 s with
-[tuned Lean 4.29 modules](cold/chipyard/GENERATORS.md#lean-elaboration-and-imports).
+The [interleaved native comparison](benchmarks/native-revision-hw.json)
+measured 12.723 s at `02a0a68` and 12.119 s with
+[smaller Lean imports](cold/chipyard/GENERATORS.md#smaller-lean-imports-with-automatic-backend-selection).
 Across two builds per revision with identical hardware and generator
-archives, wall time rose 0.2%, CPU time fell 4.3% and peak RSS fell
-6.6%. The default build retains Lean 4.19 compatibility.
+archives, wall time changed by -4.7%, CPU time by -3.2% and peak
+RSS by -12.5%. The default retains Lean 4.19 compatibility.
 
 ## Chipyard CPUs and integrated systems
 

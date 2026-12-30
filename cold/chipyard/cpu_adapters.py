@@ -426,7 +426,8 @@ def materialize(product, out, lower, contents):
         if desc["kind"] == "module":
             directory = product.assets / src.stem
             directory.mkdir()
-            lower(product.assets, src, directory, product.parameters.get(family, {}))
+            lower(product.assets, src, directory, product.parameters.get(family, {}),
+                  product.backend, "adapter_" + family, desc["top"])
             dest.write_text(contents(directory))
         else:
             if desc["kind"] == "cva6":

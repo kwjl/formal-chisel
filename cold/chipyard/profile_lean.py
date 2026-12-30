@@ -58,6 +58,7 @@ def main():
         log.mkdir()
         env = worker_environment(tmp, scala=False)
         env.update(LEAN=str(Path(__file__).resolve()), FC_PROFILE_DIRECTORY=str(log),
+                   FC_BACKEND=ref.get("backend", {}).get("requested", "fast"),
                    FC_PROFILE_COMPILER=str(compiler), FC_LEAN_MODULES=str(int(modern)),
                    FC_LEAN_JOBS=str(resources["lean_module_workers"]))
         if resources["lean_num_threads"] is None:
@@ -68,6 +69,8 @@ def main():
                         env=env, cwd=ROOT)
         if (tmp / "forbidden").exists() or system_digest(result) != ref["sha256"]:
             raise RuntimeError("Forbidden tool or changed product in Lean profile")
+        if "backend" in ref and json.loads((result / "backend.json").read_bytes()) != ref["backend"]:
+            raise RuntimeError("Native backend decisions changed in Lean profile")
         proofs = json.loads((result / "manifest.json").read_bytes())["lean"]
         rows = collect(proofs, [json.loads(p.read_bytes()) for p in log.glob("*.json")])
     report = {

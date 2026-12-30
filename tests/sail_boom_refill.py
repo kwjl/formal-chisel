@@ -5,15 +5,19 @@ import re
 
 def product_source(path):
     """Undo only the generated module header for Sail's legacy import graph."""
-    from build import module_source
+    from build import MODULE_HEADER, module_source
 
     src = path.read_text()
     if not src.startswith("module\n"):
         return src
-    match = re.match(r"module\n((?:public import [\w.]+\n)+)", src)
+    # Also support the previous Lean 4.29 products with implicit Init.
+    # Match an exact prefix so no unrecognized imports disappear on replay.
+    compact = src.startswith(MODULE_HEADER)
+    prefix = MODULE_HEADER if compact else "module\n"
+    match = re.match(r"((?:public import [\w.]+\n)+)", src[len(prefix):])
     if match:
         imports = match[1].replace("public import ", "import ")
-        header = module_source(imports)
+        header = module_source(imports, compact=compact)
         if src.startswith(header):
             return imports + src[len(header):]
     raise ValueError(f"unexpected generated Lean module header in {path}")

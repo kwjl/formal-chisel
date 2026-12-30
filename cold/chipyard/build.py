@@ -67,7 +67,24 @@ def module_mode():
     return value == "1"
 
 
-def module_source(code):
+# In module mode importing all of Init also loads unrelated libraries, e.g.
+# GrindInstances, into every parallel worker. All of the product modules
+# already import the BitVec/SAT library directly or through another proof.
+# Keep the remaining tactic, arithmetic and list imports explicit and local.
+MODULE_HEADER = """module
+prelude
+import Init.TacticsExtra
+import Init.ByCases
+import Init.PropLemmas
+import Init.Data.List.Range
+import Init.Data.List.Nat.Range
+import Init.Data.List.Count
+import Init.Data.List.Pairwise
+import Init.Data.Nat.Dvd
+"""
+
+
+def module_source(code, *, compact=True):
     """Expose generated definitions for unfolding without importing private proof data."""
     header = re.match(r"(?:import [\w.]+(?:\n|$))+", code)
     if not header:
@@ -75,7 +92,7 @@ def module_source(code):
     imports = "".join("public " + line + "\n" for line in header[0].splitlines())
     # The shared templates also target 4.19. Only the unused-simp-argument
     # lint differs between these releases. Tactic and kernel errors are fatal.
-    return ("module\n" + imports + "@[expose] public section\n"
+    return ((MODULE_HEADER if compact else "module\n") + imports + "@[expose] public section\n"
             "set_option linter.unusedSimpArgs false\n" + code[header.end():])
 
 
