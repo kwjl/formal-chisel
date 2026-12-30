@@ -14,7 +14,10 @@ proof](#register-instruction-refinement) connects decoder and execution
 logic from the mixed SoC to generated Sail actions for 28 RV64I
 ALU operations, with the Zicbop dispatch exception detailed below.
 The [retirement proof](#retirement-histories) composes the translated
-pipeline observations with Sail for this subset.
+pipeline observations with Sail for this subset. The
+[clock replay](#checking-the-whole-tile-observations) derives retirement
+from sampled control pins on 1,451 real tile clocks and proves a
+conditional Sail result at every retirement boundary in the six runs.
 
 ## Reproduce the checks
 
@@ -417,6 +420,32 @@ quiescent integer boundary. The remaining work includes deriving the
 rules from unrestricted tile clocks, proving physical access permissions,
 handling other instructions and faults, and modeling concurrent harts.
 
+## Checking the whole-tile observations
+
+[Clock replay](../cold/sail/ClockReplay.md) uses raw post-reset clocks
+from Icarus, including bubbles and cycles with no retirement. The mixed
+product supplies the translated logic for BOOM ROB readiness, Rocket WB
+and the retirement counter. Lean checks each mask against the observed
+outputs and follows BOOM busy updates across adjacent edges. Dispatch,
+writeback, memory owner and store timing checks reconstruct the events
+without consulting the ISA result. The generated `*_clocks` proofs cover
+each prefix, including a cut between two active BOOM lanes. They derive
+load data and the post-store byte map under a flat RAM routing condition.
+
+The symbolic results behind the schedule rules have different scopes.
+
+| RTL boundary | Result | Remaining input |
+| --- | --- | --- |
+| [BOOM ROB and integer ports](../cold/sail/WindowRTL.md) | All 96 busy equations, surviving ALU completions and tracked job readiness at commit | Index lifetime and association with the pending instruction |
+| [BOOM LSU and DCache](../cold/sail/QueueRTL.md) | Success provenance for all 24 LDQ entries, response wiring, conflict detection and sticky failure through reuse | Valid lifetime, forwarding selection, response freshness and later squash |
+| [Rocket pipeline and DCache arbiter](../cold/sail/PipeRTL.md) | Owner routing, retry, WB effects and scoreboard hazards after reset | Upstream control, matched WB instruction and hit data |
+
+These proofs and simulations leave a gap between reachable whole-core
+states and the local schedule hypotheses. For example, the LSU projection
+cannot distinguish two response tags differing only in bit 5. A lifetime
+invariant must exclude an old response after reassignment. The alias
+result alone does not demonstrate a failing execution.
+
 ## Proof chain and assumptions
 
 1. The [generic translator](../cold/direct/README.md#translating-circt-modules-to-lean) imports SystemVerilog
@@ -499,7 +528,12 @@ handling other instructions and faults, and modeling concurrent harts.
    with Rocket restricted to lane 0. The [checks](../cold/sail/PacketChecks.lean)
    exercise sparse rank wrap and reject bad orders. The proof does not
    establish lane independence or ordering for the complete physical ROB.
-9. Project Lean 4.19 checks the published product and standalone traces.
+9. [ScalarExecution](../cold/sail/ScalarExecution.lean) separately proves
+   the successful execution and matching bytes for every checked prefix.
+   The initial data memory is seeded at the tracked words. At each memory
+   operation the platform must forward plain physical RAM effects through
+   the generated virtual address function. See [the routing contract](../cold/sail/ClockReplay.md#from-memory-observations-to-bytes).
+10. Project Lean 4.19 checks the published product and standalone traces.
    [The isolated model build](../cold/sail/setup.sh) recompiles shared
    sources under Lean 4.29. No compiled module crosses toolchains. Native
    Sail 0.17.1 and the generated RV64D library are independently pinned.
@@ -507,7 +541,8 @@ handling other instructions and faults, and modeling concurrent harts.
 
 The trusted boundary includes CIRCT import and translation, ordinary
 two-state RTL semantics, the observation taps, trace decoding, simulator,
-model generation and the Lean toolchains. The full dispatcher's printed axiom set includes
+model generation and the Lean toolchains. Raw log replay uses
+`native_decide` and trusts Lean's native compiler. The full dispatcher's printed axiom set includes
 external platform and floating-point declarations, even for these integer
 programs. The instruction runner uses an immutable image and excludes
 asynchronous traps, instruction-side address translation and self-modifying

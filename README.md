@@ -96,7 +96,11 @@ for two-hart RTL handoffs.
 
 Run `make verify-sail` for the [BOOM and Rocket ISA checks](formal/Sail.md).
 One compiled generator produces the two simulation tiles and a mixed SoC.
-Lean checks six single-hart traces with 390 retirements. It uses the
+Lean [reconstructs 390 retirements](cold/sail/ClockReplay.md) from 1,451
+sampled clocks across six single-hart simulations. It checks BOOM ROB
+busy transitions and both retirement masks against translated RTL. At
+each retirement prefix, the proof derives the accessed bytes under an
+explicit flat RAM routing assumption. It uses the
 generated Sail decoder and execution functions for 28 distinct instruction
 words. Separately, the [register instruction proof](formal/Sail.md#register-instruction-refinement)
 covers arbitrary finite sequences of 28 RV64I register, immediate and
@@ -133,34 +137,36 @@ and AXI bridge references.
 ### Cold builds on 64 Large BOOM v4 harts
 
 Run `make bench-cold-matrix` for [three cold comparisons](cold/chipyard/GENERATORS.md#comparing-generation-and-verification).
-The [four-round report](benchmarks/cold-matrix-memory.json) measures
+The [four-round report](benchmarks/cold-matrix-clocks.json) measures
 16 fresh products. Each factor divides the Scala median by the JVM-free
 median. Targets are 100× wall time, 10× CPU time and 10× peak RSS.
 
 | Timed JVM-free path | Scala baseline | Speed | CPU efficiency | Peak RSS efficiency |
 | --- | --- | ---: | ---: | ---: |
-| JVM-free | Scala | 9.403× | 14.779× | 4.989× |
-| JVM-free + Lean | Scala + Lean | 2.752× | 1.871× | 1.056× |
-| JVM-free + Lean | Scala | 2.025× | 0.936× | 1.068× |
+| JVM-free | Scala | 9.424× | 15.196× | 4.706× |
+| JVM-free + Lean | Scala + Lean | 2.671× | 1.829× | 1.031× |
+| JVM-free + Lean | Scala | 1.937× | 0.884× | 1.009× |
 
-The verified native build took **15.012 s**, consumed
-**117.41 CPU seconds** and peaked at **3.561 GiB** summed RSS.
+The verified native build took **15.683 s**, consumed
+**123.98 CPU seconds** and peaked at **3.561 GiB** summed RSS.
 Only generation without Lean met the CPU target. The RTL digests
 matched across all 16 builds. The eight verified builds checked the
 same 67 Lean files. Both paths share the native fabric and direct CIRCT
 backend. Scala Chisel recompiles the CPU tile. The separate Sail suite,
 simulations and tool installation are outside these times.
-The [previous report](benchmarks/cold-matrix-speculation.json)
-measured 15.729 s for verified native builds. Timing differences
-between reports also reflect host load.
+The [previous report](benchmarks/cold-matrix-memory.json)
+measured 15.012 s for verified native builds. A separate
+[interleaved check](cold/chipyard/GENERATORS.md#matched-native-revision-check)
+measured 14.821 s before and 14.575 s after the proof changes. The
+ranges overlap, so a repeatable whole-build speedup remains unconfirmed.
 
 #### Compiled generator reuse
 
-[Three additional matched pairs](benchmarks/generators-memory.json)
-produced medians of **15.058 s** for cold JVM-free builds and **41.950 s**
+[Three additional matched pairs](benchmarks/generators-clocks.json)
+produced medians of **15.373 s** for cold JVM-free builds and **40.588 s**
 for Scala, with Lean on both paths. Reusing the first generator archive took
-**15.198 s**. All nine outputs matched the verified digest above.
-The archive skips generator compilation, which took 0.171 s in the median
+**15.059 s**. All nine outputs matched the verified digest above.
+The archive skips generator compilation, which took 0.175 s in the median
 cold build. Each product still requires fresh elaboration, CIRCT lowering,
 linking and verification. Run `FC_LEAN_JOBS=8 LEAN_NUM_THREADS=2 make bench-generators`
 to [repeat the comparison](cold/chipyard/GENERATORS.md#verified-generation-and-archive-reuse).

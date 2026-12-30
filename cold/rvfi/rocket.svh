@@ -4,7 +4,9 @@ assign retiring = {2'b0,tile_0.core.csr_io_retire};
 wire integer_write = tile_0.core.csr_io_retire && tile_0.core.wb_ctrl_wxd &&
                      tile_0.core.wb_reg_raw_inst[11:7] != 0;
 reg [63:0] store_s2;
+`include "pins.svh"
 always @(posedge clock) begin
+  if (!reset && pins != 0) sample_pins();
   store_s2 <= tile_0.core.io_dmem_s1_data_data;
   if (!reset) begin
     if ((^retiring) === 1'bx) $fatal(1,"unknown Rocket architectural valid");

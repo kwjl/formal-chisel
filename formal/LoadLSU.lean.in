@@ -49,7 +49,7 @@ theorem match_inputs (addr older live dataValid : Mask) (tail : Index)
 
 theorem integer_output (v : Bit) (d : BitVec 64) : integerPinsHW v d = (v,d) := by rfl
 
-def priorityHW (m : Mask) (tail : Index) := (priorityStep m tail 0 0).2.2
+noncomputable def priorityHW (m : Mask) (tail : Index) := (priorityStep m tail 0 0).2.2
 
 -- Both current outputs are the registered values. Neither old value
 -- influences the next priority result, including the no-match case.
@@ -91,9 +91,9 @@ structure Search where
 
 def matchesAddr (x : Search) := x.addr &&& x.older &&& x.live
 def eligible (x : Search) := matchesAddr x &&& x.dataValid &&& x.coverage
-def slot (x : Search) := (priorityHW (eligible x) x.tail).2
+noncomputable def slot (x : Search) := (priorityHW (eligible x) x.tail).2
 
-def forward (x : Search) :=
+noncomputable def forward (x : Search) :=
   let a := priorityHW (matchesAddr x) x.tail
   let b := priorityHW (eligible x) x.tail
   enableHW a.1 a.2 b.1 b.2 x.active x.kill
@@ -138,7 +138,7 @@ def expand (s : Store) : BitVec 64 :=
 
 -- The physical arrays have 32 entries including eight copies of slot zero.
 -- The selection theorem quantifies every index, including those padding slots.
-def storeWord (stores : Index → Store) (k : Index) :=
+noncomputable def storeWord (stores : Index → Store) (k : Index) :=
   storeWordHW k
     (stores 0).data (stores 1).data (stores 2).data (stores 3).data (stores 4).data (stores 5).data
     (stores 6).data (stores 7).data (stores 8).data (stores 9).data (stores 10).data (stores 11).data
@@ -269,7 +269,7 @@ theorem store_selection (stores : Index → Store) (k : Index) :
   dsimp only [expand]
   bv_decide (config := {timeout := 45}) -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
-def execute (i : Inputs) (f : Bit) (s : Store) :=
+noncomputable def execute (i : Inputs) (f : Bit) (s : Store) :=
   let a := i.fast
   let b := i.slow
   executeHW a.valid a.data a.usesLoad a.usesStore b.valid b.data b.usesLoad b.usesStore
@@ -295,7 +295,7 @@ theorem writeback (i : Inputs) (f : Bit) (s : Store) :
   generalize expand s = data
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
-def result (i : Inputs) (x : Search) :=
+noncomputable def result (i : Inputs) (x : Search) :=
   execute i (forward x) (x.stores (slot x))
 
 -- Covers both result ports including simultaneous valid DCache inputs.

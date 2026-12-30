@@ -20,7 +20,7 @@ def ways (r : Start) (s : Sample) :=
 def ram (r : Start) (s : Sample) (m : Memory) (w0 : Writes) :=
   mux (ways r s) (fun k => if r.enable = 1 then tick m w0 k r.row else s.disabled k)
 
-def response (i : Control) (g : Gate) (s : Sample) (m : Memory) (w0 w1 w2 : Writes) :=
+noncomputable def response (i : Control) (g : Gate) (s : Sample) (m : Memory) (w0 w1 w2 : Writes) :=
   let r := launch i
   port r g (forwarded r.q w0 w1 w2 (ram r s m w0))
 
@@ -85,13 +85,13 @@ set_option maxRecDepth 4096
 
 -- The metadata read port provides ready to the input arbiters. Its ready
 -- wire does not depend on the address or read request fed back by them.
-def control (e : Private.Event) (old : Private.Row) (i : Control) : Control :=
+noncomputable def control (e : Private.Event) (old : Private.Row) (i : Control) : Control :=
   {i with ready := (Private.port e 0 old).2.2.2.1}
 
-def readPort (e : Private.Event) (old : Private.Row) (r : Start) :=
+noncomputable def readPort (e : Private.Event) (old : Private.Row) (r : Start) :=
   Private.port {e with rd := r.metaRead, ridx := r.idx} (r.q.addr.setWidth 32) old
 
-def sample (e : Private.Event) (old : Private.Row) (s : Sample) (r : Start) : Sample :=
+noncomputable def sample (e : Private.Event) (old : Private.Row) (s : Sample) (r : Start) : Sample :=
   let v := readPort e old r
   {s with tag := if v.2.2.2.2.1 = 1 ∧ v.2.2.2.2.2.1 = r.q.addr.extractLsb' 6 6
     then v.2.2.2.2.2.2 else s.tag}
@@ -102,7 +102,7 @@ def gate (g : Gate) (s : Sample) (blocked : BitVec 1) (r : Start) : Gate :=
     r.send g.nack g.victim).1}
 
 -- The fallback tag, caller's ready and caller's hit have no authority.
-def response (e : Private.Event) (old : Private.Row) (i : Control) (g : Gate)
+noncomputable def response (e : Private.Event) (old : Private.Row) (i : Control) (g : Gate)
     (s : Sample) (blocked : BitVec 1) (m : Memory) (w0 w1 w2 : Writes) :=
   let r := launch (control e old i)
   let z := sample e old s r

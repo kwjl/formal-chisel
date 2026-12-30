@@ -24,10 +24,10 @@ structure Fast where
 namespace Fast
 variable (f : Fast)
 def ws := f.events.map Prod.snd
-def addr := (launch (TagLoad.control f.e f.initial f.i)).q.addr.setWidth 32
-def old := f.events.foldl (fun row evt => Private.update evt.1 f.addr row) f.initial
-def r := launch (TagLoad.control f.e f.old f.i)
-def out := TagLoad.response f.e f.old f.i f.g f.s f.blocked (f.ws.foldl tick f.m) f.w0 f.w1 f.w2
+noncomputable def addr := (launch (TagLoad.control f.e f.initial f.i)).q.addr.setWidth 32
+noncomputable def old := f.events.foldl (fun row evt => Private.update evt.1 f.addr row) f.initial
+noncomputable def r := launch (TagLoad.control f.e f.old f.i)
+noncomputable def out := TagLoad.response f.e f.old f.i f.g f.s f.blocked (f.ws.foldl tick f.m) f.w0 f.w1 f.w2
 
 def hit (value : BitVec 64) :=
   f.out.1 = 1 ∧ value = f.out.2.2 ∧
@@ -82,7 +82,7 @@ theorem delayed (z : DeviceTrace) (s : Stream) (t : Nat)
 
 -- Feed both response buses into the extracted LSU mux. Neither response
 -- valid bit nor the chosen writeback data can be supplied by the caller.
-def pins (i : LoadLSU.Inputs) (f : Fast) (z : DeviceTrace) (s : Stream) (t : Nat) :=
+noncomputable def pins (i : LoadLSU.Inputs) (f : Fast) (z : DeviceTrace) (s : Stream) (t : Nat) :=
   let y := (z.connect s).result t
   {i with fast := {i.fast with valid := f.out.1, data := f.out.2.2},
           slow := {i.slow with valid := y.valid, data := y.data}}

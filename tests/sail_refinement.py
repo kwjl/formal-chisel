@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -153,10 +154,13 @@ def main():
     reject_bad_stage(PRODUCT)
     from sail_boom_views import boom_views
     from sail_mem_hw import mem_views
+    from sail_pipe_rtl import pipe_views
+    from sail_queue_rtl import queue_views
     from sail_reach import reach_views
     from sail_recovery import recovery_views
     from sail_retirement import retirement_views
     from sail_rocket_operands import operand_views
+    from sail_window_rtl import window_views
 
     retire = OUT / "RetireViews.lean"
     retirement_views(PRODUCT, retire)
@@ -168,6 +172,9 @@ def main():
     operand_views(PRODUCT, rocket_inputs)
     boom_views(PRODUCT, OUT)
     mem_views(PRODUCT, OUT / "MemHWViews.lean")
+    window_views(PRODUCT, OUT / "WindowRTLViews.lean")
+    queue_views(PRODUCT, OUT / "QueueRTLViews.lean")
+    pipe_views(PRODUCT, OUT / "PipeRTLViews.lean")
     recovery_views(PRODUCT, recovery)
     reach_views(PRODUCT, reach)
     # Each standalone certificate scopes its own options. The additional
@@ -193,6 +200,11 @@ def main():
         "import MemoryWitness",
         "import MixedSchedule",
         "import MixedWitness",
+        "import WindowRTLWitness",
+        "import QueueRTLTrace",
+        "import PipeRTLHazard",
+        "import ScalarExecution",
+        "import ClockGuards",
         "open SailBridge.Sequence",
         "set_option maxRecDepth 8192",
         "set_option maxHeartbeats 4000000",
@@ -251,10 +263,46 @@ def main():
                     "  (by decide) (by decide) (pure_ready (by decide) _ _)",
                 ]
             )
+            # Transport only. ClockReplay parses and reconstructs all the
+            # signals in Lean, independently of the monitor's RVFI events.
+            raw = (observations / f"{name}.pins").read_text().removesuffix("\n")
+            if not re.fullmatch(r"[CDWLSBRM0-9 \n]+", raw):
+                raise ValueError(f"unexpected pin log character in {label}")
+            kind = "true" if core == "boom" else "false"
+            lines.extend([
+                f"def {label}_pins : String := {json.dumps(raw)}",
+                f"theorem {label}_replay : SailBridge.ClockReplay.replay {kind} {label}_pins =",
+                f"  some {ns}.rtl := by native_decide",
+                f"theorem {label}_clocks : SailBridge.Memory.Scalar.Refines {kind} {label}_pins",
+                f"    {alu}.alu program{name} {ns}.sail :=",
+                f"  SailBridge.Memory.Scalar.certify {alu}_correct decoded{name} {label}_replay",
+                f"    {ns}.checked (by decide) (by decide)",
+            ])
             for lemma in ("load_value", "load_step", "store_step"):
                 lines.append(
                     f"def {label}_{lemma} := @SailBridge.{lemma} _ _ {ns}.checked"
                 )
+    # These are independent of the existing RVFI mutations. Test missing
+    # clocks, crossed queue owners and a prior-cycle Rocket store mismatch.
+    for label, old, new in (
+        ("BoomLoads", "C 25 ", "C 26 "),
+        ("BoomLoads", "L 0 8 ", "L 0 9 "),
+        ("BoomLoads", "S 0 6 ", "S 0 7 "),
+        ("RocketLoads", "M 2147483656 ", "M 2147483660 "),
+        ("RocketLoads", "R 65536 1049235 1 0 0 0 0 26 1", "R 65536 1049235 1 0 0 0 0 26 0"),
+    ):
+        kind = "true" if label.startswith("Boom") else "false"
+        lines.append(
+            f"example : SailBridge.ClockReplay.replay {kind} "
+            f"({label}_pins.replace {json.dumps(old)} {json.dumps(new)}) = none := by native_decide"
+        )
+    # Flip BOOM stall, bank 0 busy bit 0, or Rocket wb_reg_valid.
+    for label, field in (("BoomLoads", 10), ("BoomLoads", 13), ("RocketLoads", 6)):
+        kind = "true" if label.startswith("Boom") else "false"
+        lines.append(
+            f"example : SailBridge.ClockReplay.replay {kind} "
+            f"(SailBridge.ClockReplay.changePin {label}_pins {field}) = none := by native_decide"
+        )
     # Even when the two recorded traces are corrupted identically and
     # still pass Agreement, the independent semantics must reject them.
     for trace, index, fields in (
@@ -279,6 +327,94 @@ def main():
         if digest != manifest["sha256"][source.name]:
             raise ValueError(f"stale product input {source}")
     audit = [
+        "BoomLoads_clocks",
+        "BoomCold_clocks",
+        "BoomWrap_clocks",
+        "RocketLoads_clocks",
+        "RocketCold_clocks",
+        "RocketWrap_clocks",
+        "SailBridge.ClockReplay.scheduled",
+        "SailBridge.ClockReplay.wbReady",
+        "SailBridge.ClockReplay.nextBit",
+        "SailBridge.ClockReplay.checkedBank",
+        "SailBridge.ClockReplay.consume_live",
+        "SailBridge.ClockReplay.dispatched",
+        "SailBridge.ClockReplay.loadOwner",
+        "SailBridge.ClockReplay.storeOwner",
+        "SailBridge.ClockReplay.rocketLoad",
+        "SailBridge.ClockReplay.rocketStore",
+        "SailBridge.Memory.Scalar.fits",
+        "SailBridge.Memory.Scalar.write",
+        "SailBridge.Memory.Scalar.contents",
+        "SailBridge.Memory.Scalar.readN",
+        "SailBridge.Memory.Scalar.ram",
+        "SailBridge.Memory.Scalar.merged",
+        "SailBridge.Memory.Scalar.shifted",
+        "SailBridge.Memory.Scalar.initial",
+        "SailBridge.Memory.Scalar.load",
+        "SailBridge.Memory.Scalar.store",
+        "SailBridge.Memory.Scalar.address",
+        "SailBridge.Memory.Scalar.stage",
+        "SailBridge.Memory.Scalar.execute",
+        "SailBridge.Memory.Scalar.checked_prefix",
+        "SailBridge.Memory.Scalar.prefixes",
+        "SailBridge.Memory.Scalar.certify",
+        "SailBridge.WindowRTL.transition",
+        "SailBridge.WindowRTL.delivered",
+        "SailBridge.WindowRTL.integerFile",
+        "SailBridge.WindowRTL.causes",
+        "SailBridge.WindowRTL.cause",
+        "SailBridge.WindowRTL.start",
+        "SailBridge.WindowRTL.stable",
+        "SailBridge.WindowRTL.snoc",
+        "SailBridge.WindowRTL.tracks",
+        "SailBridge.WindowRTL.sampled",
+        "SailBridge.WindowRTL.sameEvent",
+        "SailBridge.WindowRTL.release",
+        "SailBridge.WindowRTL.retire",
+        "SailBridge.WindowRTL.refines",
+        "SailBridge.WindowRTL.Witness.path",
+        "SailBridge.WindowRTL.Witness.runOne",
+        "SailBridge.QueueRTL.cell_eq",
+        "SailBridge.QueueRTL.exactRow",
+        "SailBridge.QueueRTL.wired",
+        "SailBridge.QueueRTL.crossedTag",
+        "SailBridge.QueueRTL.searched",
+        "SailBridge.QueueRTL.receive",
+        "SailBridge.QueueRTL.forward",
+        "SailBridge.QueueRTL.priority",
+        "SailBridge.QueueRTL.alarmed",
+        "SailBridge.QueueRTL.unfolded",
+        "SailBridge.QueueRTL.success",
+        "SailBridge.QueueRTL.provenance",
+        "SailBridge.QueueRTL.detected",
+        "SailBridge.QueueRTL.sticky",
+        "SailBridge.QueueRTL.violation",
+        "SailBridge.QueueRTL.discard",
+        "SailBridge.QueueRTL.complete",
+        "SailBridge.QueueRTL.emit",
+        "SailBridge.QueueRTL.aliases",
+        "SailBridge.PipeRTL.launched",
+        "SailBridge.PipeRTL.moved",
+        "SailBridge.PipeRTL.returned",
+        "SailBridge.PipeRTL.rejected",
+        "SailBridge.PipeRTL.wrongOwner",
+        "SailBridge.PipeRTL.retryOnMiss",
+        "SailBridge.PipeRTL.hitLoad",
+        "SailBridge.PipeRTL.hitStore",
+        "SailBridge.PipeRTL.deliveryLoad",
+        "SailBridge.PipeRTL.deliveryStore",
+        "SailBridge.PipeRTL.resetScore",
+        "SailBridge.PipeRTL.linked",
+        "SailBridge.PipeRTL.blocks",
+        "SailBridge.PipeRTL.loadUse",
+        "SailBridge.PipeRTL.scoreboard",
+        "SailBridge.PipeRTL.interlock",
+        "SailBridge.PipeRTL.wakeWrites",
+        "SailBridge.PipeRTL.tracks",
+        "SailBridge.PipeRTL.protectedRead",
+        "SailBridge.PipeRTL.loadStep",
+        "SailBridge.PipeRTL.storeStep",
         "BoomLoads_refines",
         "RocketLoads_refines",
         "BoomLoads_load_value",
@@ -497,6 +633,23 @@ def main():
             SAIL / "Interleave.lean",
             SAIL / "MixedSchedule.lean",
             SAIL / "MixedWitness.lean",
+            SAIL / "ClockControl.lean",
+            SAIL / "ClockReplay.lean",
+            SAIL / "ClockGuards.lean",
+            SAIL / "ByteRAM.lean",
+            SAIL / "ByteMerge.lean",
+            SAIL / "ScalarExecution.lean",
+            OUT / "WindowRTLViews.lean",
+            SAIL / "WindowRTL.lean",
+            SAIL / "WindowRTLPath.lean",
+            SAIL / "WindowRTLWitness.lean",
+            OUT / "QueueRTLViews.lean",
+            SAIL / "QueueRTL.lean",
+            SAIL / "QueueRTLArb.lean",
+            SAIL / "QueueRTLTrace.lean",
+            OUT / "PipeRTLViews.lean",
+            SAIL / "PipeRTL.lean",
+            SAIL / "PipeRTLHazard.lean",
             SAIL / "Stuttering.lean",
             SAIL / "Lanes.lean",
             SAIL / "PacketLoop.lean",
@@ -511,7 +664,8 @@ def main():
         "checkpoint capture, speculative free list, dispatch reachability, issue arbitration, redirect recovery, "
         "operand provenance and physical register agreement, hardware mutation witnesses, "
         "guarded reorder schedules, aligned LD and SD paths, pending reads and stores, "
-        "mixed integer and memory schedules, Sail RAM effects, sparse retirement ranks, Sail decoding, sequence and loop refinement"
+        "whole-tile clock log replay, BOOM ROB and LSU transitions, Rocket scoreboard and load interlock, "
+        "mixed integer and memory schedules, scalar Sail RAM effects, sparse retirement ranks, Sail decoding, sequence and loop refinement"
     )
 
 

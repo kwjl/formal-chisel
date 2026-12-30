@@ -37,6 +37,8 @@ wire [63:0] st_data [0:23];
     written[`RF.io_write_ports_``N``_bits_addr] <= 1; \
   end
 
+// Physical zero can back a nonzero architectural register. Invalidate
+// every allocated integer tag so no new owner inherits the prior write.
 `define DISPATCH(N) \
   if (`ROB.io_enq_valids_``N) begin \
     allocated[`ROB.io_enq_uops_``N``_rob_idx] <= 1; \
@@ -44,7 +46,7 @@ wire [63:0] st_data [0:23];
     dispatch_insn[`ROB.io_enq_uops_``N``_rob_idx] <= tile_0.core.io_lsu_dis_uops_``N``_bits_debug_inst; \
     dispatch_ldq[`ROB.io_enq_uops_``N``_rob_idx] <= tile_0.core.io_lsu_dis_uops_``N``_bits_ldq_idx[4:0]; \
     dispatch_stq[`ROB.io_enq_uops_``N``_rob_idx] <= tile_0.core.io_lsu_dis_uops_``N``_bits_stq_idx[4:0]; \
-    if (`ROB.io_enq_uops_``N``_dst_rtype == 0 && `ROB.io_enq_uops_``N``_pdst != 0) \
+    if (`ROB.io_enq_uops_``N``_dst_rtype == 0) \
       written[`ROB.io_enq_uops_``N``_pdst] <= 0; \
   end
 
@@ -79,7 +81,9 @@ endtask
     commit(N,`ROB.io_commit_uops_``N``_pdst,`ROB.io_commit_uops_``N``_ldst, \
            `ROB.io_commit_uops_``N``_dst_rtype,`ROB.io_commit_uops_``N``_uses_ldq, \
            `ROB.io_commit_uops_``N``_uses_stq);
+`include "pins.svh"
 always @(posedge clock) begin
+  if (!reset && pins != 0) sample_pins();
   if (reset) begin
     allocated <= 0;
     written <= 0;

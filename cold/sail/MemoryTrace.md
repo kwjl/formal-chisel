@@ -112,3 +112,14 @@ matching initial file contents and a platform satisfying the RAM contract.
   proof excludes subword and misaligned accesses, AMOs, LR/SC, traps,
   interrupts, other ISA operations, self-modifying code and concurrent
   harts. Arbitrary finite stalling is allowed. Progress is separate.
+
+
+## Related results for the simulated tiles
+
+[Clock replay](ClockReplay.md) handles all four aligned scalar widths
+using [physical RAM](ByteRAM.lean), [byte updates](ByteMerge.lean) and
+[prefix execution](ScalarExecution.lean). The clock theorems specialize
+to the six simulations. The mixed schedule induction still uses LD and SD
+at the memory boundary. See the separate [BOOM queue](QueueRTL.md) and
+[Rocket pipeline](PipeRTL.md) results for the translated RTL rules and
+the assumptions needed to apply them.

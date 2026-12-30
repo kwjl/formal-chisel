@@ -51,6 +51,7 @@
         "top": "BoomNonBlockingDCache",
         "slice": true,
         "function": "pStepHW",
+        "proof_only": true,
         "inputs": {
           "prober.state": 4,
           "prober.req_param": 2,
@@ -130,6 +131,7 @@
         "top": "BoomNonBlockingDCache",
         "slice": true,
         "function": "wStepHW",
+        "proof_only": true,
         "inputs": {
           "wb.req_tag": 20,
           "wb.req_idx": 6,
@@ -231,6 +233,7 @@
         "top": "BoomNonBlockingDCache",
         "slice": true,
         "function": "cStepHW",
+        "proof_only": true,
         "inputs": {
           "beatsLeft": 8,
           "state_0": 1,
@@ -2250,6 +2253,7 @@
       {
         "top": "GrantHoldProbe",
         "function": "fileHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.io_req_0_valid": 1,
@@ -2281,6 +2285,7 @@
       {
         "top": "PrivateDCacheProbe",
         "function": "firstHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut._s1_valid_T_8": 1,
@@ -2308,6 +2313,7 @@
       {
         "top": "PrivateDCacheProbe",
         "function": "secondHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.s1_valid_REG": 1,
@@ -2336,6 +2342,7 @@
       {
         "top": "PrivateDCacheProbe",
         "function": "accessHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "dut.s2_valid_REG": 1,
@@ -2451,6 +2458,7 @@
       {
         "top": "L1MetadataArray",
         "function": "metaRAM",
+        "proof_only": true,
         "watchRow": true,
         "inputs": {
           "reset": 1,
@@ -2544,6 +2552,7 @@
       {
         "top": "BoomNonBlockingDCache",
         "function": "permissionReadHW",
+        "proof_only": true,
         "slice": true,
         "inputs": {
           "meta_0.io_read_ready": 1,
@@ -2685,6 +2694,7 @@
         "top": "TagLSU",
         "slice": true,
         "function": "executeHW",
+        "proof_only": true,
         "inputs": {
           "dut.io_dmem_resp_0_valid": 1,
           "dut.io_dmem_resp_0_bits_data": 64,
@@ -2845,6 +2855,7 @@
         "top": "TagLSU",
         "slice": true,
         "function": "storeWordHW",
+        "proof_only": true,
         "inputs": {
           "dut.logic_1.io_found_idx": 5,
           "dut.stq_data_0_bits": 64,
@@ -2903,6 +2914,7 @@
       {
         "top": "ForwardingAgeLogic",
         "function": "priorityStep",
+        "proof_only": true,
         "inputs": {
           "io_matches": 24,
           "io_youngest": 5
@@ -2927,6 +2939,7 @@
         "top": "PrivateDCacheProbe",
         "slice": true,
         "function": "launchHW",
+        "proof_only": true,
         "inputs": {
           "dut.io_lsu_req_valid": 1,
           "dut.io_lsu_req_bits_0_valid": 1,
@@ -3050,6 +3063,7 @@
         "top": "PrivateDCacheProbe",
         "slice": true,
         "function": "drainHW",
+        "proof_only": true,
         "inputs": {
           "dut.mshrs.mshrs_{i}.state": 5,
           "dut.mshrs.mshrs_{i}.rpq.io_deq_valid": 1,
@@ -3144,6 +3158,7 @@
         "top": "PrivateDCacheProbe",
         "slice": true,
         "function": "deviceHW",
+        "proof_only": true,
         "inputs": {
           "dut.mshrs.mmios_0.state": 2,
           "dut.mshrs.mmios_0.req_addr": 40,
@@ -3187,6 +3202,7 @@
         "top": "PrivateDCacheProbe",
         "slice": true,
         "function": "queueHW",
+        "proof_only": true,
         "inputs": {
           "dut.mshrs.respq.reset": 1,
           "dut.mshrs.respq.enq_ptr_value": 2,

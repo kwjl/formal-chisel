@@ -120,7 +120,7 @@ def check(core, archive, output):
         )
         compile_monitor(folder, core)
         for name, words, count in workloads():
-            trace = simulate(folder, core, words, count)
+            trace = simulate(folder, core, words, count, pins=output / f"{name}.pins")
             program = output / f"{name}.hex"
             records = output / f"{name}.txt"
             program.write_text("\n".join(words) + "\n")

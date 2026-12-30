@@ -60,7 +60,7 @@ structure Start where
   idx : BitVec 6
   q : Request
 
-def launch (i : Control) :=
+noncomputable def launch (i : Control) :=
   let a := i.ordinary
   let b := i.retry
   let (u,v,s,k,en,r,m,t,x,z,sg,c,h) :=

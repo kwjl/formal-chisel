@@ -52,10 +52,10 @@ structure Event where
   ridx : BitVec 6
   cnt : BitVec 7
 
-def port (e : Event) (a : Address) (old : Row) :=
+noncomputable def port (e : Event) (a : Address) (old : Row) :=
   step e.m e.p old (index a) e.reset e.rd e.ridx e.cnt
 
-def update (e : Event) (a : Address) (old : Row) := (port e a old).2.2.2.2.2.2
+noncomputable def update (e : Event) (a : Address) (old : Row) := (port e a old).2.2.2.2.2.2
 
 def installs (a : Address) (w : Write) (k : BitVec 3) :=
   w.valid = 1 ∧ w.idx = index a ∧ selected w.way k ∧ w.coh ≠ 0 ∧ w.tag = tag a

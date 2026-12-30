@@ -27,7 +27,7 @@ theorem ram_ready (rst rv wv : BitVec 1) (ri wi row addr : BitVec 6)
 
 theorem reset_pins (rst : BitVec 1) : resetPinsHW rst = (rst,rst) := by rfl
 
-def tagPort (mv : BitVec 1) (mi : BitVec 6) (mw : BitVec 8) (mc : BitVec 2)
+noncomputable def tagPort (mv : BitVec 1) (mi : BitVec 6) (mw : BitVec 8) (mc : BitVec 2)
     (mt : BitVec 20) (pv : BitVec 1) (pi : BitVec 6) (pw : BitVec 8)
     (pc : BitVec 2) (pt : BitVec 20) (rst rd : BitVec 1) (idx row : BitVec 6)
     (other : BitVec 176) (cnt : BitVec 7) (addr : BitVec 6) (en mode : BitVec 1)
@@ -60,7 +60,7 @@ def lookupHW (r : BitVec 176) (addr : BitVec 40) (kind : BitVec 3)
 -- CIRCT indexes the ascending SV array in reverse packed order. The old
 -- read address and enable affect only the response, independently of the
 -- next state and handshakes. Quantify over them in the readback theorem.
-def metadataHW (mv : BitVec 1) (mi : BitVec 6) (mw : BitVec 8) (mc : BitVec 2)
+noncomputable def metadataHW (mv : BitVec 1) (mi : BitVec 6) (mw : BitVec 8) (mc : BitVec 2)
     (mt : BitVec 20) (pv : BitVec 1) (pi : BitVec 6) (pw : BitVec 8)
     (pc : BitVec 2) (pt : BitVec 20) (old : BitVec 176) (row : BitVec 6)
     (reset rd : BitVec 1) (idx : BitVec 6) (cnt : BitVec 7) :=
@@ -89,7 +89,7 @@ structure Write where
   coh : BitVec 2
   tag : BitVec 20
 
-def step (m p : Write) :=
+noncomputable def step (m p : Write) :=
   metadataHW m.valid m.idx m.way m.coh m.tag p.valid p.idx p.way p.coh p.tag
 
 def selected (mask : BitVec 8) (k : BitVec 3) : Bool := (mask >>> k).getLsbD 0

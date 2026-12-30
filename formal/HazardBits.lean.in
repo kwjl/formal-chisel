@@ -211,7 +211,7 @@ theorem suppress (d : Stage) (idx : SetId) (ready : BitVec 1) :
   bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 abbrev Bids := BitVec 1 × BitVec 1 × BitVec 1 × BitVec 1 × BitVec 1
-def file (req : BitVec 1) (addr : BitVec 40) (probe : BitVec 1) (slot : Lane) (sdq : BitVec 1)
+noncomputable def file (req : BitVec 1) (addr : BitVec 40) (probe : BitVec 1) (slot : Lane) (sdq : BitVec 1)
     (o : Lane → HOutputs) :=
   fileHW req addr probe slot sdq
     (o 0).valid (o 0).idx (o 0).ready (o 1).valid (o 1).idx (o 1).ready
@@ -274,13 +274,13 @@ structure Access where
   ld2 : BitVec 1
   cmd : BitVec 5
 
-def first (d : Access) :=
+noncomputable def first (d : Access) :=
   firstHW d.issue d.enabled d.reset d.replay d.wb d.probe d.miss
     d.mispredict d.mask d.ex0 d.ld0 d.fault0 d.st0 d.reissue d.prev
 
-def kind (d : Access) := (first d).2.1
+noncomputable def kind (d : Access) := (first d).2.1
 
-def gates (d : Access) (idx : SetId) (rdy : BitVec 1) :=
+noncomputable def gates (d : Access) (idx : SetId) (rdy : BitVec 1) :=
   let x := first d
   let y := secondHW x.1 x.2.1 x.2.2 d.kill d.mispredict1 d.mask1
     d.ex1 d.ld1 d.fault1 d.st1 d.addr idx rdy

@@ -20,7 +20,7 @@ structure Frame where
   cnt : BitVec 7
 
 def Frame.req (f : Frame) := launch f.stage f.prevIdx f.prevReady
-def Frame.bids (f : Frame) :=
+noncomputable def Frame.bids (f : Frame) :=
   file f.req.2.2 f.req.2.1 f.req.1 f.stage.alloc f.stage.sdq (fun j => hOut (f.x j) (f.d j))
 
 def Frame.writer (f : Frame) (j : Lane) : Write :=
@@ -93,7 +93,7 @@ structure Window (a : Address) (row old : Row) where
 
 variable {a : Address} {row old : Row} (w : Window a row old)
 def Window.initial := (w.frames 0).x
-def Window.after :=
+noncomputable def Window.after :=
   Private.update ((w.frames (w.n+1)).event (w.p (w.n+1)) (w.i (w.n+1))) a old
 
 private theorem prober (p : PState) (i : PInputs) (active : p.state ≠ 0) :
@@ -263,7 +263,7 @@ theorem revoke : Covered a 0 w.after := by
     rw [orig.1,w.addr,zero] at copies
     exact holds copies (.tick (no_install w) _ (conflict w _ (Nat.le_refl _)))
 
-def access (p : PState) (i : PInputs) (d : Access) :=
+noncomputable def access (p : PState) (i : PInputs) (d : Access) :=
   let o := pOut p i
   gates d o.io_meta_write_bits_idx o.io_req_ready
 

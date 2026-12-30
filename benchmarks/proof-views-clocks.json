@@ -1,0 +1,200 @@
+{
+  "scope": "Isolated sequential checks of six BOOM-64 modules, with fixed imports. Each root uses a fresh module directory. This excludes the import build, hardware generation and the separate Sail suite.",
+  "units": {
+    "cpu": "user and system seconds",
+    "wall": "elapsed seconds",
+    "rss": "maximum resident bytes of one process"
+  },
+  "base": "186fe02",
+  "order": [
+    "old",
+    "new",
+    "new",
+    "old"
+  ],
+  "toolchain": "Lean 4.19.0",
+  "options": [
+    "-DwarningAsError=true",
+    "-DElab.async=false",
+    "-Dcompiler.extract_closed=false"
+  ],
+  "LEAN_NUM_THREADS": 2,
+  "runs": [
+    {
+      "kind": "old",
+      "modules": {
+        "ProbeBase": {
+          "sha256": "ad53a3246053086aabdfd4e76fb96dcb659becc9ecb8e03805a2be01e4ef2696",
+          "wall": 1.724156333002611,
+          "cpu": 1.661886,
+          "rss": 350289920
+        },
+        "LoadLSU": {
+          "sha256": "5d26ed132e1404cadc75245b9a089722fc3dfafd96a0bbf537fe48618fc7bd40",
+          "wall": 2.779619000008097,
+          "cpu": 2.536747,
+          "rss": 443170816
+        },
+        "LoadMiss": {
+          "sha256": "69e8408f1b47d738797ffae1e02fcc881a0062afe896527bbfbce069a516ed74",
+          "wall": 3.2932230829901528,
+          "cpu": 3.065129,
+          "rss": 458784768
+        },
+        "Permission": {
+          "sha256": "ff26ad399d1e71320e256434ce1999e704601aa4bb906331c61c6a2a9e273724",
+          "wall": 3.679188082998735,
+          "cpu": 3.2063509999999997,
+          "rss": 383090688
+        },
+        "HazardBits": {
+          "sha256": "82d42cc28289e013f213c4438e682dc14719a277ee8abcbb5e4d7f0dba6c6e30",
+          "wall": 2.7432943749881815,
+          "cpu": 2.403865,
+          "rss": 373768192
+        },
+        "Load": {
+          "sha256": "1ffb972cd999a558ea98e53cc5c409f73d286943df4c4fc8cb9938cac6258e99",
+          "wall": 1.359350375001668,
+          "cpu": 1.277942,
+          "rss": 400162816
+        }
+      },
+      "wall": 15.578831248989445,
+      "cpu": 14.15192,
+      "rss": 458784768
+    },
+    {
+      "kind": "new",
+      "modules": {
+        "ProbeBase": {
+          "sha256": "1cc09591c94ec9d02ba696a66f33d996c0a15ed7cbb7018480094d704bcb6f2f",
+          "wall": 1.4877112920075888,
+          "cpu": 1.426745,
+          "rss": 356188160
+        },
+        "LoadLSU": {
+          "sha256": "7b439bc21e8adef9b869fa0b840a2709b1d47c0d1a3d6c4de5e12241c1adf895",
+          "wall": 2.583723709001788,
+          "cpu": 2.3552389999999996,
+          "rss": 441450496
+        },
+        "LoadMiss": {
+          "sha256": "6d37b9a6f20ada9157d2caef13ce45422f3b08525cd02a14b3425a15c1ce5d6d",
+          "wall": 3.006988207998802,
+          "cpu": 2.792593,
+          "rss": 460193792
+        },
+        "Permission": {
+          "sha256": "a8e527365d853dc625c95accc9c7a577eeb304ee35e39f4af84954f127660a92",
+          "wall": 3.4858004589914344,
+          "cpu": 3.023169,
+          "rss": 384122880
+        },
+        "HazardBits": {
+          "sha256": "4abc9c6d6fa77a80717124137c72d26c9337c50c9e68fcb662f2291653b1f05d",
+          "wall": 2.598204791007447,
+          "cpu": 2.271643,
+          "rss": 368164864
+        },
+        "Load": {
+          "sha256": "64d0a8af1d8407c58714f2ea0ed85b68c46d30261dc15f07a5633d2420a1a1b8",
+          "wall": 1.2657849579991307,
+          "cpu": 1.184914,
+          "rss": 398147584
+        }
+      },
+      "wall": 14.42821341700619,
+      "cpu": 13.054303,
+      "rss": 460193792
+    },
+    {
+      "kind": "new",
+      "modules": {
+        "ProbeBase": {
+          "sha256": "1cc09591c94ec9d02ba696a66f33d996c0a15ed7cbb7018480094d704bcb6f2f",
+          "wall": 1.4698156250087777,
+          "cpu": 1.4087,
+          "rss": 356876288
+        },
+        "LoadLSU": {
+          "sha256": "7b439bc21e8adef9b869fa0b840a2709b1d47c0d1a3d6c4de5e12241c1adf895",
+          "wall": 2.5599198750132928,
+          "cpu": 2.3341,
+          "rss": 439255040
+        },
+        "LoadMiss": {
+          "sha256": "6d37b9a6f20ada9157d2caef13ce45422f3b08525cd02a14b3425a15c1ce5d6d",
+          "wall": 2.981972790992586,
+          "cpu": 2.767088,
+          "rss": 455409664
+        },
+        "Permission": {
+          "sha256": "a8e527365d853dc625c95accc9c7a577eeb304ee35e39f4af84954f127660a92",
+          "wall": 3.4554855000023963,
+          "cpu": 2.981825,
+          "rss": 388055040
+        },
+        "HazardBits": {
+          "sha256": "4abc9c6d6fa77a80717124137c72d26c9337c50c9e68fcb662f2291653b1f05d",
+          "wall": 2.574765583005501,
+          "cpu": 2.240277,
+          "rss": 369295360
+        },
+        "Load": {
+          "sha256": "64d0a8af1d8407c58714f2ea0ed85b68c46d30261dc15f07a5633d2420a1a1b8",
+          "wall": 1.250812083002529,
+          "cpu": 1.173038,
+          "rss": 398327808
+        }
+      },
+      "wall": 14.292771457025083,
+      "cpu": 12.905028,
+      "rss": 455409664
+    },
+    {
+      "kind": "old",
+      "modules": {
+        "ProbeBase": {
+          "sha256": "ad53a3246053086aabdfd4e76fb96dcb659becc9ecb8e03805a2be01e4ef2696",
+          "wall": 1.68865895899944,
+          "cpu": 1.6329770000000001,
+          "rss": 358400000
+        },
+        "LoadLSU": {
+          "sha256": "5d26ed132e1404cadc75245b9a089722fc3dfafd96a0bbf537fe48618fc7bd40",
+          "wall": 2.740888250002172,
+          "cpu": 2.504406,
+          "rss": 440401920
+        },
+        "LoadMiss": {
+          "sha256": "69e8408f1b47d738797ffae1e02fcc881a0062afe896527bbfbce069a516ed74",
+          "wall": 3.251427582988981,
+          "cpu": 3.032616,
+          "rss": 456474624
+        },
+        "Permission": {
+          "sha256": "ff26ad399d1e71320e256434ce1999e704601aa4bb906331c61c6a2a9e273724",
+          "wall": 3.64593495799636,
+          "cpu": 3.180383,
+          "rss": 384581632
+        },
+        "HazardBits": {
+          "sha256": "82d42cc28289e013f213c4438e682dc14719a277ee8abcbb5e4d7f0dba6c6e30",
+          "wall": 2.7392825830029324,
+          "cpu": 2.4040579999999996,
+          "rss": 366854144
+        },
+        "Load": {
+          "sha256": "1ffb972cd999a558ea98e53cc5c409f73d286943df4c4fc8cb9938cac6258e99",
+          "wall": 1.3746159580041422,
+          "cpu": 1.2976320000000001,
+          "rss": 391086080
+        }
+      },
+      "wall": 15.440808290994028,
+      "cpu": 14.052071999999999,
+      "rss": 456474624
+    }
+  ]
+}

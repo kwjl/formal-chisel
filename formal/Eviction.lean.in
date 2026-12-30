@@ -33,12 +33,12 @@ def pins (s : State) (i : Inputs) :=
     io_data_req_ready := (read (requestAt s i)).1, io_data_resp := s.returning }
   resolve s.p s.w s.c { i.external with wi }
 
-def edge (s : State) (i : Inputs) : State :=
+noncomputable def edge (s : State) (i : Inputs) : State :=
   let d := pins s i
   ⟨pStep s.p d.pi,wStep s.w d.wi,cStep s.c d.ci,tick s.ram i.write,
     response s.ram i.write (requestAt s i) i.unused,s.reading⟩
 
-def run (s : State) (i : Nat → Inputs) : Nat → State
+noncomputable def run (s : State) (i : Nat → Inputs) : Nat → State
   | 0 => s
   | t+1 => edge (run s i t) (i t)
 
@@ -82,10 +82,10 @@ theorem release_data (s : State) (i : Nat → Inputs)
 -- One synchronous execution of the private RAM, writeback engine, probe
 -- controller and C arbiter. Count accepted C beats independently of the
 -- hardware counters, with no assumptions on the downstream ready signal.
-abbrev atPins (s : State) (i : Nat → Inputs) (n : Nat) := pins (run s i n) (i n)
-def count (s : State) (i : Nat → Inputs) :=
+noncomputable abbrev atPins (s : State) (i : Nat → Inputs) (n : Nat) := pins (run s i n) (i n)
+noncomputable def count (s : State) (i : Nat → Inputs) :=
   accepted (fun n => (run s i n).p) (fun n => (run s i n).c) (fun n => (atPins s i n).ci)
-def output (s : State) (i : Nat → Inputs) (n : Nat) :=
+noncomputable def output (s : State) (i : Nat → Inputs) (n : Nat) :=
   cOut (run s i n).c (atPins s i n).ci
 
 def Sent (s : State) (i : Nat → Inputs) (way : Way) (k n : Nat) :=
@@ -186,7 +186,7 @@ theorem dirty_response (s : State) (i : Nat → Inputs) (way : Way)
 -- At a successful dirty tag lookup, the state entering writeback is
 -- computed by the probe flops. Keep the other units at arbitrary legal
 -- values on entry. No old-way coverage or outgoing data is supplied.
-def afterLookup (p : PState) (pi next : PInputs) (row : Private.Row) (r w m : BitVec 8) :=
+noncomputable def afterLookup (p : PState) (pi next : PInputs) (row : Private.Row) (r w m : BitVec 8) :=
   pStep (pStep p (Private.sample p pi row r w m)) next
 
 theorem dirty_revoke (p : PState) (pi next : PInputs) (row old : Private.Row)

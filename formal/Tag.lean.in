@@ -95,7 +95,7 @@ structure Request where
   kind : BitVec 3
   addr : BitVec 40
 
-def read (i : Inputs) (p : POutputs) (ready : BitVec 1) : Request :=
+noncomputable def read (i : Inputs) (p : POutputs) (ready : BitVec 1) : Request :=
   let v := permissionReadHW ready i.replay i.repAddr p.io_meta_read_valid p.io_meta_read_bits_idx
     p.io_meta_read_bits_tag i.wb i.wbIdx i.wbTag i.wbData i.wbAddr i.miss i.missIdx i.missTag
     i.lsu i.addr i.resp i.data1 i.data2

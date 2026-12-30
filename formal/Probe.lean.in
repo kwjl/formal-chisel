@@ -59,7 +59,7 @@ structure POutputs where
   io_state_valid : BitVec 1
   io_state_bits : BitVec 40
 
-def pStep (s : PState) (i : PInputs) : PState :=
+noncomputable def pStep (s : PState) (i : PInputs) : PState :=
   let (v0, v1, v2, v3, v4, v5, v6) :=
     pStepHW
       s.state s.req_param s.req_size
@@ -135,7 +135,7 @@ structure WOutputs where
   io_lsu_release_valid : BitVec 1
   io_lsu_release_bits_address : BitVec 32
 
-def wStep (s : WState) (i : WInputs) : WState :=
+noncomputable def wStep (s : WState) (i : WInputs) : WState :=
   let (v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16) :=
     wStepHW
       s.req_tag s.req_idx s.req_source
@@ -231,7 +231,7 @@ structure COutputs where
   w_req_bits_voluntary : BitVec 1
   w_release_ready : BitVec 1
 
-def cStep (s : CState) (i : CInputs) : CState :=
+noncomputable def cStep (s : CState) (i : CInputs) : CState :=
   let (v0, v1, v2) :=
     cStepHW
       s.beatsLeft s.state_0 s.state_1
@@ -553,7 +553,7 @@ structure Block where
   w : WState
   c : CState
 
-def execute (init : Block) (d : Nat → Drives) : Nat → Block
+noncomputable def execute (init : Block) (d : Nat → Drives) : Nat → Block
   | 0 => init
   | t+1 =>
     let s := execute init d t

@@ -64,10 +64,10 @@ def compile_monitor(out, core):
     )
 
 
-def simulate(out, core, words, count):
+def simulate(out, core, words, count, *, pins=None):
     (out / "program.hex").write_text("\n".join(words) + "\n")
     result = subprocess.run(
-        ["vvp", "sim", f"+words={len(words)}", f"+count={count}"],
+        ["vvp", "sim", f"+words={len(words)}", f"+count={count}", *(["+pins"] if pins else [])],
         cwd=out,
         capture_output=True,
         text=True,
@@ -92,6 +92,8 @@ def simulate(out, core, words, count):
             or int(line.split()[1], 16) != i
         ):
             raise RuntimeError(f"invalid RVFI record {i}: {line}")
+    if pins:
+        pins.write_bytes((out / "pins.txt").read_bytes())
     return "\n".join(records) + "\n"
 
 

@@ -9,7 +9,8 @@ the trace check does not certify equivalence between these snapshots.
 For the full [hardware workflow and trace format](../../formal/Sail.md),
 run `make verify-sail`. Use `make verify-rvfi` for the executable model
 and standalone Lean certificates. The setup commands below are useful
-for independent model development.
+for independent model development. The [clock replay guide](ClockReplay.md)
+maps the raw BOOM and Rocket pins to the generated prefix theorems.
 
 ## Setup
 
@@ -247,8 +248,11 @@ model and the native proofs. It does not discharge them.
 [MixedSchedule](MixedSchedule.lean) composes the [integer window](Schedule.md)
 and Rocket recovery with [translated memory logic](MemHW.md) and
 [Sail byte effects](Memory.md). See the [mixed schedule guide](MemoryTrace.md)
-for the state relation, SD/LD witness and remaining restrictions. The six
-simulator recordings below retain their own `MemoryReady` contract.
+for the state relation, SD/LD witness and remaining restrictions. The
+[BOOM completion](WindowRTL.md), [queue](QueueRTL.md) and
+[Rocket control](PipeRTL.md) proofs derive individual guards of these
+schedules from linked RTL. [Clock replay](ClockReplay.md) separately
+uses the retirement logic at every clock in the six simulations.
 
 ### Sparse retirement and 64-bit order
 
@@ -297,15 +301,15 @@ architectural and link PCs using Sail register operations. The proof uses
 an immutable program image and a separate architectural data memory.
 It does not simulate instruction-side translation or self-modifying code.
 
-For data accesses, `MemoryReady` requires successful generated virtual
-reads returning the independently predicted bytes, successful writes of
-the source payload, and preservation of the integer registers, CSR
-profile and nextPC by these memory operations. These hypotheses remain
-open for the six full traces. `pure_ready` eliminates them on
-memory-free paths. The concrete starting state witnesses the CSR and
-register assumptions. Its platform memory starts empty. A concrete
-virtual memory refinement would need to supply the backing store, access
-permissions and address translation.
+The original `*_refines` results use `MemoryReady` to assume successful
+virtual memory operations with the predicted bytes and preserved register
+profile. `pure_ready` eliminates this requirement for memory-free paths.
+The additional `*_clocks` theorems derive the data and preserved state
+for every retirement prefix of all six runs. [ScalarExecution](ScalarExecution.lean)
+initializes the tracked physical words and requires successful ordinary
+RAM routing through the prefix, with zero `mstatus` at memory operations.
+The initial register profile alone cannot discharge this condition.
+See [the exact platform assumptions](ClockReplay.md#from-memory-observations-to-bytes).
 
 Full ISA coverage, precise exceptions, asynchronous events, pipelined
 RTL decode and operand selection, virtual translation, RVFI observation
@@ -331,7 +335,8 @@ terminal writes. Referencing the full generated dispatcher additionally
 brings in external floating-point and other model declarations, including
 branches unused by these integer programs. Core specializations also use
 the printed native `bv_decide` axioms of their ALU certificates. The
-word-specific decoder proofs and finite replay use kernel reduction.
+word-specific decoder proofs and architectural effect checks use kernel
+reduction. The pin parser and clock replay use `native_decide`.
 
 ## Composing a generated proof
 

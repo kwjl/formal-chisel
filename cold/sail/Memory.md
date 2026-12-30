@@ -83,3 +83,14 @@ of MMIO and absence of other platform side effects. The word proof
 covers ordinary aligned LD and SD. It does not establish subword or
 misaligned access, faults, atomics, concurrency, or the origin of a
 retired event in an arbitrary whole-tile pipeline.
+
+
+## Related results for the simulated tiles
+
+[Clock replay](ClockReplay.md) handles all four aligned scalar widths
+using [physical RAM](ByteRAM.lean), [byte updates](ByteMerge.lean) and
+[prefix execution](ScalarExecution.lean). The clock theorems specialize
+to the six simulations. The mixed schedule induction still uses LD and SD
+at the memory boundary. See the separate [BOOM queue](QueueRTL.md) and
+[Rocket pipeline](PipeRTL.md) results for the translated RTL rules and
+the assumptions needed to apply them.
