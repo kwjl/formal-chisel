@@ -282,8 +282,36 @@ endmodule
     return valid + good + full, (bad, changed, high, tag)
 
 
+def module_closure():
+    """The selection is conservative and Slang still reads the real children."""
+    child = """module Leaf(input [7:0] d, output [7:0] q);
+  assign q = d + 8'd1;
+endmodule
+"""
+    src = """module Root(input [7:0] d, output [7:0] q);
+  Mid stage(.d(d), .q(q));
+endmodule
+module Mid(input [7:0] d, output [7:0] q);
+  Leaf data(.d(d), .q(q));
+endmodule
+""" + REPLICAS + child
+    ports = ("Root", {"d": 8}, {"q": 8}, "outputHW")
+    normal = hw.extract(src, *ports)
+    assert hw.extract(src, *ports, module_closure=True) == normal
+    changed = src.replace("d + 8'd1", "d - 8'd1")
+    assert normal != hw.extract(changed, *ports, module_closure=True) == hw.extract(changed, *ports)
+    reject("cannot import", src.removesuffix(child), *ports, module_closure=True)
+    # A macro defined in an otherwise unused module must remain in scope.
+    macro = src.replace("assign y0", "`define DELTA 8'd3\n  assign y0").replace("8'd1", "`DELTA")
+    assert normal != hw.extract(macro, *ports, module_closure=True) == hw.extract(macro, *ports)
+    peer = [("peerHW", {"a0": 8, "b0": 8}, {"y0": 8}, "Rep")]
+    assert hw.extract(src, *ports, slice=True, views=peer, module_closure=True) == hw.extract(
+        src, *ports, slice=True, views=peer)
+
+
 def tests():
     shared_lowering()
+    module_closure()
     # Port order and the order of state elements are specified independently.
     ins = {"reset": 1, "en": 1, "d": 8}
     outs = {"sum": 8, "history": 8}
@@ -318,6 +346,7 @@ def tests():
              ("pairStep", pair[2], pair[3], "Pair", {"right.q": 8, "left.q": 8}, "plain")]
     joined = (EDGE + SPLIT + HIER, *edge[1:])
     grouped = hw.extract(*joined, state=state, transitions=group)
+    assert grouped == hw.extract(*joined, state=state, transitions=group, module_closure=True)
     assert grouped == (hw.extract(*edge, state=state)
                        + hw.extract(*split, state={"planes": 8}, watch_row=True)
                        + hw.extract(*pair, state=group[1][4]))

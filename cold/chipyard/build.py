@@ -107,6 +107,10 @@ def lean(out, filename, code, *, module=False, export=True):
     path = out / filename
     path.write_text(code)
     command = [lean, "-DwarningAsError=true"]
+    # Lean 4.19 can exhaust the worker stack adding the thousands of
+    # definitions in a two-edge BOOM replay. This only adjusts stack space.
+    if not modern and filename == "BoomTraceBoundary.lean":
+        command.extend(["-s", "131072"])
     if modern:
         # None of the circuit proofs recurse on generated records. Avoid
         # deriving structural sizes and their equation lemmas for those

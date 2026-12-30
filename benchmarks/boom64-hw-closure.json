@@ -1,0 +1,114 @@
+{
+  "scope": "47 cache sources, fresh process per trial. All 67 regenerated sources checked against the product after timing. Excludes Lean compilation and linked RTL import.",
+  "tile_sha256": "b94c9efff5c67bf968035207ce06ea648da0f266b44f39c5017440fbd060c0a9",
+  "medians": {
+    "whole": {
+      "wall_seconds": 3.081793249992188,
+      "cpu_seconds": 9.853655,
+      "peak_rss_bytes": 1579237376
+    },
+    "closure": {
+      "wall_seconds": 2.162918958987575,
+      "cpu_seconds": 6.622182,
+      "peak_rss_bytes": 957890560
+    }
+  },
+  "runs": [
+    {
+      "mode": "whole",
+      "wall_seconds": 3.054686916002538,
+      "cpu_seconds": 9.836558,
+      "peak_rss_bytes": 1578139648,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 2.162918958987575,
+      "cpu_seconds": 6.622182,
+      "peak_rss_bytes": 984875008,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 2.1445155830006115,
+      "cpu_seconds": 6.538886,
+      "peak_rss_bytes": 957890560,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    },
+    {
+      "mode": "whole",
+      "wall_seconds": 3.1692386249778792,
+      "cpu_seconds": 10.023523999999998,
+      "peak_rss_bytes": 1579237376,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    },
+    {
+      "mode": "whole",
+      "wall_seconds": 3.081793249992188,
+      "cpu_seconds": 9.853655,
+      "peak_rss_bytes": 1587970048,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 2.250609209004324,
+      "cpu_seconds": 6.643977,
+      "peak_rss_bytes": 947306496,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "BoomNonBlockingDCache",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67
+    }
+  ]
+}

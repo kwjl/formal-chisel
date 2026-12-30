@@ -575,7 +575,7 @@ inline mlir::ModuleOp construct(MLIRContext &ctx, StringRef data,
   if (!observations.empty())
     observe(lib, observations);
   if (!simulation)
-    propagateOutputs(order);
+    propagateOutputs(order, top);
   b.setInsertionPointToEnd(root->getBody());
   for (auto g : order) {
     SmallVector<hw::PortInfo> ports;

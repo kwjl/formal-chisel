@@ -230,6 +230,13 @@ def prove(native: Path, reference: Path, top: str, out: Path, lean):
             raise ValueError(f"Lean refuted unrestricted next-state equality for {len(cases)} "
                              f"BOOM fields. {dest} samples {src} while FIRRTL sets {value}. "
                              "Whole-tile trace equivalence remains unproved.")
+        if ("auto_trace_source_out_custom_rob_empty", 1) in map(tuple, expected["outputs"]):
+            from boom_trace import prove_boundary
+            prove_boundary(sig, hw, expected, firrtl, digests, out, lean)
+            raise ValueError("Lean refuted unrestricted BoomTile trace equivalence. "
+                             "With ptw.r_req_vstage1 initially high and no reset, "
+                             "ROB empty differs after two edges. "
+                             "See make verify-native-hw for the replay and invariant.")
     if sig == expected:
         code = _proof(top, sig, hw, firrtl, digests)
     elif (dict(sig, state=expected["state"]) == expected and

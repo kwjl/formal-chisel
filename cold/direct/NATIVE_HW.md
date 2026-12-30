@@ -160,8 +160,18 @@ generates FIRRTL or runs the paired backend qualification.
    clock and complementary enable terms permit a shared synchronous
    read/write port. [Graph simplifications](boom_fold.h) keep the union
    of all live read lanes, forward exact constant outputs and specialize
-   unreset flops with unconditional constant drivers. The last rule picks
-   the driven constant for the otherwise unspecified initial value.
+   unreset flops with unconditional constant drivers. Synthesis also
+   resolves an uninitialized word register whose data arms all select
+   either itself or the same literal. Every caller of a shared module
+   must agree. A single-bit register with one hold arm and a constant
+   high data arm follows the same rule. The compiler leaves single-bit
+   hold-or-zero logic alone since FIRRTL can retain its AND gate.
+   Unknown drivers, conflicting callers, reset, preserved signals,
+   observation taps and exhausted search budgets stop this optimization.
+   A directly disconnected caller input keeps the generic child interface.
+   This selects a legal initial value for an unspecified flop and
+   preserves that value at each edge. It does not preserve every possible
+   uninitialized simulation. The simulation profile skips the pass.
    `seq.firmem` is an operation of the Seq dialect. These designs exercise
    combinational reads and registered reads with a guarded address,
    separate read and write ports and synchronous writes. The inference
@@ -182,6 +192,7 @@ Both complete SV hierarchies now import as clocked transition graphs.
 [The paired test](../../tests/native_boom_layout.py) uses the same fresh
 64-hart event stream for both backends. It checks the clock, all 29
 data inputs, all 58 outputs and the proposed [state correspondence](#checking-full-tile-state-layouts).
+The two imports contain 57,433 native and 35,042 reference state fields.
 Lean checks ten field projections for differently packed RAMs. Six
 reference-only state variables have no consumers in the translated
 outputs or next states.
@@ -201,21 +212,74 @@ observers, using a common valuation across all banks. It proves equality
 of every output again after one edge. This bound matters because those
 registers depend on additional state on the following edge.
 
-**An unrestricted simulation using this state map is false.** For example,
-`lsu.dis_uops_0_bits_debug_tsrc` samples the three-bit native register
-`core.rename_stage.r_uop_debug_tsrc`. The reference assigns zero.
-The source has no reset and can either hold its old value or load zero.
-With an initial value of seven, the matched destination updates disagree.
-`BoomRegisterBoundary.lean` checks 12 such counterexamples and proves the
-corresponding conditional invariants for arbitrary sequences of hold
-decisions, given zero initialization. This condition does not follow
-from the reset port alone. This internal mismatch does not establish
-divergence of the architectural outputs.
+#### What changed at initialization
 
-For `hw` and `auto` the comparison therefore blocks publication. A proof
-of all traces needs a state relation justified at initialization and
-preserved across all remaining state updates. The paired tests and
-the 41 private properties do not supply that induction.
+Three dispatch lanes each sample four fields from rename. Their former
+source registers could hold an arbitrary initial value or load zero.
+The FIRRTL export had already selected zero. Native synthesis now makes
+the same choice. The paired check requires the twelve destinations to
+exist with the original widths, including both speculative-child fields,
+`debug_tsrc` and `rxq_idx`. Its [generated theorem](../chipyard/boom_equiv.py)
+`BoomRegisterBoundary.all_edges` checks both actual update expressions
+and all subsequent samples. The 33 bits may start arbitrarily, clear on
+the first edge and remain zero. The check rejects a missing destination,
+a nonconstant update or even a matching nonzero constant. The same
+compiler analysis resolves the unused initial choice for
+`lsu.hella_req_phys` to one.
+
+#### Unbounded and bounded checks
+
+The paired comparison uses the entire `BoomTile` hierarchy once for
+each backend. It compares a tile from the 64-hart build. This qualification
+is separate from verification of the connected system.
+
+| Generated Lean source in `build/native-hw` | Checked statement |
+| --- | --- |
+| `BoomRegisterBoundary.lean` | Both 33-bit banks agree at every edge |
+| `BoomClosedTrace.lean` | All finite prefixes and terminal state for a closed projection of the tile |
+| `BoomOutputs.lean` | All 58 outputs at edges 0 and 1 |
+| `BoomTileLink.lean` | All 21 TileLink outputs at edges 0, 1 and 2 |
+| `BoomTileLinkBCE.lean` | All 11 B, C and E outputs through edge 3 |
+| `BoomTraceBoundary.lean` | A concrete mismatch at edge 2, a matching replay and an invariant for the two stage-one flags |
+
+[Closed projections](../chipyard/closed_trace.py) follow consumers of
+every differently represented state field in **both** designs, including
+across feedback edges. No excluded state can influence a surviving
+result. Lean proves equality of the remaining transition and then uses
+induction over arbitrary input lists. The closed state contains 189
+reference fields. The 35 closed outputs are constant
+in this configuration. `BoomClosedTrace.json` lists all included and
+excluded outputs and the surviving state. [Bounded comparisons](../chipyard/bounded_trace.py)
+instead expand every next-state dependency to the requested depth. The
+only free values are at the initial state and the external pins. Each
+prefix uses one common initial valuation and one common input stream.
+
+#### An observable counterexample
+
+**The unrestricted whole-tile trace statement is false under this state
+map.** [The replay](../chipyard/boom_trace.py) sets twelve matching fields
+and a native-only page-table-walker flag, `ptw.r_req_vstage1`, to nonzero
+values. All other initial bits and every input, including reset, are zero.
+The reference starts at the named projection of this state, including the
+RAM projections. The first two observations agree. After two edges,
+`auto_trace_source_out_custom_rob_empty` is one on HW/Comb/Seq and zero
+on FIRRTL. This is an output difference under the proposed initial
+relation. No reset sequence reaching the witness has been established.
+
+The replay derives all intermediate values from the two imported graphs.
+It gives identical expressions a shared Lean definition and uses kernel
+reduction to check the observations. No external SAT result or intermediate
+state is supplied to Lean. Changing just the walker flag to zero makes
+this example agree. In a separate inductive proof the walker flag and
+`frontend.tlb.r_vstage1_en` stay zero if both start zero, for every value
+of their Boolean control signals. This excludes the witness under that
+initialization. It leaves the initial condition itself and the remaining
+state relation to justify before claiming a reset-reachable trace proof.
+
+The strict `hw` and `auto` comparisons still block publication. Run
+`make verify-native-hw` to reproduce the positive checks **and** the
+counterexample. A successful regression run confirms the expected
+boundary. It does not grant whole-tile equivalence.
 
 [The RAM and hierarchy regression](../../tests/native_boom_ram.py) requires
 byte equality between native files in the full tile and those under

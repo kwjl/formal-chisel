@@ -91,6 +91,9 @@ verify-native-private: hybrid-tools
 verify-native-hw: hybrid-tools
 	python3 tests/test_hw_equiv.py
 	python3 tests/test_state_layout.py
+	python3 tests/test_closed_trace.py
+	python3 tests/test_bounded_trace.py
+	python3 tests/test_boom_trace.py
 	python3 tests/test_boom_ops.py
 	python3 tests/native_hw.py --proofs build/native-hw
 	python3 tests/native_boom_ram.py --proofs build/native-hw

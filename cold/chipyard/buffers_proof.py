@@ -371,7 +371,8 @@ def corrupt_sources(tile):
     outputs = {"auto_out_a_bits_corrupt": 1, "auto_out_c_bits_corrupt": 1}
     fetch = {pin: bits for pin, (bits, _) in FETCH_CONSTANTS.items()}
     constants = ", ".join(f"{value}#{bits}" for bits, value in FETCH_CONSTANTS.values())
-    logic = extract(tile, "BoomNonBlockingDCache", inputs, outputs, "corruptHW", slice=True, views=[
+    logic = extract(tile, "BoomNonBlockingDCache", inputs, outputs, "corruptHW",
+                    slice=True, module_closure=True, views=[
         ("fetchConstantsHW", {}, fetch, "BoomFrontend"),
         ("returnSourceHW", {}, {RETURN_SOURCE: 1}, xbar_contract()["top"]),
     ])

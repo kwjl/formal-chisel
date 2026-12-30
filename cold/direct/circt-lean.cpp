@@ -66,6 +66,7 @@ struct Options {
   bool mlir = false;
   bool observe = false;
   bool slice = false;
+  bool moduleClosure = false;
   bool arrayRegisters = false;
   bool indexedArrays = false;
   bool watchRow = false;
@@ -91,6 +92,8 @@ struct Options {
         mlir = true;
       else if (key == "--slice")
         slice = true;
+      else if (key == "--module-closure")
+        moduleClosure = true;
       else if (key == "--topology")
         reference = next();
       else if (key == "--links") {
@@ -145,6 +148,9 @@ struct Options {
            "[--array-registers] [--indexed-arrays] [--outputs y:8] [--state q:8] Top leanName [file]");
     if (stateLayout && !signature)
       fail("--state-layout requires --signature");
+    if (moduleClosure && (mlir || linkBytes || !reference.empty() || signature ||
+                          !parameters.empty()))
+      fail("module closure only supports plain SystemVerilog proofs");
     if (!views.empty() && !slice)
       fail("additional views require --slice");
     if (!transitions.empty() && (!transition || slice || observe || signature || select ||
@@ -180,6 +186,7 @@ struct Options {
   }
 };
 
+#include "module_closure.h"
 #include "slice.h"
 #include "links.h"
 #include "topology.h"
@@ -982,6 +989,12 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
   // does not consume the operating system's command-line argument limit.
   StringRef contract;
   llvm::SourceMgr sources;
+  bool projected = false;
+  if (opt.moduleClosure)
+    if (auto subset = moduleClosure(buffer->getBuffer(), opt)) {
+      buffer = std::move(subset);
+      projected = true;
+    }
   if (opt.linkBytes) {
     if (opt.linkBytes >= buffer->getBufferSize())
       fail("truncated wiring input");
@@ -1036,10 +1049,10 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
       return Topology().emit(*mod, opt.top, opt.reference, opt.name);
     }
     PassManager pm(&ctx);
-    if (opt.signature) {
+    if (opt.signature || projected) {
       // Re-verifying a complete imported tile after every intermediate
-      // pass dominates large comparisons. Check both the initial Moore
-      // and final HW graphs, preserving the full semantic checks below.
+      // pass dominates large comparisons and cache projections. Check the
+      // imported Moore and final HW graphs, then verify each copied slice.
       if (failed(verify(*mod))) fail("invalid Moore import");
       pm.enableVerifier(false);
     }
@@ -1053,7 +1066,7 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
       populateLlhdToCorePipeline(pm, llhd);
     if (failed(pm.run(*mod)))
       fail("cannot lower SystemVerilog");
-    if (opt.signature && failed(verify(*mod)))
+    if ((opt.signature || projected) && failed(verify(*mod)))
       fail("invalid lowered hardware graph");
   }
   if (opt.slice) {

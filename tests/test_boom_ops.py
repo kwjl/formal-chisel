@@ -2,6 +2,7 @@
 
 import json
 import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -103,7 +104,97 @@ def twins(width=5, annotated=False, nested=False, invert=False):
             + children + module("Top", ports, body))
 
 
+def hold_pair(values, mode, width=5):
+    """Two instances of one enabled register. An unrelated live flop keeps
+    the clock and combinational path present even when both instances fold."""
+    def ref(name):
+        return b"\x01" + blob(name)
+
+    def literal(value):
+        return b"\x05" + word(width) + blob(str(value))
+
+    def drive(target, value):
+        return b"\x06" + target + value
+
+    def module(name, ports, body):
+        return b"\x01" + blob(name) + word(len(ports)) + b"".join(ports) + word(len(body)) + body
+
+    data = b"\x01" + word(width)
+    common = [blob("clock") + b"\0\3", blob("enable") + b"\0\1" + word(1),
+              blob("other") + b"\0\1" + word(1), blob("d") + b"\0" + data]
+    ports = common + [blob("q") + b"\1" + data]
+    reset = mode == "reset"
+    body = (bytes([3 if reset else 2]) + blob("state") + data + ref("clock"))
+    if reset:
+        body += ref("other") + literal(3)
+    load = ref("d") if mode != "feedback" else prim("xor", ref("state"), ref("d"))
+    if mode == "nested":
+        select = prim("mux", ref("enable"), load, ref("state"))
+        body += drive(ref("state"), prim("mux", ref("other"), ref("state"), select))
+    else:
+        body += b"\x08" + ref("enable") + word(1) + drive(ref("state"), load) + word(0)
+    if mode == "conflict":
+        body += b"\x08" + ref("other") + word(1) + drive(ref("state"), literal(19)) + word(0)
+    child = module("Hold", ports, body + drive(ref("q"), ref("state")))
+    ports = common + [blob(n) + b"\1" + data for n in ("left_q", "right_q", "z")]
+    body = b"\x02" + blob("live") + data + ref("clock")
+    body += drive(ref("live"), prim("not", ref("d"))) + drive(ref("z"), ref("live"))
+    for name, value in zip(("left", "right"), values, strict=True):
+        body += b"\x04" + blob(name) + blob("Hold")
+        pin = b"\x02" + ref(name)
+        for n in ("clock", "enable", "other"):
+            body += drive(pin + blob(n), ref(n))
+        source = literal(value) if value is not None else ref("d")
+        if mode in ("or", "and"):
+            source = prim(mode, source, prim("mux", ref("other"), source, source))
+        if mode == "disconnected":
+            body += b"\x07" + pin + blob("d")
+        else:
+            body += drive(pin + blob("d"), source)
+        body += drive(ref(name + "_q"), pin + blob("q"))
+    keep = [{"class": "firrtl.transforms.DontTouchAnnotation", "target": "~Top|Hold>state"}]
+    meta = blob(json.dumps(keep if mode == "preserve" else []))
+    return b"FCB1" + blob("Top") + meta + word(2) + child + module("Top", ports, body)
+
+
 class GraphTest(unittest.TestCase):
+    def test_hold_or_literal(self):
+        for values, mode, fold in (((17, 17), "hold", True), ((0, 0), "hold", True),
+                                   ((17, 17), "or", True), ((17, 17), "and", True),
+                                   ((17, 20), "hold", False), ((17, None), "hold", False),
+                                   ((17, 17), "reset", False), ((17, 17), "conflict", False),
+                                   ((17, 17), "feedback", False)):
+            with self.subTest(values=values, mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "hold"
+                compare(root, "Top", hold_pair(values, mode), sequential=True, backend="hw-graph")
+                proof = (root / "HWEquiv.lean").read_text()
+                for instance in ("left", "right"):
+                    self.assertEqual(f'["{instance}.state", 5]' in proof, not fold)
+
+    def test_protected_hold(self):
+        from native_hw import TOOLS
+
+        # Check preservation before reimport optimizations. The second
+        # circuit names Hold as the public entry, despite the spare wrapper.
+        for mode, top in (("preserve", "Top"), ("hold", "Hold"), ("disconnected", "Top")):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                source = Path(tmp) / "input.fcb"
+                source.write_bytes(hold_pair((17, 17), mode).replace(blob("Top"), blob(top), 1))
+                subprocess.run([TOOLS / "direct", source, "hw-graph"], cwd=tmp,
+                               capture_output=True, check=True)
+                self.assertIn("state <=", (Path(tmp) / "Hold.sv").read_text())
+
+    def test_boolean_hold(self):
+        # The LSU physical access register has one hold arm. Rename
+        # registers with two hold arms retain Boolean feedback gates.
+        for mode, value in (("hold", 1), ("nested", 0), ("nested", 1)):
+            with self.subTest(value=value, mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "boolean"
+                events = hold_pair((value, value), mode, width=1)
+                compare(root, "Top", events, sequential=True, backend="hw-graph")
+                self.assertEqual("state <=" in (root / "hw-graph/Hold.sv").read_text(),
+                                 mode == "nested")
+
     def test_conditional_regnext(self):
         # BoomCore samples flush.bits.ftq_idx inside when(RegNext(flush.valid)).
         # The declaration is local, but its register samples on every edge.

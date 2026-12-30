@@ -115,6 +115,8 @@ def miter(native, reference, mapping, names, *, state=False):
   | simp only [hw, firrtl, Prod.mk.injEq] <;> bv_decide"""
     if hw == ref:
         solve = "  rfl"
+    elif state and not params:
+        solve = "  decide"
     return f"""
 -- Joint inputs and current state {json.dumps(ports)}
 -- Ordered results {json.dumps(names)}
@@ -251,6 +253,52 @@ def state_witnesses(native, ref):
             yield src, dest, update, load[0], bits
 
 
+def prove_initialization(a, hw, b, firrtl, digests, out, lean):
+    """The former 12 witnesses must still be real registers on both sides.
+
+    Check the actual updates, including both imported expressions. The
+    destinations may start arbitrarily. Neither reset nor a convenient
+    valuation of any eliminated rename register is a premise of the proof.
+    """
+    mapping = plan(a, b)
+    native, ref = Transition(a, hw, "hw"), Transition(b, firrtl, "firrtl")
+    fields = {f"lsu.dis_uops_{i}_bits_{name}": w
+              for i in range(3)
+              for name, w in (("debug_tsrc", 3), ("iw_p1_speculative_child", 3),
+                              ("iw_p2_speculative_child", 3), ("rxq_idx", 2))}
+    for sig in (a, b):
+        if not fields.items() <= dict(sig["state"]).items():
+            raise ValueError("missing or resized BOOM initialization destination")
+    body, pins = miter(native, ref, mapping, list(fields), state=True)
+    if pins:
+        raise ValueError(f"expected constant BOOM initialization updates, found {pins[0]}")
+    code = f"""import Std.Tactic.BVDecide
+-- SHA256 of each ordered SV input {json.dumps(digests, sort_keys=True)}
+-- Ordered field widths {json.dumps(list(fields.items()))}
+namespace BoomRegisterBoundary
+{body}
+abbrev Word := BitVec {sum(fields.values())}
+
+theorem cleared : hw = (0 : Word) ∧ firrtl = (0 : Word) := by decide
+
+def trace (update q : Word) : Nat → List Word
+  | 0 => [q]
+  | n + 1 => q :: trace update update n
+
+theorem all_edges (q : Word) (n : Nat) :
+    trace hw q n = trace firrtl q n ∧ trace hw q n = q :: List.replicate n 0 := by
+  rw [cleared.1, cleared.2]
+  refine ⟨rfl, ?_⟩
+  induction n generalizing q with
+  | zero => rfl
+  | succ n ih => rw [trace, ih, List.replicate_succ]
+end BoomRegisterBoundary
+"""
+    lean(out, "BoomRegisterBoundary.lean", code, module=True, export=False)
+    print(f"PASS {len(fields)} BOOM initialization updates and arbitrary-length traces", flush=True)
+    return out / "BoomRegisterBoundary.lean"
+
+
 def prove_register_boundary(a, hw, b, firrtl, digests, out, lean):
     """Check both the unrestricted counterexample and a conditional repair."""
     plan(a, b)
@@ -290,7 +338,7 @@ theorem conditional_trace (holds : List Bool) :
 end Field{i}
 """)
     code.append("end BoomRegisterBoundary\n")
-    lean(out, "BoomRegisterBoundary.lean", "\n".join(code), module=True, export=False)
+    lean(out, "BoomRegisterCounterexample.lean", "\n".join(code), module=True, export=False)
     print(f"PASS Lean refuted unrestricted field equality for {len(cases)} updates "
           "and checked their conditional invariants", flush=True)
     return cases

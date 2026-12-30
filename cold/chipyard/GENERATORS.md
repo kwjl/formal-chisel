@@ -348,7 +348,9 @@ values from independent imports of the two SV exports, then proves equal
 finite traces from corresponding initial states. Extra native state
 eliminated by reference optimization must be irrelevant to these results
 for every possible value. The full BOOM comparison now translates both
-hierarchies. It finds [a counterexample to unrestricted next-state equality](../direct/NATIVE_HW.md#current-equivalence-boundary).
+hierarchies. Lean checks all twelve repaired initialization updates and
+[refutes unrestricted trace equivalence](../direct/NATIVE_HW.md#an-observable-counterexample)
+at the ROB empty output after two clock edges. The witness has no reset.
 A failed comparison stops publication. For the complete 67-module
 product check on the pinned BOOM system use `--backend hw-only`. No path requires a textual FIRRTL round trip.
 
@@ -1080,23 +1082,43 @@ The native generator archive also matched across all cold compilations.
 
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 15.275 | 40.061 | 14.325 | 2.62× |
-| CPU seconds | 76.579 | 181.226 | 73.208 | 2.37× |
-| Mean busy cores | 5.013 | 4.553 | 5.079 | — |
-| Peak RSS in GiB | 2.778 | 3.816 | 2.797 | 1.37× |
+| Wall seconds | 15.209 | 39.660 | 14.910 | 2.61× |
+| CPU seconds | 71.449 | 179.055 | 72.574 | 2.51× |
+| Mean busy cores | 4.774 | 4.515 | 4.895 | — |
+| Peak RSS in GiB | 2.713 | 3.792 | 2.715 | 1.40× |
 
 All three goals remain open. These Scala medians put the targets at
-0.401 seconds wall, 18.123 seconds CPU and 0.382 GiB peak RSS. CPU
+0.397 seconds wall, 17.905 seconds CPU and 0.379 GiB peak RSS. CPU
 includes waited descendants. RSS sums simultaneous process samples
 every 20 ms. Shared mappings can count multiple times and short peaks
 can be missed. The host has 14 logical CPUs.
 
-Native preparation and generator compilation took 0.062 and 0.174
-seconds respectively. The median elapsed time for elaboration through
-publication was 14.968 seconds. Private CIRCT views now share four
-imports instead of eight, including independent transition roots.
-The proof inputs are still extracted from the exact linked tile on
-each build. The [earlier fast FIRRTL measurement](#verified-generation-and-archive-reuse)
+Native preparation and compilation took median times of 0.064 and
+0.186 seconds. Elaboration through publication took 14.767 seconds.
+The previous native run on this machine measured 15.275 seconds,
+76.579 CPU seconds and 2.778 GiB peak RSS. The change in elapsed time
+is smaller than the spread across runs. Total CPU fell by about 6.7%
+and sampled peak RSS by 2.3%. Reuse took 14.910 seconds versus the
+previous 14.325 seconds. No single change can be credited for these
+differences across full runs.
+
+The private proof translator now [selects the required modules](../direct/README.md)
+from the freshly generated tile before repeated Slang imports. All
+67 Lean checks and the separate whole-system import remain inside
+the timer. The cold benchmark uses a common native backend for
+both frontends. It measures the cost of changing generator frontends
+on this system, separately from the paired FIRRTL qualification.
+
+An [isolated extraction benchmark](../../benchmarks/boom64-hw-closure.json)
+on that same tile compares whole-file imports with module selection.
+Across three alternating pairs, median time to regenerate the 47 cache
+sources fell from 3.082 to 2.163 seconds, process CPU from 9.854 to
+6.622 seconds and peak RSS from 1,506 to 914 MiB. All 67 regenerated
+sources matched the product byte for byte on each run. This measurement
+excludes Lean compilation and linked import. Reproduce it after
+`make verify-native-private` with `python3 cold/chipyard/bench_closure.py`.
+
+The [earlier fast FIRRTL measurement](#verified-generation-and-archive-reuse)
 was quicker at 11.980 seconds native. Different worker settings,
 observation wires, retained RTL and changed proof terms prevent isolating
 a backend cost from these separate runs. The 26-module measurements

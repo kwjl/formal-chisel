@@ -41,8 +41,16 @@ def check_layout(native: Path, reference: Path, out: Path):
 
 def compare_layout(native: Path, reference: Path, out: Path):
     import boom_equiv
+    import boom_trace
+    import closed_trace
+    import bounded_trace
     models = check_layout(native, reference, out)
-    boom_equiv.prove_register_boundary(*models, out, lean)
+    if boom_equiv.prove_register_boundary(*models, out, lean):
+        raise AssertionError("unrestricted update mismatch at BOOM register boundary")
+    boom_equiv.prove_initialization(*models, out, lean)
+    boom_trace.prove_boundary(*models, out, lean)
+    closed_trace.prove_closed(*models, out, lean)
+    bounded_trace.prove_tilelink(*models, out, lean)
     boom_equiv.prove_outputs(*models, out, lean)
 
 

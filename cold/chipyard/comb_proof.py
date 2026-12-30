@@ -42,6 +42,7 @@ def extract(
     *,
     state: dict[str, int] | None = None,
     mlir: bool = False,
+    module_closure: bool = False,
     live: bool = False,
     watch_row: bool = False,
     array_registers: bool = False,
@@ -109,6 +110,8 @@ def extract(
         raw = contract + raw
     if mlir:
         cmd.append("--mlir")
+    if module_closure:
+        cmd.append("--module-closure")
     cmd.extend([top, name, "-"])
     if b"\0" in raw or any("\0" in str(arg) for arg in cmd):
         raise ValueError("unexpected NUL in source, declaration or interface")

@@ -426,6 +426,27 @@ independent and batched output and exercises the CLI and shared library.
 The [transaction regression](../../tests/reply_proof.py) checks the
 corresponding product files against separate imports.
 
+For native BOOM proofs, `--module-closure` limits each repeated Slang
+import to the requested SystemVerilog roots and their transitive
+dependencies. The [selector](module_closure.h) recognizes flat generated
+modules and retains every module whose name occurs in a retained body,
+including forward references and both arms of generate statements.
+It copies each selected module byte for byte in source order. Compilation
+unit declarations, unknown directives, escaped identifiers, `bind`,
+`defparam`, duplicate modules and unsupported record boundaries trigger
+ordinary whole-unit import. Slang still resolves all instances. As in
+signature mode, CIRCT verifies the Moore and final HW graphs at the
+pipeline endpoints, with a separate verifier invocation for each copied
+slice. The system gate still imports the complete linked product. An
+isolated closure import cannot validate an unrelated module.
+
+Use `python3 cold/chipyard/bench_closure.py --product build/products/boom64-hw-only`
+to compare fresh extraction workers on an already verified 64-hart native
+BOOM product. It times generation of the 47 cache proof sources and
+checks all 67 regenerated sources against the published bytes and
+manifest digests after timing. This measurement excludes Lean compilation
+and the full system import. It measures the extraction phase alone.
+
 The [buffer proofs](../../formal/BufferGraph.lean.in) decompose each
 FIFO step into six control bits and read and write lemmas polymorphic
 in the payload width. This avoids repeating a large SAT problem for

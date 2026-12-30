@@ -218,15 +218,18 @@ remains the default.
 Run `make verify-native-hw` to compare against an independent FIRRTL
 export. Lean checks arbitrary traces for the platform and selected BOOM
 subtrees. The [whole-tile comparison](cold/direct/NATIVE_HW.md#current-equivalence-boundary)
-covers all 58 outputs now and after one edge. Unrestricted trace equivalence remains
-open. A native-only register can feed a nonzero value into a field
-that FIRRTL sets to zero. The strict `hw` comparison blocks publication.
+checks all 58 outputs now and after one edge, all 21 TileLink outputs
+through two edges and 35 constant outputs for arbitrary finite traces.
+Lean verifies the twelve repaired dispatch registers. It also refutes
+unrestricted equivalence at the ROB empty output after two edges.
+The witness starts without reset. Equivalence from reset remains open,
+and the strict `hw` comparison blocks publication.
 
 Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 make bench-hw-full`
 for [matched 67-module cold builds](cold/chipyard/GENERATORS.md#native-hw-full-verification).
-The [three-pair report](benchmarks/boom64-hw-full.json) measured 15.275 s
-native and 40.061 s Scala. The factors are 2.62× wall, 2.37× CPU and
-1.37× peak RSS. The 100×, 10× and 10× goals remain open.
+The [three-pair report](benchmarks/boom64-hw-full.json) measured 15.209 s
+native and 39.660 s Scala. The factors are 2.61× wall, 2.51× CPU and
+1.40× peak RSS. The 100×, 10× and 10× goals remain open.
 
 ### Cold builds on 64 Large BOOM v4 harts
 

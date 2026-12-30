@@ -244,7 +244,8 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_r
     # Both exports use the same observation harness and argument order.
     # The native backend names the preserved scalar edges explicitly.
     taps = set()
-    if files == {"BoomTile.sv"} and native_boom(out):
+    native = files == {"BoomTile.sv"} and native_boom(out)
+    if native:
         bindings = {k: native_memory_views(v) if k in ("Permission", "Data") else v
                     for k, v in bindings.items()}
         spec = json.loads((FORMAL / "NativeObservations.json").read_text())
@@ -344,7 +345,7 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_r
     def lower(top, opts, spans):
         (fn, inputs, outputs, *_), *peers = [p for _, _, ports in spans for p in ports]
         extra = {"views": peers} if opts["slice"] else {"transitions": peers}
-        code = extract(sv, top, inputs, outputs, fn, **extra, **opts)
+        code = extract(sv, top, inputs, outputs, fn, module_closure=native, **extra, **opts)
         if len(spans) == 1:
             return [code]
         # Split only at the translator's checked declaration boundaries.
