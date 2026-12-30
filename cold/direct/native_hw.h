@@ -123,6 +123,19 @@ class Lower : Decode {
   std::map<std::string, Instance> instances;
   std::set<std::string> names;
   std::vector<std::string> localNodes;
+  struct Memory {
+    seq::FirMemOp op;
+    unsigned addressBits, dataBits;
+    bool written = false;
+  };
+  struct Store {
+    std::string port;
+    Memory *mem;
+    Value address, clk;
+  };
+  std::map<std::string, Memory> memories;
+  std::optional<Store> pending;
+  SmallVector<std::pair<Value, bool>> guards;
   Value clock;
   using Updates = std::map<std::string, Value>;
 
@@ -162,6 +175,9 @@ class Lower : Decode {
       auto w = std::max(width(x), width(y));
       if (op == "cat") {
         auto size = checked(width(x) + width(y));
+        if (auto hi = x.getDefiningOp<hw::ConstantOp>())
+          if (auto lo = y.getDefiningOp<hw::ConstantOp>())
+            return constant(hi.getValue().concat(lo.getValue()));
         // Chisel Fill trees double identical operands. Use one replicate
         // instead of nested 2 × 2 × 2 copies in the RTL and Lean graph.
         if (x == y) {
@@ -273,6 +289,29 @@ class Lower : Decode {
     if (depth > 512) unsupported("deep expression");
     auto k = tag();
     if (k <= 3) return load(path(k), false);
+    if (k == 4) {
+      auto base = path(tag());
+      auto index = expr(depth + 1);
+      // A homogeneous vector of leaves. HW's first operand is the
+      // highest index. Pad non-power-of-two vectors with element zero,
+      // matching CIRCT for unselectable entries of a guarded VecInit.
+      SmallVector<Value> rows;
+      for (unsigned i = 0;; ++i) {
+        auto key = base + "[" + std::to_string(i) + "]";
+        if (!slots.count(key)) break;
+        auto row = load(key, false);
+        if (!rows.empty() && width(row) != width(rows.front()))
+          unsupported("heterogeneous dynamic vector");
+        rows.push_back(row);
+      }
+      if (rows.size() < 2 || width(index) != llvm::Log2_64_Ceil(rows.size()))
+        unsupported("dynamic vector shape or index width");
+      auto pad = rows.front();
+      rows.resize(1u << width(index), pad);
+      std::reverse(rows.begin(), rows.end());
+      auto array = hw::ArrayCreateOp::create(b, rows);
+      return hw::ArrayGetOp::create(b, array, index);
+    }
     if (k == 5) {
       auto w = checked(number());
       auto digits = str();
@@ -327,12 +366,64 @@ class Lower : Decode {
     }
   }
 
+  Value clockEdge() {
+    auto edge = load(path(tag()), true);
+    if (clock && clock != edge) unsupported("multiple clocks");
+    clock = edge;
+    return seq::ToClockOp::create(b, edge);
+  }
+
+  // seq.firmem is a Seq dialect operation. Construct it directly from
+  // Mem and its ports, without materializing CHIRRTL/FIRRTL operations.
+  void memory(const std::string &id) {
+    auto ty = scalar(tag());
+    auto rows = number();
+    if (ty.clock || rows < 2 || !llvm::isPowerOf2_64(rows) || flag() || tag() != 0)
+      unsupported("expected a power-of-two asynchronous UInt Mem");
+    auto type = seq::FirMemType::get(b.getContext(), rows, ty.width, std::nullopt);
+    auto op = seq::FirMemOp::create(b, type, 0, 1, seq::RUW::Undefined,
+                                    seq::WUW::Undefined, b.getStringAttr(id), {}, {}, {}, {});
+    memories.emplace(id, Memory{op, llvm::Log2_64(rows), ty.width});
+  }
+
+  void access(const std::string &id) {
+    auto it = memories.find(name().str());
+    if (it == memories.end()) unsupported("unknown memory");
+    auto &mem = it->second;
+    auto direction = tag();
+    auto address = expr();
+    if (width(address) != mem.addressBits) unsupported("memory address width");
+    auto clk = clockEdge();
+    if (direction == 1 && guards.empty()) {
+      auto data = seq::FirMemReadOp::create(b, mem.op, address, clk, {});
+      slots.emplace(id, Slot{{mem.dataBits}, data});
+    } else if (direction == 2 && !mem.written) {
+      pending = Store{id, &mem, address, clk};
+      mem.written = true;
+    } else unsupported("unsupported or competing memory ports");
+  }
+
+  void store(unsigned kind) {
+    if (kind != 6 || path(tag()) != pending->port)
+      unsupported("expected immediate, full-width memory port connect");
+    auto &p = *pending;
+    auto data = fit(expr(), p.mem->dataBits);
+    Value enable;
+    for (auto [condition, polarity] : guards) {
+      auto bit = polarity ? condition : invert(condition);
+      enable = enable ? comb::AndOp::create(b, enable, bit).getResult() : bit;
+    }
+    seq::FirMemWriteOp::create(b, p.mem->op, p.address, p.clk, enable, data, {});
+    pending.reset();
+  }
+
   // Each branch produces a sparse set of drives. Resolve nested priorities
   // at each join, preserving the enclosing drive on an omitted arm. Values
   // are coerced to destination width *before* conditional selection.
   void statement(Updates &updates, unsigned depth = 0) {
     if (depth > 128) unsupported("deep conditional");
     auto k = tag();
+    if (pending) return store(k);
     if (k == 14) return;
     if (k == 6) {
       auto key = path(tag());
@@ -356,7 +447,10 @@ class Lower : Decode {
         // A nested arm inherits its parent's priority chain.
         *arm = updates;
         auto start = localNodes.size();
+        guards.emplace_back(cond, arm == &yes);
         for (auto n = count(); n; --n) statement(*arm, depth + 1);
+        if (pending) unsupported("unconnected memory port");
+        guards.pop_back();
         while (localNodes.size() > start) {
           slots.erase(localNodes.back());
           names.erase(localNodes.back());
@@ -373,11 +467,13 @@ class Lower : Decode {
       }
       return;
     }
-    if (k >= 9) unsupported(k == 9 || k == 10 ? "memory" : "verification or simulation statement");
+    if (k >= 11) unsupported("verification or simulation statement");
     if (k == 7) unsupported("invalidation");
-    if (depth && k != 5) unsupported("declaration in conditional scope");
+    if (depth && k != 5 && k != 10) unsupported("declaration in conditional scope");
     auto id = name().str();
     if (!names.insert(id).second) fail("duplicate declaration " + id);
+    if (k == 9) return memory(id);
+    if (k == 10) return access(id);
     if (k == 4) {
       auto ref = name();
       auto it = library.find(ref);
@@ -411,10 +507,7 @@ class Lower : Decode {
     if (k < 1 || k > 3) fail("unknown declaration");
     s.type = scalar(tag());
     if (s.type.clock) unsupported("local clock");
-    auto edge = load(path(tag()), true);
-    if (clock && clock != edge) unsupported("multiple clocks");
-    clock = edge;
-    auto clk = seq::ToClockOp::create(b, edge);
+    auto clk = clockEdge();
     auto init = zeros(s.type.width);
     if (k == 3) {
       auto reset = expr();
@@ -463,6 +556,7 @@ public:
         s.drive = value;
       }
     }
+    if (pending) unsupported("unconnected memory port");
     for (auto &[key, child] : instances) instantiate(key, child);
     for (auto &[key, s] : slots) {
       if (s.reg) s.reg->setOperand(0, s.drive);

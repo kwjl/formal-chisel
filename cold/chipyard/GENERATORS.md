@@ -339,12 +339,16 @@ supported operations, tradeoffs, proof assumptions and test cases.
 | `hw` | Strict native HW/Comb/Seq plus a separate stock FIRRTL comparison in Lean |
 | `auto` | Checked HW when supported, with per-stream fallback to `fast` |
 | `hw-only` | Strict native HW/Comb/Seq with standard product checks and no reference generation |
+| `hw-synth` | Homogeneous Large BOOM synthesis, no FIRRTL, linked import and 26 shared Lean obligations |
 
 An explicit option overrides `FC_BACKEND`. See `backend.json` in the
 product for the actual decisions and certificate names. When HW is
 selected under `hw` or `auto`, Lean checks all outputs and next-register
 values from independent imports of the two SV exports, then proves equal
-finite traces from any common initial state. A failed comparison stops
+finite traces from corresponding initial states. Extra native state
+eliminated by reference optimization must be irrelevant to these results
+for every possible value. Full BOOM equivalence is still blocked by
+singleton and masked memory representations. A failed comparison stops
 publication. No path requires a textual FIRRTL round trip.
 
 Identical eligible definitions can
@@ -461,6 +465,7 @@ CVA6 or Shuttle, configure the [external core inputs](../../LICENSING.md).
 | `make check-chipyard-native-systems` | Native systems through HW import plus coherence and boot regressions. The default public matrix includes 13 configurations. |
 | `make verify-rvfi` | Build one archive, simulate single-hart BOOM and Rocket products, compare actual retirements with Sail and replay each trace in Lean. |
 | `make verify-sail` | Also build a mixed system, prove the simulation and product ALUs agree, and compose with [generated Sail semantics](../../formal/Sail.md). |
+| `make bench-hw-synthesis` | Both frontends use HW/Comb/Seq with identical 26-proof synthesis coverage. |
 | `make bench-generators` | Matched time, CPU and memory measurements for cold builds and reuse. The Scala comparison needs the reference JDK and dependencies. |
 
 The offline test assumes the Rust crates, SDKs and pinned source archives
@@ -1051,18 +1056,66 @@ Two observations per setting and varying host load limit this estimate.
 An additional cold build using the environment setting directly through
 the public CLI reproduced the same digests and proof list.
 
+### Native HW synthesis
+
+The [three-pair report](../../benchmarks/boom64-hw-synthesis.json) measures
+the same [64-hart Large BOOM specification](../../examples/products/boom64.yaml)
+from two frontends. Run on a host with the Scala dependencies and the
+Lean 4.29 toolchain installed.
+
+```sh
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 make bench-hw-synthesis
+```
+
+The native timer includes fresh source preparation, compilation of the
+generator archive and a separate invocation of `fc elaborate`. The Scala
+timer includes compilation of Scala macros, generator classes and driver
+before elaboration. Both paths construct HW/Comb/Seq from fresh events
+and use the same native platform, shared fabric, linked CIRCT import and
+26 Lean modules. These checks include RTL wiring and shared-cache and AXI
+proofs. They exclude private BOOM obligations, FIRRTL comparison, Sail,
+simulation and installation of toolchains. The [proof boundary](../direct/NATIVE_HW.md#current-equivalence-boundary)
+applies to all nine products. The regular 67-proof benchmark below has
+a different scope.
+
+| Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
+| --- | ---: | ---: | ---: | ---: |
+| Wall seconds | 7.208 | 33.309 | 6.848 | 4.62× |
+| CPU seconds | 30.185 | 135.798 | 29.948 | 4.50× |
+| Mean busy cores | 4.207 | 4.077 | 4.361 | — |
+| Peak RSS in GiB | 2.492 | 3.781 | 2.502 | 1.52× |
+
+All nine products matched on the ordered hardware, boot data, device
+tree and fabric digest `753e26af5296850c2c27c7879a934874cb7f5a4ed2c5aaaeb3d6e01eb05a4fad`.
+The benchmark also requires an exact match of the backend audit and
+every proof file. The three generators matched at
+`5e8c17c0d3c1637fa7939a022858e95dfdaba0e591a85999b98ccea78c6676f1`.
+The profile counts 668 simulation assertions and 668 print statements
+omitted from the synthesis export. No reference export or earlier
+elaboration is reused in the two cold arms. The reuse column starts with
+the first compiled generator and still performs fresh elaboration and
+verification.
+
+The 100× time and 10× CPU and memory goals would require at most
+0.333 seconds, 13.58 CPU seconds and
+0.378 GiB peak RSS against these medians. All three remain open.
+CPU includes waited child processes. Memory is the highest concurrent
+process-group sum sampled every 20 ms, so shared mappings can count
+multiple times and brief peaks can be missed. The OS file cache stays
+warm. See the per-process breakdowns and physical footprint in the report.
+
 ### Verified generation and archive reuse
 
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
-the first compiled generator after each pair. The latest
+the first compiled generator after each pair. The previous
 [three-pair measurement](../../benchmarks/generators-hw.json)
 used `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators` on
 an Apple M4 Pro. All nine products matched on hardware and all
 67 Lean files. All cold native archives matched. Times below are wall
-seconds. The native generator used `auto`. Both event streams fell back
-to `fast`, for annotations on BoomTile and an unsupported expression on
-NativePlatform. The comparison measures the complete JVM-free compiler
+seconds. That revision used `auto`. Both event streams fell back to
+`fast` for annotations on BoomTile and an unsupported expression on
+NativePlatform. The current full-proof benchmark selects `fast` directly. The comparison measures the complete JVM-free compiler
 and the Lean import changes. It does not exercise native HW lowering on
 the 64-hart product. The proofs in `make verify-sail` and simulations are separate.
 

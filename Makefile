@@ -85,7 +85,9 @@ verify-generators: hybrid-tools
 .PHONY: verify-native-hw
 verify-native-hw: hybrid-tools
 	python3 tests/test_hw_equiv.py
-	python3 tests/native_hw.py
+	python3 tests/test_boom_ops.py
+	python3 tests/native_hw.py --proofs build/native-hw
+	python3 tests/native_boom_ram.py --proofs build/native-hw
 
 .PHONY: verify-core-skills
 verify-core-skills: verify-generators
@@ -179,6 +181,10 @@ boot-cpu-adapters: adapter-products
 
 boot-generators: hybrid-tools
 	python3 tests/generators.py --boot
+
+.PHONY: bench-hw-synthesis
+bench-hw-synthesis: hybrid-tools
+	FC_BACKEND=hw-synth python3 cold/chipyard/bench_system.py --generator --runs 3 --out build/chipyard/bench-hw-synthesis.json
 
 bench-generators: hybrid-tools
 	python3 cold/chipyard/bench_system.py --generator --runs 3 --out build/chipyard/bench-generators.json

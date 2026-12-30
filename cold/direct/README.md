@@ -10,6 +10,10 @@ generator again. The reusable generator artifact lives upstream of this step.
 supported event streams. The checked product mode independently runs the
 stock FIRRTL exporter to prove two-state equivalence in Lean. Use
 `fc elaborate --backend hw-only` for generation without either FIRRTL pass.
+For a complete 64-hart Large BOOM synthesis run without FIRRTL, use
+[`fc elaborate --backend hw-synth`](NATIVE_HW.md#native-synthesis-of-the-64-hart-product).
+It requires linked import and shared fabric and wiring proofs. Whole-tile
+equivalence and the private BOOM checks are outside that profile.
 The low-level direct command performs only the requested lowering.
 
 [The default builder](ir.h) creates FIRRTL dialect operations through the CIRCT C++
@@ -25,6 +29,10 @@ is reused across products.
 * `hw` constructs HW, Comb and Seq operations directly from fresh events.
   Unsupported streams fail before export. Add `--dump-hw` to inspect the
   initial graph. See [semantics and restrictions](NATIVE_HW.md).
+* `hw-graph` explicitly selects the hierarchical event reader used by `hw`
+  for `BoomTile`. This allows a standalone test to exercise the same
+  lowering rules. `hw-icarus` selects that reader with simulation
+  initialization and Icarus-compatible export options.
 * `auto` tries `hw` and uses `fast` on a capability rejection. JSON
   output identifies the choice and fallback reason.
 * `release` runs the stock FIRRTL pipeline with the pass verifier enabled.

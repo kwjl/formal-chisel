@@ -26,7 +26,7 @@ from sources import ROOT
 
 CHISEL = system.TOOLS / "chisel"
 DIRECT = system.TOOLS / "direct"
-BACKENDS = ("fast", "release", "hw", "hw-only", "auto")
+BACKENDS = ("fast", "release", "hw", "hw-only", "hw-synth", "auto")
 OLD_FORMAT = "formal-chisel/generator/1"
 FORMAT = "formal-chisel/generator/2"
 SYSTEM = "ChipyardSystem"
@@ -309,15 +309,22 @@ class Backend:
             allowed = ("hw", "fast") if profile == "auto" else (profile,)
             if selected not in allowed:
                 raise ValueError(f"{top}: invalid backend decision {selected!r} for {profile}")
-            return selected, report.get("fallback")
+            return selected, report
 
-        selected, fallback = run(directory, "hw" if self.profile == "hw-only" else self.profile)
+        native_only = self.profile in ("hw-only", "hw-synth")
+        selected, report = run(directory, "hw" if native_only else self.profile)
+        fallback = report.get("fallback")
         decision = {"top": top, "backend": selected}
+        if selected == "hw" and fallback:
+            raise ValueError(f"{top}: unexpected fallback in native lowering")
+        if report.get("synthesis_only"):
+            decision.update({key: report[key] for key in ("synthesis_only", "simulation_assertions",
+                                                          "simulation_prints", "inline_hints")})
         if self.profile == "auto" and selected == "fast":
             if not isinstance(fallback, str) or not fallback.strip():
                 raise ValueError(f"{top}: missing FIRRTL fallback reason")
             decision["fallback"] = fallback
-        if selected == "hw" and self.profile != "hw-only":
+        if selected == "hw" and not native_only:
             # Only capability rejection inside direct can trigger fallback.
             # A failed reference export, translation or proof aborts publication.
             import hw_equiv
@@ -335,7 +342,13 @@ class Backend:
         self.stages[role] = decision
 
     def record(self):
-        dump(self.out / "backend.json", {"requested": self.profile, "stages": self.stages})
+        audit = {"requested": self.profile, "stages": self.stages}
+        if self.profile == "hw-synth":
+            if set(self.stages) != {"boom", "NativePlatform"} or not self.stages["boom"].get("synthesis_only"):
+                raise ValueError("Incomplete native synthesis build")
+            audit["verification"] = {"linked_import": True, "shared_fabric_and_wiring": True,
+                                     "private_cache_and_core": False, "firrtl_equivalence": False}
+        dump(self.out / "backend.json", audit)
 
 
 class Product:
@@ -510,6 +523,8 @@ def elaborate(archive, spec, dest, *, profile=None):
         if (kind == "system") != (top == SYSTEM):
             raise ValueError(f"wrong specification kind for generator {top}")
         dump(out / "product.json", {"name": product_name, "spec": spec, "generator": meta})
+        if backend.profile == "hw-synth" and top != SYSTEM:
+            raise ValueError("hw-synth requires a Large BOOM system")
         if top == SYSTEM:
             product = Product(options, assets, out, backend=backend)
             count = len(product.tiles)
@@ -524,8 +539,13 @@ def elaborate(archive, spec, dest, *, profile=None):
         else:
             presets = {d["kind"].split("-")[0] for d in cpu.available(assets).values()}
             (out / licensing.BUNDLE).write_bytes(licensing.bundle(presets, extra=licensing.supplied()))
-        publish(out, dest, core, count, top, "generator-" + kind)
-    print(f"Verified {top} in {dest}")
+        synthesis = backend.profile == "hw-synth"
+        publish(out, dest, core, count, top, "generator-hw-synthesis" if synthesis else "generator-" + kind)
+    if synthesis:
+        print(f"Synthesizable {top} in {dest}. Shared fabric and wiring checked. "
+              "Private core checks and FIRRTL equivalence excluded.")
+    else:
+        print(f"Verified {top} in {dest}")
 
 
 def main():

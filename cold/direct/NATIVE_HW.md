@@ -1,8 +1,9 @@
 # When to bypass FIRRTL
 
-Use `fc elaborate --backend hw` to qualify a new module and `auto` for
-mixed products. Use `hw-only` when the generation process itself must
-never construct FIRRTL. The default remains `fast`.
+Use `fc elaborate --backend hw` to qualify a supported module. Select
+`hw-synth` for the [64-hart synthesis experiment](#native-synthesis-of-the-64-hart-product).
+For the standard proof suite without a FIRRTL reference use `hw-only`.
+The default remains `fast`.
 
 The operative distinction is the **dialect**. The existing direct compiler
 already avoids printing and parsing FIRRTL. It constructs in-memory FIRRTL
@@ -50,6 +51,7 @@ target/release/fc elaborate build/generators/device.fcgen --backend hw \
 | `hw` | Native HW/Comb/Seq | Require native support and a Lean comparison with a **separate fresh** release export. |
 | `auto` | Choose per Chisel event stream | Require the same comparison for every native selection. Unsupported streams take `fast`. |
 | `hw-only` | Native HW/Comb/Seq | Require native support. Retain ordinary product checks. Skip the reference export and equivalence theorem. |
+| `hw-synth` | Strict native homogeneous BOOM synthesis | Linked import and shared Lean obligations only. No fallback, private BOOM checks or FIRRTL comparison. |
 
 An explicit option overrides the environment. The [product driver](../chipyard/generator.py)
 writes `backend.json` and includes it in the manifest hashes. It records
@@ -67,6 +69,111 @@ failed proofs stop publication. The previous verified product remains
 intact. A successful `hw-only` build carries **no equivalence claim**.
 Do not transfer a proof between specifications.
 
+## Native synthesis of the 64-hart product
+
+The experimental `hw-synth` profile builds the [64-hart Large BOOM v4
+specification](../../examples/products/boom64.yaml) using fresh CDE and
+Diplomacy results. The archive is reusable for other homogeneous
+Large BOOM configurations. It contains generator programs and sources
+for the platform primitives. Each invocation creates fresh event streams.
+No FIRRTL importer or FIRRTL lowering pipeline runs on this path.
+
+```sh
+make hybrid-tools
+fc=target/release/fc
+"$fc" compile-generator --top ChipyardSystem --sources .tools/upstream \
+  --output build/generators/boom-hw.fcgen
+"$fc" elaborate build/generators/boom-hw.fcgen --backend hw-synth \
+  --spec examples/products/boom64.yaml --out build/products/boom64-hw-synth
+```
+
+Read the ordered `filelist.f` from the product directory, with
+`NativeSystem` as the top and `SYNTHESIS` defined. The top instantiates
+64 independent tiles with distinct IDs. They share one BOOM module
+definition and the system has external AXI memory. The BOOM and
+NativePlatform stages must both select `hw`. The hardware manifest
+covers `backend.json`, the ordered RTL, the device tree, boot bytes,
+fabric description and Lean files. A failed check prevents publication.
+
+**Verification scope matters.** The synthesis profile checks the linked
+SystemVerilog and requires all 26 shared proofs, including the RAM path,
+manager, AXI, cache, TileLink wiring and platform obligations. Its explicit
+audit marks private BOOM checks and FIRRTL equivalence false. The
+normal 67-proof system digest rejects this product. A regular `hw-only`
+request still requires the private CPU proofs. Those contracts currently
+fail on the native tile because its private ports, RAM organization and
+surviving state differ from the optimized FIRRTL implementation. For
+example the native three-bit-source TileLink buffer retains subfields
+that the reference prunes. Neither `hw` nor `auto` can certify the whole
+BOOM tile at present. A failure during proof translation is fatal even
+in automatic mode. Use `fast` for the established private checks.
+
+### How the tile is lowered
+
+1. [The graph reader](boom_graph.h) decodes the FCB1 ports and bodies.
+   Each leaf has a direction, a width and a signedness. Width variables
+   are shared by all elements of a vector and by occurrences of a
+   parameterized port. A fixed-point solve follows unconditional and
+   conditional assignments, initial values and primitive constraints.
+   Zero-width leaves have no exported pins. The [operation rules](boom_ops.h)
+   resize operands before producing signless HW integers. Signed comparisons,
+   right shifts and extension use the original Chisel type.
+2. Last-connect priority is applied to individual leaves. Dynamic reads
+   select from a packed HW array. Dynamic writes decode the low index bits
+   into per-element enables. Register reads refer to current state.
+   A register declared inside a conditional samples its local next
+   expression every edge. Only additional guards inside the declaration
+   scope enable writes. This distinction affects the redirect queue index
+   after a BOOM flush. [The conditional register regression](../../tests/test_boom_ops.py)
+   compares both local and nested updates with stock FIRRTL.
+3. [The builder](boom_hw.h) shares identical definitions within the
+   current invocation. It compares encoded ports and complete body bytes,
+   allowing instance references to compare by their canonical child.
+   Top, annotated, external and inferred-width interfaces remain distinct.
+   The pinned 420 definitions share 209 implementations. Per-instance
+   state is preserved. After resolving types, workers construct disjoint
+   module bodies in parallel and connect feedback using typed backedges.
+   Both initial MLIR and the post-construction pipeline are verified.
+4. [The RAM builder](boom_ram.h) packs aggregate words in a consistent
+   order with vector element zero at the low end. It constructs Seq
+   memories, address, clock, per-port enables and independent write masks.
+   Mask boundaries determine the largest legal uniform lane size.
+   `seq.firmem` is an operation of the Seq dialect. These designs exercise
+   combinational reads and registered reads with a guarded address,
+   separate read and write ports and synchronous writes. The inference
+   rules target the observed BOOM access patterns. More general CHIRRTL
+   port-use inference, asynchronous reset networks and analog signals
+   are outside the contract.
+5. The exporter retains named `DontTouch` signals and passes the inline
+   plusarg reader through with its instance parameters. It keeps eight
+   inlining requests as hierarchy. In this synthesis profile the 668
+   simulation prints and 668 simulation assertions are counted and omitted.
+   Invalid data that remains observable is concretized as zero. Do not
+   infer equality on unspecified values or claim verification of embedded
+   simulation checks from this export.
+
+### Current equivalence boundary
+
+The native hierarchy and the release hierarchy differ in dead-field
+elimination, memory port merging and internal naming. The whole-tile
+translator fails closed on the native frontend's single-row queue
+(`ram_1x1334`) and on LLHD split-write logic for the release data cache
+tag array (`tag_array_64x176`). A complete proof would need validated
+address semantics for singleton storage, masked and multiple writers,
+and a relation for differently encoded state. Deleting comparisons of
+unmatched outputs or adding assumptions about reachable states would
+change the property.
+
+[The RAM and hierarchy regression](../../tests/native_boom_ram.py) requires
+byte equality between native files in the full tile and those under
+comparison for the selected subtrees. It checks three TileLink buffer
+hierarchies, all five channel queues at four-bit source width, the probe
+and writeback units, a pipelined multiplier, a register file and the
+duplicated data array. It also compares the actual 17-row store data
+RAMs and rejects a corrupted RAM write. Reference subtrees are independently
+lowered with their full external interface. These checks do not compose
+into a theorem about the full tile's behavior.
+
 ## Design and risk assessment
 
 CDE and Diplomacy resolve parameters, tile IDs, edges and device regions
@@ -82,7 +189,7 @@ generator logic. Both branches share that frontend.
 | Keep a checked reference | Detect discrepancies after actual export, including differences introduced by optimizations. | Two exports, two imports and an additional Lean check cost time. Both translations can share bugs. |
 | Select per event stream | Retain unsupported Chisel and third-party behavior on the established path. | One unsupported child can keep a large generator on FIRRTL. There is no automatic speed guarantee. |
 
-### Implemented semantics
+### Explicit-width builder and NativePlatform
 
 * Module ports are flattened recursively through bundles, field flips and
   statically indexed vectors. The builder keeps exact field and index paths
@@ -107,9 +214,18 @@ generator logic. Both branches share that frontend.
   a dependent read is rejected. Static aggregate drives require matching
   leaf paths and compatible flow. Child definitions precede parents.
   The builder verifies the initial IR and enables pass verification.
+* The platform's `VecInit` uses `hw.array_create` and `hw.array_get`
+  with element zero at the low end. Constant concatenations fold during
+  construction. The platform guards the index against the original ROM
+  length, so padding to a power of two cannot expose extra boot data.
+* The platform lowers a power-of-two UInt `Mem` to Seq dialect
+  `seq.firmem` with asynchronous reads and one unmasked synchronous
+  writer. Each enclosing `when` arm contributes to the write enable.
+  This path rejects a competing writer, a different clock or an incomplete
+  write port. No FIRRTL operation is constructed.
 
-Use FIRRTL for unresolved widths, zero-width data, signed types, memories,
-dynamic subaccess, asynchronous resets, black boxes, invalidation,
+The explicit-width builder still rejects unresolved widths, zero-width
+data, signed types, other memory forms, asynchronous resets, black boxes, invalidation,
 verification statements, annotations and more general connection graphs.
 The native subset also bounds data widths to 65,536 bits. The full
 [pass contracts](https://circt.llvm.org/docs/Passes/) describe work such
@@ -125,20 +241,53 @@ reads both ordered file lists. The [CIRCT translator](circt-lean.cpp)
 imports each top with `--transition --signature`, follows its hierarchy
 and returns a typed function for every output and register next value.
 It also returns a named signature. The comparison rejects different
-clock names, data port names, directions, register identities or widths.
-It allows declaration reordering. No internal cut points or user-chosen
-output projections are allowed in this comparison.
+clock names, data port names, directions or widths. Every reference
+register must exist at the same hierarchical path and width on the
+native side. Declaration reordering is allowed. No internal cut points
+or user-chosen output projections are allowed.
 
 The generated `HWEquiv.lean` (or `HWEquiv_<role>.lean`) includes the
 signature, both SV digests and both independently translated functions.
 
-1. `HWEquiv.transition` proves equality of all output and next-state
-   bits for every assignment to input pins and current registers.
-   It uses definitional equality or bit-vector decision procedures.
-2. `HWEquiv.step` groups the results into an output and next state.
-3. `HWEquiv.trace` uses induction on an arbitrary finite input list
-   to prove equal output histories and final state from any common
-   initial state. There is no finite test-depth bound.
+1. With identical state signatures, `HWEquiv.transition` proves equality
+   of all output and next-state bits for every assignment to input pins
+   and current registers. `HWEquiv.step` groups the results into an output
+   and next state.
+2. When release optimization removes registers, the comparison checks a
+   simulation. `project` retains the reference fields of the native state.
+   `transition` proves that a native step followed by projection equals a
+   reference step from the projected input state. All extra native bits
+   are arbitrary, including before reset. A dependency on any of them
+   that changes an output or a surviving register fails the proof.
+3. In both cases `HWEquiv.trace` applies an induction on an arbitrary
+   finite input list. It proves equal output histories and equality of
+   all reference state at the end. There is no finite test-depth bound.
+
+[The platform test](../../tests/native_hw.py) reuses one compiled generator
+with 64-hart and two-hart device trees. The 64-hart proof includes the
+complete 1,024 × 146-bit cache array, 1,024 present bits and the packed
+boot ROM. The translator encodes large constant arrays as hexadecimal
+strings decoded by a Lean fold. This preserves every ROM bit and avoids
+parsing a separate Lean expression for every word.
+
+In a complete `--transition --signature` comparison, an asynchronous-read
+RAM with one unmasked synchronous writer can have a non-power-of-two
+depth. The two-state model assigns zero to unmapped reads and ignores
+unmapped writes. Each address is checked against the depth. The offset
+calculation reserves the address width plus the rounded-up binary
+logarithm of the row width, so even unused addresses cannot wrap around.
+Only physical rows enter the state. This rule does not extend to ordinary
+packed array projections or make any claim about four-state simulation.
+
+[The store data queue test](../../tests/native_sdq.py) compares the
+unmodified `sdq_17x64.sv` files from two split tile exports. It ties both
+clocks to one edge and holds the asynchronous read enable high. The
+proof covers all 1,088 bits, including all possible five-bit addresses
+on both ports. This checks the RAM, excluding its surrounding controller.
+
+```sh
+python3 tests/native_sdq.py <native-tile-dir> <release-tile-dir> <proof-dir>
+```
 
 This is per-product equivalence in the imported two-state synchronous
 semantics. It assumes a common clock edge and corresponding initial
@@ -166,10 +315,13 @@ It extracts leaf records with every body byte unchanged and binds their
 abstract reset port to one synchronous bit on **both** sides. An inline
 request for a leaf in its parent has no target when testing that leaf as
 the standalone top. The fixture rejects other annotations on these
-leaves. Production `hw` rejects annotated streams.
+leaves. The explicit-width builder rejects annotated streams. The BOOM
+graph path accepts the annotation classes described above.
 
 * BOOM covers `AMOALU`, `Arbiter4_WritebackReq`, `Arbiter3_UInt5` and
-  `ForwardingAgeLogic`.
+  `ForwardingAgeLogic`. The graph path additionally covers `RocketALU`,
+  `RVCExpander`, `BranchDecode`, `CompareRecFN`,
+  `MaxPeriodFibonacciLFSR` and `BoomRAS`.
 * Rocket covers `AMOALU`, `Arbiter4_DCacheDataReq` and
   `Arbiter8_DCacheMetadataReq`.
 
@@ -182,11 +334,13 @@ publication. The low-level command `.tools/cold/direct events.fcb hw --dump-hw`
 prints the native graph to stderr. Like `hw-only`, this low-level command
 does not launch a reference comparison.
 
-The **complete** [64-hart benchmark](../chipyard/GENERATORS.md#verified-generation-and-archive-reuse)
-selects `fast` for both the annotated BOOM hierarchy and the platform
-with indexed data and memory. The tests above do not substitute any
-leaf into that timed build. Benchmarking full native BOOM requires
-additional coverage and a proof strategy for large stateful designs.
+The [64-hart benchmark](../chipyard/GENERATORS.md#native-hw-synthesis)
+uses the whole native tile. Run `make verify-native-hw` to retain the
+paired Lean sources in `build/native-hw`. Run `python3 tests/chipyard_coherence.py --hw-boom`
+to exercise two full BOOM tiles under Icarus in the dirty-probe and
+competing-acquisition handoff tests. This simulation profile uses Seq
+register initialization support and a deterministic zero initialization
+for the testbench. It shares the graph and connection rules with synthesis.
 
 ### Standalone lowering measurements
 

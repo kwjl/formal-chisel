@@ -91,13 +91,17 @@ class HWEquivalenceTest(unittest.TestCase):
 
     def test_hierarchy(self):
         for folder in (self.native, self.reference):
-            (folder / "filelist.f").write_text("Item.sv\nTop.sv\n")
-            (folder / "Item.sv").write_text(CHILD)
+            (folder / "filelist.f").write_text("Item.v\nTop.sv\n")
+            (folder / "Item.v").write_text(CHILD)
         proof = self.prove(PARENT, PARENT)
         self.assertIn('"state": [["left.y", 8], ["right.y", 8]]', proof)
         self.expect_counterexample(PARENT.replace(".x(a)", ".x(b)"), PARENT)
         with self.assertRaisesRegex(ValueError, "signature mismatch"):
             self.prove(PARENT.replace("left", "renamed"), PARENT)
+        for bad in ("../Item.v", "not_hdl.txt", "/outside.v"):
+            (self.native / "filelist.f").write_text(bad + "\nTop.sv\n")
+            with self.assertRaisesRegex(ValueError, "Invalid equivalence file list"):
+                self.prove(PARENT, PARENT)
 
     def test_abi(self):
         for before, after in (("clk", "altclk"), ("input reset", "input extra, reset"),
@@ -109,6 +113,46 @@ class HWEquivalenceTest(unittest.TestCase):
         for edge in ("negedge clk", "posedge clk or posedge reset"):
             with self.subTest(edge=edge), self.assertRaisesRegex(ValueError, "cannot translate"):
                 self.prove(CANDIDATE.replace("posedge clk", edge))
+
+    def test_extra_native_register(self):
+        extra = CANDIDATE.replace("reg [7:0] b,a;", """reg [7:0] b,a,dead;
+          always @(posedge clk) dead <= x ^ y;""")
+        proof = self.prove(extra)
+        self.assertIn('["dead", 8]', proof)
+        self.assertIn("def project", proof)
+        self.assertIn("trim (run hwStep q xs)", proof)
+        # A native-only register must not affect an output or a surviving
+        # register, even in the very first step before reset.
+        self.expect_counterexample(extra.replace("other = b", "other = dead"))
+        self.expect_counterexample(extra.replace("en ? a", "en ? dead"))
+        with self.assertRaisesRegex(ValueError, "signature mismatch"):
+            self.prove(CANDIDATE, extra)
+
+    def test_packed_rom_order(self):
+        table = """module Top(input [1:0] i, output [7:0] y);
+          wire [3:0][7:0] data = '{8'hcd, 8'hab, 8'h42, 8'h17};
+          assign y = data[i];
+        endmodule"""
+        mux = """module Top(input [1:0] i, output [7:0] y);
+          assign y = i == 3 ? 8'hcd : i == 2 ? 8'hab : i == 1 ? 8'h42 : 8'h17;
+        endmodule"""
+        self.prove(table, mux)
+        self.expect_counterexample(table.replace("8'h42", "8'h43"), mux)
+
+    def test_odd_depth_memory(self):
+        # Five three-bit rows need a five-bit offset, not ceil(log2(15)).
+        # The addresses 5..7 must not alias any stored bits.
+        mem = """module Top(input clk, we, input [2:0] addr, d, output [2:0] y);
+          reg [2:0] data [0:4];
+          always @(posedge clk) if (we) data[addr] <= d;
+          assign y = data[addr];
+        endmodule"""
+        guarded = mem.replace("if (we)", "if (we && addr < 5)").replace(
+            "y = data[addr]", "y = addr < 5 ? data[addr] : 3'b0")
+        proof = self.prove(mem, guarded)
+        self.assertIn("BitVec.setWidth 5 ", proof)
+        self.expect_counterexample(guarded.replace("3'b0", "3'b1"), mem)
+        self.expect_counterexample(mem.replace("data[addr] <=", "data[addr < 5 ? addr : 0] <="), mem)
 
     def test_combinational(self):
         rtl = "module Top(input [7:0] x, y, output [7:0] s); assign s = x + y; endmodule"

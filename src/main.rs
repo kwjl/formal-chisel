@@ -74,8 +74,9 @@ enum Action {
         /// Use optimized FIRRTL (fast), stock FIRRTL (release), native HW checked
         /// against FIRRTL (hw), or checked HW with a reported FIRRTL fallback (auto).
         /// Strict hw-only skips the FIRRTL comparison and keeps linked RTL and
-        /// product Lean checks. Overrides FC_BACKEND.
-        #[arg(long, value_parser = ["fast", "release", "hw", "hw-only", "auto"])]
+        /// product Lean checks. hw-synth is an experimental native BOOM synthesis
+        /// build with Lean checks of shared fabric and wiring only. Overrides FC_BACKEND.
+        #[arg(long, value_parser = ["fast", "release", "hw", "hw-only", "hw-synth", "auto"])]
         backend: Option<String>,
         #[arg(long, default_value = "systemverilog", value_parser = ["systemverilog"])]
         emit: String,

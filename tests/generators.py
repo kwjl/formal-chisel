@@ -97,7 +97,7 @@ def test(work, boot):
         assert selected["requested"] == (backend or env.get("FC_BACKEND", "fast"))
         assert "backend.json" in manifest["sha256"]
         for stage in selected["stages"].values():
-            if selected["requested"] == "hw-only":
+            if selected["requested"] in ("hw-only", "hw-synth"):
                 assert stage["backend"] == "hw" and "reference" not in stage and "proof" not in stage
                 assert all(not name.startswith("HWEquiv") for name in manifest["lean"])
                 assert log.count('"mlir_ms"') == len(selected["stages"])
@@ -213,11 +213,40 @@ def test(work, boot):
     summary = json.loads(run("inspect-generator", lib))
     assert summary["interface"]["peripheral"]["top"] == "ProductRegister"
     for filename in ("rocket.json", "mixed.yaml", "peripheral.yaml"):
-        stages = product(lib, EX / "products" / filename, work / filename.split(".")[0], backend="auto")
+        # The mixed CPU product exercises the full private-cache proof suite,
+        # which currently binds the FIRRTL-optimized BOOM interfaces.
+        stages = product(lib, EX / "products" / filename, work / filename.split(".")[0],
+                         backend="fast" if filename == "mixed.yaml" else "auto")
         if filename == "peripheral.yaml":
             assert stages["peripheral"]["backend"] == "hw"
             assert stages["peripheral"]["proof"] == "HWEquiv_peripheral.lean"
-            assert stages["NativePlatform"]["backend"] == stages["rocket"]["backend"] == "fast"
+            assert stages["NativePlatform"]["backend"] == "hw"
+            assert stages["NativePlatform"]["proof"] == "HWEquiv_NativePlatform.lean"
+            assert stages["rocket"]["backend"] == "fast"
+    # The synthesis experiment must exercise the whole 64-hart design
+    # through the public CLI, with neither a reference nor a fallback.
+    native64 = work / "native64"
+    stages = product(lib, EX / "products/boom64.yaml", native64, backend="hw-synth")
+    assert set(stages) == {"NativePlatform", "boom"}
+    assert stages["boom"]["synthesis_only"] and stages["boom"]["simulation_assertions"] > 0
+    assert not any("fallback" in stage for stage in stages.values())
+    sys.path.insert(0, str(ROOT / "cold/chipyard"))
+    from bench_system import synthesis_digest, system_digest
+    synthesis_digest(native64)
+    try:
+        system_digest(native64)
+    except RuntimeError as error:
+        assert "Lean proof set" in str(error)
+    else:
+        raise AssertionError("Synthesis product passed the full verification gate")
+    tile = (native64 / "BoomTile.sv").read_text()
+    assert '.FORMAT("boom_timeout=%d")' in tile and '.WIDTH(5)' in tile and '.DEFAULT(13)' in tile
+    assert "module plusarg_reader" in tile
+    assert (native64 / "NativeSystem.sv").read_text().count("BoomTile tile_") == 64
+    old = (native64 / "manifest.json").read_bytes()
+    product(lib, EX / "products/mixed.yaml", native64, "homogeneous Large BOOM", backend="hw-synth")
+    assert old == (native64 / "manifest.json").read_bytes()
+    print("PASS 64-hart native HW synthesis, shared Lean checks and failed publication")
     mixed = work / "mixed"
     bus = json.loads((mixed / "fabric.json").read_text())
     assert bus["tiles"] == ["rocket", "rocket", "boom"]

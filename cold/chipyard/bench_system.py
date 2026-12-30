@@ -67,7 +67,13 @@ def worker(out, scala):
     ready = time.perf_counter()
     rtl = out / "new"
     rtl.mkdir()
-    verified_build(rtl, "boom", 64, {}, lean, upstream=sources, scala_tile=scala)
+    backend = None
+    if scala and os.getenv("FC_BACKEND") == "hw-synth":
+        from generator import Backend
+        backend = Backend(rtl, "hw-synth")
+    verified_build(rtl, "boom", 64, {}, lean, upstream=sources, scala_tile=scala, scala_backend=backend)
+    if backend:
+        backend.record()
     verified = time.perf_counter()
     publish(rtl, out / "result", "boom", 64, "NativeSystem", "native-systems")
 
@@ -99,7 +105,7 @@ def worker_environment(out, *, scala, verify=True):
 def sample(out, mode, archive=None):
     env = worker_environment(out, scala=mode == "scala")
     if archive and mode != "scala":
-        env.setdefault("FC_BACKEND", "auto")
+        env.setdefault("FC_BACKEND", "fast")
         if env["FC_BACKEND"] == "hw-only":
             raise ValueError("Use the checked hw or auto backend for matched generator benchmarks")
     command = [sys.executable, Path(__file__).resolve(), "--worker", mode, "--out", out]
@@ -115,10 +121,32 @@ def sample(out, mode, archive=None):
                 raise RuntimeError("Cold generator archives differ")
         else:
             shutil.copyfile(out / "cold.fcgen", archive)
-    digest = system_digest(out / "result")
+    if archive and env.get("FC_BACKEND") == "hw-synth":
+        digest = synthesis_digest(out / "result")
+    else:
+        digest = system_digest(out / "result")
     print(f"{mode} {elapsed:.3f} s, {usage['cpu_seconds']:.3f} CPU-s, "
           f"{usage['peak_rss_bytes'] / 2**20:.1f} MiB peak RSS", flush=True)
     return elapsed, digest, json.loads((out / "phases.json").read_text()), usage
+
+
+def synthesis_digest(result):
+    """A distinct comparison. Never substitute this for the full proof digest."""
+    info = json.loads((result / "manifest.json").read_text())
+    required = FABRIC_PROOFS | CACHE_PROOFS | {"Platform.lean"}
+    proofs = sorted(path.name for path in result.glob("*.lean"))
+    if (proofs != sorted(required) or sorted(info["lean"]) != proofs or info["harts"] != 64
+            or info["core"] != "boom" or "BoomTile.sv" not in info["rtl"]):
+        raise RuntimeError("Incomplete or incorrect native synthesis proof set")
+    audit = json.loads((result / "backend.json").read_text())
+    if (audit.get("requested") != "hw-synth" or set(audit["stages"]) != {"boom", "NativePlatform"}
+            or not audit["stages"]["boom"].get("synthesis_only")
+            or any(stage.get("backend") != "hw" or "fallback" in stage or "reference" in stage
+                   for stage in audit["stages"].values())
+            or audit.get("verification") != {"linked_import": True, "shared_fabric_and_wiring": True,
+                                             "private_cache_and_core": False, "firrtl_equivalence": False}):
+        raise RuntimeError("Incorrect native synthesis backend audit")
+    return digest_files(result, info, [*hardware_files(info), "backend.json", *proofs])
 
 
 def system_digest(result):
@@ -158,9 +186,12 @@ def backend_report(result):
     manifest = json.loads((result / "manifest.json").read_bytes())
     digest_files(result, manifest, ["backend.json"])
     report = json.loads((result / "backend.json").read_bytes())
-    requested = os.getenv("FC_BACKEND", "auto")
+    requested = os.getenv("FC_BACKEND", "fast")
     if report["requested"] != requested or set(report["stages"]) != {"boom", "NativePlatform"}:
         raise RuntimeError("Missing or unexpected native backend selection")
+    if requested == "hw-synth":
+        synthesis_digest(result)
+        return report
     for stage in report["stages"].values():
         if requested == "auto":
             if stage["backend"] not in ("hw", "fast") or (stage["backend"] == "fast" and not stage.get("fallback")):
@@ -186,6 +217,8 @@ def main():
         else:
             worker(args.out, args.worker == "scala")
         return
+    if os.getenv("FC_BACKEND") == "hw-synth" and not args.generator:
+        parser.error("hw-synth comparison requires --generator")
     if args.runs < 1:
         parser.error("expected a positive number of runs")
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -200,6 +233,7 @@ def compare(args, archive):
     phases = {k: [] for k in times}
     usage = {k: [] for k in times}
     digests = set()
+    hardware = set()
     backend = None
     for run in range(args.runs):
         # Keep the two cold builds adjacent, alternating first position.
@@ -212,6 +246,12 @@ def compare(args, archive):
                     if backend is not None and observed != backend:
                         raise RuntimeError("Native backend decisions changed between runs")
                     backend = observed
+                if archive and os.getenv("FC_BACKEND") == "hw-synth":
+                    result = Path(tmp) / "result"
+                    info = json.loads((result / "manifest.json").read_bytes())
+                    hardware.add(digest_files(result, info, hardware_files(info)))
+                    if len(hardware) != 1:
+                        raise RuntimeError("Different hardware in matched synthesis benchmark")
                 phases[mode].append(measurements)
                 usage[mode].append(resources)
                 times[mode].append(wall)
@@ -239,6 +279,15 @@ def compare(args, archive):
                        "All include linked import, fresh platform and RTL Lean checks and publication. "
                        "Installed compilers excluded."),
             )
+        if backend and backend["requested"] == "hw-synth":
+            report["hardware_sha256"] = next(iter(hardware))
+            report["scope"] = (
+                "Both frontends use native HW/Comb/Seq, linked import and the same 26 shared Lean checks. "
+                "The native clock includes source preparation, generator compilation and fc elaborate. "
+                "Scala rebuilds and elaborates BOOM from source. Reuse is separate. "
+                "No private BOOM proofs or FIRRTL comparison. Installed toolchains excluded."
+            )
+            report["proofs"] = sorted(FABRIC_PROOFS | CACHE_PROOFS | {"Platform.lean"})
         print(json.dumps(report["resources"]["goals"]), flush=True)
         args.out.write_text(json.dumps(report, indent=2) + "\n")
 

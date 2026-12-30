@@ -197,32 +197,50 @@ and AXI bridge references.
 
 ### FIRRTL-optional backend
 
-Use [`fc elaborate --backend hw`](cold/direct/NATIVE_HW.md) for supported
-unsigned datapaths, registers and hierarchies. The product comes from
-direct HW/Comb/Seq construction. A separate stock FIRRTL run feeds a
-Lean proof of output and next-state equality and arbitrary finite trace
-agreement. `hw-only` skips the reference and keeps standard product
-checks. `auto` records each native selection or fallback in
-`backend.json`. The default remains optimized in-memory FIRRTL.
+The [native HW/Comb/Seq backend](cold/direct/NATIVE_HW.md) lowers the
+complete pinned Large BOOM v4 hierarchy and NativePlatform without
+constructing FIRRTL. Use the explicit synthesis profile for this path.
 
-Run `make verify-native-hw` for the paired proofs on seven standalone
-BOOM and Rocket leaves and an overlapping-write example. This coverage
-does not extend to the full tile. [The comparison guide](cold/direct/NATIVE_HW.md)
-includes the two-state assumptions and unsupported constructs.
+```sh
+make hybrid-tools
+target/release/fc compile-generator --top ChipyardSystem --sources .tools/upstream \
+  --output build/generators/boom-hw.fcgen
+target/release/fc elaborate build/generators/boom-hw.fcgen --backend hw-synth \
+  --spec examples/products/boom64.yaml --out build/products/boom64-hw-synth
+```
+
+**This profile has a narrower verification scope.** It requires linked
+CIRCT import and 26 shared platform, memory, fabric and wiring proofs.
+It excludes the 41 private BOOM obligations. See `backend.json` for each
+stage and the exact scope. `fast` remains the default for the established
+67-proof build.
+
+Run `make verify-native-hw` for independent paired Lean 4 checks against
+stock FIRRTL, including the complete 64-hart platform and selected BOOM
+subtrees. Whole-tile equivalence remains open. A checked `--backend hw`
+request for the full tile fails during memory translation, stopping
+publication. `hw-only` retains standard product checks without a reference.
+See [the restrictions and reproduction steps](cold/direct/NATIVE_HW.md#current-equivalence-boundary)
+and [matched native synthesis timings](cold/chipyard/GENERATORS.md#native-hw-synthesis).
+
+With 26 shared obligations on each side, [three matched cold pairs](benchmarks/boom64-hw-synthesis.json)
+took a median 7.21 seconds natively and 33.31 seconds with Scala.
+Scala used 4.50× the CPU time and 1.52× the peak RSS of the native build.
+Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=6 LEAN_NUM_THREADS=1 make bench-hw-synthesis`.
 
 ### Cold builds on 64 Large BOOM v4 harts
 
 After `cold/sail/setup.sh --lean`, run
 `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators`.
-The [three-pair comparison](benchmarks/generators-hw.json) uses
+The [previous three-pair comparison](benchmarks/generators-hw.json) used
 the [same 64-hart spec](examples/products/boom64.yaml). Both paths
 compile their generators afresh. Scala Chisel generates the reference
 CPU tile. Both paths share the native fabric, direct CIRCT lowering,
 linked SystemVerilog import and 67 freshly checked Lean 4.29 sources.
 The separate Sail suite, simulation and tool installation are outside
 the timers. The operating system file cache stays warm. All nine
-verified products matched. Automatic selection recorded FIRRTL fallback
-for both BoomTile and NativePlatform. These timings measure the complete
+verified products matched. At that revision automatic selection used
+FIRRTL for both BoomTile and NativePlatform. These timings measure the complete
 JVM-free build with optimized FIRRTL and the smaller Lean imports.
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |

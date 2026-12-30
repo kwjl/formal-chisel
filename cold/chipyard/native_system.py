@@ -89,7 +89,7 @@ def lower_tile(kind, work, out, profile, backend=None):
     # Large BOOM's LSU and collapsing issue queues otherwise put thousands
     # of temporaries into one procedure. Bound the dataflow state per process
     # in the linked Slang import, with the same export for both frontends.
-    flags = ["--separate-always"] if kind == "boom" and profile in ("fast", "auto") else []
+    flags = ["--separate-always"] if kind == "boom" and profile in ("fast", "auto", "hw", "hw-only", "hw-synth", "hw-icarus") else []
     if backend:
         backend.lower(kind, TILE_NAMES[kind], events, work, *flags)
     else:
@@ -148,7 +148,7 @@ def negotiate(out, tiles, limits, *, product=None):
     return result
 
 
-def platform(work, out, bus, *, product=None):
+def platform(work, out, bus, *, product=None, scala_backend=None):
     def run(name, *args):
         directory = work / name
         directory.mkdir()
@@ -158,8 +158,9 @@ def platform(work, out, bus, *, product=None):
         else:
             cmd = ["--generate", events, name, HERE / (name + ".scala")]
         subprocess.run([TOOLS / "chisel", *cmd, *args], check=True)
-        if product:
-            product.backend.lower(name, name, events, directory)
+        backend = product.backend if product else scala_backend
+        if backend:
+            backend.lower(name, name, events, directory)
         else:
             subprocess.run([TOOLS / "direct", events, "fast"], cwd=directory, check=True)
         return contents(directory)
@@ -482,7 +483,7 @@ def _tiles(core, count, product):
     return [core] * count
 
 
-def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, product=None):
+def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, product=None, scala_backend=None):
     if product and scala_tile:
         raise ValueError("Cannot mix a generator library with the JVM frontend")
     tiles = _tiles(core, count, product)
@@ -512,7 +513,8 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, produ
             # The fabric needs negotiated IDs, not the tile's SystemVerilog.
             # Both frontends use the same schedule and join before linking.
             boundary = elaborate_tile(core, count, work / core, out, upstream, scala_tile)
-            lowerings.append(pool.submit(lower_tile, core, work / core, out, "fast"))
+            lowerings.append(pool.submit(lower_tile, core, work / core, out,
+                                         scala_backend.profile if scala_backend else "fast", scala_backend))
             boundaries[core] = boundary
             limits = [boundary["endSourceId"]] * count
             files.append(TILE_NAMES[core] + ".sv")
@@ -538,7 +540,7 @@ def build(out, core, count, sodor, *, upstream=UPSTREAM, scala_tile=False, produ
             bus["transactions"] = product.transactions if product else 8
             bus["cacheLines"] = product.lines if product else 1024
             (out / "fabric.json").write_text(json.dumps(bus, indent=2) + "\n")
-        axi = platform(work, out, bus, product=product)
+        axi = platform(work, out, bus, product=product, scala_backend=scala_backend)
         for lowering in lowerings:
             lowering.result()
         if len(boundaries) == 2:
@@ -779,7 +781,7 @@ def lean_workers():
     return min(int(value), os.cpu_count() or 1)
 
 
-def _prove_fabric(inputs, lean, platform=None, translated=None):
+def _prove_fabric(inputs, lean, platform=None, translated=None, *, shared_only=False):
     from fabric_proof import cache_certificates, certificates
 
     # Keep the Lean workers bounded. Extraction runs independently so a
@@ -807,7 +809,7 @@ def _prove_fabric(inputs, lean, platform=None, translated=None):
             return imports[name]
 
         required_objects = None
-        expected = cache_proofs(json.loads(inputs["fabric.json"])["tiles"])
+        expected = CACHE_PROOFS if shared_only else cache_proofs(json.loads(inputs["fabric.json"])["tiles"])
         if platform is not None:
             platform.add_done_callback(events.put)
 
@@ -859,7 +861,7 @@ def _prove_fabric(inputs, lean, platform=None, translated=None):
                 for key, data in platform.result().items():
                     (folder / key).write_bytes(data)
                 platform = None
-                cache_job = translator.submit(cache_certificates, folder, extracted=extracted)
+                cache_job = translator.submit(cache_certificates, folder, extracted=extracted, shared_only=shared_only)
                 cache_job.add_done_callback(events.put)
             elif event is cache_job:
                 cache = cache_job.result()
@@ -879,26 +881,35 @@ def _prove_fabric(inputs, lean, platform=None, translated=None):
 
 
 class _PendingProofs:
-    def __init__(self, pool, inputs, lean):
+    def __init__(self, pool, inputs, lean, *, shared_only=False):
         self.inputs = inputs
         self.cache = Future()
         self.translated = Event()
-        self.checked = pool.submit(_prove_fabric, inputs, lean, self.cache, self.translated)
+        self.checked = pool.submit(_prove_fabric, inputs, lean, self.cache, self.translated, shared_only=shared_only)
         # Release the verifier even on a failure before translation starts.
         self.checked.add_done_callback(lambda _: self.translated.set())
 
 
-def verified_build(out, core, count, sodor, lean, *, upstream=UPSTREAM, scala_tile=False, product=None):
+def verified_build(out, core, count, sodor, lean, *, upstream=UPSTREAM, scala_tile=False, product=None, scala_backend=None):
     """Check fabric RTL concurrently with both native and reference elaboration."""
+    if scala_backend and (not scala_tile or product):
+        raise ValueError("Scala benchmark backend needs a Scala tile")
+    backend = product.backend if product else scala_backend
+    shared_only = backend is not None and backend.profile == "hw-synth"
+    if shared_only and (core != "boom" or (product and (product.peripheral or product.adapters))):
+        raise ValueError("hw-synth requires a homogeneous Large BOOM system")
     assets = product.assets if product else HERE
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = None
         if (product or core in TILE_NAMES or core == "mixed") and (assets / "NativeFabric.sv").is_file():
             inputs = _fabric_inputs(assets, _tiles(core, count, product), product.transactions if product else 8,
                                     product.adapters if product else {})
-            pending = _PendingProofs(pool, inputs, lean)
+            pending = _PendingProofs(pool, inputs, lean, shared_only=shared_only)
+        if shared_only and pending is None:
+            raise ValueError("hw-synth requires the nonblocking native fabric")
         try:
-            top = build(out, core, count, sodor, upstream=upstream, scala_tile=scala_tile, product=product)
+            top = build(out, core, count, sodor, upstream=upstream, scala_tile=scala_tile,
+                        product=product, scala_backend=scala_backend)
             if pending:
                 pending.cache.set_result(_cache_inputs(out))
         except BaseException as error:

@@ -333,7 +333,7 @@ def cache_obligation(out):
                         params=params)
 
 
-def cache_certificates(out, *, extracted=None):
+def cache_certificates(out, *, extracted=None, shared_only=False):
     """Report independent cones as they finish, from one snapshot of the linked RTL."""
     import wiring_proof
 
@@ -353,7 +353,7 @@ def cache_certificates(out, *, extracted=None):
             .replace("@h@", str(max(1, (n - 1).bit_length())))
             .replace("@n@", str(n))
         )
-    if "boom" in bus["tiles"]:
+    if not shared_only and "boom" in bus["tiles"]:
         import buffers_proof
 
         jobs.update({
@@ -373,14 +373,14 @@ def cache_certificates(out, *, extracted=None):
     # Keep the private worker separate from the jobs it awaits.
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = {}
-        if "boom" in bus["tiles"]:
+        if not shared_only and "boom" in bus["tiles"]:
             keys = ("LoadLSU", "Load", "ProbeBase", "Data", "Permission", "HazardBits",
                     "TagBits", "Replay", "LoadMiss", "Refill", "ReplyBits", "ReplyA")
             private = {k: bindings.pop(k) for k in keys}
             results[pool.submit(private_batch, out, private, mixed, extracted)] = None
         results.update({pool.submit(f, out): name for name, f in jobs.items()})
         for name, binding in bindings.items():
-            if binding.get("tile") in bus["tiles"]:
+            if not shared_only and binding.get("tile") in bus["tiles"]:
                 results[pool.submit(module_proof, out, name, binding, mixed)] = name + ".lean"
         for job in as_completed(results):
             name = results[job]

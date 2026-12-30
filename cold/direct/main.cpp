@@ -1,4 +1,4 @@
-#include "native_hw.h"
+#include "boom_hw.h"
 #include "pipeline.h"
 #include "circt/Firtool/Firtool.h"
 #include "circt/Dialect/HW/HWDialect.h"
@@ -24,9 +24,10 @@ using namespace circt::firtool;
 int main(int argc, char **argv) {
   if (argc < 3) direct::fail("usage: direct events profile [--timing] [--separate-always]");
   StringRef profile(argv[2]);
-  bool sim = profile == "icarus";
+  bool sim = profile == "icarus" || profile == "hw-icarus";
   bool timing = false, separateAlways = false, dumpHW = false;
-  bool attemptHW = profile == "hw" || profile == "auto";
+  bool graph = profile == "hw-graph" || profile == "hw-icarus";
+  bool attemptHW = graph || profile == "hw" || profile == "auto";
   for (int i = 3; i < argc; ++i) {
     StringRef arg(argv[i]);
     if (arg == "--timing" && !timing)
@@ -57,13 +58,20 @@ int main(int argc, char **argv) {
   unsigned shared = 0;
   mlir::ModuleOp mod;
   std::string fallback;
+  direct::boom::Report graphReport;
   if (attemptHW) {
     try {
-      mod = direct::native::construct(ctx, (*buf)->getBuffer(), top);
+      auto data = (*buf)->getBuffer();
+      direct::Reader header{data};
+      if (header.take(4) != "FCB1") direct::fail("expected FCB1");
+      graph |= header.str() == "BoomTile";
+      mod = graph ? direct::boom::construct(ctx, data, top, graphReport, sim)
+                  : direct::native::construct(ctx, data, top);
       profile = "hw";
+      if (graph) shared = graphReport.shared;
       if (dumpHW) mod.print(llvm::errs());
     } catch (const direct::native::Unsupported &e) {
-      if (profile == "hw") direct::fail("native HW unsupported: " + e.why);
+      if (profile != "auto") direct::fail("native HW unsupported: " + e.why);
       fallback = e.why;
       profile = "fast";
     }
@@ -106,6 +114,7 @@ int main(int argc, char **argv) {
       failed(populateExportSplitVerilog(pm, opts, ".")) ||
       failed(pm.run(mod)))
     direct::fail("lowering failed");
+  if (graph && profile == "hw") graphReport.publish();
   auto done = Clock::now();
   if (timing) { scope.stop(); tm.print(); }
   auto ms = [](auto d) { return std::chrono::duration<double, std::milli>(d).count(); };
@@ -115,6 +124,10 @@ int main(int argc, char **argv) {
   if (attemptHW)
     llvm::outs() << ",\"backend\":" << llvm::json::Value(profile)
                  << ",\"fallback\":" << llvm::json::Value(fallback);
+  if (graph && profile == "hw")
+    llvm::outs() << ",\"synthesis_only\":true,\"simulation_assertions\":" << graphReport.assertions
+                 << ",\"simulation_prints\":" << graphReport.prints
+                 << ",\"inline_hints\":" << graphReport.inliningHints;
   llvm::outs() << "}\n";
   llvm::outs().flush();
   // This single-shot compiler can reclaim the entire context at process exit.

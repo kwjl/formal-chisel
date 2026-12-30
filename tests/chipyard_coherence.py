@@ -47,7 +47,7 @@ def handoff(out, bus, bounds, bench="chipyard_coherence_boot.sv", *, assets=None
     print(f"{pair} {passed[0]}", flush=True)
 
 
-def homogeneous(tmp: Path, kind: str):
+def homogeneous(tmp: Path, kind: str, *, hw=False):
     import native_system as system
 
     # BOOM and Shuttle variants share module names, so build each pair in
@@ -58,7 +58,11 @@ def homogeneous(tmp: Path, kind: str):
     if kind == "vexii":
         bounds, bus = system.compile_vexii(work, out, [kind] * 2, profile="icarus")
     else:
-        bounds = system.compile_tile(kind, 2, work, out, system.UPSTREAM, False, profile="icarus")
+        if hw:
+            bounds = system.elaborate_tile(kind, 2, work, out, system.UPSTREAM, False)
+            system.lower_tile(kind, work, out, "hw-icarus")
+        else:
+            bounds = system.compile_tile(kind, 2, work, out, system.UPSTREAM, False, profile="icarus")
         bus = system.negotiate(out, [kind] * 2, [bounds["endSourceId"]] * 2)
     handoff(out, bus, {kind: bounds})
     if kind == "boom":
@@ -88,11 +92,12 @@ if __name__ == "__main__":
     simulations = parser.add_mutually_exclusive_group()
     simulations.add_argument("--boot", action="store_true", help="also compile and simulate CPU pairs")
     simulations.add_argument("--boom", action="store_true", help="also simulate both Large BOOM v4 handoffs")
+    simulations.add_argument("--hw-boom", action="store_true", help="run both BOOM handoffs via HW/Comb/Seq")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         for harts in (1, 2, 3, 64):
             check(harts, Path(tmp))
         if args.boot:
             boot(Path(tmp))
-        if args.boom:
-            homogeneous(Path(tmp), "boom")
+        if args.boom or args.hw_boom:
+            homogeneous(Path(tmp), "boom", hw=args.hw_boom)

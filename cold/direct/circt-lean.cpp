@@ -446,9 +446,10 @@ class Translation {
       auto info = mem.getMemory().getType();
       if (!opt.transition || !clk || mem.getInit() || mem.getReadLatency() != 0 ||
           mem.getWriteLatency() != 1 || mem.getRuw() == seq::RUW::New ||
-          !llvm::isPowerOf2_64(info.getDepth()) ||
           info.getDepth() < 2)
-        fail("expected uninitialized power-of-two memory with latency 0/1");
+        fail("expected uninitialized memory with latency 0/1");
+      if (!opt.signature && !llvm::isPowerOf2_64(info.getDepth()))
+        fail("expected a power-of-two memory outside a full transition miter");
       for (auto *user : q.getUsers()) {
         if (auto rd = dyn_cast<seq::FirMemReadOp>(user)) {
           if (rd.getEnable() || source(rd.getClk()) != clk)
@@ -482,7 +483,8 @@ class Translation {
                   {r.getInput(), r.getReset(), r.getResetValue(), r.getClockEnable()});
     } else if (!isa<hw::OutputOp>(op) &&
                (op.getNumResults() != 1 || op.getNumRegions() ||
-                (!isa<hw::ConstantOp, hw::BitcastOp, hw::ArrayGetOp, hw::ArrayInjectOp>(op) &&
+                (!isa<hw::ConstantOp, hw::AggregateConstantOp, hw::BitcastOp,
+                      hw::ArrayGetOp, hw::ArrayInjectOp>(op) &&
                  op.getName().getDialectNamespace() != "comb"))) {
       fail("unsupported operation " + op.getName().getStringRef());
     }
@@ -492,6 +494,8 @@ class Translation {
   // remains a BitVec, including width-one arithmetic with wraparound.
   string read(Value v, bool asBit = false) {
     v = source(v);
+    if (opt.signature && !refs.contains(v))
+      emit(v);
     used.insert(v);
     auto it = refs.find(v);
     if (it == refs.end())
@@ -511,7 +515,12 @@ class Translation {
   string access(Value store, Value index, unsigned bits, Value update = {}) {
     unsigned w = width(index.getType());
     unsigned total = width(store.getType());
-    if (w >= 31 || !bits || total % bits || total / bits != (1u << w))
+    if (w >= 31 || !bits || total % bits)
+      fail("invalid memory width or address size");
+    unsigned rows = total / bits;
+    bool bounded = rows != (1u << w);
+    if (bounded && (!opt.signature || !isa<seq::FirMemType>(store.getType()) ||
+                    w != llvm::Log2_32_Ceil(rows)))
       fail("expected a power-of-two packed array with a full-width index");
     if (opt.indexedArrays && isa<hw::ArrayType>(store.getType())) {
       auto data = read(store), addr = read(index);
@@ -521,7 +530,7 @@ class Translation {
              " then " + read(update) + " else " + data + " k)";
     }
     string word = to_string(bits);
-    if (w <= 3) {
+    if (w <= 3 && !bounded) {
       string table;
       for (unsigned i = 0; i < (1u << w); ++i) {
         string elem = "BitVec.extractLsb' " + to_string(bits * i) + " " +
@@ -539,15 +548,28 @@ class Translation {
       return table;
     }
     string size = to_string(total);
-    string offset = "((BitVec.setWidth " + to_string(llvm::Log2_32_Ceil(total)) +
+    // Reserve enough bits for the entire encoded address space, including
+    // unused addresses. An offset must never wrap onto a different row.
+    auto offsetBits = w + llvm::Log2_32_Ceil(bits);
+    string offset = "((BitVec.setWidth " + to_string(offsetBits) +
                     " " + read(index) + ") * " + word + ")";
+    // Two-state import maps an unmapped read to zero. Writes outside the
+    // declared range leave the actual array unchanged. No padding state
+    // or assumption on the externally supplied address is introduced.
+    auto guard = [&](string expression) {
+      if (!bounded) return expression;
+      auto miss = update ? read(store) : "(BitVec.ofNat " + word + " 0)";
+      return "(bif BitVec.ult " + read(index) + " (BitVec.ofNat " +
+             to_string(w) + " " + to_string(rows) + ") then (" +
+             expression + ") else " + miss + ")";
+    };
     if (!update)
-      return "BitVec.extractLsb' 0 " + word + " (" + read(store) +
-             " >>> " + offset + ")";
+      return guard("BitVec.extractLsb' 0 " + word + " (" + read(store) +
+                   " >>> " + offset + ")");
     string mask = "((BitVec.setWidth " + size + " (BitVec.allOnes " + word +
                   ")) <<< " + offset + ")";
-    return "(" + read(store) + " &&& ~~~" + mask + ") ||| ((BitVec.setWidth " +
-           size + " " + read(update) + ") <<< " + offset + ")";
+    return guard("(" + read(store) + " &&& ~~~" + mask + ") ||| ((BitVec.setWidth " +
+                 size + " " + read(update) + ") <<< " + offset + ")");
   }
 
   // An indexed state keeps each row symbolic. Do not silently coerce
@@ -584,6 +606,31 @@ class Translation {
     if (auto w = dyn_cast<hw::ArrayInjectOp>(op))
       return {access(w.getInput(), w.getIndex(), width(w.getElement().getType()),
                      w.getElement())};
+    if (auto rom = dyn_cast<hw::AggregateConstantOp>(op)) {
+      // hw.aggregate_constant lists highest index first. Pack directly,
+      // so large ROMs need no per-word Lean elaboration.
+      auto array = dyn_cast<hw::ArrayType>(type);
+      auto rows = rom.getFields();
+      if (!array || !isa<IntegerType>(array.getElementType()) ||
+          rows.size() != array.getNumElements())
+        fail("expected a constant packed array of integers");
+      auto size = width(array.getElementType());
+      APInt value(bits, 0);
+      for (auto [i, row] : llvm::enumerate(llvm::reverse(rows))) {
+        auto word = dyn_cast<IntegerAttr>(row);
+        if (!word || word.getType() != array.getElementType())
+          fail("constant array element type mismatch");
+        value.insertBits(word.getValue(), i * size);
+      }
+      auto hex = llvm::toString(value, 16, false);
+      // Parsing very long numerals costs quadratic time in Lean. Preserve
+      // every digit as data and leave the identical decoders folded when
+      // the kernel checks definitional equality of two ROMs.
+      string literal = hex.size() < 1024 ? "0x" + hex :
+        "(\"" + hex + "\".toList.foldl (fun n c => n * 16 + (if c.toNat < 65 "
+        "then c.toNat - 48 else c.toNat - 55)) 0)";
+      return {"BitVec.ofNat " + to_string(bits) + " " + literal};
+    }
     if (auto c = dyn_cast<hw::ConstantOp>(op)) {
       auto n = c.getValue();
       if (bits == 1)
@@ -617,6 +664,15 @@ class Translation {
                   " else " + read(a[2], bits == 1), bits == 1};
     if (isa<comb::ShrSOp>(op))
       return {"BitVec.sshiftRight' " + read(a[0]) + " " + read(a[1])};
+    if (isa<comb::ParityOp>(op)) {
+      // After stride s, each bit holds the xor of 2*s input bits starting
+      // there. Logical shifts supply zero padding for non-power-of-two widths.
+      string code = "(let parity := " + read(a[0]) + "; ";
+      for (uint64_t stride = 1; stride < width(a[0].getType()); stride *= 2)
+        code += "let parity := parity ^^^ (parity >>> (" + to_string(stride) +
+                " : Nat)); ";
+      return {code + "BitVec.getLsbD parity 0)", true};
+    }
 
     bool scalar = bits == 1 && isa<comb::AndOp, comb::OrOp, comb::XorOp>(op);
     auto token = llvm::StringSwitch<const char *>(op->getName().getStringRef())
@@ -775,9 +831,16 @@ public:
     };
     bind(inputs, 'i');
     bind(state, 'q');
-    for (auto *op : graph)
-      for (auto v : op->getResults())
-        emit(v);
+    auto checkGraph = [&] {
+      for (auto *op : graph)
+        for (auto v : op->getResults())
+          emit(v);
+    };
+    // For a full miter, start from all outputs and register next values.
+    // A child can expose pins that no parent consumes. Such logic must be
+    // checked too, but should not introduce unused Lean let-bindings.
+    if (!opt.signature)
+      checkGraph();
 
     auto append = [&](Value v, const string &text) {
       if (!result.empty()) {
@@ -798,8 +861,11 @@ public:
           id = "_" + id;
         header += "(" + id + " : " + leanType(p.value.getType()) + ") ";
       }
+    auto live = std::move(body);
+    if (opt.signature)
+      checkGraph();
     return signature + "def " + opt.name.str() + " " + header + ": " + result + " :=\n" +
-           body + "  (" + values + ")\n";
+           live + "  (" + values + ")\n";
   }
 };
 

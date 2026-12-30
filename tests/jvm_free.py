@@ -49,6 +49,11 @@ def main():
             path = ROOT / ".tools" / package
             if path.is_dir():
                 (work / ".tools" / package).symlink_to(path)
+        if os.getenv("FC_LEAN_MODULES") == "1":
+            # Provision just the selected Lean compiler in the isolated tree.
+            lean = Path(".tools/sail/lean")
+            (work / lean).parent.mkdir(parents=True)
+            (work / lean).symlink_to(ROOT / lean)
         # The proof extractor uses only CIRCT's native SystemVerilog frontend.
         frontend = Path(".tools/circt/bin/circt-verilog")
         if (ROOT / frontend).is_file():
@@ -65,7 +70,7 @@ def main():
         from cva6 import WRAPPER as CVA6_WRAPPER
         from ibex import IBEX
         from ibex import WRAPPER as IBEX_WRAPPER
-        from native_system import FABRIC_PROOFS, cache_proofs
+        from native_system import CACHE_PROOFS, FABRIC_PROOFS, cache_proofs
         import licensing
         from shuttle import PIN
         from sources import CACHE, source
@@ -207,6 +212,18 @@ def main():
                 expected.add("Bridge.lean")
             if expected != {p.name for p in out_dir.glob("*.lean")}:
                 raise SystemExit(f"Unexpected detached proof set for {name}")
+        synthesis = work / "detached/boom64-hw"
+        subprocess.run([driver, "elaborate", package, "--backend", "hw-synth",
+                        "--spec", ROOT / "examples/products/boom64.yaml",
+                        "--out", synthesis], cwd=work, env=env, check=True)
+        report = json.loads((synthesis / "backend.json").read_bytes())
+        stages = report["stages"]
+        if (set(stages) != {"NativePlatform", "boom"} or
+                any(stage["backend"] != "hw" or "reference" in stage or "fallback" in stage
+                    for stage in stages.values()) or
+                {p.name for p in synthesis.glob("*.lean")} != FABRIC_PROOFS | CACHE_PROOFS | {"Platform.lean"}):
+            raise SystemExit("Unexpected detached native HW backend or proof set")
+        print("PASS: detached native BOOM-64 synthesis, shared fabric and wiring checks")
         detached = work / "detached/boom64"
         # The detached package also carries the notices of its unused
         # adapter presets. Check both bundles against their own inputs.

@@ -18,12 +18,55 @@ from bench_system import (
     FABRIC_PROOFS,
     backend_report,
     system_digest,
+    synthesis_digest,
 )
 from bench_views import check_sources
 from profile_lean import collect
 
 
 class SystemDigestTest(unittest.TestCase):
+    def test_native_synthesis_scope(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            proofs = sorted(FABRIC_PROOFS | CACHE_PROOFS | {"Platform.lean"})
+            names = [*proofs, "BoomTile.sv", "filelist.f", "bootrom.bin",
+                     "fabric.json", "system.dtb", "system.dts"]
+            for name in names:
+                (root / name).write_bytes(name.encode())
+            stages = {"boom": {"backend": "hw", "synthesis_only": True},
+                      "NativePlatform": {"backend": "hw"}}
+            scope = {"linked_import": True, "shared_fabric_and_wiring": True,
+                     "private_cache_and_core": False, "firrtl_equivalence": False}
+
+            def save():
+                (root / "backend.json").write_text(json.dumps(
+                    {"requested": "hw-synth", "stages": stages, "verification": scope}))
+                info = {"rtl": ["BoomTile.sv"], "core": "boom", "harts": 64, "lean": proofs,
+                        "sha256": {n: hashlib.sha256((root / n).read_bytes()).hexdigest()
+                                   for n in [*names, "backend.json"]}}
+                (root / "manifest.json").write_text(json.dumps(info))
+
+            save()
+            synthesis_digest(root)
+            with self.assertRaisesRegex(RuntimeError, "Lean proof set"):
+                system_digest(root)
+            for key, value in (("backend", "fast"), ("fallback", "memory"), ("reference", "release")):
+                original = stages["NativePlatform"]
+                stages["NativePlatform"] = original | {key: value}
+                save()
+                with self.assertRaisesRegex(RuntimeError, "backend audit"):
+                    synthesis_digest(root)
+                stages["NativePlatform"] = original
+            scope["firrtl_equivalence"] = True
+            save()
+            with self.assertRaisesRegex(RuntimeError, "backend audit"):
+                synthesis_digest(root)
+            scope["firrtl_equivalence"] = False
+            save()
+            (root / "Wiring.lean").unlink()
+            with self.assertRaisesRegex(RuntimeError, "proof set"):
+                synthesis_digest(root)
+
     def test_backend_audit(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, FC_BACKEND="auto"):
             root = Path(folder)
