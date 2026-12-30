@@ -61,7 +61,9 @@ ordinary stores and the load queue to Sail's generated load action.
 ## Rechecking the hardware definitions
 
 [The import helper](../../tests/sail_boom_refill.py) takes the dependency
-closure of the product's `Coherence`, `Transit`, `Refill` and `Global` modules.
+closure of the product's `Coherence`, `Transit`, `Refill`, `Global` and
+`Eviction` modules. The latter includes `Writeback` for the
+[dirty publication proof](Publish.md).
 The normal product checks run with Lean 4.19. The Sail suite rechecks
 the same declarations on Lean 4.29. It prefixes the module file names
 and import paths with `BR` to distinguish the product's AXI `Memory`

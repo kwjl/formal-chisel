@@ -1,0 +1,239 @@
+{
+  "scope": "Six fixed proof modules checked serially. Three matching imports compiled once outside timers. All 67 product proofs match after stripping noncomputable modifiers. Maximum process RSS from wait4, total CPU, wall and .olean sizes per pass.",
+  "lean": "Lean (version 4.19.0, arm64-apple-darwin23.6.0, commit 6caaee842e94, Release)",
+  "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "lean_num_threads": 1,
+  "options": [
+    "-DwarningAsError=true",
+    "-Dcompiler.extract_closed=false",
+    "-DElab.async=false"
+  ],
+  "hashes": {
+    "73de4f3": {
+      "Directory": "acd6a0cf38d2705bfb012d8b5f7c8ac48fd20c4badf6aaf6730dcd0a641d96bd",
+      "Ingress": "ca7e0a1d6b431ce7b06451e70093c3ebf9476115805853c17024619bddd4b220",
+      "Permission": "a8e527365d853dc625c95accc9c7a577eeb304ee35e39f4af84954f127660a92",
+      "ReplyA": "795e0655e8378824b9eb02f97e2cabe6bf7c1aeb790cea1a9f97083b8c2f2f6a",
+      "ReplyBits": "a2cab4c60f410e8d4e4d5d0f36e071dbe8ce96c52792bead958ed85c0235d5a7",
+      "Refill": "ac6716fb95854bddc78df89613f5803392bfea1b95b69f2fd3b1e18265069a5e",
+      "Data": "05c0c87ff09b7e4a754511ed7bda595dd529896ae834751f899d64764e420c57",
+      "Slot": "a48183345a6e1fdf0b0664bccde832422a036c712b2b1d3ec8cf8c46611e4c8c",
+      "HazardBits": "4abc9c6d6fa77a80717124137c72d26c9337c50c9e68fcb662f2291653b1f05d"
+    },
+    "current": {
+      "Directory": "2406f3739d84527f447b23625d374ddca57477853d0183ebfe966778d6aafb08",
+      "Ingress": "0c26aaba65b22b505a9c1331de4b7740d15c8a9b8b0426480bac35652c15ea58",
+      "Permission": "78d523c7c888add0c8f89fbe1d8b83228e3ad75b6aa2060e5a2ce0d69338ca58",
+      "ReplyA": "77564abfef5519dab63144ec22ed1b86651bf75085a0a40e2d051424e41490fe",
+      "ReplyBits": "843177a51bfea084a6ee776c6a3fa5b123f5f462ed5ccb32c6bbd876c9388f21",
+      "Refill": "4c0186d96d85cc6937aa3ed64c650bd5a26de644ee917c22ae154e5cd04946a9",
+      "Data": "05c0c87ff09b7e4a754511ed7bda595dd529896ae834751f899d64764e420c57",
+      "Slot": "a48183345a6e1fdf0b0664bccde832422a036c712b2b1d3ec8cf8c46611e4c8c",
+      "HazardBits": "4abc9c6d6fa77a80717124137c72d26c9337c50c9e68fcb662f2291653b1f05d"
+    }
+  },
+  "runs": [
+    {
+      "version": "73de4f3",
+      "modules": {
+        "Directory": {
+          "wall_seconds": 2.70130691700615,
+          "cpu_seconds": 2.377333,
+          "olean_bytes": 5085336,
+          "peak_rss_bytes": 385990656
+        },
+        "Ingress": {
+          "wall_seconds": 1.5924682499899063,
+          "cpu_seconds": 1.472926,
+          "olean_bytes": 4592400,
+          "peak_rss_bytes": 352780288
+        },
+        "Permission": {
+          "wall_seconds": 3.623250917007681,
+          "cpu_seconds": 3.1652839999999998,
+          "olean_bytes": 5192664,
+          "peak_rss_bytes": 382631936
+        },
+        "ReplyA": {
+          "wall_seconds": 1.7343687910179142,
+          "cpu_seconds": 1.5195619999999999,
+          "olean_bytes": 2107424,
+          "peak_rss_bytes": 340606976
+        },
+        "ReplyBits": {
+          "wall_seconds": 2.979102082987083,
+          "cpu_seconds": 2.665759,
+          "olean_bytes": 3510712,
+          "peak_rss_bytes": 359956480
+        },
+        "Refill": {
+          "wall_seconds": 2.3278182500216644,
+          "cpu_seconds": 1.9847979999999998,
+          "olean_bytes": 5474912,
+          "peak_rss_bytes": 380026880
+        }
+      },
+      "totals": {
+        "wall_seconds": 14.958315208030399,
+        "cpu_seconds": 13.185661999999999,
+        "olean_bytes": 25963448,
+        "peak_rss_bytes": 385990656
+      }
+    },
+    {
+      "version": "current",
+      "modules": {
+        "Directory": {
+          "wall_seconds": 2.6176079580036458,
+          "cpu_seconds": 2.294452,
+          "olean_bytes": 4942160,
+          "peak_rss_bytes": 384876544
+        },
+        "Ingress": {
+          "wall_seconds": 1.4611576670140494,
+          "cpu_seconds": 1.373594,
+          "olean_bytes": 4383288,
+          "peak_rss_bytes": 352010240
+        },
+        "Permission": {
+          "wall_seconds": 3.494683750002878,
+          "cpu_seconds": 3.04562,
+          "olean_bytes": 5182320,
+          "peak_rss_bytes": 381501440
+        },
+        "ReplyA": {
+          "wall_seconds": 1.6702807499968912,
+          "cpu_seconds": 1.444255,
+          "olean_bytes": 1956208,
+          "peak_rss_bytes": 339869696
+        },
+        "ReplyBits": {
+          "wall_seconds": 2.9641551669919863,
+          "cpu_seconds": 2.635774,
+          "olean_bytes": 3408688,
+          "peak_rss_bytes": 360415232
+        },
+        "Refill": {
+          "wall_seconds": 2.3287487080087885,
+          "cpu_seconds": 1.935738,
+          "olean_bytes": 5371864,
+          "peak_rss_bytes": 378568704
+        }
+      },
+      "totals": {
+        "wall_seconds": 14.536634000018239,
+        "cpu_seconds": 12.729433,
+        "olean_bytes": 25244528,
+        "peak_rss_bytes": 384876544
+      }
+    },
+    {
+      "version": "current",
+      "modules": {
+        "Directory": {
+          "wall_seconds": 2.608250915975077,
+          "cpu_seconds": 2.278383,
+          "olean_bytes": 4942160,
+          "peak_rss_bytes": 380993536
+        },
+        "Ingress": {
+          "wall_seconds": 1.538877582992427,
+          "cpu_seconds": 1.404871,
+          "olean_bytes": 4383288,
+          "peak_rss_bytes": 356581376
+        },
+        "Permission": {
+          "wall_seconds": 3.5883847090008203,
+          "cpu_seconds": 3.157565,
+          "olean_bytes": 5182320,
+          "peak_rss_bytes": 385253376
+        },
+        "ReplyA": {
+          "wall_seconds": 1.6320767079887446,
+          "cpu_seconds": 1.419363,
+          "olean_bytes": 1956208,
+          "peak_rss_bytes": 337084416
+        },
+        "ReplyBits": {
+          "wall_seconds": 2.981024958018679,
+          "cpu_seconds": 2.6408,
+          "olean_bytes": 3408688,
+          "peak_rss_bytes": 358137856
+        },
+        "Refill": {
+          "wall_seconds": 2.3086334579857066,
+          "cpu_seconds": 1.973898,
+          "olean_bytes": 5371864,
+          "peak_rss_bytes": 378044416
+        }
+      },
+      "totals": {
+        "wall_seconds": 14.657248331961455,
+        "cpu_seconds": 12.87488,
+        "olean_bytes": 25244528,
+        "peak_rss_bytes": 385253376
+      }
+    },
+    {
+      "version": "73de4f3",
+      "modules": {
+        "Directory": {
+          "wall_seconds": 2.7222858749737497,
+          "cpu_seconds": 2.409551,
+          "olean_bytes": 5085336,
+          "peak_rss_bytes": 385073152
+        },
+        "Ingress": {
+          "wall_seconds": 1.5881248340010643,
+          "cpu_seconds": 1.491424,
+          "olean_bytes": 4592400,
+          "peak_rss_bytes": 357679104
+        },
+        "Permission": {
+          "wall_seconds": 3.57434920797823,
+          "cpu_seconds": 3.1196270000000004,
+          "olean_bytes": 5192664,
+          "peak_rss_bytes": 383533056
+        },
+        "ReplyA": {
+          "wall_seconds": 1.715105958021013,
+          "cpu_seconds": 1.49053,
+          "olean_bytes": 2107424,
+          "peak_rss_bytes": 340901888
+        },
+        "ReplyBits": {
+          "wall_seconds": 2.99913137499243,
+          "cpu_seconds": 2.679537,
+          "olean_bytes": 3510712,
+          "peak_rss_bytes": 359104512
+        },
+        "Refill": {
+          "wall_seconds": 2.342883459001314,
+          "cpu_seconds": 2.001487,
+          "olean_bytes": 5474912,
+          "peak_rss_bytes": 377929728
+        }
+      },
+      "totals": {
+        "wall_seconds": 14.941880708967801,
+        "cpu_seconds": 13.192156,
+        "olean_bytes": 25963448,
+        "peak_rss_bytes": 385073152
+      }
+    }
+  ],
+  "medians": {
+    "73de4f3": {
+      "wall_seconds": 14.9500979584991,
+      "cpu_seconds": 13.188908999999999,
+      "olean_bytes": 25963448.0,
+      "peak_rss_bytes": 385531904.0
+    },
+    "current": {
+      "wall_seconds": 14.596941165989847,
+      "cpu_seconds": 12.802156499999999,
+      "olean_bytes": 25244528.0,
+      "peak_rss_bytes": 385064960.0
+    }
+  }
+}

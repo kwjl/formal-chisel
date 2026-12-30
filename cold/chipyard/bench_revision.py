@@ -51,7 +51,7 @@ def sample_revision(report):
         }))
 
 
-def compare(rows):
+def compare(rows, references=None):
     for key in ("spec_sha256", "hardware_sha256", "proofs", "lean_workers"):
         if any(row[key] != rows[0][key] for row in rows):
             raise RuntimeError(f"Builds disagree on {key}")
@@ -61,6 +61,12 @@ def compare(rows):
         for key in ("system_sha256", "generator_sha256"):
             if len({row[key] for row in group}) != 1:
                 raise RuntimeError(f"{version} changed {key} between builds")
+            # A binary copied between checkouts may still use templates from
+            # its build directory. Equal RTL and equal filenames won't catch it.
+            if references and version in references:
+                field = "sha256" if key == "system_sha256" else key
+                if group[0][key] != references[version][field]:
+                    raise RuntimeError(f"{version} {key} disagrees with its generator report")
         medians[version] = {
             key: statistics.median(row["usage"][key] for row in group)
             for key in ("wall_seconds", "cpu_seconds", "peak_rss_bytes", "rss_byte_seconds")
@@ -72,6 +78,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, help="separate checkout with its own release tools")
     parser.add_argument("--label", default="baseline")
+    parser.add_argument("--baseline-report", type=Path, help="expected baseline bench-generators JSON")
+    parser.add_argument("--current-report", type=Path, help="expected current bench-generators JSON")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -80,6 +88,9 @@ def main():
     if not args.baseline or args.baseline.resolve() == ROOT or args.label == "current":
         parser.error("use a separate --baseline directory and a distinct label")
 
+    references = {name: json.loads(path.read_bytes()) for name, path in (
+        (args.label, args.baseline_report), ("current", args.current_report)
+    ) if path}
     rows = []
     for name in (args.label, "current", "current", args.label):
         checkout = ROOT if name == "current" else args.baseline.resolve()
@@ -89,7 +100,7 @@ def main():
             subprocess.run([sys.executable, Path(__file__).resolve(), "--worker", "--out", path],
                            cwd=checkout, check=True)
             rows.append({"version": name, **json.loads(path.read_bytes())})
-    medians = compare(rows)
+    medians = compare(rows, references)
     common = {k: rows[0][k] for k in ("spec_sha256", "hardware_sha256", "proofs", "lean_workers")}
     result = {
         "scope": "Fresh native generator, 64 Large BOOM v4 tiles, linked import, Lean and publication. "
@@ -97,6 +108,8 @@ def main():
         "host": platform.platform(),
         "logical_cpus": os.cpu_count(),
         "lean_num_threads": os.getenv("LEAN_NUM_THREADS"),
+        "verified_against": {name: {k: report[k] for k in ("sha256", "generator_sha256")}
+                             for name, report in references.items()},
         **common,
         "medians": medians,
         "runs": [{k: v for k, v in row.items() if k not in common} for row in rows],

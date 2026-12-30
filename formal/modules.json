@@ -980,7 +980,8 @@
           "mshrs.refill_arb.io_in_{i}_bits_addr": 12,
           "mshrs.refill_arb.io_in_{i}_bits_way_en": 8,
           "mshrs.refill_arb.io_in_{i}_bits_data": 128
-        }
+        },
+        "proof_only": true
       },
       {
         "top": "BoomNonBlockingDCache",
@@ -1037,7 +1038,8 @@
           "mshrs.lb_{i}_1.next": 128,
           "mshrs.lb_{i}_2.next": 128,
           "mshrs.lb_{i}_3.next": 128
-        }
+        },
+        "proof_only": true
       }
     ]
   },
@@ -1241,7 +1243,8 @@
           "src": "h",
           "take": 1,
           "is_c": 1
-        }
+        },
+        "proof_only": true
       },
       {
         "top": "NativeDirectory",
@@ -1299,7 +1302,8 @@
       "favor_a": 1
     },
     "function": "arbHW",
-    "template": "Ingress.lean.in"
+    "template": "Ingress.lean.in",
+    "proof_only": true
   },
   "Grants": {
     "file": "NativeFabric.sv",
@@ -1939,7 +1943,8 @@
           "mshrs_2.io_mem_finish_ready": 1,
           "mshrs_3.io_mem_grant_valid": 1,
           "mshrs_3.io_mem_finish_ready": 1
-        }
+        },
+        "proof_only": true
       },
       {
         "top": "BoomNonBlockingDCache",
@@ -1968,7 +1973,8 @@
           "mshrs.io_mem_finish_ready": 1,
           "auto_out_e_valid": 1,
           "auto_out_e_bits_sink": 4
-        }
+        },
+        "proof_only": true
       },
       {
         "top": "BoomMSHRFile",
@@ -1990,7 +1996,8 @@
           "mshrs_{i}.io_mem_grant_bits_data": 128,
           "mshrs_{i}.io_mem_grant_bits_param": 2
         },
-        "repeat": 4
+        "repeat": 4,
+        "proof_only": true
       },
       {
         "top": "BoomMSHRFile",
@@ -2021,7 +2028,8 @@
           "auto_out_a_bits_source": 3,
           "auto_out_a_bits_address": 32,
           "auto_out_a_bits_opcode": 3
-        }
+        },
+        "proof_only": true
       }
     ]
   },
@@ -2047,7 +2055,8 @@
         "outputs": {
           "dut.beatsLeft.next": 8,
           "dut.mmios_0.io_mem_access_bits_opcode": 3
-        }
+        },
+        "proof_only": true
       },
       {
         "top": "MSHRProbe",
@@ -2102,7 +2111,8 @@
           "mshrs_1.io_mem_acquire_ready": 1,
           "mshrs_2.io_mem_acquire_ready": 1,
           "mshrs_3.io_mem_acquire_ready": 1
-        }
+        },
+        "proof_only": true
       }
     ]
   },
@@ -2446,7 +2456,8 @@
           "meta_0.io_write_bits_way_en": 8,
           "meta_0.io_write_bits_data_coh_state": 2,
           "meta_0.io_write_bits_data_tag": 20
-        }
+        },
+        "proof_only": true
       },
       {
         "top": "BoomNonBlockingDCache",

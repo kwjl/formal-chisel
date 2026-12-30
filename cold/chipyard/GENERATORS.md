@@ -500,7 +500,7 @@ Both verified paths use eight concurrent Lean module workers with
 produced matching verified digests. Elapsed times varied across repeats,
 so these trials do not establish an optimal worker count.
 
-The [four-round run](../../benchmarks/cold-matrix-lifetime.json) on an
+The earlier [four-round run at `73de4f3`](../../benchmarks/cold-matrix-lifetime.json) on an
 Apple M4 Pro produced 16 matching hardware digests. All eight verified
 products also matched on all 67 Lean sources. The specification, archive,
 hardware and CDE digests match the [previous run](../../benchmarks/cold-matrix-refill.json).
@@ -538,6 +538,34 @@ so subtracting wall medians does not measure proof cost in isolation.
 
 ### Matched native revision check
 
+The [interleaved comparison](../../benchmarks/native-revision-rvwmo.json)
+used two builds per revision in baseline, current, current, baseline
+order. All four reproduced the same generator archive, RTL, platform
+files and 67 proof filenames. Each reproduced the verified digest in
+its *own* generator report. The [driver](bench_revision.py) can check
+both reports. Rebuild the release tools in each checkout. Copying a
+binary can retain paths to templates in the source checkout and give
+the wrong proof sources even with identical hardware.
+
+| Native version | Wall seconds in run order | Median wall s | Median CPU s | Median peak RSS GiB |
+| --- | --- | ---: | ---: | ---: |
+| `73de4f3` | 16.075, 15.091 | 15.583 | 122.16 | 3.532 |
+| 11 additional proof-only views | 15.553, 15.271 | 15.412 | 121.80 | 3.537 |
+
+Median changes were -1.10% wall time, -0.30% CPU time
+and +0.12% peak RSS. The two wall ranges overlap.
+This is too little evidence to conclude the earlier regression is fixed.
+
+```sh
+FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 python3 cold/chipyard/bench_revision.py \
+  --baseline /path/to/separate/checkout --label 73de4f3 \
+  --baseline-report benchmarks/generators-lifetime.json \
+  --current-report benchmarks/generators-rvwmo.json \
+  --out build/chipyard/revisions.json
+```
+
+#### Earlier LSU import change
+
 The [interleaved run](../../benchmarks/native-revision-lifetime.json)
 compares `c37dab7` with the revised cache extraction, Lean scheduling
 and kill proof. All four fresh builds matched the same RTL, archive,
@@ -553,7 +581,7 @@ The measured wall time fell 2.43%, CPU time rose 7.84% and peak RSS
 rose 0.55%. Two samples per revision limit what can be inferred.
 The four-round verified native median fell from 16.669 to 16.038 s.
 The verified Scala median also fell, from 44.394 to 41.566 s. Host
-variation matters across runs. The current native result remains
+variation matters across runs. That native result remained
 above the earlier 15.789 s median.
 
 #### Earlier probe grouping
@@ -638,7 +666,45 @@ FC_LEAN_JOBS=8 LEAN_NUM_THREADS=2 python3 cold/chipyard/bench_revision.py \
 
 ### Tuning Lean CPU usage
 
-The product generator skips executable code for nine more translated
+Eleven more generated views in `Directory`, `Ingress`, `Permission`,
+`ReplyA`, `ReplyBits` and `Refill` now skip executable code generation.
+The [binding registry](../../formal/modules.json) selects them.
+Dependent functions, including those in the `Routing` and `Network`
+proofs, are marked `noncomputable`. All 67 generated Lean sources
+match `73de4f3` after removing these modifiers. The same kernel checks
+run. The generated controllers still support theorem reduction.
+They cannot be used directly for executable replay.
+
+The [isolated test](../../benchmarks/proof-views-rvwmo.json) measured
+the six defining modules serially. Median CPU time fell 2.93% and the
+total size of the six compiled modules fell 2.77%. Memory barely
+changed. The cold tests above compile every dependency afresh.
+
+| Sources | Median wall s | Median CPU s | Maximum process RSS, median MiB | Total .olean bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `73de4f3` | 14.950 | 13.189 | 367.7 | 25,963,448 |
+| Additional proof-only views | 14.597 | 12.802 | 367.2 | 25,244,528 |
+
+To repeat this isolated measurement, generate BOOM-64 at both revisions
+and run the [isolated driver](bench_views.py).
+
+```sh
+python3 cold/chipyard/bench_views.py \
+  --baseline /path/to/old/build/products/boom64 --label 73de4f3 \
+  --out build/chipyard/proof-views.json
+```
+
+The driver compiles the identical `Data`, `Slot` and `HazardBits` imports once and
+uses that directory as `LEAN_PATH`. It checks the six modules above
+in the listed order, one process per module with a fresh output
+directory per pass. It runs the old, new, new and old sources with Lean 4.19,
+`LEAN_NUM_THREADS=1`, `-DwarningAsError=true`, `-DElab.async=false`,
+`-Dcompiler.extract_closed=false` and `-o`. Sum wall and CPU times per
+pass and take the maximum process RSS from macOS `wait4`.
+
+#### Earlier controller optimizations
+
+The product generator skips executable code for nine earlier translated
 controller functions. In `Ports` these are the rotating selector, port
 transition and memory issue logic. In `Replay` they cover the two queues,
 enqueue and MSHR connection. In `Monitor` they cover request decisions
@@ -746,43 +812,43 @@ the public CLI reproduced the same digests and proof list.
 
 The [benchmark driver](bench_system.py) performs three alternating cold
 pairs on the same native 64-hart Large BOOM v4 system. It separately runs
-the first compiled generator after each pair. The
-[three-pair measurement](../../benchmarks/generators-lifetime.json)
-used `FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators` on the
-same M4 Pro. All nine products match the verified digest of the
-[four-round comparison](../../benchmarks/cold-matrix-lifetime.json),
-which used two threads per worker. The same 67 proofs run in each
-verified build. The [initial single pair](../../benchmarks/generators-lifetime-single.json)
-is recorded separately. It is excluded from the medians below.
-Repeated measurements include host variation. The benchmark does
-not isolate a causal effect of worker threads. Times are wall seconds.
+the first compiled generator after each pair. The latest
+[three-pair measurement](../../benchmarks/generators-rvwmo.json)
+used `FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators` on
+an Apple M4 Pro. All nine products matched on hardware and all
+67 Lean files. All cold native archives matched. Times below are wall
+seconds. The proofs in `make verify-sail` and simulations are separate.
 
 | Run | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free |
 | --- | ---: | ---: | ---: |
-| 1 | 15.929 | 41.216 | 15.102 |
-| 2 | 15.579 | 41.641 | 15.134 |
-| 3 | 15.530 | 42.021 | 14.887 |
-| Median | **15.579** | **41.641** | **15.102** |
+| 1 | 16.019 | 42.786 | 15.515 |
+| 2 | 16.405 | 43.358 | 15.989 |
+| 3 | 16.568 | 44.420 | 17.590 |
+| Median | **16.405** | **43.358** | **15.989** |
 
 | Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 15.579 | 41.641 | 15.102 | 2.673× |
-| CPU seconds | 120.91 | 224.41 | 120.56 | 1.856× |
-| Mean busy cores | 7.75 | 5.39 | 8.01 | — |
-| Peak RSS in GiB | 3.526 | 3.918 | 3.523 | 1.111× |
-| Peak macOS footprint in GiB | 1.582 | 3.877 | 1.603 | 2.451× |
-| RSS integral in GiB·s | 37.63 | 78.85 | 36.67 | 2.095× |
+| Wall seconds | 16.405 | 43.358 | 15.989 | 2.643× |
+| CPU seconds | 128.01 | 233.49 | 126.23 | 1.824× |
+| Mean busy cores | 7.73 | 5.39 | 7.93 | — |
+| Peak RSS in GiB | 3.538 | 3.773 | 3.544 | 1.067× |
+| Peak macOS footprint in GiB | 1.598 | 3.733 | 1.611 | 2.336× |
+| RSS integral in GiB·s | 39.69 | 81.76 | 38.98 | 2.060× |
 
-At these Scala medians, the three native budgets are **0.416 s**
-wall, **22.44 CPU seconds** and **0.392 GiB** peak RSS.
-The native path missed all three. Both paths incur the cost of verifying
-the same design and proof set.
+At these Scala medians, the three native budgets are **0.434 s**
+wall, **23.35 CPU seconds** and **0.377 GiB** peak RSS.
+The native path missed all three. Both paths verify the same design and
+proof set. The previous [three-pair test](../../benchmarks/generators-lifetime.json)
+used the same workers. Its medians were 15.579 s native, 41.641 s Scala
+and 15.102 s reuse. All three increased in this session. The
+[interleaved test](#matched-native-revision-check) compares versions
+on the same host in one session.
 
 * **Cold native** extracts sources into a new directory, invokes both public
   commands, and publishes a new verified product. JVM, GraalVM, sbt and
   external firtool launches are blocked. The median archive compilation
-  step took 0.180 s. Extraction took 0.063 s. The median product step took
-  15.272 s. These medians are independent and exclude worker startup.
+  step took 0.183 s. Extraction took 0.068 s. The median product step took
+  16.091 s. These medians are independent and exclude worker startup.
 * **Cold Scala** forces macro, generator and driver recompilation from
   pinned sources. Scala Chisel elaborates the same tile. Both flows share the
   direct CIRCT lowering, the native system platform, full linked import and
@@ -792,8 +858,8 @@ the same design and proof set.
   product. All three cold archives must be byte-identical. No output from a
   previous elaboration is an input to the next product.
 
-Archive compilation took 1.2% of median cold native time.
-Generator reuse took 36.3 times the entire 100× time budget.
+Archive compilation took 1.1% of median cold native time.
+Generator reuse took 36.9 times the entire 100× time budget.
 The largest measured phase combines elaboration, lowering, verification
 and publication. Its timing alone cannot isolate the cost of Lean.
 The [translation and FIFO proof changes](../direct/README.md#typed-slices-and-batched-views)
@@ -989,7 +1055,7 @@ and temporary object size for single-use SAT certificates. All theorems
 and certificates are still checked. Each product starts with an empty
 Lean module directory. Checked imports are shared only inside the build.
 
-The [bindings](../../formal/modules.json) explicitly mark 43 views as
+The [bindings](../../formal/modules.json) explicitly mark 54 views as
 `proof_only`, including three previously marked by position in templates.
 The definitions are available for reduction and proof checking without
 generating executable code for them. ALU fault tests still evaluate

@@ -7,9 +7,9 @@ reg [4:0] dispatch_ldq [0:127], dispatch_stq [0:127];
 reg [63:0] physical [0:127];
 reg [127:0] allocated, written;
 
-`define LSU tile_0.lsu
-`define ROB tile_0.core.rob
-`define RF tile_0.core.iregfile
+`define LSU `RVFI_TILE.lsu
+`define ROB `RVFI_TILE.core.rob
+`define RF `RVFI_TILE.core.iregfile
 assign retiring = {`ROB.io_commit_arch_valids_2,`ROB.io_commit_arch_valids_1,`ROB.io_commit_arch_valids_0};
 wire [23:0] ld_valid, st_valid;
 wire [6:0] ld_rob [0:23], st_rob [0:23];
@@ -42,10 +42,10 @@ wire [63:0] st_data [0:23];
 `define DISPATCH(N) \
   if (`ROB.io_enq_valids_``N) begin \
     allocated[`ROB.io_enq_uops_``N``_rob_idx] <= 1; \
-    dispatch_pc[`ROB.io_enq_uops_``N``_rob_idx] <= tile_0.core.io_lsu_dis_uops_``N``_bits_debug_pc; \
-    dispatch_insn[`ROB.io_enq_uops_``N``_rob_idx] <= tile_0.core.io_lsu_dis_uops_``N``_bits_debug_inst; \
-    dispatch_ldq[`ROB.io_enq_uops_``N``_rob_idx] <= tile_0.core.io_lsu_dis_uops_``N``_bits_ldq_idx[4:0]; \
-    dispatch_stq[`ROB.io_enq_uops_``N``_rob_idx] <= tile_0.core.io_lsu_dis_uops_``N``_bits_stq_idx[4:0]; \
+    dispatch_pc[`ROB.io_enq_uops_``N``_rob_idx] <= `RVFI_TILE.core.io_lsu_dis_uops_``N``_bits_debug_pc; \
+    dispatch_insn[`ROB.io_enq_uops_``N``_rob_idx] <= `RVFI_TILE.core.io_lsu_dis_uops_``N``_bits_debug_inst; \
+    dispatch_ldq[`ROB.io_enq_uops_``N``_rob_idx] <= `RVFI_TILE.core.io_lsu_dis_uops_``N``_bits_ldq_idx[4:0]; \
+    dispatch_stq[`ROB.io_enq_uops_``N``_rob_idx] <= `RVFI_TILE.core.io_lsu_dis_uops_``N``_bits_stq_idx[4:0]; \
     if (`ROB.io_enq_uops_``N``_dst_rtype == 0) \
       written[`ROB.io_enq_uops_``N``_pdst] <= 0; \
   end
@@ -62,6 +62,10 @@ task automatic commit;
     idx = {`ROB.rob_head,port};
     if (allocated[idx] !== 1) $fatal(1,"missing BOOM ROB allocation %h",idx);
     allocated[idx] <= 0;
+`ifdef PAIR_RVFI
+    // A retired FENCE rw,rw occupies an STQ entry without store data.
+    if (dispatch_insn[idx] == 32'h0330000f) store = 0;
+`endif
     l = dispatch_ldq[idx];
     s = dispatch_stq[idx];
     rd = (dest == 0) ? ldst[4:0] : 0;
@@ -81,9 +85,13 @@ endtask
     commit(N,`ROB.io_commit_uops_``N``_pdst,`ROB.io_commit_uops_``N``_ldst, \
            `ROB.io_commit_uops_``N``_dst_rtype,`ROB.io_commit_uops_``N``_uses_ldq, \
            `ROB.io_commit_uops_``N``_uses_stq);
+`ifndef PAIR_RVFI
 `include "pins.svh"
+`endif
 always @(posedge clock) begin
+`ifndef PAIR_RVFI
   if (!reset && pins != 0) sample_pins();
+`endif
   if (reset) begin
     allocated <= 0;
     written <= 0;

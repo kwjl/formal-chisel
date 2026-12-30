@@ -23,7 +23,7 @@ structure MMIO where
   addr : BitVec 32
   op : BitVec 3
 
-def selectA (p : BitVec 2 → Hazard.HState) (r : BitVec 1) (b : BitVec 8) (sel : BitVec 5)
+noncomputable def selectA (p : BitVec 2 → Hazard.HState) (r : BitVec 1) (b : BitVec 8) (sel : BitVec 5)
     (u : MMIO) :=
   let f := fun j => issueHW j (p j).req_addr (p j).state
   replyMuxHW r b (sel.extractLsb' 0 1) (sel.extractLsb' 1 1) (sel.extractLsb' 2 1)
@@ -31,7 +31,7 @@ def selectA (p : BitVec 2 → Hazard.HState) (r : BitVec 1) (b : BitVec 8) (sel 
     (f 0).1 (f 0).2.1 (f 0).2.2 (f 1).1 (f 1).2.1 (f 1).2.2
     (f 2).1 (f 2).2.1 (f 2).2.2 (f 3).1 (f 3).2.1 (f 3).2.2
 
-def yA (p : BitVec 2 → Hazard.HState) (r : BitVec 1) (b : BitVec 8) (sel : BitVec 5) (u : MMIO) :=
+noncomputable def yA (p : BitVec 2 → Hazard.HState) (r : BitVec 1) (b : BitVec 8) (sel : BitVec 5) (u : MMIO) :=
   let (v,s,a,op,r0,r1,r2,r3) := selectA p r b sel u
   ((v,s,a,op),fun m : BitVec 2 => if m = 0 then r0 else if m = 1 then r1 else if m = 2 then r2 else r3)
 

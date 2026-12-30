@@ -12,6 +12,16 @@ and standalone Lean certificates. The setup commands below are useful
 for independent model development. The [clock replay guide](ClockReplay.md)
 maps the raw BOOM and Rocket pins to the generated prefix theorems.
 
+The [allocator history](Provenance.md) and [Rocket frontend](Advance.md)
+supply the tag and fetch premises of [allocatedAgreement](Joint.lean).
+It compares all 32 architectural reads at equal retirement counts under
+the remaining pipeline conditions. The [dirty transfer](Publish.md)
+proof follows a resident writer's stores to a rival load. Separately,
+[the two-hart test](RVWMO.md) checks the combined order, byte sources
+and Sail instruction effects of the 42 regular memory operations in
+one concrete execution. Unrestricted RTL reachability, full ISA
+coverage and general RVWMO refinement remain open.
+
 ## Setup
 
 Run from the repository root with Bash, curl, tar and either sha256sum

@@ -60,11 +60,12 @@ BOOM tiles.
 
 A whole-system result still needs the actual cross-module clock and
 payload associations for every client, including the D-to-MSHR burst,
-the grant arbiter and the residency interval of the load. In particular,
-relating a dirty private store to its eventual C payload and proving
-that all stores become visible in an allowed architectural order are
-separate obligations. The byte theorem orders accepted manager commands.
-It makes no RVWMO or global retirement order claim.
+the grant arbiter and the residency interval of the load. The separate
+[publication theorem](Publish.md) connects dirty private stores to an
+observed C payload and a rival acquisition under those conditions.
+The byte theorem itself orders accepted manager commands. A universal
+architectural memory-order result would also need to account for
+stores retained in private caches.
 
 ## Replay with two real BOOM tiles
 
@@ -103,4 +104,8 @@ beats on the first line, 28 on the alias and 84 watched GrantData
 beats. This finite evidence uses the bench's synchronous command RAM
 and trusts the observer and simulator. It does not exercise the AXI
 device model or instantiate every premise of the symbolic theorem.
-The ten single-hart ISA traces and their retirement counts are unchanged.
+In the Sail regression, [two observers](RVWMO.md) also record the
+retirements of both harts on these same clocks. Lean checks the order of
+the ordinary memory effects, including an alias store without a
+matching C beat before simulation stops. These records are separate from
+the ten single-hart ISA traces.

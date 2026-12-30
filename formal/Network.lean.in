@@ -82,7 +82,7 @@ structure BusNets (s : Id → Slot) (u : Id → Pins) (q : Ports.State) (p : Por
 def Router.pool (b p : Ingress.Mask) := if b &&& p = 0 then b else b &&& p
 def Router.aPool (r : Router) := Router.pool r.bids.a r.arb.a
 def Router.cPool (r : Router) := Router.pool r.bids.c r.arb.c
-def Router.choice (r : Router) := Directory.chooseHW r.aPool r.cPool 0 r.arb.turn
+noncomputable def Router.choice (r : Router) := Directory.chooseHW r.aPool r.cPool 0 r.arb.turn
 
 -- Relate the two pool muxes once, before comparing the 64-way
 -- priority encoders. Definitional equality can then close the entire
@@ -107,7 +107,7 @@ theorem Router.winning (r : Router) :
   unfold Ingress.Mask
   bv_decide
 
-def allocation (r : Router) (p : Pins) : Directory.Grant :=
+noncomputable def allocation (r : Router) (p : Pins) : Directory.Grant :=
   let v := Ports.installHW p.take p.continuation p.clean_reply p.is_c p.corrupt
     p.op p.atomic p.sz p.addr
   ⟨p.addr,r.winner.a,r.choice.2.1,v.1,v.2.1,v.2.2⟩

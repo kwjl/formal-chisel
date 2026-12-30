@@ -35,6 +35,24 @@ module test;
                        word || alias_line ? mem[row] : 128'd0;
   wire [1:0] msip = 0, mtip = 0, meip = 0, seip = 0;
   `include "tiles.svh"
+  `ifdef PAIR_RVFI
+  generate
+    if (1) begin : hart_zero
+      `define RVFI_TILE tile_0
+      `define RVFI_LOG "hart0.rvfi"
+      `include "pair.svh"
+      `undef RVFI_LOG
+      `undef RVFI_TILE
+    end
+    if (1) begin : hart_one
+      `define RVFI_TILE tile_1
+      `define RVFI_LOG "hart1.rvfi"
+      `include "pair.svh"
+      `undef RVFI_LOG
+      `undef RVFI_TILE
+    end
+  endgenerate
+  `endif
   assign platform_ready = cycle[2:0] > 2;
   assign pause = 0;
   assign memory_fault = 0;

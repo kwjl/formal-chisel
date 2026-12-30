@@ -97,8 +97,15 @@ for two-hart RTL handoffs.
 Run `make verify-sail` for the [BOOM and Rocket ISA checks](formal/Sail.md).
 One compiled generator produces the two simulation tiles and a mixed SoC.
 A [two-BOOM replay](cold/sail/Concurrent.md#replay-with-two-real-boom-tiles)
-checks 60 dirty transfers and 84 returned beats on two conflicting cache
-lines over 1,043 clocks.
+checks 60 dirty beats and 84 returned beats on two conflicting cache
+lines over 1,043 clocks. [The two-hart memory proof](cold/sail/RVWMO.md)
+checks 42 ordinary loads and stores among 120 retirements against one
+shared Sail RAM. Sorting by retirement clock fails. Lean verifies an
+order preserving all same-hart pairs and connects each operation to
+the Sail decoder and LW or SW action under register and routing
+assumptions. The last alias store has no matching C transfer before
+the test ends.
+
 Lean [reconstructs 814 retirements](cold/sail/ClockReplay.md) from 3,573
 sampled clocks across ten single-hart simulations. It checks BOOM ROB
 validity, busy bits, head and tail pointers, Rocket pipeline registers
@@ -117,8 +124,12 @@ write rules. [Rocket redirects](cold/sail/Connected.md) follow the request
 through the tile into the frontend PC register. The [AXI memory model](cold/sail/External.md)
 explains physical writes and supplies the read contract for a
 [concurrent handoff proof](cold/sail/Concurrent.md) through a receiving
-Sail load. The proofs still require pipeline delivery, private cache
-links and store visibility conditions.
+Sail load. [Dirty publication](cold/sail/Publish.md) follows private
+stores through probe capture, the C queues and the shared write to a
+rival load. [BOOM allocation](cold/sail/Provenance.md) and the
+[Rocket frontend](cold/sail/Advance.md) supply tag and fetch invariants
+for [register agreement](cold/sail/Joint.lean). The proofs still require
+the remaining pipeline, cache connection and memory conditions.
 [A four-clock BOOM execution](cold/sail/LifetimeWitness.lean) checks
 ADDI and a cancellation with a surviving physical write. [Paired](cold/sail/Paired.lean)
 derives common-prefix agreement for independently checked executions.
@@ -163,42 +174,33 @@ and AXI bridge references.
 
 ### Cold builds on 64 Large BOOM v4 harts
 
-Run `make bench-cold-matrix` for [three cold comparisons](cold/chipyard/GENERATORS.md#comparing-generation-and-verification).
-The [four-round report](benchmarks/cold-matrix-lifetime.json) measures
-16 fresh products. Each factor divides the Scala median by the JVM-free
-median. Targets are 100× wall time, 10× CPU time and 10× peak RSS.
+Run `FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators` for the
+[three-pair comparison](benchmarks/generators-rvwmo.json) on the
+[same 64-hart spec](examples/products/boom64.yaml). The cold paths
+compile their generators afresh. Scala Chisel generates the CPU tile.
+Both paths use the same native fabric, direct CIRCT backend, linked
+SystemVerilog import and 67 Lean modules. The separate Sail suite,
+simulation and tool installation are outside the timers. The operating
+system file cache stays warm. All nine verified products matched.
 
-| Timed JVM-free path | Scala baseline | Speed | CPU efficiency | Peak RSS efficiency |
-| --- | --- | ---: | ---: | ---: |
-| JVM-free | Scala | 9.547× | 14.903× | 4.449× |
-| JVM-free + Lean | Scala + Lean | 2.592× | 1.781× | 0.960× |
-| JVM-free + Lean | Scala | 1.913× | 0.858× | 0.964× |
+| Median per product | Cold JVM-free | Cold Scala Chisel | Reuse JVM-free | Scala / cold native |
+| --- | ---: | ---: | ---: | ---: |
+| Wall seconds | 16.405 | 43.358 | 15.989 | 2.643× |
+| CPU seconds | 128.01 | 233.49 | 126.23 | 1.824× |
+| Peak RSS in GiB | 3.538 | 3.773 | 3.544 | 1.067× |
 
-The verified native build took **16.038 s**, consumed
-**128.50 CPU seconds** and peaked at **3.525 GiB** summed RSS.
-Only generation without Lean met the CPU target. The RTL digests
-matched across all 16 builds. The eight verified builds checked the
-same 67 Lean files. Both paths share the native fabric and direct CIRCT
-backend. Scala Chisel recompiles the CPU tile. The separate Sail suite,
-simulations and tool installation are outside these times.
-In the [interleaved check](benchmarks/native-revision-lifetime.json)
-against `c37dab7`, verified native wall time fell from 17.462 to
-17.038 s. CPU time rose 7.8% and peak RSS rose 0.6%. There were
-only two builds per revision. This recovers some of the earlier
-wall-time regression. The four-round median still exceeds the
-[earlier 15.789 s result](benchmarks/cold-matrix-fresh.json).
+The verified build misses the 100× wall and 10× CPU and memory targets.
+Peak RSS sums the sampled process group and may count shared pages more
+than once. The median native archive compilation took 0.183 s.
+Reuse still elaborates, lowers, links and verifies a new product.
+See [timing and memory accounting](cold/chipyard/GENERATORS.md#verified-generation-and-archive-reuse).
 
-#### Compiled generator reuse
-
-[Three additional pairs](benchmarks/generators-lifetime.json) used one
-thread per Lean worker on both paths. The medians were **15.579 s** for
-cold JVM-free builds and **41.641 s** for Scala. Reusing the first
-generator archive took **15.102 s**. The archive skips generator
-compilation, which took 0.180 s in the median cold build. All nine
-outputs matched the verified digest above. Each product still requires
-fresh elaboration, CIRCT lowering, linking and verification.
-Run `FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-generators`
-to [repeat the comparison](cold/chipyard/GENERATORS.md#verified-generation-and-archive-reuse).
+The [previous session](benchmarks/generators-lifetime.json) measured
+15.579 s cold native. In a [separate interleaved comparison](benchmarks/native-revision-rvwmo.json)
+of two builds per revision, the median moved from 15.583 s at
+`73de4f3` to 15.412 s with eleven more proof-only views.
+The ranges overlap. The [isolated measurement](benchmarks/proof-views-rvwmo.json)
+found a 2.93% CPU reduction in six Lean modules.
 
 ## Chipyard CPUs and integrated systems
 

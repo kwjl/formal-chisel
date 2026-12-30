@@ -55,7 +55,7 @@ structure Out where
 
 def lane (w x y z : B) (m : BitVec 2) := if m = 0 then w else if m = 1 then x else if m = 2 then y else z
 
-def route (rst : B) (src : BitVec 3) (v r hold : B) (b : BitVec 4) (p : BitVec 2 → Port) : Out :=
+noncomputable def route (rst : B) (src : BitVec 3) (v r hold : B) (b : BitVec 4) (p : BitVec 2 → Port) : Out :=
   let pass := (gateHW src v 0).1
   let (n,d,e,s,d0,e0,d1,e1,d2,e2,d3,e3) :=
     replyArbHW rst src pass r hold (b.extractLsb' 0 1) (b.extractLsb' 1 1)

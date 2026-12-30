@@ -17,9 +17,9 @@ structure Router where
   op : BitVec 3
 
 def Router.entry (r : Router) := Ports.entryHW r.collecting r.free
-def Router.winner (r : Router) := Ingress.win r.arb r.bids
-def Router.valid (r : Router) := (Ingress.pick r.arb r.bids).2.2.2.2.2.1
-def Router.release (r : Router) := (Ingress.pick r.arb r.bids).2.2.2.2.2.2
+noncomputable def Router.winner (r : Router) := Ingress.win r.arb r.bids
+noncomputable def Router.valid (r : Router) := (Ingress.pick r.arb r.bids).2.2.2.2.2.1
+noncomputable def Router.release (r : Router) := (Ingress.pick r.arb r.bids).2.2.2.2.2.2
 
 def Accepted (r : Router) : Prop :=
   (r.release = 0 ∧ r.winner.a ≠ 0 ∧ r.winner.a &&& r.bids.a = r.winner.a) ∨
@@ -45,7 +45,7 @@ def Drain (s q : Slot) (p : Pins) : Prop :=
   (admissionHW q.state_q q.eviction_q q.base_q s.base_q p.addr
     0 0 0 0 1 1 0 0 1 1 0 0 p.op).2.2 = 1 → p.stalled = 1
 
-def Router.decode (r : Router) (s : Slot) (j : Ports.Index) (same : BitVec 1) :=
+noncomputable def Router.decode (r : Router) (s : Slot) (j : Ports.Index) (same : BitVec 1) :=
   Ports.decodeHW s.state_q s.eviction_q same r.valid r.release r.entry.2 r.op r.entry.1 0 j 0
 
 def Router.facts (r : Router) (s : Slot) (j : Ports.Index) (same : BitVec 1) :=

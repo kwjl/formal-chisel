@@ -1,7 +1,7 @@
 namespace Directory
 @logic@
 
-def winnersHW (a c : BitVec @n@) (reset turn : BitVec 1) :=
+noncomputable def winnersHW (a c : BitVec @n@) (reset turn : BitVec 1) :=
   let (aw,cw,src,take,isC) := winnerPins a c reset turn
   (aw,cw,src,take &&& ~~~isC)
 
@@ -28,7 +28,7 @@ def line (addr : BitVec 32) := addr.extractLsb' 6 26
 def tag (addr : BitVec 32) := addr.extractLsb' 12 20
 def one (h : BitVec @h@) : BitVec @n@ := 1#@n@ <<< h
 
-def chooseHW (a c : BitVec @n@) (reset turn : BitVec 1) :=
+noncomputable def chooseHW (a c : BitVec @n@) (reset turn : BitVec 1) :=
   let y := winnersHW a c reset turn
   (y.1,y.2.2)
 

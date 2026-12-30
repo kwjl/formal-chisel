@@ -11,9 +11,31 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cold/chipyard"))
 from bench_revision import compare
 from bench_system import BOOM_PROOFS, CACHE_PROOFS, FABRIC_PROOFS, system_digest
+from bench_views import check_sources
 
 
 class SystemDigestTest(unittest.TestCase):
+    def test_isolated_views(self):
+        with tempfile.TemporaryDirectory() as folder:
+            old, new = Path(folder) / "old", Path(folder) / "new"
+            for path in (old, new):
+                path.mkdir()
+                for name in (*BOOM_PROOFS, *CACHE_PROOFS, *FABRIC_PROOFS, "Platform.lean"):
+                    (path / name).write_text("def f := 1\n")
+            view, shared = new / "Permission.lean", new / "Slot.lean"
+            view.write_text("noncomputable def f := 1\n")
+            check_sources(old, new)
+            shared.write_text("noncomputable def f := 1\n")
+            with self.assertRaisesRegex(ValueError, "Shared import"):
+                check_sources(old, new)
+            shared.write_text("def f := 1\n")
+            view.write_text("noncomputable def f := 2\n")
+            with self.assertRaisesRegex(ValueError, "Permission.lean"):
+                check_sources(old, new)
+            view.unlink()
+            with self.assertRaisesRegex(ValueError, "same 67"):
+                check_sources(old, new)
+
     def test_revision_pairing(self):
         # A proof optimization can change proof terms. Require identical
         # hardware across checkouts and deterministic products within each.
@@ -32,6 +54,13 @@ class SystemDigestTest(unittest.TestCase):
 
         runs = [row("old", 3), row("current", 2), row("current", 1), row("old", 4)]
         self.assertEqual(compare(runs)["current"]["wall_seconds"], 1.5)
+        refs = {v: {"sha256": v, "generator_sha256": "generator"} for v in ("old", "current")}
+        self.assertEqual(compare(runs, refs), compare(runs))
+        # A stale binary can reproduce the wrong product consistently.
+        for key in ("system_sha256", "generator_sha256"):
+            mixed = [r if r["version"] == "current" else r | {key: "current"} for r in runs]
+            with self.subTest(reference=key), self.assertRaisesRegex(RuntimeError, f"old {key}"):
+                compare(mixed, refs)
         for key in ("spec_sha256", "hardware_sha256", "proofs", "lean_workers",
                     "system_sha256", "generator_sha256"):
             with self.subTest(field=key), self.assertRaisesRegex(RuntimeError, key):

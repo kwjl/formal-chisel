@@ -1,6 +1,7 @@
 import Snoop
 import GrantOrder
 
+noncomputable section
 namespace NativeSystem.Collector
 open FabricRTL Snoop
 set_option maxHeartbeats 2400000

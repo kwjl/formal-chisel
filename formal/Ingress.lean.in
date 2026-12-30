@@ -14,7 +14,7 @@ structure Bids where
   a : Mask
   c : Mask
 
-def pick (s : State) (b : Bids) (reset : BitVec 1 := 0) :=
+noncomputable def pick (s : State) (b : Bids) (reset : BitVec 1 := 0) :=
   let (a,c,t,k,_,_,_,u,v,w) := arbHW b.a b.c reset s.a s.c s.turn
   (u,v,w,a,c,t,k)
 
@@ -26,11 +26,11 @@ theorem pins (s : State) (b : Bids) (reset : BitVec 1) :
   dsimp only [arbHW]
   bv_decide
 
-def tick (s : State) (b : Bids) (reset : BitVec 1 := 0) : State :=
+noncomputable def tick (s : State) (b : Bids) (reset : BitVec 1 := 0) : State :=
   let x := pick s b reset
   ⟨x.1, x.2.1, x.2.2.1⟩
 
-def win (s : State) (b : Bids) : Bids :=
+noncomputable def win (s : State) (b : Bids) : Bids :=
   let x := pick s b
   ⟨x.2.2.2.1,x.2.2.2.2.1⟩
 

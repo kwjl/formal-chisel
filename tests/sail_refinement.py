@@ -152,6 +152,7 @@ def main():
     faults = OUT / "IntegerFaults.lean"
     integer_views(PRODUCT, faults, faults=True)
     reject_bad_stage(PRODUCT)
+    from sail_advance import advance_views
     from sail_boom_fresh import fresh_views
     from sail_boom_refill import refill_modules
     from sail_boom_views import boom_views
@@ -174,6 +175,7 @@ def main():
     product_sources.extend(PRODUCT / tile for tile in ("BoomTile.sv", "RocketTile.sv", "NativeFabric.sv"))
     rocket_refill_views(PRODUCT, OUT / "RocketRefillViews.lean")
     connected_views(PRODUCT, OUT / "ConnectedViews.lean")
+    advance_views(PRODUCT, OUT / "AdvanceViews.lean")
 
     retire = OUT / "RetireViews.lean"
     retirement_views(PRODUCT, retire)
@@ -228,6 +230,9 @@ def main():
         "import WholeWitness",
         "import LifetimeWitness",
         "import Joint",
+        "import ProvenanceWitness",
+        "import PublishBus",
+        "import RVWMODecode",
         "import Concurrent",
         "import Competing",
         "import ExternalWrite",
@@ -464,7 +469,148 @@ def main():
          '"D 0 1 2147491840 0 0") = false := by native_decide'),
         'example : SailBridge.Competing.check (pairPins.replace "T 26\\n" "") = false := by native_decide',
     ])
+    for hart in (0, 1):
+        raw = (OUT / f"regression/boom/hart{hart}.rvfi").read_text().removesuffix("\n")
+        lines.append(f"def hart{hart} : String := {json.dumps(raw)}")
+    lines.extend([
+        "theorem pairOrder : SailBridge.Litmus.audit hart0 hart1 pairPins = true := by native_decide",
+        ("theorem pairMemory : SailBridge.Litmus.Refines hart0 hart1 pairPins := "
+         "SailBridge.Litmus.sound pairOrder"),
+        ("theorem pairISA : ∀ x, SailBridge.Litmus.collect hart0 hart1 pairPins = some x → "
+         "SailBridge.Litmus.Actions (SailBridge.Litmus.globalOrder x) := "
+         "SailBridge.Litmus.execute pairOrder"),
+        ("theorem pairDecoded : ∀ x, SailBridge.Litmus.collect hart0 hart1 pairPins = some x → "
+         "SailBridge.Litmus.Dispatched (SailBridge.Litmus.globalOrder x) := "
+         "fun x h => SailBridge.Litmus.run (pairISA x h)"),
+        # Change the LW instruction to LWU without changing the result.
+        ('example : SailBridge.Litmus.audit (hart0.replace "173443 11 5 1 0" "189827 11 5 1 0") '
+         'hart1 pairPins = false := by native_decide'),
+        # Corrupt a committed LW result and a retired SW operand independently.
+        ('example : SailBridge.Litmus.audit (hart0.replace "173443 11 8 1 0" "173443 11 7 1 0") '
+         'hart1 pairPins = false := by native_decide'),
+        ('example : SailBridge.Litmus.audit hart0 (hart1.replace "2147491840 2 6" "2147491840 2 5") '
+         'pairPins = false := by native_decide'),
+        # Keep the four low bytes, corrupt the high half of a nonterminal LW.
+        ('example : SailBridge.Litmus.audit (hart0.replace "173443 11 5 1 0" "173443 11 4294967301 1 0") '
+         'hart1 pairPins = false := by native_decide'),
+        # Wrong x6 base, with the bus address and all data left untouched.
+        ('example : SailBridge.Litmus.audit hart0 (hart1.replace "6456115 6 2147495936" '
+         '"6456115 6 2147495940") pairPins = false := by native_decide'),
+    ])
     audit = [
+        "pairOrder",
+        "pairMemory",
+        "pairISA",
+        "pairDecoded",
+        "SailBridge.Litmus.decoded",
+        "SailBridge.Litmus.dispatch",
+        "SailBridge.Litmus.run",
+        "SailBridge.Litmus.address",
+        "SailBridge.Litmus.instruction",
+        "SailBridge.Litmus.actions",
+        "SailBridge.Litmus.execute",
+        "SailBridge.allocatedAgreement",
+        "SailBridge.Provenance.resetPool",
+        "SailBridge.Provenance.update",
+        "SailBridge.Provenance.adjusted",
+        "SailBridge.Provenance.added",
+        "SailBridge.Provenance.restored",
+        "SailBridge.Provenance.delayed",
+        "SailBridge.Provenance.bound",
+        "SailBridge.Provenance.warmPool",
+        "SailBridge.Provenance.maintained",
+        "SailBridge.Provenance.supplies",
+        "SailBridge.Provenance.reclaimed",
+        "SailBridge.Provenance.consumed",
+        "SailBridge.Provenance.single",
+        "SailBridge.Provenance.exclusions",
+        "SailBridge.Provenance.routes",
+        "SailBridge.Provenance.advance",
+        "SailBridge.Provenance.publish",
+        "SailBridge.Provenance.originOfReturn",
+        "SailBridge.Provenance.issuedAgain",
+        "SailBridge.Provenance.recover",
+        "SailBridge.Provenance.derive",
+        "SailBridge.Provenance.refines",
+        "SailBridge.Provenance.Witness.quiet",
+        "SailBridge.Provenance.Witness.inputs",
+        "SailBridge.Provenance.Witness.image",
+        "SailBridge.Provenance.Witness.sail",
+        "SailBridge.Provenance.Witness.delayedReuse",
+        "SailBridge.Advance.head",
+        "SailBridge.Advance.flush",
+        "SailBridge.Advance.stalled",
+        "SailBridge.Advance.idle",
+        "SailBridge.Advance.cleared",
+        "SailBridge.Advance.output",
+        "SailBridge.Advance.moves",
+        "SailBridge.Advance.retain",
+        "SailBridge.Advance.contents",
+        "SailBridge.Advance.connected",
+        "SailBridge.Advance.fault",
+        "SailBridge.Advance.controls",
+        "SailBridge.Advance.resetBuffer",
+        "SailBridge.Advance.expand",
+        "SailBridge.Advance.initial",
+        "SailBridge.Advance.redirect",
+        "SailBridge.Advance.advance",
+        "SailBridge.Advance.shows",
+        "SailBridge.Advance.gap",
+        "SailBridge.Advance.consistent",
+        "SailBridge.Advance.reset",
+        "SailBridge.Advance.ordinary",
+        "SailBridge.Advance.canceled",
+        "SailBridge.Advance.blocked",
+        "SailBridge.Advance.missed",
+        "SailBridge.Advance.Example.exercise",
+        "SailBridge.Advance.admission",
+        "SailBridge.Advance.stored",
+        "SailBridge.Advance.window",
+        "SailBridge.Advance.stable",
+        "SailBridge.Advance.reachable",
+        "SailBridge.Advance.room",
+        "SailBridge.Advance.outstanding",
+        "SailBridge.Advance.delivery",
+        "SailBridge.Advance.close",
+        "SailBridge.Advance.refines",
+        "SailBridge.Publish.History.advance",
+        "SailBridge.Publish.History.shared",
+        "SailBridge.Publish.History.sampled",
+        "SailBridge.Publish.legal",
+        "SailBridge.Publish.index",
+        "SailBridge.Publish.sent",
+        "SailBridge.Publish.Source.complete",
+        "SailBridge.Publish.address",
+        "SailBridge.Publish.full",
+        "SailBridge.Publish.drain",
+        "SailBridge.Publish.staysLate",
+        "SailBridge.Publish.releaseFirst",
+        "SailBridge.Publish.receiveC",
+        "SailBridge.Publish.publish",
+        "SailBridge.Publish.handoff",
+        "SailBridge.Publish.Published.visible",
+        "SailBridge.Publish.Published.load",
+        "SailBridge.RVWMO.ordered",
+        "SailBridge.RVWMO.atCut",
+        "SailBridge.RVWMO.latest",
+        "SailBridge.RVWMO.bytes",
+        "SailBridge.RVWMO.loadValue",
+        "SailBridge.RVWMO.initial",
+        "SailBridge.RVWMO.step",
+        "SailBridge.RVWMO.effect",
+        "SailBridge.RVWMO.simulate",
+        "SailBridge.RVWMO.certify",
+        "SailBridge.RVWMO.Buffer.cut",
+        "SailBridge.RVWMO.Buffer.reordered",
+        "SailBridge.RVWMO.Buffer.distinct",
+        "SailBridge.RVWMO.Buffer.loadValue",
+        "SailBridge.RVWMO.Buffer.project",
+        "SailBridge.RVWMO.Buffer.read",
+        "SailBridge.RVWMO.Buffer.stronger",
+        "SailBridge.RVWMO.Buffer.Example.storeBuffering",
+        "SailBridge.RVWMO.Buffer.Example.forwarded",
+        "SailBridge.Litmus.published",
+        "SailBridge.Litmus.sound",
         "competing",
         "pairGrants",
         "SailBridge.Competing.latest",
@@ -1091,6 +1237,23 @@ def main():
             OUT / "ConnectedViews.lean",
             SAIL / "Connected.lean",
             SAIL / "ConnectedTrace.lean",
+            SAIL / "Provenance.lean",
+            SAIL / "ProvenanceReturn.lean",
+            SAIL / "ProvenanceROB.lean",
+            SAIL / "ProvenanceHistory.lean",
+            SAIL / "ProvenanceWitness.lean",
+            OUT / "AdvanceViews.lean",
+            SAIL / "Advance.lean",
+            SAIL / "AdvanceTrace.lean",
+            SAIL / "AdvanceSail.lean",
+            SAIL / "Publish.lean",
+            SAIL / "PublishBus.lean",
+            SAIL / "RVWMO.lean",
+            SAIL / "RVWMORam.lean",
+            SAIL / "RVWMOBuffer.lean",
+            SAIL / "RVWMOLitmus.lean",
+            SAIL / "RVWMOISA.lean",
+            SAIL / "RVWMODecode.lean",
             SAIL / "Joint.lean",
             SAIL / "WindowRTLWitness.lean",
             OUT / "QueueRTLViews.lean",
@@ -1132,6 +1295,7 @@ def main():
         "ROB reset histories, Rocket pipeline continuity, physical RAM histories, last-writer load bytes, "
         "clock-stream issue histories, dirty refill and installation beats, "
         "tag lifetimes and cancellation, Rocket redirect wiring, AXI memory and concurrent handoffs, "
+        "allocator and frontend reachability, dirty publication, RVWMO witnesses and Sail RAM, "
         "mixed integer and memory schedules, scalar Sail RAM effects, sparse retirement ranks, "
         "Sail decoding, sequence and loop refinement"
     )

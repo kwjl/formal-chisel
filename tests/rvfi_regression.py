@@ -151,6 +151,8 @@ def check(core, archive, output):
             bus = system.negotiate(pair, [core] * 2, [boundary["endSourceId"]] * 2)
             handoff(pair, bus, {core: boundary}, "boom_competing.sv", assets=assets, record=True)
             (output / "Competing.pins").write_bytes((pair / "competing.pins").read_bytes())
+            for hart in ("hart0.rvfi", "hart1.rvfi"):
+                (output / hart).write_bytes((pair / hart).read_bytes())
         altered_rtl(folder, core, output)
 
 

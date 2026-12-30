@@ -45,7 +45,7 @@ structure Offer where
   addr : BitVec 12
   data : Beat
 
-def apply (x : Line) (i : Input) (rst : BitVec 1) :=
+noncomputable def apply (x : Line) (i : Input) (rst : BitVec 1) :=
   let (c,a,b,d,e,v,addr,ways,data) := lineHW i.state rst x.count i.valid i.opcode i.size i.data
     i.addr i.ways i.sector i.replay x.d0 x.d1 x.d2 x.d3
   (Line.mk c a b d e, Offer.mk v ways addr data)

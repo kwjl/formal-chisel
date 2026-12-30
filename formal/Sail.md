@@ -19,6 +19,15 @@ pipeline observations with Sail for this subset. The
 from sampled control pins on 3,573 real tile clocks and proves a
 conditional Sail result at every retirement boundary in the ten runs.
 
+A separate [global memory witness](../cold/sail/RVWMO.md) uses two
+simultaneous BOOM observers. It explains 26 LW and 16 SW among 120
+retirements with one order and one shared Sail RAM. The generated
+decoder and dispatcher consume each recorded LW and SW word. The
+actions use each preceding memory prefix and a local register context.
+Retirement time alone fails to explain the data.
+The entire two-hart run is counted separately from the 814
+single-hart ISA steps.
+
 The following symbolic results quantify over histories of the indicated
 parts of the translated RTL. The last column identifies the missing link
 to arbitrary execution of the whole tile.
@@ -26,18 +35,23 @@ to arbitrary execution of the whole tile.
 | Result | What Lean derives | What remains open |
 | --- | --- | --- |
 | [BOOM issue and retirement](../cold/sail/Whole.md) | A reset-based stream through three issue banks and five physical writes determines completion sources and prevents retiring a dispatch twice. The guarded integer history executes Sail. | Dispatch to issue wiring, operand forwarding and fetch. |
+| [BOOM allocator](../cold/sail/Provenance.md) | Three lanes, delayed returns and 16 branch masks imply tag exclusion and grant bounds. Reissued tags have an intervening return. | Correct map connections, no spurious frees, issue and operand conditions. |
+| [Rocket instruction delivery](../cold/sail/Advance.md) | Redirects, retries, backpressure, the fetch queue and IBuf preserve the next PC and deliver the uncompressed instruction. | I-cache contents and response contract, projected signal connections, decode and pipeline side conditions. |
 | [BOOM lifetime](../cold/sail/Lifetime.md) | A killed ROB occupant cannot retire. Local allocation and port conditions imply lifetime and writeback guards in the integer Sail proof. | General free-list safety, grant identity, source readiness and foreign write exclusions. |
 | [Rocket redirects](../cold/sail/Connected.md) | The translated priority mux, tile connection and frontend register capture the correction. The resulting integer retirements execute the program in order under delayed delivery. | Frontend delivery through the I-cache, decode profile and side controls. |
 | [External memory](../cold/sail/External.md) | Accepted AW, W and B transfers explain physical updates. A scheduled two-beat read engine satisfies the shared cache's AXI read contract. | Device implementation, fault behavior, external writers and progress. |
-| [Concurrent acquisitions](../cold/sail/Concurrent.md) | Linked caches exclude competing ownership. Two acquisitions force a probe sample, revocation and per-byte agreement with intervening writes through a subsequent Sail load. | Per-client links, private dirty data publication and architectural memory order. |
+| [Dirty publication](../cold/sail/Publish.md) | A resident store history determines the probed bytes. The matching C acceptance forces the shared write before a rival read. Under word stability the receiving load executes with those bytes and its own subsequent updates. | Source residency, probe and FIFO alignment, receipt before the rival transfer and progress. |
+| [Memory order](../cold/sail/RVWMO.md) | Accepted finite orders obey the per-byte load value rule. The two-hart trace admits an order preserving every same-hart pair. The relaxed checker also covers buffered stores with explicit fence epochs. | A witness for each reachable RTL execution, general dependencies and atomics, full per-hart ISA histories and infinite progress. |
+| [Concurrent acquisitions](../cold/sail/Concurrent.md) | Linked caches exclude competing ownership. Two acquisitions force a probe sample, revocation and per-byte agreement with intervening writes through a subsequent Sail load. | Per-client links, unconditional store publication and architectural memory order on arbitrary traces. |
 | [BOOM grant path](../cold/sail/BoomRefill.md) | A successful manager read selects the matching command. Serialized writes determine the response bytes through installation and a later hit. | MSHR lifetime, arbitration and coherent serialization. |
 | [Rocket refill](../cold/sail/RocketRefill.md) | A four-beat burst with arbitrary waits determines the new tag and data, the first matching LD and its writeback. | Stable miss identity, coherent memory snapshot, response routing and competing writers. |
 | [BOOM ROB](../cold/sail/RobReach.md) | From a reset clock, every architectural commit has an allocating edge, a surviving slot, matching compact payload and a busy-bit explanation. | Correct source of completion and association of the original dispatch with a Sail action. |
 | [BOOM resident data](../cold/sail/BoomFresh.md) | An aligned, resident word after installation and a sequence of masked stores agrees with the corresponding Sail RAM through a successful integer hit. | Refill value, residency, execution order and queue conditions for unrestricted cores. |
 | [Rocket data path](../cold/sail/RocketFresh.md) | Each byte of an aligned LD hit comes from the latest enabled write to the selected physical cell or its initial contents. | Joint tag and data history, a unique match, store visibility and coherence. |
 
-[`SailBridge.commonRegisters`](../cold/sail/Joint.lean) composes the new BOOM
-lifetime and Rocket fetch results for one integer program. For any two
+[`SailBridge.allocatedAgreement`](../cold/sail/Joint.lean) composes the
+BOOM allocator and Rocket frontend proofs with `commonRegisters` for
+the supported 28-operation integer image. For any two
 prefixes with the same retirement count and initially equal architectural
 reads, all 32 committed register values agree. The clocks, issue times,
 and cancellations can differ. The local BOOM rules and Rocket delivery
@@ -65,7 +79,7 @@ zstd and about 3 GiB for the separate Lean 4.29 environment.
 | Command | What it runs |
 | --- | --- |
 | `make verify-rvfi` | Compile one `ChipyardSystem` archive. Elaborate and simulate one Large BOOM v4 and one Big Rocket independently. Run the native Sail model and project Lean on each ISA trace. Record a two-hart BOOM handoff. Inject two RTL faults and exercise 21 input failures. |
-| `make verify-sail` | Run the above, elaborate [mixed.yaml](../examples/products/mixed.yaml) from the same archive, compare the simulation and product ALUs in Lean, and compose all ten witnesses with the generated model. |
+| `make verify-sail` | Run the above, elaborate [mixed.yaml](../examples/products/mixed.yaml) from the same archive, compare the simulation and product ALUs in Lean, compose the ten witnesses with the generated model and check the two-hart memory order and Sail actions. |
 | `make verify-fabric-proofs` | Exercise the native graph translator, including rejected graphs, and mutate the manager, shared cache and interconnect. |
 | `make verify-private-cache` | Generate the 64-hart BOOM product and run the private-cache RTL mutation tests. |
 
@@ -148,7 +162,7 @@ with one another and with their respective Sail executions.
 agreement from the two replay proofs at any common retirement count.
 It requires both logs to pass their own ISA checks, with ordinary
 memory routing for the shared Sail state. The combined regression audits
-550 declarations for unfinished proofs. This still relies on the Sail
+663 declarations for unfinished proofs. This still relies on the Sail
 platform declarations, native evaluation and bit-vector certificates
 reported by the audit.
 

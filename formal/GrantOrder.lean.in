@@ -299,7 +299,7 @@ private theorem recall (old : Issued z g k u a) (active : InFlight z g k u d)
   have done := service sent
   exact ⟨sent,z.cSource h d k sent.2.2,(match_line done).trans (locked (h := g) old active),done⟩
 
-private def request (z : Network) (h : Client) (n : Nat) :=
+private noncomputable def request (z : Network) (h : Client) (n : Nat) :=
   allocation (z.route n) (z.u h n (z.route n).entry.1)
 
 private def conflictAt (z : Network) (h : Client) (a : BitVec 32) (n : Nat) :=

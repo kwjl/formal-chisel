@@ -49,6 +49,6 @@ def refill_modules(product, out):
         modules.append(dest)
         sources.append(path)
 
-    for root in ("Coherence", "Transit", "Refill", "Global"):
+    for root in ("Coherence", "Transit", "Refill", "Global", "Eviction"):
         add(root)
     return modules, sources
