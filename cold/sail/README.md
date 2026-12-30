@@ -84,7 +84,7 @@ Run `make verify-sail` for the complete regression or
 `python3 tests/sail_refinement.py` after the mixed product and both RVFI
 simulation profiles have been generated. The latter checks the product
 manifest, re-translates the ALUs and checks their equivalence to the
-simulation ALUs. It emits eight program theorems in `build/rvfi/GeneratedCheck.lean`.
+simulation ALUs. It emits ten program theorems in `build/rvfi/GeneratedCheck.lean`.
 
 | Workload | Retirements per core, including boot | What it exercises |
 | --- | ---: | --- |
@@ -92,6 +92,7 @@ simulation ALUs. It emits eight program theorems in `build/rvfi/GeneratedCheck.l
 | Cold | 13 | Initial zero data, all five binary ALU operations |
 | Wrap | 166 | Forty store/load iterations, taken and untaken BNE, reused queue slots |
 | Overlay | 19 | Overlapping byte, halfword, word and doubleword stores, then loads from two lines |
+| Pressure | 193 | Dirty evictions and reloads across 13 congruent lines |
 
 For example, `BoomWrap_refines` has type
 `ProgramRefines BoomALU.alu programWrap RVFI.BoomWrap.rtl RVFI.BoomWrap.sail`.
@@ -253,7 +254,7 @@ for the state relation, SD/LD witness and remaining restrictions. The
 [BOOM completion](WindowRTL.md), [queue](QueueRTL.md) and
 [Rocket control](PipeRTL.md) proofs derive individual guards of these
 schedules from linked RTL. [Clock replay](ClockReplay.md) separately
-uses the retirement logic at every clock in the eight simulations.
+uses the retirement logic at every clock in the ten simulations.
 See [ROB reset histories](RobReach.md), [resident BOOM hits](BoomFresh.md)
 and [Rocket data and tag histories](RocketFresh.md) for the corresponding
 unbounded results at specific RTL boundaries. [LastStore](LastStore.lean)
@@ -311,11 +312,17 @@ The original `*_refines` results use `MemoryReady` to assume successful
 virtual memory operations with the predicted bytes and preserved register
 profile. `pure_ready` eliminates this requirement for memory-free paths.
 The additional `*_clocks` theorems derive the data and preserved state
-for every retirement prefix of all eight runs. [ScalarExecution](ScalarExecution.lean)
+for every retirement prefix of all ten runs. [ScalarExecution](ScalarExecution.lean)
 initializes the tracked physical words and requires successful ordinary
 RAM routing through the prefix, with zero `mstatus` at memory operations.
 The initial register profile alone cannot discharge this condition.
 See [the exact platform assumptions](ClockReplay.md#from-memory-observations-to-bytes).
+
+The [transfer proofs](ClockReplay.md#refill-and-writeback-observations)
+track grants, installations and dirty sector data on the same edges.
+[BOOM issue histories](Whole.md), [BOOM manager reads](BoomRefill.md)
+and [Rocket miss handling](RocketRefill.md) specify the translated
+control and memory assumptions for unbounded symbolic histories.
 
 Full ISA coverage, precise exceptions, asynchronous events, pipelined
 RTL decode and operand selection, virtual translation, RVFI observation

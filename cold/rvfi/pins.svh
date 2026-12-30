@@ -2,6 +2,7 @@
 // monitor can finish simulation. Never read the monitor's dispatch table,
 // register shadow, counters, prior store value or computed RVFI fields.
 integer pins;
+`include "refill.svh"
 initial begin
   pins = 0;
   if ($test$plusargs("pins")) begin
@@ -108,6 +109,7 @@ task automatic sample_pins;
     `PINALLOC(0)
     `PINALLOC(1)
     `PINALLOC(2)
+    sample_refill();
   end
 endtask
 `undef ROWS
@@ -169,6 +171,7 @@ task automatic sample_pins;
         `CORE.rf_ext.W0_en ? `CORE.rf_ext.W0_data : 64'd0);
     if (`CORE.mem_reg_valid && `CORE.mem_ctrl_mem && !`CORE.mem_ctrl_wxd)
       $fdisplay(pins,"M %0d %0d",`CORE.mem_reg_pc,`CORE.io_dmem_s1_data_data);
+    sample_refill();
   end
 endtask
 `undef CORE

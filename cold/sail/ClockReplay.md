@@ -4,9 +4,9 @@ Run `make verify-sail` at the repository root. One
 `build/generators/rvfi.fcgen` produces the two single-hart simulations
 and [the mixed product](../../examples/products/mixed.yaml). See the
 [reproduction guide](../../formal/Sail.md) for prerequisites.
-`build/rvfi/regression/{boom,rocket}/{Loads,Cold,Wrap,Overlay}.pins` contains
-1,745 post-reset clocks in total. The eight intervals end at 428 retired
-instructions including boot, of which 102 are loads.
+`build/rvfi/regression/{boom,rocket}/{Loads,Cold,Wrap,Overlay,Pressure}.pins` contains
+3,573 post-reset clocks in total. The ten intervals end at 814 retired
+instructions including boot, of which 206 are loads.
 `build/rvfi/GeneratedCheck.lean` contains
 the concrete replay and execution theorems. The raw observations and the
 separate RVFI certificates are regenerated each run.
@@ -17,6 +17,7 @@ separate RVFI certificates are regenerated each run.
 | Cold | 99 | 96 | 13 |
 | Wrap | 454 | 559 | 166 |
 | Overlay | 162 | 132 | 19 |
+| Pressure | 872 | 956 | 193 |
 
 The `Report.receipt` records from `ClockReplay.observe` give these
 integer load sources. Counts cover retired loads only.
@@ -27,9 +28,10 @@ integer load sources. Counts cover retired loads only.
 | Cold | 0 | 1 | 0 | 1 |
 | Wrap | 1 | 0 | 39 | 40 |
 | Overlay | 5 | 0 | 0 | 5 |
-| Total | 9 | 1 | 41 | 51 |
+| Pressure | 25 | 15 | 12 | 52 |
+| Total | 34 | 16 | 53 | 103 |
 
-All four BOOM runs include three simultaneous retirements. Wrap executes
+Loads, Cold, Wrap and Overlay on BOOM include three simultaneous retirements. Wrap executes
 40 store/load pairs, reusing physical queue and ROB rows.
 
 [Overlay](../../examples/rvfi/overlay.hex) first stores all ones. It
@@ -69,11 +71,91 @@ line after writing a second one.
    earlier instructions require routing, even for a split in the middle
    of one three-lane retirement packet.
 
+4. [Paired](Paired.lean) compares two independently checked clock
+   streams on the same image. For every retirement rank reached by
+   both, `common` derives the equality of their RVFI prefixes from the
+   unique observable effects of the instructions. It allows different
+   total lengths, issue schedules, idle periods and retirement widths.
+   `schedules` runs both translated ALU proofs with a shared Sail
+   initialization tracking the union of their memory words. At the
+   chosen cut they have the same resulting Sail state, conditional on
+   routing. Each side must pass its own order, fetch and architectural
+   effect checks. This comparison does not require an assumed equality
+   between the two observed data streams.
+
 The second proof uses the decoded instruction words and program PC at
 each step. Its `checks` premise is discharged independently for each list.
 Equal corruption of the RTL and simulator lists alone cannot establish
 this premise. The execution result is conditional even when both lists
 and their checks are concrete.
+
+## Refill and writeback observations
+
+[Pressure](../../examples/rvfi/pressure.hex) visits 13 congruent lines,
+starting at `0x80002000` and stepping by 4 KiB. On the first pass it
+stores the descending loop counter, address, stride and counter at
+offsets 0, 16, 32 and 56. Thus all four 128-bit beats contain nonzero
+data and the last beat exercises the upper half. The second pass loads
+all 52 doublewords. BOOM and Rocket retire identical architectural
+events despite different replacement policies and timing.
+
+| Observations | AcquireBlock | ReleaseData beats | GrantData beats | Cache writes | Writes after writeback |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BOOM Pressure | 17 | 35 | 68 | 68 | 20 |
+| Rocket Pressure | 26 | 52 | 104 | 104 | 52 |
+| BOOM other programs | 5 | 0 | 20 | 19 | 0 |
+| Rocket other programs | 5 | 0 | 20 | 20 | 0 |
+| Total | 53 | 87 | 212 | 211 | 72 |
+
+[The sampler](../rvfi/refill.svh) writes one T record after each
+C header, including idle cycles. It captures handshakes at the outer
+tile buffer and refill writes at the data array, with request address,
+row, way, mask and payload. A setting of the four mask bits appends
+A, C, D and array fields in that order. [ClockFabric](ClockFabric.lean)
+decodes the records in Lean. It enforces cycle continuity, source and
+burst association, alignment, line size, success, one-hot selection,
+full write masks, sector order, and a constant sink or victim way over
+a burst. For two accepted grant beats or two installs from one
+allocation, `distinct` proves strictly increasing addresses within
+the line and the same sink or way, regardless of unrelated transfers.
+BOOM can install a grant many cycles after receipt. Rocket
+can install it on the same clock. A later request cannot reuse a
+source with outstanding writes. Each write must agree with its grant,
+and both must carry the last observed C data at that sector, or the
+initial zero. The interval ends at retirement. BOOM Cold has a grant
+whose fourth install lies outside the interval, and BOOM Pressure ends
+during a release. The checks make no progress claim about those tails.
+
+[ClockSail](ClockSail.lean) uses two different time boundaries.
+
+* Each writeback is compared with the independently retired instructions
+  strictly before that edge. A dirty grant or install uses the most
+  recent writeback and checks that intervening retirements contain no
+  stores to either word. `returned` proves the values persist. An
+  intervening write to the sector would require a different proof.
+* Without a writeback, backing RAM still has its reset contents. A store
+  may have retired before its cache obtains permission to write.
+  Comparing a cold fill with the current architectural memory would
+  incorrectly include that store.
+
+For each beat with data, `*_refills` identifies the corresponding
+retirement prefix and proves byte agreement with the last covering
+stores, or zero. For every subsequent load reading that word,
+`laterLoads` proves that each byte is either the observed value or
+the newest intervening store byte. This is an architectural relation.
+It does not identify which physical copy a load selected. Under the
+routing condition below, both physical Sail `read_ram` actions return
+the corresponding 64-bit halves, with the same state after each read.
+The check seeds the tracked words of all beats as well as the event
+addresses. `coverage` checks the counts above independently of data
+validation. The mutations include a stale release propagated unchanged
+through the matching D and array data. This passes the transfer checks
+and fails against the retirement prefix.
+
+The independent symbolic [BOOM](BoomRefill.md) and
+[Rocket](RocketRefill.md) proofs cover selected translated paths under
+different memory, timing and routing premises. Relating these paths
+to every accepted transfer in every whole-tile execution remains open.
 
 ## Capturing schedules
 

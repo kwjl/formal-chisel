@@ -99,7 +99,7 @@ private theorem first_reply (z : Network) (x : Cache.Trace) (bus : z.ram = x.axi
     have v : (x.c t).valid = 1 := by simp [(x.link t).valid, valid, go.2]
     have hit : (Cache.ports (x.cache t) (x.c t)).memValid = 0 := by
       rw [(x.link t).mem, decide_eq_false_iff_not] at miss
-      have off (b : BitVec 1) (no : ¬b = 1) : b = 0 := by bv_decide
+      have off (b : BitVec 1) (no : ¬b = 1) : b = 0 := by revert b; decide
       exact off _ miss
     obtain ⟨yes,rt,data,_⟩ := x.local_latest good t ram v rd hit
     exact ⟨t+1, by omega, fun _ _ _ => by omega,

@@ -156,6 +156,26 @@ def shared_lowering():
             grouped = fabric_proof.batch_proofs(folder, clients, shared_roots={"Rep", "Peer"})
             assert dict(grouped) == expected
             assert lower.call_count == 1
+        # Never merge a probe with its standalone design. A second probe
+        # may share the probe import even when a bare top is also present.
+        (folder / "twin.sv").write_text(REPLICAS.replace("module Rep", "module Twin"))
+        third = dict(peer, top="Twin", function="twinSum")
+        roots = dict(clients, C=dict(b, views=[third], harness="twin.sv"))
+        expected_roots = fabric_proof.module_batch(folder, roots)
+        with patch.object(fabric_proof, "extract", wraps=hw.extract) as lower:
+            grouped = fabric_proof.batch_proofs(
+                folder, roots, shared_roots={"Rep"}, probe_roots={"Peer", "Twin"}
+            )
+            assert dict(grouped) == expected_roots
+            assert lower.call_count == 2
+        try:
+            dict(fabric_proof.batch_proofs(
+                folder, roots, shared_roots={"Rep"}, probe_roots={"Rep"}
+            ))
+        except ValueError as err:
+            assert "separate roots" in str(err)
+        else:
+            raise AssertionError("overlapping observed and bare modules accepted")
         release = Event()
 
         def delayed(sv, top, *args, **opts):

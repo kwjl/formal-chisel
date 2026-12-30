@@ -59,7 +59,7 @@ theorem enabled_byte (size : BitVec 3) (addr : BitVec 32) (byteIndex : BitVec 4)
     (laneMask addr (0#1 ++ size) >>> (byteIndex.setWidth 128 <<< 3)).extractLsb' 0 8 =
     BitVec.replicate 8 ((strobes size addr >>> byteIndex).extractLsb' 0 1) := by
   unfold laneMask delta strobes
-  bv_decide
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 def supported (write lockBit : BitVec 1) (op : BitVec 6) : Prop :=
   (lockBit = 1 ∧ (write = 0 ∨ op = 0)) ∨
@@ -127,7 +127,7 @@ theorem commits_masked (old data : BitVec 128) (addr : BitVec 32) (size : BitVec
       byteAt (masked old data addr (0#1 ++ size)) index := by
   have h := enabled_byte size addr index
   unfold commitByte masked byteAt
-  bv_decide
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 -- Compose the A-channel packet with the ALU and the sector's byte enables.
 -- For any enabled or disabled byte the resulting memory value is exactly
@@ -152,7 +152,15 @@ theorem atomic_writes {issue modify} (hr : IssuesAtomics issue) (hm : Implements
   rw [hr 1 0 a sz burst op data hk hram hsz hb ha]
   dsimp only
   simp
-  rw [← hm old (data ++ data) a (0#1 ++ sz) op (by bv_decide) (by bv_decide), ← commits_masked]
+  have size : 0#1 ++ sz = 2 ∨ 0#1 ++ sz = 3 := by
+    rcases hsz with rfl | rfl
+    · exact Or.inl rfl
+    · exact Or.inr rfl
+  have align : 0#1 ++ sz = 3 → a.getLsbD 2 = false := by
+    rcases hsz with rfl | rfl
+    · exact fun h => False.elim ((by decide : 0#1 ++ 2#3 ≠ 3) h)
+    · exact fun _ => ha.2 rfl
+  rw [← hm old (data ++ data) a (0#1 ++ sz) op size ⟨ha.1, align⟩, ← commits_masked]
   congr 2 <;> bv_decide
 
 end AtomicRTL

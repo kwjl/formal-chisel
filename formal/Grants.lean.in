@@ -136,7 +136,7 @@ theorem caps_reached (s : State) (d : Nat → Signals) (t : Nat) :
   let i := d (t+1)
   have first := preserves _ (good t).1 i.valid i.outerReady capHW.1 (fun _ => by simp [caps])
   have ok : (inD x i false).valid = true := by
-    have gate (g : BitVec 1) (v : Bool) (h : g &&& BitVec.ofBool v = 1) : v = true := by bv_decide
+    have gate (g : BitVec 1) (v : Bool) (h : g &&& BitVec.ofBool v = 1) : v = true := by revert g v; decide
     exact gate i.grantGate _ valid
   exact (preserves _ (good t).2 (i.selected && (outD x i false).valid) i.innerReady
     (outD x i false).data (fun h => first.2 (Bool.and_eq_true _ _ |>.mp h).2)).2 ok

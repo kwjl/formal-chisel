@@ -5,4 +5,4 @@ theorem modified_correct : ImplementsALU modified := by
   unfold ImplementsALU
   intro old operand addr size op hsize halign
   unfold modified masked architectural execute laneMask delta
-  bv_decide
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst

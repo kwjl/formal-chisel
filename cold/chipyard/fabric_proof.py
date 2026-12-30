@@ -164,7 +164,7 @@ def render_proof(name, binding, params, logic):
             .replace("@logic@", logic))
 
 
-def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_roots=()):
+def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_roots=(), probe_roots=()):
     """Lower identical parents once within a single immutable RTL snapshot."""
     params = params or {}
     files = {binding["file"] for binding in bindings.values()}
@@ -197,19 +197,23 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_r
             batch = (top, key, None if opts["slice"] else name)
             batches.setdefault(batch, (opts, []))[1].append((group, index, ports))
 
-    if shared_roots:
+    if shared_roots or probe_roots:
         # Compatible entry points may share one import. Keep roots with
         # hierarchical observation ports separate, since adding a top can
         # change where a hierarchical reference is lowered. Never combine
         # unrelated uses of the same Lean name.
+        if not set(shared_roots).isdisjoint(probe_roots):
+            raise ValueError("a probe and its observed design need separate roots")
         merged, labels = {}, {}
         for batch, (opts, spans) in batches.items():
             top, key, _ = batch
-            if not opts["slice"] or top not in shared_roots:
+            probe = top in probe_roots
+            if not opts["slice"] or (not probe and top not in shared_roots):
                 merged[batch] = opts, spans
                 continue
             names = {p[0] for _, _, ports in spans for p in ports}
-            dest = next((g for g in labels if g[1] == key and names.isdisjoint(labels[g])), batch)
+            dest = next((g for g in labels if (g[0] in probe_roots) == probe
+                         and g[1] == key and names.isdisjoint(labels[g])), batch)
             labels.setdefault(dest, set()).update(names)
             target = merged.setdefault(dest, (opts, []))[1]
             for group, i, ports in spans:
@@ -274,8 +278,13 @@ def private_batch(out, bindings, mixed, extracted=None):
     proofs = {}
     shared = {"BoomNonBlockingDCache", "BoomMSHRFile",
               "BranchKillableQueue", "BranchKillableQueue_1"}
+    # CIRCT can elaborate these observation wrappers as independent tops
+    # of one compilation unit. Keep bare DUTs out of that unit so Slang
+    # never routes a probe through an unrelated top-level instance.
+    probes = {"TagLSU", "MSHRProbe", "PrivateDCacheProbe", "GrantHoldProbe"}
     with ThreadPoolExecutor(max_workers=4) as pool:
-        for name, code in batch_proofs(out, bindings, mixed, pool=pool, shared_roots=shared):
+        for name, code in batch_proofs(out, bindings, mixed, pool=pool, shared_roots=shared,
+                                       probe_roots=probes):
             if name == "ProbeBase":
                 group = probe_proof.split_modules(code)
             elif name == "TagBits":

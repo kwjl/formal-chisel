@@ -173,7 +173,7 @@ theorem authorized (link : Routed r s p) (j k : Ports.Index) (fresh : Fresh (p j
       simp [fresh.2.2.2] at h
     exact ⟨freeOK ((red.2 yes).2 dirty), .inr ⟨hc,dirty,(red.2 yes).1⟩⟩
 
-private theorem high (b : BitVec 1) (ne : b ≠ 0) : b = 1 := by bv_decide
+private theorem high (b : BitVec 1) (ne : b ≠ 0) : b = 1 := by revert b; decide
 
 theorem entry (link : Routed r s p) (j : Ports.Index) :
     (p j).take = 1 → (p j).clean_reply = 0 → (p j).chosen_entry = 1 →

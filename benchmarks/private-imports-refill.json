@@ -1,0 +1,164 @@
+{
+  "scope": "Private cache CIRCT import only. Fresh process per trial, one fixed tile, four workers, byte comparison with the product after timing.",
+  "tile_sha256": "9886529ce0b42c47cdc6403e1f22a88845e01149e58917d71eedf36f90e82288",
+  "medians": {
+    "separate": {
+      "wall_seconds": 3.564923958008876,
+      "cpu_seconds": 6.5421175,
+      "peak_rss_bytes": 712458240.0,
+      "imports": 9.0
+    },
+    "grouped": {
+      "wall_seconds": 4.092133500511409,
+      "cpu_seconds": 5.750425999999999,
+      "peak_rss_bytes": 702021632.0,
+      "imports": 7.0
+    }
+  },
+  "runs": [
+    {
+      "mode": "separate",
+      "wall_seconds": 3.6102324160165153,
+      "cpu_seconds": 6.600904,
+      "peak_rss_bytes": 700497920,
+      "imports": 9,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "DataBankProbe",
+        "ForwardingAgeLogic",
+        "GrantHoldProbe",
+        "L1MetadataArray",
+        "LoadReplyRam",
+        "MSHRProbe",
+        "PrivateDCacheProbe",
+        "TagLSU"
+      ],
+      "files": [
+        "Data.lean",
+        "HazardBits.lean",
+        "Load.lean",
+        "LoadLSU.lean",
+        "LoadMiss.lean",
+        "Permission.lean",
+        "Probe.lean",
+        "ProbeBase.lean",
+        "ProbeUnit.lean",
+        "Refill.lean",
+        "Replay.lean",
+        "ReplyA.lean",
+        "ReplyBits.lean",
+        "Tag.lean",
+        "TagBits.lean",
+        "TagLoad.lean",
+        "Writeback.lean"
+      ]
+    },
+    {
+      "mode": "grouped",
+      "wall_seconds": 4.095656959019834,
+      "cpu_seconds": 5.757199,
+      "peak_rss_bytes": 702595072,
+      "imports": 7,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "DataBankProbe",
+        "ForwardingAgeLogic",
+        "L1MetadataArray",
+        "LoadReplyRam",
+        "MSHRProbe",
+        "TagLSU"
+      ],
+      "files": [
+        "Data.lean",
+        "HazardBits.lean",
+        "Load.lean",
+        "LoadLSU.lean",
+        "LoadMiss.lean",
+        "Permission.lean",
+        "Probe.lean",
+        "ProbeBase.lean",
+        "ProbeUnit.lean",
+        "Refill.lean",
+        "Replay.lean",
+        "ReplyA.lean",
+        "ReplyBits.lean",
+        "Tag.lean",
+        "TagBits.lean",
+        "TagLoad.lean",
+        "Writeback.lean"
+      ]
+    },
+    {
+      "mode": "grouped",
+      "wall_seconds": 4.088610042002983,
+      "cpu_seconds": 5.743652999999999,
+      "peak_rss_bytes": 701448192,
+      "imports": 7,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "DataBankProbe",
+        "ForwardingAgeLogic",
+        "L1MetadataArray",
+        "LoadReplyRam",
+        "MSHRProbe",
+        "TagLSU"
+      ],
+      "files": [
+        "Data.lean",
+        "HazardBits.lean",
+        "Load.lean",
+        "LoadLSU.lean",
+        "LoadMiss.lean",
+        "Permission.lean",
+        "Probe.lean",
+        "ProbeBase.lean",
+        "ProbeUnit.lean",
+        "Refill.lean",
+        "Replay.lean",
+        "ReplyA.lean",
+        "ReplyBits.lean",
+        "Tag.lean",
+        "TagBits.lean",
+        "TagLoad.lean",
+        "Writeback.lean"
+      ]
+    },
+    {
+      "mode": "separate",
+      "wall_seconds": 3.519615500001237,
+      "cpu_seconds": 6.483331000000001,
+      "peak_rss_bytes": 724418560,
+      "imports": 9,
+      "roots": [
+        "BoomNonBlockingDCache",
+        "DataBankProbe",
+        "ForwardingAgeLogic",
+        "GrantHoldProbe",
+        "L1MetadataArray",
+        "LoadReplyRam",
+        "MSHRProbe",
+        "PrivateDCacheProbe",
+        "TagLSU"
+      ],
+      "files": [
+        "Data.lean",
+        "HazardBits.lean",
+        "Load.lean",
+        "LoadLSU.lean",
+        "LoadMiss.lean",
+        "Permission.lean",
+        "Probe.lean",
+        "ProbeBase.lean",
+        "ProbeUnit.lean",
+        "Refill.lean",
+        "Replay.lean",
+        "ReplyA.lean",
+        "ReplyBits.lean",
+        "Tag.lean",
+        "TagBits.lean",
+        "TagLoad.lean",
+        "Writeback.lean"
+      ]
+    }
+  ]
+}

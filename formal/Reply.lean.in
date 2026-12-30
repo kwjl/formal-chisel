@@ -28,10 +28,10 @@ private theorem downLast (p : Hazard.HState) (u : Hazard.HInputs) (old wire : Si
   slot_decide
 
 private theorem src (s : BitVec 4) (j : Lane) (low : s.setWidth 3 = j.setWidth 3) (top : s.getLsbD 3 = false) :
-    s = j.setWidth 4 ∧ s < 4 := by bv_decide
+    s = j.setWidth 4 ∧ s < 4 := by revert s j; decide
 
 private theorem low (p : BitVec 4) (i : Lane) (ok : p = i.setWidth 4) :
-    p.setWidth 3 = i.setWidth 3 := by bv_decide
+    p.setWidth 3 = i.setWidth 3 := by revert p i; decide
 
 private theorem lineEq (b : BitVec 40) (p : Address) (idx : b.extractLsb' 6 6 = Private.index p)
     (tag : b.extractLsb' 12 20 = Private.tag p) : line (b.setWidth 32) = line p := by
@@ -45,8 +45,8 @@ private theorem sinkInj (i j : Id) (eq : i.setWidth 4 = j.setWidth 4) : i = j :=
   bv_decide
 
 private theorem laneInj (m l : Lane) (eq : m.setWidth 4 = l.setWidth 4) : m = l := by
-  unfold Lane at *
-  bv_decide
+  revert m l
+  decide
 
 private theorem lastFrom (p : Hazard.HState) (u : Hazard.HInputs) (old wire : Sink)
     (st : p.state = 2) (v : u.io_mem_grant_valid = 1)

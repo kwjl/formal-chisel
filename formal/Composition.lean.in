@@ -42,7 +42,7 @@ def Issuing (i s : Slot) (v : BitVec 128) : Prop :=
   Reading i ∧ Single s ∧ Held i s ∧ (s.state_q = 3 ∨ s.state_q = 4) ∧
   s.write_op_q = 1 ∧ s.payload_q = v
 
-private theorem notOne (b : BitVec 1) (h : b ≠ 1) : b = 0 := by bv_decide
+private theorem notOne (b : BitVec 1) (h : b ≠ 1) : b = 0 := by revert b; decide
 
 private theorem single_next {x y : Slot} (hs : Single x) (keep : Held x y)
     (ok : y.denied_q = 0) : Single y := by

@@ -40,6 +40,10 @@ def workloads():
     # unsigned loads, including the earlier contents of untouched bytes.
     overlay = (ROOT / "examples/rvfi/overlay.hex").read_text().split()
     yield "Overlay", overlay, len(overlay)
+    # Two seven-instruction loops on thirteen lines at 4 KiB spacing.
+    # All four beats carry a nonzero doubleword after the first pass.
+    pressure = (ROOT / "examples/rvfi/pressure.hex").read_text().split()
+    yield "Pressure", pressure, 8 + 2 * 13 * 7
     yield "Cold", COLD.split(), len(COLD.split())
     yield "Wrap", WRAP.split(), 2 + 40 * 4 + 1
 

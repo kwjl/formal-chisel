@@ -396,8 +396,10 @@ same source snapshot, parameters and lowering options. The `--view-at`
 option selects a second entry point within that graph. Probe, refill,
 data, replay and A/D/E routing can share one lowering of
 `BoomNonBlockingDCache`, `BoomMSHRFile` and two branch-killable queues.
-Roots with different hierarchical observation ports are kept separate.
-The driver also shares `MSHRProbe` when checking sink capture and replay. The individual Lean templates still
+Hierarchical observers stay separate from the modules they observe.
+A second group contains `TagLSU`, `MSHRProbe`, `PrivateDCacheProbe`
+and `GrantHoldProbe`. Compatible observers share lowering unless they
+would generate conflicting declaration names. The individual Lean templates still
 receive their own declarations in contract order. A missing template
 binding, duplicate pin after expansion or unequal replica stops the
 build. The [translation regression](../../tests/comb_lean.py) compares

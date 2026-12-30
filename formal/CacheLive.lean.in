@@ -19,7 +19,7 @@ def axi (x : Trace) : AXI.Memory.Trace where
   readyWire t := (x.link t).take
   tagWire t := (x.link t).tag
 
-private theorem off (v : BitVec 1) : ¬v = 1 ↔ v = 0 := by bv_decide
+private theorem off (v : BitVec 1) : ¬v = 1 ↔ v = 0 := by revert v; decide
 
 theorem wiring (x : Trace) : AXI.Memory.Wiring x.axi := by
   constructor

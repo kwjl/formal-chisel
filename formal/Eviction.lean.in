@@ -217,7 +217,7 @@ theorem dirty_revoke (p : PState) (pi next : PInputs) (row old : Private.Row)
   have dt : dirty q := by
     refine ⟨?_,oldState.trans (((Permission.lookup row (0#8 ++ p.req_address) 1 way r w m
         (.inl rfl)).2.2.2 one).trans modified)⟩
-    have nz (k : BitVec 3) : 1#8 <<< k ≠ 0 := by bv_decide
+    have nz (k : BitVec 3) : 1#8 <<< k ≠ 0 := by revert k; decide
     exact fun zero => nz way (selected.symm.trans zero)
   obtain ⟨keep,mask,coh,_,_,_,enter,_⟩ :=
     reply_step q next false ⟨cp,.inr ⟨rfl,.inl st⟩⟩ on'

@@ -411,7 +411,7 @@ private theorem selected (h : Client) (n : Nat) (j : Id) :
 
 theorem dGate (h g : Client) (n : Nat) (j : Id) :
     (z.u h n j).selected = (z.u g n j).selected := by
-  have bit (a b : BitVec 1) (iff : a = 1 ↔ b = 1) : a = b := by bv_decide
+  have bit (a b : BitVec 1) (iff : a = 1 ↔ b = 1) : a = b := by revert a b; decide
   exact bit _ _ ((z.selected h n j).trans (z.selected g n j).symm)
 
 private theorem hold (h : Client) (n : Nat) (j : Id) (ph : Ports.delivery (z.x h n j)) :
@@ -546,7 +546,7 @@ theorem drained_before (z : Network) (h : Client) (j : Id) (a b : Nat) (le : a �
       Probes (z.x h n j) (z.u h n j) (z.x h (n+1) j) := by
     rw [tr.clock]
     exact (((rules _ _).2 (tr.legal n)).2 (tr.run n)).1 s
-  have bit (v : BitVec 1) (nz : v ≠ 0) : v = 1 := by bv_decide
+  have bit (v : BitVec 1) (nz : v ≠ 0) : v = 1 := by revert v; decide
   constructor
   · intro init
     refine event_before le (fun n => (z.x h n j).state_q = 2 ∧ (z.x h n j).probes_q = 1)

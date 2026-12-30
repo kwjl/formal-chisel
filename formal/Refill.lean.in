@@ -151,7 +151,7 @@ theorem committed {data addr k way} (x : Commit data addr k way) (m : Data.Memor
     rcases show j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 by bv_decide with h|h|h|h <;> rw [h] <;> rfl
   rw [choose,x.link] at q
   obtain ⟨free,win⟩ := q v
-  have zero (b : BitVec 1) (h : ~~~b = 1) : b = 0 := by bv_decide
+  have zero (b : BitVec 1) (h : ~~~b = 1) : b = 0 := by revert b; decide
   have hw := (Data.write_step (bus x.requests x.s3) way (row addr k) (m way (row addr k))).2
   unfold Data.tick
   rw [hw]

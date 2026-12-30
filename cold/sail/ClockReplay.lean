@@ -45,6 +45,7 @@ structure Frame where
   state : Ledger
   hw : Clock := {mask := 0}
   mask : Nat := 0
+  transfers : Bool := false
   commits : Nat := 0
   dispatch : Nat := 0
   writes : Nat := 0
@@ -63,7 +64,7 @@ theorem consume_live {mask port left : Nat} (ok : consume mask port = some left)
   split at ok <;> simp_all <;> contradiction
 
 def complete (f : Frame) : Bool :=
-  f.commits == 0 && f.writes == 0 && f.dispatch == 0
+  f.commits == 0 && f.writes == 0 && f.dispatch == 0 && (f.state.cycle == 24 || f.transfers)
 
 def order (f : Frame) := RVFIOrder.dut 0 (BitVec.ofNat 3 f.mask) f.state.count
 
@@ -180,6 +181,9 @@ def line (boom : Bool) (f : Frame) (text : String) : Option Frame := do
   let xs ← args.mapM String.toNat?
   match name, xs, boom with
   | "C", c::r::d::w::exc::pins, _ => tick boom f c r d w exc pins
+  | "T", c::mask::_, _ => do
+    guard (f.state.cycle == c && c > 24 && !f.transfers && mask < 16)
+    return {f with transfers := true}
   | "W", [i,p,v], true => write f i p v
   | "D", [j,k,p,w,t,l,s,a,b], true => allocate f j k p w t l s a b
   | "L", [i,k,a,n], true => record f true i k a n 0
