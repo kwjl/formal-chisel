@@ -5,6 +5,7 @@
 #include "circt/Support/BackedgeBuilder.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include <exception>
 
 namespace direct::boom {
 
@@ -521,6 +522,34 @@ inline mlir::ModuleOp construct(MLIRContext &ctx, StringRef data,
   }
   if (!r.bytes.empty() || !lib.count(top))
     fail("missing top or trailing bytes");
+
+  // Parsing a body only writes its own graph. Instance creation clones the
+  // child's immutable port shape, never its drivers. Cross-module width
+  // variables are read-only until solve() below. Keep the original body
+  // spans for ordered structural sharing after parse consumes each cursor.
+  struct ParseJob {
+    Graph *graph;
+    StringRef body;
+    std::exception_ptr error;
+  };
+  std::vector<ParseJob> jobs;
+  jobs.reserve(order.size());
+  for (auto *g : order)
+    jobs.push_back({g, g->bytes, {}});
+  SmallVector<ParseJob *> schedule;
+  for (auto &job : jobs)
+    schedule.push_back(&job);
+  llvm::stable_sort(schedule, [](auto *a, auto *b) {
+    return a->body.size() > b->body.size();
+  });
+  mlir::parallelForEach(&ctx, schedule, [&](ParseJob *job) {
+    try {
+      job->graph->parse(lib);
+    } catch (...) {
+      job->error = std::current_exception();
+    }
+  });
+
   // Parents can differ solely by instance numbering in child module symbols.
   // Compare all intervening byte ranges and the exact canonical child at
   // each parsed reference. No textual renaming or hash-only comparison.
@@ -532,9 +561,10 @@ inline mlir::ModuleOp construct(MLIRContext &ctx, StringRef data,
     return g;
   };
   size_t keep = 0;
-  for (auto g : order) {
-    auto body = g->bytes;
-    g->parse(lib);
+  for (auto &[g, encoded, error] : jobs) {
+    if (error)
+      std::rethrow_exception(error);
+    auto body = encoded;
     auto ports = signatures.lookup(g);
     if (!ports.empty() && !g->instances.empty()) {
       Pattern key;

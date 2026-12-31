@@ -88,7 +88,7 @@ import Init.Data.Nat.Dvd
 
 def module_source(code, *, compact=True):
     """Expose generated definitions for unfolding without importing private proof data."""
-    header = re.match(r"(?:import [\w.]+(?:\n|$))+", code)
+    header = re.match(r"(?:(?:meta )?import [\w.]+(?:\n|$))+", code)
     if not header:
         raise ValueError("Expected a generated Lean import header")
     imports = "".join("public " + line + "\n" for line in header[0].splitlines())

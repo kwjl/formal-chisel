@@ -228,8 +228,8 @@ theorem reset_busy (c : Channel) (s : State) (p : Pins) (hr : p.reset = 1) :
   obtain ⟨hb, hi, hd, hm⟩ := (rules s p 0).1 hr
   cases c <;> assumption
 
-private theorem ne_zero {b : BitVec 1} (h : b ≠ 0) : b = 1 := by port_decide
-private theorem ne_one {b : BitVec 1} (h : b ≠ 1) : b = 0 := by port_decide
+private theorem ne_zero {b : BitVec 1} (h : b ≠ 0) : b = 1 := by revert b; decide
+private theorem ne_one {b : BitVec 1} (h : b ≠ 1) : b = 0 := by revert b; decide
 
 theorem selects (c : Channel) (run : Run s p) (n : Nat) (j : Index)
     (free : busy c (s n) = 0) (sel : selected c (s n) (p n) j) :

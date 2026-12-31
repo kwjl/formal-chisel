@@ -501,8 +501,11 @@ def prove(native, ref, mapping, layout, support, digests, out, lean, *, complete
         tail, shards, full, audit = boom_complete.assemble(
             native, ref, mapping, layout, support, modules, deep, last, digests, previous)
         banks = modules + deep + last + tail
+        import boom_gate
+        if boom_gate.enabled(mapping, digests):
+            banks = boom_gate.apply(banks)
         for helper in ("BoomNormalize", "BoomCacheNormalize", "BoomCoreNormalize"):
-            if any(code.startswith(f"import {helper}\n") for _, _, _, code in banks):
+            if any(f"import {helper}\n" in code for _, _, _, code in banks):
                 filename = helper + ".lean"
                 lean(out, filename, (_ROOT / "formal" / filename).read_text(), module=True)
         reset.check_outputs(out, lean, layout, support, ref.signature["outputs"])

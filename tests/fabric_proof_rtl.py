@@ -122,13 +122,13 @@ def test(out):
         out,
         "Transfer.lean",
         [("sz == 6 ? 2'd3", "sz == 6 ? 2'd2")],
-        "seek_step",
+        "combined",
     )
     reject(
         out,
         "Transfer.lean",
         [("cont && lane == beat_q", "cont && lane == 0")],
-        "dirty_step",
+        "combined",
     )
     reject(out, "", [(".resp_match(response_tag)", ".resp_match(!response_tag)")], None)
 

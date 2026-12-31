@@ -96,16 +96,19 @@ theorem tracked {a : BitVec 32} {h : BitVec @h@} {s : State}
     obtain ⟨_, _, owner⟩ := hit idx.symm
     refine ⟨mask.2, ?_, fun _ _ => owner.trans client⟩
     rw [alloc, mask.1]
-    unfold one
-    bv_decide
+    ext i hi
+    simp only [BitVec.getElem_and, BitVec.getElem_or]
+    cases (one h)[i] <;> simp
   | @next s past p other ih =>
     obtain ⟨a0, keep, prior⟩ := ih
     have next := step_correct (indexHW a) s p
     refine ⟨a0, ?_, ?_⟩
     · by_cases ok : installs p
       · rw [(next.1 ok).1]
-        unfold one at *
-        bv_decide
+        ext i hi
+        have bit := congrArg (fun v : BitVec @n@ => v[i]) keep
+        simp only [BitVec.getElem_or, BitVec.getElem_and] at bit ⊢
+        cases seen : (one h)[i] <;> simp_all only [Bool.and_false, Bool.and_true, Bool.true_or]
       · rw [(next.2 ok).2.2.2]
         exact keep
     · by_cases ok : installs p
@@ -129,8 +132,12 @@ theorem includes_owner {a : BitVec 32} {h : BitVec @h@} {s : State}
   obtain ⟨idx, tg⟩ := (line_fields _ _).mp same
   obtain ⟨nz, alloc, owner⟩ := tracked past
   refine ⟨idx, nz, ?_⟩
-  unfold targets lookupHW one tag at *
-  bv_decide
+  unfold targets lookupHW
+  cases hit : (s.known == 1#1 && s.tag == tag lookup)
+  · exact alloc
+  · simp only [Bool.and_eq_true, beq_iff_eq] at hit
+    rw [owner hit.1 (hit.2.trans tg)]
+    exact BitVec.and_self
 
 
 -- Tie the row-level step used by SinceGrant to the entire clocked RAM.

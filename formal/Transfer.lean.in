@@ -34,25 +34,6 @@ def GrantStep (s : Slot) (p : Pins) (v : Slot) : Prop :=
       (s.acquire_q = 1 → s.acked_q = 0 → p.ack ≠ 1 →
         v.state_q ≠ 0 ∧ v.eviction_q = 0 ∧ v.acquire_q = 1 ∧ v.acked_q = 0))
 
-namespace Transfer
-
--- Share the extracted control path across read and grant checks.
-theorem seek_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
-    (legal : Legal s p) (run : p.reset = 0) :
-    SeekStep s p base k (tick s p) ∧ GrantStep s p (tick s p) := by
-  unfold Legal at legal
-  unfold SeekStep GrantStep ReadRequest Fresh Seek LastD DFire tick slotHW
-  slot_decide
-
-end Transfer
-
-theorem seek_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
-    (legal : Legal s p) (run : p.reset = 0) :
-    SeekStep s p base k (tick s p) := (Transfer.seek_step s p base k legal run).1
-
-theorem grant_steps (s : Slot) (p : Pins) (legal : Legal s p) (run : p.reset = 0) :
-    GrantStep s p (tick s p) := (Transfer.seek_step s p 0 0 legal run).2
-
 -- A full dirty ProbeAckData or ReleaseData. Watch any of the four
 -- payload cells, including a continuation received during collection.
 def Dirty (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2) : Prop :=
@@ -66,14 +47,39 @@ def Writing (s : Slot) (base : BitVec 32) (k : BitVec 2) : Prop :=
   ((s.state_q = 1 ∧ k < s.beat_q) ∨ (s.state_q = 3 ∧ s.beat_q ≤ k) ∨
    (s.state_q = 4 ∧ s.beat_q < k))
 
-theorem dirty_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
+namespace Transfer
+
+-- Share the slot control logic across read, grant and dirty-write checks.
+theorem combined (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
     (old : BitVec 128 × BitVec 16) (legal : Legal s p) (run : p.reset = 0) :
+    (SeekStep s p base k (tick s p) ∧ GrantStep s p (tick s p)) ∧
     (Dirty s p base k → Writing (tick s p) base k ∧ bank s p k old = (p.data, 0xffff)) ∧
     (Writing s base k → s.state_q ≠ 0 ∧
       (¬(Fire p ∧ s.beat_q = k) → Writing (tick s p) base k ∧ bank s p k old = old)) := by
   unfold Legal at legal
   simp only [Prod.ext_iff]
-  unfold Dirty Writing Fire bank tick slotHW
+  unfold Dirty Writing Fire bank SeekStep GrantStep ReadRequest Fresh Seek LastD DFire tick slotHW
   slot_decide
+
+theorem seek_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
+    (legal : Legal s p) (run : p.reset = 0) :
+    SeekStep s p base k (tick s p) ∧ GrantStep s p (tick s p) :=
+  (combined s p base k (0, 0) legal run).1
+
+end Transfer
+
+theorem seek_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
+    (legal : Legal s p) (run : p.reset = 0) :
+    SeekStep s p base k (tick s p) := (Transfer.seek_step s p base k legal run).1
+
+theorem grant_steps (s : Slot) (p : Pins) (legal : Legal s p) (run : p.reset = 0) :
+    GrantStep s p (tick s p) := (Transfer.seek_step s p 0 0 legal run).2
+
+theorem dirty_step (s : Slot) (p : Pins) (base : BitVec 32) (k : BitVec 2)
+    (old : BitVec 128 × BitVec 16) (legal : Legal s p) (run : p.reset = 0) :
+    (Dirty s p base k → Writing (tick s p) base k ∧ bank s p k old = (p.data, 0xffff)) ∧
+    (Writing s base k → s.state_q ≠ 0 ∧
+      (¬(Fire p ∧ s.beat_q = k) → Writing (tick s p) base k ∧ bank s p k old = old)) :=
+  (Transfer.combined s p base k old legal run).2
 
 end NativeSystem.FabricRTL

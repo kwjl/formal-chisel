@@ -1121,37 +1121,38 @@ the public CLI reproduced the same digests and proof list.
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
 ```
 
-The [current matched build](../../benchmarks/boom64-hw-kernel.json)
+The [current matched build](../../benchmarks/boom64-hw-gates.json)
 uses [the deterministic spec](../../examples/products/boom64-reset.yaml)
 with 64 Large BOOM v4 harts at
-`cf8e6d7ac36bd252ccc2a41767588634228da73b`. The native reset pass now
-collects module names in a first pass and decodes each module only
-while rewriting it. It keeps the ordered input and output digest checks.
-The timed Lean proofs use the inverse of ID widening, slice and row
-identities, direct tag fanout equality and an eight-case way proof.
-These replace repeated bit-blasting for those goals. Both frontends
-check the same updated product proofs.
+`cf8e6d7ac36bd252ccc2a41767588634228da73b`. Both paths now parse
+independent native graph bodies on the MLIR worker pool, then perform
+ordered sharing and width inference. The timed product proofs include
+a combined transfer proof and direct rewrites for directory and refill
+operations. The separate [HW versus FIRRTL qualification](../direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit)
+checks the private tile with kernel reconstruction and audits the
+remaining native evaluations. Its cost is outside these measurements.
 
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 10.819 | 36.962 | 10.723 | 3.42× |
-| CPU seconds | 63.073 | 163.638 | 63.169 | 2.59× |
-| Mean busy cores | 5.810 | 4.438 | 5.907 | — |
-| Peak RSS in GiB | 2.272 | 3.927 | 2.275 | 1.73× |
+| Wall seconds | 11.519 | 38.433 | 11.151 | 3.34× |
+| CPU seconds | 65.810 | 169.970 | 65.726 | 2.58× |
+| Mean busy cores | 5.635 | 4.423 | 5.921 | — |
+| Peak RSS in GiB | 2.277 | 3.762 | 2.306 | 1.65× |
 
 All six cold builds and three archive reuses matched the installed CLI
 product on hardware, backend checks and the 67 verified proof sources.
-Native RTL hashes also match the new [SoC report](../../benchmarks/boom64-soc-trace.json).
-Across the three alternating pairs, compared with the
-[earlier native medians](../../benchmarks/boom64-hw-soc.json), wall time
-fell 0.66%, CPU time rose 0.42% and peak RSS fell 0.05%.
+Native RTL hashes also match the [SoC report](../../benchmarks/boom64-soc-trace.json).
+The hardware and generator hashes match the
+[previous run](../../benchmarks/boom64-hw-kernel.json). Compared with
+its native medians, wall time rose 6.47%, CPU time rose 4.34% and peak
+RSS rose 0.22%. The new run alternated which compiler ran first.
 These are whole-build measurements. They cannot isolate the effect of
 any one code change.
 
-The new Scala medians put the targets at 0.370 s wall, 16.364 CPU
-seconds and 0.393 GiB peak RSS. All three remain open. The median
-native phases took 0.054 s to prepare sources, 0.173 s to compile
-the generator and 10.549 s to elaborate, lower, verify and publish.
+The new Scala medians put the targets at 0.384 s wall, 16.997 CPU
+seconds and 0.376 GiB peak RSS. All three remain open. The median
+native phases took 0.062 s to prepare sources, 0.197 s to compile
+the generator and 11.232 s to elaborate, lower, verify and publish.
 The last phase dominates even when reusing a generator.
 
 The cold timers include generator compilation from sources, elaboration,

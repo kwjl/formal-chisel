@@ -105,16 +105,20 @@ def _prepare(native, ref, mapping, names, digests):
                            "BoomReadBankCache", factor=factor)
     if "commands" not in mapping:
         return banks
-    return [(name, fields, pins, _kernel_writes(code)
-             if len(fields) == 1 and fields[0] in mapping["commands"] else code)
-            for name, fields, pins, code in banks]
+
+    def certify(fields, code):
+        if len(fields) == 1 and fields[0] in mapping["commands"]:
+            return _kernel_writes(code)
+        group = _group(fields[0])
+        if group.startswith("LineBuffer") or group.endswith(".rpq.main") or group in ("ldq", "stq", "PTW"):
+            return _kernel_registers(code)
+        return code
+
+    return [(name, fields, pins, certify(fields, code)) for name, fields, pins, code in banks]
 
 
 def _kernel_writes(code):
     """Keep both generated circuits and the original theorem statement intact."""
-    if "bv_decide" not in code:
-        return code
-    old, goal = _definitions_and_goal(code)
     strategy = """  all_goals simp (disch := decide) only [
     BoomCacheNormalize.selectOr, BoomCacheNormalize.projectFields, BoomCacheNormalize.priority,
     BoomCacheNormalize.dedup, BoomCacheNormalize.absorbed, BoomCacheNormalize.join,
@@ -122,6 +126,32 @@ def _kernel_writes(code):
     Bool.not_or, Bool.not_and, Bool.not_not, Bool.xor_true, Bool.true_xor, bne,
     Bool.or_assoc, Bool.and_assoc, BitVec.getLsbD_ofBool, Bool.true_and, Bool.cond_true,
     BitVec.xor_assoc, BitVec.and_assoc, BitVec.or_assoc, BitVec.add_assoc, BitVec.mul_assoc]"""
+    return _prove(code, strategy)
+
+
+def _kernel_registers(code):
+    """Normalize enable priority first, then align projections and Boolean polarity."""
+    strategy = """  all_goals try simp only [
+    BoomCacheNormalize.resetChoice, BoomCacheNormalize.resetPos, BoomCacheNormalize.resetBool,
+    BoomCacheNormalize.resetGuard, BoomCacheNormalize.resetPort3, BoomCacheNormalize.hold,
+    BoomCacheNormalize.grant, BoomCacheNormalize.resetPort3Bit, BoomCacheNormalize.resetPort4]
+  all_goals simp (disch := decide) only [
+    BoomCacheNormalize.factorDisj, BoomCacheNormalize.factorConj, BoomCacheNormalize.nestedFalse,
+    BoomCacheNormalize.selectOr, BoomCacheNormalize.dedup, BoomCacheNormalize.absorbed,
+    BoomCacheNormalize.flatten, BoomCacheNormalize.pick,
+    BitVec.extractLsb'_append_eq_of_le, BitVec.extractLsb'_append_eq_of_add_le,
+    BitVec.extractLsb'_eq_self, Bool.cond_not, Bool.not_or, Bool.not_and, Bool.not_not,
+    Bool.xor_true, Bool.true_xor, bne, Bool.or_assoc, Bool.and_assoc, Bool.or_false,
+    BitVec.getLsbD_ofBool, Bool.true_and, Bool.cond_true, BitVec.xor_assoc]
+  all_goals congr 7
+  all_goals grind only"""
+    return _prove(code, strategy)
+
+
+def _prove(code, strategy):
+    if "bv_decide" not in code:
+        return code
+    old, goal = _definitions_and_goal(code)
     result, count = re.subn(r"^  all_goals bv_decide .*", strategy, code, flags=re.M)
     if count != 1 or _definitions_and_goal(result) != (old, goal):
         raise ValueError("unexpected cache packet proof")

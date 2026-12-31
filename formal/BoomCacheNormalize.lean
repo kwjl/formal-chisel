@@ -53,4 +53,83 @@ theorem priority (x : BitVec 17) (i : Nat) (h : i < 16) :
   rw [BitVec.getLsbD_xor, BitVec.getLsbD_xor, BitVec.getLsbD_extractLsb',
     BitVec.getLsbD_allOnes, BitVec.getLsbD_allOnes, Nat.zero_add,
     decide_eq_true h, decide_eq_true (show i < 17 by omega), Bool.true_and]
+
+-- Normalize the alternative reset/enable factorizations before reassociating gates.
+theorem resetChoice {α : Type} (r en : Bool) (q x z : α) :
+  (bif r || en then (bif r || (en ^^ true) then z else x) else q) =
+  (bif (r ^^ true) then (bif en then x else q) else z) := by cases r <;> cases en <;> rfl
+
+theorem pick {w : Nat} (p : Bool) (x y : BitVec w) (s l : Nat) :
+  BitVec.extractLsb' s l (bif p then x else y) =
+    (bif p then BitVec.extractLsb' s l x else BitVec.extractLsb' s l y) := by cases p <;> rfl
+
+theorem resetPos {α : Type} (r en : Bool) (q x z : α) :
+  (bif r || en then (bif en && (r ^^ true) then x else z) else q) =
+  (bif r then z else (bif en then x else q)) := by cases r <;> cases en <;> rfl
+
+theorem resetBool (r en q x : Bool) :
+  (bif r || en then (r ^^ true) && en && x else q) =
+  ((r ^^ true) && (bif en then x else q)) := by cases r <;> cases en <;> rfl
+
+-- The native line buffer keeps the two unused bits in each refill beat.
+-- Derive projection through either compacted or padded layout.
+theorem flatten {w s e l k : Nat} (x : BitVec w) (h : e + l ≤ k) :
+  BitVec.extractLsb' e l (BitVec.extractLsb' s k x) = BitVec.extractLsb' (s + e) l x := by
+  ext i hi
+  simp only [BitVec.getElem_extractLsb', BitVec.getLsbD_extractLsb',
+    decide_eq_true (show e + i < k by omega), Bool.true_and, Nat.add_assoc]
+
+theorem resetGuard (r en q x : Bool) :
+    (bif (r ^^ true) && (en ^^ true) then q else
+      (((r ^^ true) && (en ^^ true)) ^^ true) && ((r ^^ true) && en) && x) =
+    ((r ^^ true) && (bif en then x else q)) := by cases r <;> cases en <;> rfl
+
+theorem factorDisj (x a b q : Bool) :
+    ((x && a) || ((x && b) || q)) = ((x && (a || b)) || q) := by cases x <;> cases a <;> rfl
+
+theorem factorConj (x a b q : Bool) :
+    ((x || a) && ((x || b) && q)) = ((x || (a && b)) && q) := by cases x <;> cases a <;> rfl
+
+theorem nestedFalse (x a b : Bool) :
+    (bif x then false else (bif a then b else false)) = (!x && (a && b)) := by
+  cases x <;> cases a <;> rfl
+
+-- Recover the ordered load/store queue write mux. Each port only wins when
+-- the earlier requests are absent. No one-hot assumption is required.
+theorem resetPort3 {α : Type} (r a b c : Bool) (x y z q clear : α) :
+    (bif (r && a) || (((a ^^ true) && r) && b) ||
+          (((b ^^ true) && ((a ^^ true) && r)) ^^ true) || c then
+      (bif r && a then x else
+        (bif ((a ^^ true) && r) && b then y else
+          (bif ((b ^^ true) && ((a ^^ true) && r)) && c then z else clear))) else q) =
+    (bif r then (bif a then x else (bif b then y else (bif c then z else q))) else clear) := by
+  cases r <;> cases a <;> cases b <;> cases c <;> rfl
+
+theorem hold (a b c q : Bool) :
+    (bif a then ((b || c) ^^ true) && q else (c ^^ true) && q) =
+    (((a && b) ^^ true) && (c ^^ true) && q) := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+theorem resetPort3Bit (r a b c x y z q : Bool) :
+    (bif (r && a) || (((a ^^ true) && r) && b) ||
+          (((b ^^ true) && ((a ^^ true) && r)) ^^ true) || c then
+      (bif r && a then x else
+        (bif ((a ^^ true) && r) && b then y else
+          ((b ^^ true) && ((a ^^ true) && r)) && c && z)) else q) =
+    (r && (bif a then x else (bif b then y else (bif c then z else q)))) := by
+  cases r <;> cases a <;> cases b <;> cases c <;> rfl
+
+theorem resetPort4 {α : Type} (r h a b c : Bool) (v x y z q clear : α) :
+    (bif (h && r) || (((h ^^ true) && r) && a) || (((a ^^ true) && ((h ^^ true) && r)) && b) ||
+          (((b ^^ true) && ((a ^^ true) && ((h ^^ true) && r))) ^^ true) || c then
+      (bif h && r then v else (bif ((h ^^ true) && r) && a then x else
+        (bif ((a ^^ true) && ((h ^^ true) && r)) && b then y else
+          (bif ((b ^^ true) && ((a ^^ true) && ((h ^^ true) && r))) && c then z else clear)))) else q) =
+    (bif r then (bif h then v else (bif a then x else (bif b then y else (bif c then z else q)))) else clear) := by
+  cases h <;> cases r <;> cases a <;> cases b <;> cases c <;> rfl
+
+theorem grant (a b c : Bool) :
+    ((a && (b && ((a && b && c) ^^ true))) || (a && b && c)) =
+      ((a && b && c) || (a && (b && ((a && b && c) ^^ true)))) :=
+  Bool.or_comm ..
 end BoomCacheNormalize

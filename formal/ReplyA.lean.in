@@ -43,7 +43,7 @@ theorem issuedA (p : BitVec 2 → Hazard.HState) (r : BitVec 1) (b : BitVec 8)
       (p m).state = 1 ∧ w.2 m = 1 ∧
       (p m).req_addr.extractLsb' 6 26 = w.1.2.2.1.extractLsb' 6 26 := by
   have eq : p m = if m = 0 then p 0 else if m = 1 then p 1 else if m = 2 then p 2 else p 3 := by
-    rcases show m = 0 ∨ m = 1 ∨ m = 2 ∨ m = 3 by bv_decide with q|q|q|q <;> rw [q] <;> rfl
+    rcases (show ∀ i : BitVec 2, i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 by decide) m with q|q|q|q <;> rw [q] <;> rfl
   dsimp only [yA,selectA,issueHW,replyMuxHW]
   rw [eq]
   simp only [apply_ite Hazard.HState.req_addr, apply_ite Hazard.HState.state]

@@ -175,9 +175,15 @@ def _prepare(native, ref, mapping, names, digests):
                                      group_by, "BoomReadBankBpd", factor)
     if "commands" not in mapping:
         return banks
-    return [(name, fields, pins, _kernel_writes(code)
-             if len(fields) == 1 and fields[0] in mapping["commands"] else code)
-            for name, fields, pins, code in banks]
+
+    def certify(fields, code):
+        if len(fields) == 1 and fields[0] in mapping["commands"]:
+            return _kernel_writes(code)
+        if group_by(fields[0]) in ("bim", "btb", "ubtb"):
+            return _kernel_predictor(code)
+        return code
+
+    return [(name, fields, pins, certify(fields, code)) for name, fields, pins, code in banks]
 
 
 def _kernel_writes(code):
@@ -197,3 +203,37 @@ def _kernel_writes(code):
     if count != 1 or _definitions_and_goal(result) != (old, goal):
         raise ValueError("unexpected predictor packet proof")
     return "import BoomNormalize\n" + result
+
+
+def _kernel_predictor(code):
+    """Normalize the original transition or its factored row proof."""
+    if "bv_decide" not in code:
+        return code
+    strategy = """  all_goals try simp only [
+    BoomNormalize.splitTag, BoomNormalize.prefixMask, BoomNormalize.align40, BoomNormalize.cmp,
+    BoomNormalize.firstWay, BoomNormalize.secondWay, BoomNormalize.tagWay,
+    BoomNormalize.bitWay, BoomNormalize.oneEq, BoomNormalize.mask, BoomNormalize.chooseJump,
+    BoomNormalize.chooseBranch, BoomNormalize.skipFalse, BoomNormalize.split4,
+    BoomNormalize.holdWay, BoomNormalize.counterWay, BoomNormalize.shiftGate,
+    BoomNormalize.shiftSeed, BoomCacheNormalize.resetChoice]
+  all_goals try simp only [
+    BoomNormalize.flipped, Bool.cond_true, Bool.cond_false, Bool.true_and, Bool.and_false,
+    Bool.or_true, Bool.xor_self, BitVec.extractLsb'_append_eq_left, BitVec.extractLsb'_append_eq_right]
+  all_goals try unfold BoomNormalize.prefix8
+  all_goals simp (config := {maxSteps := 800000}) (disch := decide) only [
+    BoomCacheNormalize.pick, BoomCacheNormalize.flatten,
+    BitVec.extractLsb'_append_eq_of_le, BitVec.extractLsb'_append_eq_of_add_le,
+    BitVec.extractLsb'_eq_self, BitVec.extractLsb'_zero, Bool.cond_true, Bool.cond_not,
+    Bool.not_false, Bool.not_or, Bool.not_and, Bool.not_not, Bool.xor_true, Bool.true_xor, bne,
+    Bool.or_assoc, Bool.and_assoc, BitVec.getLsbD_ofBool, Bool.true_and, decide_true]
+  all_goals try simp (config := {maxSteps := 800000}) (disch := decide) only [
+    BoomNormalize.bitPick, BoomNormalize.read2, BitVec.getLsbD_extractLsb', BitVec.getLsbD_append,
+    if_pos, if_neg, decide_eq_true, Bool.true_and]"""
+    # rowsEqual occurs before the final theorem. Keep both statements
+    # and the original pair of circuits byte-for-byte.
+    before, goal = _definitions_and_goal(code)
+    tactic = r"^  all_goals bv_decide .*"
+    result, count = re.subn(tactic, strategy, code, flags=re.M)
+    if count != 1 or _definitions_and_goal(result) != (re.sub(tactic, strategy, before, flags=re.M), goal):
+        raise ValueError("unexpected predictor proof")
+    return "import BoomNormalize\nimport BoomCacheNormalize\n" + result

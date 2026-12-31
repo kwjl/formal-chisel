@@ -185,7 +185,7 @@ noncomputable def step (x : Queue) (i : Inputs) (p : Ports) (rst : Bit) :=
 
 theorem cell_step (x : Queue) (i : Inputs) (p : Ports) (rst : Bit) (k : K) :
     get (step x i p rst) k = (transition x i (candidate i p) rst k).1 := by
-  rcases show k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 by bv_decide with h|h|h|h <;>
+  rcases (show ∀ i : BitVec 2, i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 by decide) k with h|h|h|h <;>
     subst k <;> rfl
 
 structure Stream where

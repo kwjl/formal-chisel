@@ -321,6 +321,11 @@ set_option maxHeartbeats 8000000
 end BoomOutputs
 """
     upstream = upstream or complete or deterministic
+    if deterministic:
+        import boom_gate
+        if boom_gate.enabled(mapping, digests):
+            boom_gate.compile_prover(out, lean)
+            code = boom_gate.outputs(code)
     lean(out, "BoomOutputs.lean", code, module=True, export=upstream)
     print(f"PASS {len(names)} BOOM outputs now and after one edge, {len(support)} dependencies", flush=True)
     if upstream:

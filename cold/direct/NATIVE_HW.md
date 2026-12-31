@@ -96,6 +96,15 @@ NativePlatform stages must both select `hw`. The hardware manifest
 covers `backend.json`, the ordered RTL, the device tree, boot bytes,
 fabric description and Lean files. A failed check prevents publication.
 
+The [native graph builder](boom_hw.h) reads the module interfaces first.
+CIRCT's MLIR worker pool then parses independent module bodies, starting
+with the largest encoded bodies. Each parser owns its graph and may
+read a child's port shape. The parser records its own failure. The
+ordered pass reports errors in module order, compares the original
+body spans for structural sharing, then solves cross-module widths.
+This preserves the order of canonical modules even when workers
+finish in a different order.
+
 To run the paired qualification inside the product build, use the same
 archive and change the backend and output directory.
 
@@ -854,6 +863,45 @@ timing or secure erasure guarantee follows from it.
    traces running the two source graphs directly. An [independent
    consumer](../../formal/BoomSoCAudit.lean) checks these statements.
 
+**Kernel proofs for the private tile.** The generated paired expressions,
+pin ordering, state widths and equality propositions are unchanged. For
+the [pinned logical exports](../chipyard/boom_reset.py), the
+[proof selector](../chipyard/boom_gate.py) chooses a tactic for each
+qualified bank. A failed tactic stops the build. The selector never
+substitutes a previously checked Boolean result or retries a failed
+kernel proof with native evaluation.
+
+* [Word lemmas](../../formal/BoomNormalize.lean) handle predictor masks,
+  branch priority and counter selection. [Cache lemmas](../../formal/BoomCacheNormalize.lean)
+  cover selectors, register holds and lane ordering. [Core lemmas](../../formal/BoomCoreNormalize.lean)
+  cover register enables, command priority and fetch masks. These
+  simplifications removed 24 native checks.
+* [GateProof](../../formal/GateProof.lean) removed 36 more, including
+  all seven remaining output certificates. It proves an equality of
+  bit vectors by rewriting the comparison to a Boolean expression. It
+  memoizes the proofs of shared expressions and uses bit lemmas for
+  concatenation, extraction, masks, muxes, ripple carries, comparisons,
+  barrel shifts and small constant strides. Unsupported expressions can
+  remain arbitrary Boolean inputs. That abstraction can make a true
+  equality harder to prove.
+* For each Boolean gate, a Lean theorem rules out the incorrect input
+  and output combinations. The tactic writes the corresponding clauses
+  and the negated goal to a temporary DIMACS file. The pinned Lean
+  toolchain's CaDiCaL supplies LRAT hints. The tactic walks backwards
+  from the empty clause, then builds ordinary Lean terms for the
+  necessary reverse unit propagation steps. An UNSAT exit code alone
+  cannot close a goal. The kernel checks the resulting term against the
+  original equality. This replay supports the unit propagation fragment
+  used here. Arbitrary RAT steps have no proof rule in the tactic.
+* For repeated lanes the tactic splits the conjunction, abstracts common
+  subexpressions, and proves one universally quantified Boolean lemma per
+  distinct pattern. It applies that lemma to each lane's actual operands.
+  If treating the common signals independently loses a needed relation,
+  the tactic opens additional gates. Hard cones can still require several
+  GiB or exceed the proof budget. Run `python3 tests/test_gate_proof.py`
+  to check reconstruction, the kernel-only audit and deliberately false
+  arithmetic, lane-order and shift claims.
+
 **Transitive axiom audit.** With `FC_BOOM_AXIOMS=1`, the bank compiler
 [records dependency edges](../chipyard/boom_axiom_graph.py) before
 discarding each large private proof section. The [Lean reader](../../formal/BoomAxioms.lean)
@@ -866,8 +914,8 @@ A new native dependency of an existing root fails even when a different
 root lost a dependency. Removing an audited root also fails.
 It rejects missing and duplicate declarations, stale bindings, all
 `native_decide` axioms and any unrecognized native certificate. It also
-rejects any native dependency of the seven kernel-only roots covering
-SRAM bytes, controller reset, translation and wiring. Run the stricter
+rejects any native dependency of the nine kernel-only roots covering
+tile outputs, SRAM bytes, controller reset, translation and wiring. Run the stricter
 check below to require the same property of every root. It currently
 exits unsuccessfully on the private tile. A separate output filename
 protects the normal report.
@@ -882,33 +930,47 @@ dependency sets for each root. The standard axioms are `propext`,
 
 | Theorem | Local modules | Native BV certificate checks | Other native decisions |
 | --- | ---: | ---: | ---: |
+| `BoomOutputs.observe_equal` | 1 | 0 | 0 |
+| `BoomOutputs.after_one_edge` | 2 | 0 | 0 |
 | `BoomFabric.checked` | 13 | 0 | 0 |
 | `CIRCTSSA.compile` | 2 | 0 | 0 |
 | `BoomFabric.links` | 15 | 0 | 0 |
 | `BoomSoC.Wiring.checked` | 17 | 0 | 0 |
-| `BoomFullTrace.independentSRAM` | 378 | 133 | 0 |
-| `BoomFullTrace.qualifiedSRAM` | 378 | 133 | 0 |
-| `BoomSoC.independent64` | 392 | 133 | 0 |
-| `BoomSoC.qualified64` | 394 | 133 | 0 |
-| `BoomSoC.sourceIndependent64` | 394 | 133 | 0 |
+| `BoomFullTrace.independentSRAM` | 379 | 73 | 0 |
+| `BoomFullTrace.qualifiedSRAM` | 379 | 73 | 0 |
+| `BoomSoC.independent64` | 393 | 73 | 0 |
+| `BoomSoC.qualified64` | 395 | 73 | 0 |
+| `BoomSoC.sourceIndependent64` | 395 | 73 | 0 |
 
-The qualified SoC traversal reached 4,585 local and 12,259 SDK
-declarations. Comparing the complete names against the audit at
-`52d4de7` removes 50 of 183 local axioms and adds none. Three RAM
-byte checks and controller acceptance now use kernel proofs. Word
-lemmas replace 32 predictor, 13 cache and one FPU input certificate
-while preserving the original paired circuit definitions and equality
-goals. The proofs normalize [packed masks and slices](../../formal/BoomNormalize.lean),
-[cache selectors](../../formal/BoomCacheNormalize.lean) and
-[reset priority](../../formal/BoomCoreNormalize.lean).
+The reported run regenerated both tile exports and used an incremental
+Lean build. It reused bank objects after comparing exact generated Lean
+sources and validating their object and dependency hashes, including
+objects checked individually while developing the gate tactic. It
+rechecked affected reset and wiring consumers, the full trace and the
+SoC composition. The Make target above rebuilds all banks.
 
-**Remaining trust.** The same 133 native checks occur in both tile
-imports. Count them once across the SoC. They span 127 private tile
-modules, with 7 output checks, 12 first-level, 22 frontier, 30 deep,
-27 core, 14 cache, 12 fetch and 9 predictor checks. Each still uses
-native evaluation of a BV certificate. The audit covers the named
-trace theorems and their dependencies. The timed product checks and
-standalone simulation tests are separate.
+The qualified SoC traversal reached 4,775 local and 12,399 SDK
+declarations. Comparing complete axiom names with commit `113566e`
+shows 60 removals and zero additions. No native evaluations remain in
+the two output theorems. The full trace also requires the private
+state transitions below.
+
+| Proof group | Previous native checks | Removed | Remaining |
+| --- | ---: | ---: | ---: |
+| Outputs | 7 | 7 | 0 |
+| First-level reads | 12 | 9 | 3 |
+| Frontier | 22 | 2 | 20 |
+| Deep reads | 30 | 9 | 21 |
+| Core | 27 | 8 | 19 |
+| Cache | 14 | 11 | 3 |
+| Fetch | 12 | 7 | 5 |
+| Predictor | 9 | 7 | 2 |
+| Total | 133 | 60 | 73 |
+
+**Remaining trust.** Both tile imports reach the same 73 native BV
+certificate checks. Count each once across all 64 harts. The audit
+covers the named trace theorems and their dependencies. The timed
+product checks and standalone simulation tests are separate.
 
 The result concerns the two-state rising-edge translation of this
 reset-enabled pair. It trusts Slang and CIRCT elaboration, RTL capture,
