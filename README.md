@@ -238,32 +238,32 @@ retained until overwritten.
 
 ```sh
 export FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1
-make verify-native-reset
-make verify-boom-power
-make verify-boom-reset-trace
+make verify-boom-axioms   # builds the product, tile proof and connected SoC proof
+make verify-boom-power    # physical tile replay and Icarus boot comparisons
 make verify-boom-inference  # requires Yosys
 ```
 
-[Lean's independent-state theorem](cold/direct/NATIVE_HW.md#deterministic-reset-and-independent-traces)
-compares the reset-enabled native and FIRRTL exports of the complete
-tile. The memory replacement proof covers arbitrary payloads and validity
-bits. The controller has 17,290 feedback fields and no open reads.
-Lean proves the two one-edge import lemmas from 96 connected SRAMs and
-339 ordered writes. All 58 raw outputs agree from the first reset sample
-through any finite continuation. The proof trusts CIRCT and the generation
-of Lean terms from RTL. The independent trace theorem has no controller
-correspondence premises.
-The [inference test](benchmarks/boom64-sram-inference.json) preserved all
-41 native and 40 FIRRTL memory definitions. The native design adds
-55,741 validity bits per tile before synthesis optimization.
-Icarus independently checks the output traces through a software write
-and readback. These checks cover one synthesized tile definition used
-by 64 harts. System-wide coherence and ISA refinement remain separate.
+[Lean's connected SoC proof](cold/direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit)
+compares the HW/Comb/Seq and FIRRTL exports of the deterministic 64-hart
+product. `BoomSoC.independent64` starts with two independent power-up states
+and a shared first reset edge. All 27 top-level outputs and all 58 outputs
+per tile agree throughout any finite continuation, including inactive
+AXI and TileLink payloads. The shared controller resets its queues and
+clamps fault and state-dependent AXI payloads during reset. The native
+hardware adds 55,741 validity bits per tile and 1,024 for the shared RAM
+before synthesis optimization. The ordinary product is unchanged.
+
+The [trace report](benchmarks/boom64-soc-trace.json) records the RTL,
+controller and proof hashes. The [transitive audit](benchmarks/boom64-soc-axioms.json)
+of `BoomSoC.qualified64` found three standard Lean axioms, 179 native
+`bv_decide` certificate checks and four `native_decide` checks across 380
+modules. This trusts native evaluation and the RTL translation and wiring
+extraction. ISA refinement, coherence and liveness are separate questions.
 
 Use `--backend hw` for a fresh paired proof of the ordinary spec inside
 the build. The deterministic spec requires `--backend hw-only`, which
 runs the 67 product checks without generating a FIRRTL reference.
-Qualify its paired reset trace separately with `make verify-boom-reset-trace`.
+Run `make verify-boom-soc` for the paired trace or `make verify-boom-axioms` to include the audit.
 
 Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-full`
 for [matched 67-module cold builds](cold/chipyard/GENERATORS.md#native-hw-full-verification).
@@ -275,9 +275,9 @@ separately. The 100×, 10× and 10× goals remain open.
 
 Run `make bench-hw-reset` with the same environment for the deterministic
 SRAM product. The [matched cold builds](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
-took a median 11.289 s native and 38.132 s Scala. The Scala-to-native
-ratios were 3.38× wall, 2.51× CPU and 1.33× peak RSS. The paired reset
-proofs, boot replay and inference checks run separately.
+took a median 10.891 s native and 36.784 s Scala. The Scala-to-native
+ratios were 3.38× wall, 2.62× CPU and 1.71× peak RSS. The paired reset
+proofs, axiom audit, boot replay and inference checks run separately.
 
 ### Cold builds on 64 Large BOOM v4 harts
 

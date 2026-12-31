@@ -1,0 +1,169 @@
+import BoomFabric
+import BoomFullTrace
+
+namespace BoomSoC
+open BoomFullTrace BoomOutputs
+open BoomFabric (cache resetIndex ports writeIndex)
+set_option maxRecDepth 16000
+set_option maxHeartbeats 12000000
+
+abbrev Hart := Fin 64
+abbrev Bus := Array Nat
+abbrev Controller := Option RTLReplay.Program
+
+structure Input where
+  reset : BitVec 1
+  pins : Valuation
+  padding : Hart → Valuation
+
+structure Chip where
+  tiles : Hart → RawState
+  fabric : Bus
+  ram : BoomSRAM.Physical
+
+structure Noise where
+  tiles : Hart → Payload
+  ram : BoomSRAM.Words
+
+-- The AXI pins and fault are the complete top output interface.
+-- Keep the unconnected trace and status pins of all tiles as well.
+abbrev Sample := Bus × (Hart → Observation)
+
+def send (width : Nat) (pin : Hart → Nat) :=
+  (List.finRange 64).foldl (fun packed h => packed ||| (pin h <<< (width * h.val))) 0
+
+def drive (i : Input) (requests : Hart → Observation) (ram : BoomSRAM.Physical) :
+    Nat → Nat := fun index =>
+    match index with
+@REQUESTS@
+    | _ => 0
+
+def reply (rst : BitVec 1) (bus : Bus) (h : Hart) : Valuation :=
+  fun width index => BitVec.ofNat width <|
+    match index with
+@REPLIES@
+    | _ => 0
+
+theorem resetWire (rst : BitVec 1) (bus : Bus) (h : Hart) :
+    resetPin (reply rst bus h) = rst := by
+  change BitVec.ofNat 1 rst.toNat = rst
+  simp
+
+def launch (f : Circuit) (q : Chip) (i : Input) (h : Hart) :=
+  (fire f (q.tiles h) (reply i.reset #[] h, i.padding h)).1
+
+-- The current tile outputs consume only state and reset. Discharge this
+-- by definitional equality of the generated controller, not an assumed
+-- absence of combinational paths. Sample all requests before routing.
+theorem stable (q : Chip) (i : Input) (h : Hart) (bus : Bus) :
+    (fire native (q.tiles h) (reply i.reset bus h, i.padding h)).1 =
+      launch native q i h := rfl
+
+theorem stableRef (q : Chip) (i : Input) (h : Hart) (bus : Bus) :
+    (fire reference (q.tiles h) (reply i.reset bus h, i.padding h)).1 =
+      launch reference q i h := by rw [← transition]; exact stable q i h bus
+
+def shared (f : Circuit) (p : Controller) (q : Chip) (i : Input) :=
+  FabricReset.clock (p.getD default) q.fabric resetIndex i.reset (drive i (launch f q i) q.ram)
+
+def tick (f : Circuit) (q : Chip) (i : Input) (noise : Noise) (bus : Bus) (h : Hart) :=
+  physicalStep f (q.tiles h) (reply i.reset bus h, i.padding h) (noise.tiles h)
+
+def cycle (f : Circuit) (p : Controller) (q : Chip) (i : Input) (x : Noise) :
+    Sample × Chip :=
+  let result := shared f p q i
+  let t := tick f q i x result.1
+  ((ports.map (result.1[·]!), fun h => (t h).1),
+   ⟨fun h => (t h).2, result.2,
+    cache.advance q.ram (decide (i.reset = 1)) result.1[writeIndex]! x.ram⟩)
+
+def Related (a b : Chip) :=
+  (∀ h, view (a.tiles h) = view (b.tiles h)) ∧ a.fabric = b.fabric ∧
+    BoomSRAM.image a.ram = BoomSRAM.image b.ram
+
+-- Even when the old fabric drives different signals to the cores, the
+-- first sample and every successor projection converge on the reset edge.
+theorem resetCycle (a b : Chip) (i : Input) (hi : i.reset = 1) (x y : Noise) :
+    (cycle native BoomFabric.hw a i x).1 = (cycle reference BoomFabric.firrtl b i y).1 ∧
+    Related (cycle native BoomFabric.hw a i x).2 (cycle reference BoomFabric.firrtl b i y).2 := by
+  rw [← transition, ← BoomFabric.programs]
+  have ctl : FabricReset.visible ports (shared native BoomFabric.hw a i) =
+             FabricReset.visible ports (shared native BoomFabric.hw b i) := by
+    unfold shared
+    rw [hi]
+    exact FabricReset.converges _ _ _ BoomFabric.decoded.2.2 _ _ _ _
+  have eq (h : Hart) (u v : Bus) :
+      (tick native a i x u h).1 = (tick native b i y v h).1 ∧
+      view (tick native a i x u h).2 = view (tick native b i y v h).2 := by
+    have l := resetEdge (a.tiles h) _ (i.padding h) ((resetWire _ u h).trans hi) (x.tiles h)
+    have r := resetEdge (b.tiles h) _ (i.padding h) ((resetWire _ v h).trans hi) (y.tiles h)
+    exact ⟨l.1.trans r.1.symm, l.2.trans r.2.symm⟩
+  have first := congrArg Prod.fst ctl
+  have last := congrArg Prod.snd ctl
+  refine ⟨Prod.ext first (funext fun h => (eq h _ _).1),
+          fun h => (eq h _ _).2, last, ?_⟩
+  simp only [cycle, hi, decide_true, BoomSRAM.Shape.reset]
+
+theorem connected (a b : Chip) (hab : Related a b) (i : Input) :
+    shared native BoomFabric.hw a i = shared reference BoomFabric.firrtl b i := by
+  have launches : launch native a i = launch reference b i := by
+    funext h
+    have agree := congrArg Prod.fst
+      (edge _ _ (hab.1 h) (reply i.reset #[] h, i.padding h)
+        (fun _ _ _ _ => false) (fun _ _ _ _ => false))
+    exact agree
+  have dr : drive i (launch native a i) a.ram = drive i (launch reference b i) b.ram := by
+    rw [launches]
+    unfold drive
+    rw [hab.2.2]
+  unfold shared
+  rw [BoomFabric.programs, hab.2.1, dr]
+
+theorem nextCycle (a b : Chip) (hab : Related a b) (i : Input) (x y : Noise) :
+    (cycle native BoomFabric.hw a i x).1 = (cycle reference BoomFabric.firrtl b i y).1 ∧
+    Related (cycle native BoomFabric.hw a i x).2 (cycle reference BoomFabric.firrtl b i y).2 := by
+  have eq (bus : Bus) (h : Hart) :=
+    edge _ _ (hab.1 h) (reply i.reset bus h, i.padding h) (x.tiles h) (y.tiles h)
+  simp only [cycle, connected a b hab i]
+  let bus := (shared reference BoomFabric.firrtl b i).1
+  have requests (h : Hart) : (tick native a i x bus h).1 = (tick reference b i y bus h).1 := by
+    change (fire native _ _).1 = (fire reference _ _).1
+    rw [stable, stableRef]
+    have same := congrArg Prod.fst (eq #[] h)
+    exact same
+  have updates (h : Hart) := congrArg Prod.snd (eq bus h)
+  refine ⟨Prod.ext rfl (funext requests), updates, rfl, ?_⟩
+  exact BoomSRAM.Shape.congruent _ _ _ _ _ _ _ hab.2.2
+
+def trace (f : Circuit) (p : Controller) (q : Chip) (x : Nat → Noise) : List Input → List Sample
+  | [] => []
+  | i :: tail =>
+    let now := cycle f p q i (x tail.length)
+    now.1 :: trace f p now.2 x tail
+
+theorem continuation (a b : Chip) (hab : Related a b) (x y : Nat → Noise) (xs : List Input) :
+    trace native BoomFabric.hw a x xs = trace reference BoomFabric.firrtl b y xs := by
+  induction xs generalizing a b with
+  | nil => rfl
+  | cons i tail ih =>
+    have ok := nextCycle a b hab i (x tail.length) (y tail.length)
+    rw [trace, trace, ok.1, ih _ _ ok.2]
+
+theorem independent64 (a b : Chip) (i : Input) (hi : i.reset = 1)
+    (x y : Nat → Noise) (xs : List Input) :
+    trace native BoomFabric.hw a x (i :: xs) = trace reference BoomFabric.firrtl b y (i :: xs) := by
+  have ok := resetCycle a b i hi (x xs.length) (y xs.length)
+  rw [trace, trace, ok.1, continuation _ _ ok.2]
+
+theorem qualified64 (a b : Chip) (i : Input) (hi : i.reset = 1)
+    (x y : Nat → Noise) (xs : List Input) :
+    BoomSRAM.Certified BoomSRAM.hw ∧ BoomSRAM.Certified BoomSRAM.firrtl ∧
+    attachments.all attached = true ∧ BoomSRAM.Certified BoomFabric.shared ∧
+    BoomFabric.shared.all (fun t => cache.check t t) = true ∧
+    BoomFabric.hw = some BoomFabric.program ∧ BoomFabric.firrtl = some BoomFabric.program ∧
+    trace native BoomFabric.hw a x (i :: xs) = trace reference BoomFabric.firrtl b y (i :: xs) :=
+  ⟨BoomSRAM.hwReplacement, BoomSRAM.firrtlReplacement, checkedPorts,
+   BoomFabric.sharedReplacement, BoomFabric.attached, BoomFabric.decoded.1, BoomFabric.decoded.2.1,
+   independent64 a b i hi x y xs⟩
+
+end BoomSoC

@@ -192,6 +192,14 @@ inputs and current state. Each new result gets the next number. The
 instruction types before evaluating any edge. Replay uses unsigned
 natural numbers with explicit width bounds and signed operations.
 
+For large shared controllers, add `--array-registers` to preserve the
+register names of separate queues and tables. Both translations pack
+`hw.array_concat` with the first operand at the high end, including
+when the operands have different numbers of rows. The replay encoder
+uses an explicit traversal stack for the long interrupt and MMIO mux
+chains of 64-hart designs. It rejects combinational cycles, including
+cycles in unused logic, and retains the original pin and state order.
+
 Use the symbolic translation to prove statements for arbitrary inputs.
 The [BOOM boot check](NATIVE_HW.md#deterministic-reset-and-independent-traces)
 demonstrates how to bind the ordered interface and validate a concrete

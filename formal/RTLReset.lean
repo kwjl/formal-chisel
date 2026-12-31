@@ -8,7 +8,7 @@ namespace RTLReset
 open RTLReplay
 
 inductive Cell where
-  | any | bit | zero | one
+  | any | bit | zero | one | wide (n : Nat)
   deriving Inhabited, DecidableEq, BEq, Repr
 
 open Cell
@@ -18,14 +18,15 @@ def Covers : Cell → Nat → Prop
   | .bit, x => x ≤ 1
   | .zero, x => x = 0
   | .one, x => x = 1
+  | .wide n, x => x = n
 
 def known : Nat → Cell
   | 0 => zero
   | 1 => one
-  | _ => any
+  | n => wide n
 
 def merge : Cell → Cell → Cell
-  | .any, _ | _, .any => any
+  | .any, _ | _, .any | .wide _, _ | _, .wide _ => any
   | .zero, .zero => zero
   | .one, .one => one
   | _, _ => bit
@@ -33,17 +34,18 @@ def merge : Cell → Cell → Cell
 def conjoin : Cell → Cell → Cell
   | .zero, _ | _, .zero => zero
   | .one, .one => one
-  | .any, .any => any
+  | .wide _, _ | _, .wide _ | .any, .any => any
   | _, _ => bit
 
 def disjoin : Cell → Cell → Cell
-  | .any, _ | _, .any => any
+  | .any, _ | _, .any | .wide _, _ | _, .wide _ => any
   | .one, _ | _, .one => one
   | .zero, .zero => zero
   | _, _ => bit
 
 def exclusive : Cell → Cell → Cell
-  | .any, _ | _, .any => any
+  | .wide n, .zero | .zero, .wide n => wide n
+  | .any, _ | _, .any | .wide _, _ | _, .wide _ => any
   | .one, .one | .zero, .zero => zero
   | .one, .zero | .zero, .one => one
   | _, _ => bit
@@ -86,6 +88,7 @@ private theorem mux_ok {c a b : Cell} {z x y : Nat}
     simpa [hc, mux] using j
   · change z = 1 at hc
     simpa [hc, mux] using h
+  · split <;> first | exact both.2 | exact both.1
 
 def transfer (v : Array Cell) (o : Op) : Cell :=
   match o.kind with
@@ -242,6 +245,7 @@ theorem drive_ok {widths data : Array Nat} {reset : Nat} (h : Admissible widths 
 def value : Cell → Option Nat
   | zero => some 0
   | one => some 1
+  | wide n => some n
   | _ => none
 
 theorem unique {v : Array Cell} {s target : Array Nat}

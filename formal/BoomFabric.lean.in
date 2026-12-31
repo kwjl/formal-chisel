@@ -1,0 +1,46 @@
+import FabricReset
+import BoomSRAMController
+meta import RTLReplay
+meta import RTLReset
+meta import FabricReset
+meta import BoomSRAM
+
+namespace BoomFabric
+set_option maxHeartbeats 8000000
+set_option maxRecDepth 5000
+open RTLReplay BoomSRAM
+
+-- Ordered SV SHA256 @DIGESTS@
+-- The signature and replay stream are regenerated from each linked design.
+def inputs : Array Nat := @INPUTS@
+def outputs : Array Nat := @OUTPUTS@
+def ports : Array Nat := @PORTS@
+def resetIndex := @RESET@
+def writeIndex := @WRITE@
+def hw := decode inputs outputs (include_str "hw.widths") (include_str "hw.ops")
+def firrtl := decode inputs outputs (include_str "firrtl.widths") (include_str "firrtl.ops")
+
+theorem programs : hw = firrtl := rfl
+
+def program := hw.getD default
+def check := hw.isSome && program.state.size == @STATE@ &&
+  program.ops.size == @OPS@ && FabricReset.check program resetIndex ports
+
+theorem checked : check = true := by native_decide
+
+theorem decoded :
+    hw = some program ∧ firrtl = some program ∧
+    FabricReset.check program resetIndex ports = true := by
+  have h := checked
+  simp only [check, Bool.and_eq_true] at h
+  have someProgram : hw = some program := by
+    unfold program
+    have good := h.1.1.1
+    cases eq : hw <;> simp [eq] at good ⊢
+  exact ⟨someProgram, programs.symm.trans someProgram, h.2⟩
+
+@TABLE@
+
+def cache : Shape := ⟨1024, 10, 1, 146, [0]⟩
+theorem attached : shared.all (fun pair => cache.check pair pair) = true := by decide
+end BoomFabric

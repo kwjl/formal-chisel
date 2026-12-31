@@ -33,19 +33,38 @@ struct Translation::Replay {
     v = t.source(v);
     if (auto it = ids.find(v); it != ids.end())
       return it->second;
-    if (!t.pending.insert(v).second || t.pending.size() > 1024)
-      fail("cyclic or excessively deep combinational graph");
-    auto *op = v.getDefiningOp();
-    if (!op || t.projected.contains(op))
-      fail("unbound replay operand, data use of clock or escaped split RAM driver");
-    // Always visit operands in MLIR order, including forward references.
-    for (auto arg : op->getOperands())
-      if (!isa<seq::FirMemReadOp>(op) || !isa<seq::ClockType>(arg.getType()))
-        read(arg);
-    auto id = lower(op);
-    t.pending.erase(v);
-    ids.try_emplace(v, id);
-    return id;
+    // Unrolled MMIO selectors can contain thousands of nested muxes.
+    // Keep DFS frames off the C++ call stack. The set of active values
+    // still detects combinational cycles across hierarchy boundaries.
+    struct Frame { Value value; unsigned next; };
+    SmallVector<Frame, 32> stack;
+    auto push = [&](Value value) {
+      if (!t.pending.insert(value).second)
+        fail("cyclic combinational graph");
+      auto *op = value.getDefiningOp();
+      if (!op || t.projected.contains(op))
+        fail("unbound replay operand, data use of clock or escaped split RAM driver");
+      stack.push_back({value, 0});
+    };
+    push(v);
+    while (!stack.empty()) {
+      auto &frame = stack.back();
+      auto *op = frame.value.getDefiningOp();
+      if (frame.next < op->getNumOperands()) {
+        // Keep MLIR operand order, including forward references.
+        auto arg = op->getOperand(frame.next++);
+        if (isa<seq::FirMemReadOp>(op) && isa<seq::ClockType>(arg.getType()))
+          continue;
+        auto source = t.source(arg);
+        if (!ids.contains(source))
+          push(source);
+        continue;
+      }
+      ids.try_emplace(frame.value, lower(op));
+      t.pending.erase(frame.value);
+      stack.pop_back();
+    }
+    return ids.lookup(v);
   }
 
   unsigned lower(Operation *op) {
@@ -99,6 +118,7 @@ struct Translation::Replay {
                     .Case("comb.add", Add).Case("comb.sub", Sub).Case("comb.mul", Mul)
                     .Case("comb.shl", Shl).Case("comb.shru", ShrU).Case("comb.shrs", ShrS)
                     .Case("comb.concat", Concat).Case("hw.array_create", Concat)
+                    .Case("hw.array_concat", Concat)
                     .Default(Constant);
     if (code == Constant || args.empty())
       fail("unsupported replay operation " + op->getName().getStringRef());

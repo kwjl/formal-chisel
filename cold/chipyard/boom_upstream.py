@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
 
 import boom_deep
 import boom_frontier
@@ -75,6 +76,8 @@ def _check(modules, out, lean, *, followup=None):
     def check_bank(m):
         name, fields, _, code = m
         lean(out, name + ".lean", code, module=True)
+        if reader is not None:
+            reader.extract(out / (name + ".olean"))
         # The consumer imports only the public proofs and noncomputable
         # definitions in the .olean files. Lean
         # 4.29 also writes private tactic data and interpreter IR, sometimes
@@ -101,7 +104,11 @@ def _check(modules, out, lean, *, followup=None):
         return not execute, -len(code)
 
     workers = max(1, min(8, int(os.getenv("FC_LEAN_JOBS", "4"))))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    with TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=workers) as pool:
+        reader = None
+        if os.getenv("FC_BOOM_AXIOMS") == "1":
+            from boom_axiom_graph import Reader
+            reader = Reader(Path(tmp))
         list(pool.map(verify, sorted(modules, key=priority)))
 
 

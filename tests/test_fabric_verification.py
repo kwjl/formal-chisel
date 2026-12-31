@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -121,6 +122,38 @@ class VerificationTest(unittest.TestCase):
         self.assertEqual(self.checked[1:], [b"modified"])
         self.assertEqual(self.caches[1:], [b"new cache"])
 
+    @unittest.skipUnless((system.ROOT / ".tools/sail/lean/bin/lean").is_file(), "requires Lean 4.29")
+    def test_logical_models_preserve_cross_module_proofs(self):
+        import build
+        model = """import Std.Tactic.BVDecide
+private def keep (x : BitVec 8) := x
+def invertByte (x : BitVec 8) := ~~~x
+theorem spec (x : BitVec 8) : invertByte x = ~~~x := rfl
+"""
+        proof = """import Model
+theorem twice (x : BitVec 8) : invertByte (invertByte x) = x := by
+  rw [spec, spec]
+  bv_decide
+"""
+        code = system._proof_definitions("Model.lean", model)
+        self.assertIn("private noncomputable def keep", code)
+        self.assertIn("set_option genInjectivity false", code)
+        self.assertNotIn("genInjectivity", system._proof_definitions("Load.lean", model))
+        check = system._proof_definitions("Consumer.lean", proof)
+        run = subprocess.run
+
+        def quiet(*args, **kwargs):
+            return run(*args, **kwargs, capture_output=True, text=True)
+
+        with patch.dict(system.os.environ, FC_LEAN_MODULES="1", LEAN="", LEAN_SYSROOT=""):
+            build.lean(self.out, "Model.lean", code, module=True)
+            build.release_module_scratch(self.out, "Model.lean")
+            build.lean(self.out, "Consumer.lean", check, module=True, export=False)
+            bad = check.replace("= x :=", "= 0 :=")
+            with patch("build.subprocess.run", quiet), self.assertRaises(subprocess.CalledProcessError) as rejected:
+                build.lean(self.out, "Changed.lean", bad, module=True, export=False)
+            self.assertIn("counterexample", rejected.exception.stdout + rejected.exception.stderr)
+
     def test_reset_scope(self):
         for profile, mode in (("hw-only", None), ("hw-only", "typo"), ("hw-synth", "deterministic"),
                               ("fast", "deterministic")):
@@ -181,12 +214,16 @@ class VerificationTest(unittest.TestCase):
             self.assertEqual((private_tile / "BoomTile.sv").read_bytes(), b"normal")
             if mutate:
                 (private_tile / "BoomTile.sv").write_bytes(b"changed")
-            return {name: name for name in system.cache_proofs(["boom"])}
+            proofs = {name: name for name in system.cache_proofs(["boom"])}
+            proofs["Cache.lean"] = "import Std\ndef enabled := true\n"
+            extracted("Cache.lean", proofs["Cache.lean"])
+            return proofs
 
-        with patch("fabric_proof.cache_certificates", cache):
+        with patch("fabric_proof.cache_certificates", cache), patch.dict(system.os.environ, FC_LEAN_MODULES="1"):
             mutate = False
             proofs = system._prove_fabric(inputs, self.lean, linked, reset=reset)
             self.assertEqual(set(proofs), system.FABRIC_PROOFS | system.cache_proofs(["boom"]))
+            self.assertIn(b"noncomputable def enabled", proofs["Cache.lean"])
             mutate = True
             with self.assertRaisesRegex(ValueError, "private BOOM tile changed"):
                 system._prove_fabric(inputs, self.lean, linked, reset=reset)

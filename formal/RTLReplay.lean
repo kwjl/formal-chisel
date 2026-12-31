@@ -7,8 +7,8 @@ import Std
    lists all outputs followed by all next states. All reads on an edge see
    the old state. The compiler supplies the flat ordered port ABI.
 
-   This executable model is for counterexample checking. Universal
-   equivalence still uses the symbolic BitVec translation. -/
+   The symbolic tile proof uses BitVec terms. This interpreter also
+   supports reset analysis and the shared SoC controller proof. -/
 namespace RTLReplay
 
 structure Op where

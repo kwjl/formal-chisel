@@ -58,6 +58,22 @@ def translate(source, *flags):
 
 
 class ReplayTest(unittest.TestCase):
+    def test_deep_selector_and_cycle(self):
+        # The shared interrupt and MMIO mux trees exceed the old depth limit.
+        source = """module Top(input clock, input [2047:0] s, input [7:0] a, b, output [7:0] y);
+  reg [7:0] q;
+  always @(posedge clock) q <= a;
+  wire [7:0] v0;
+"""
+        source += "".join(f"  wire [7:0] v{i+1} = s[{i}] ? 8'd{i%256} : v{i};\n" for i in range(2048))
+        source += "  assign v0 = q; assign y = v2048 ^ b; endmodule"
+        graph = translate(source, "--signature", "--replay")
+        self.assertEqual(graph.returncode, 0, graph.stderr)
+        self.assertEqual(sum(row.startswith("11 ") for row in graph.stdout.splitlines()), 2048)
+        cycle = translate(source.replace("v0 = q", "v0 = v2048 ^ q"), "--signature", "--replay")
+        self.assertNotEqual(cycle.returncode, 0)
+        self.assertIn("cyclic combinational graph", cycle.stderr)
+
     def test_transition(self):
         graph = translate(SOURCE, "--signature", "--replay")
         symbolic = translate(SOURCE, "--signature")

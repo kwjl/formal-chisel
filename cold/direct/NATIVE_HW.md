@@ -517,7 +517,7 @@ equivalence, system-wide ISA refinement and coherence of the connected
 
 Use [boom64-reset.yaml](../../examples/products/boom64-reset.yaml) for the
 64-hart Large BOOM v4 product with `system.reset: deterministic`.
-The policy applies to both synthesis exports of **one complete tile**.
+The policy applies to both synthesis exports of the tile and shared system.
 The default product retains its original initialization semantics.
 The same compiled generator accepts either specification.
 
@@ -701,10 +701,9 @@ without rebuilding the proof, run this from the repository root.
 LEAN_PATH=build/native-hw/command .tools/sail/lean/bin/lean -DwarningAsError=true formal/BoomSRAMAudit.lean
 ```
 
-This checks the public theorem types. A full `#print axioms` traversal
-requires private Lean data that the bank compiler removes after successful
-export. The ordinary check uses the pinned Lean toolchain, including
-`native_decide` for the byte certificates and `bv_decide` for the miters.
+This checks the public theorem types. For the full dependency traversal
+use the [axiom audit](#64-hart-soc-trace-and-axiom-audit). It captures
+the private declarations before releasing the large Lean proof objects.
 
 The theorem applies to the two-state, rising-edge translation of the
 deterministic BOOM tile. The translation still trusts SystemVerilog
@@ -713,13 +712,14 @@ Lean terms and port connections. Lean checks the restricted RAM
 serializations and circuit equations. It does not verify a general
 SystemVerilog parser or compiler. The separate raw replay below reads
 the unmodified physical exports directly. There is no claim about
-pre-reset samples, four-state startup, ISA refinement, liveness or the
-composition of all 64 tiles.
+pre-reset samples, four-state startup, ISA refinement or liveness.
+The connected system uses the tile proof once per hart.
 
 **Direct physical reset and boot replay.** A second, independent check
 runs on the actual SRAM exports. [RTLReset](../../formal/RTLReset.lean)
 proves an abstract interpreter sound for [RTLReplay](../../formal/RTLReplay.lean).
-Each value is unknown, an arbitrary bit, zero or one. The [generated checker](../../formal/BoomResetReplay.lean.in)
+Abstract values include unknown words, unknown bits and known constants
+of arbitrary width. The [generated checker](../../formal/BoomResetReplay.lean.in)
 uses `native_decide` on both complete decoded programs. For correctly
 sized arrays with legal one-bit fields and reset high, all pins are zero
 and every non-payload successor except the recovery pulse is zero.
@@ -750,6 +750,125 @@ encoding and ABI binding. The [translation test](../../tests/test_replay.py)
 cross-checks both encodings on a small circuit over 4,096 combinations.
 The symbolic and executable representations are independently checked.
 A general proof that the translators coincide is still open.
+
+#### 64-hart SoC trace and axiom audit
+
+`BoomSoC.independent64` compares the two deterministic `NativeSystem`
+exports from **independent initial chips**. Assert the common synchronous
+reset on the first rising edge. For any finite continuation with common
+AXI and external interrupt inputs, all 201 bits of the 27 top outputs
+agree at every sample starting with that first edge. So do all 1,127
+bits of the 58 outputs of each of the 64 tiles, including open status
+pins and inactive TileLink payloads. There are no fairness, protocol,
+initial state correspondence or response latency hypotheses. Both
+sides can see further resets and arbitrary stalls. The input record
+also supplies common per-hart padding for unused controller bits.
+
+```sh
+export FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1
+make verify-boom-axioms
+# Repeat only the consumer and transitive audit on those objects
+LEAN_PATH=build/native-hw/soc:build/native-hw/command .tools/sail/lean/bin/lean \
+  -DwarningAsError=true formal/BoomSoCAudit.lean
+python3 tests/boom_axioms.py --soc build/native-hw/soc
+# Optional shared cache inference alongside the SoC mutation tests
+YOSYS=/path/to/yosys python3 tests/test_boom_soc.py
+```
+
+`make verify-boom-axioms` depends on `make verify-boom-soc`, which builds
+the product and both tile proofs. The audit uses Lean 4.29 and its
+`leanc` from `.tools/sail/lean`. Inspect `build/native-hw/soc/BoomSoC.lean`,
+`BoomFabric.lean`, the two instruction streams and their signatures.
+The [trace report](../../benchmarks/boom64-soc-trace.json) records both
+RTL file sets, the controller program and proof hashes.
+
+**Product boundary.** The [spec](../../examples/products/boom64-reset.yaml)
+selects 64 Large BOOM v4 harts, identity routes, eight transactions,
+a 16 KiB shared cache and a 256 MiB memory region. The qualification
+regenerates the tile and platform from the same native frontend through
+HW/Comb/Seq and the FIRRTL release pipeline. Both systems use the same
+boot image, devices, memory interface, response logic, fabric and wrapper.
+The hardware hashes on the native side must match the published product.
+Scala frontend comparison is a separate [cold build experiment](../chipyard/GENERATORS.md#deterministic-reset-cold-builds).
+
+Resetting just the tiles left two observable differences. The old
+shared fault bit could escape at the first sample. Invalid AXI addresses,
+IDs, data, strobes and last could retain old queue contents after reset.
+[The shared reset pass](../chipyard/soc_reset.py) clamps the affected
+outputs during reset and initializes queue state, transaction slots,
+directory, reservations and response registers. It preserves timer
+and interrupt reset values. The 1,024 × 146-bit shared memory keeps its
+addressed payload writes and gains a 1,024-bit validity vector. The
+ordinary platform's presence bits remain. Yosys inferred the same memory
+parameters, clock and write logic and 784 XC7 `RAM64M` cells for both
+native leaves. This experiment measures leaf inference only. No area,
+timing or secure erasure guarantee follows from it.
+
+**Composition.**
+
+1. [The driver](../../tests/verify_boom_soc.py) verifies both complete
+   links with Slang and CIRCT. It checks every instance connection
+   including hart IDs, reset vector, interrupts and the 42 TileLink
+   signals against the port lists. It exposes the 64 packed tile
+   interfaces and the shared RAM's logical read image and write packet.
+   The shared leaf uses the same byte certificate and physical step
+   as the private SRAMs.
+2. CIRCT translates the remaining shared controller on each side into
+   87,543 replay operations with 1,231 register fields (24,354 bits).
+   Signatures and streams must match byte for byte. Lean checks equality
+   by reduction and [successful decoding](../../formal/BoomFabric.lean.in)
+   independently of that equality. [FabricReset](../../formal/FabricReset.lean)
+   proves that the abstract reset check determines all top outputs and
+   register successors. The analysis tracks nonzero constants such as
+   timer reset masks. The tile replies and RAM write packet may differ
+   on the first edge.
+3. [The composition](../../formal/BoomSoC.lean.in) indexes the tiles by
+   `Fin 64`. The equations `stable` and `stableRef` show that current
+   tile outputs are independent of the same-cycle fabric replies. It
+   samples all requests, steps the shared controller and feeds actual
+   interrupts and replies to the tiles on that edge. `resetCycle` uses
+   tile reset convergence and RAM invalidation even when the initial
+   feedback differs. Raw payloads can differ indefinitely. The theorem
+   quantifies over independent streams of reset payload bits.
+4. The invariant relates the visible state of each tile and shared
+   RAM and equates the shared controller registers. `connected` and
+   `nextCycle` preserve it. Induction gives `independent64`.
+   `qualified64` also includes the three RAM byte certificates, instance
+   checks and successful decoding of both shared programs. A separate
+   [Lean consumer](../../formal/BoomSoCAudit.lean) checks the interface.
+
+**Transitive axiom audit.** With `FC_BOOM_AXIOMS=1`, the bank compiler
+[records dependency edges](../chipyard/boom_axiom_graph.py) before
+discarding each large private proof section. The [Lean reader](../../formal/BoomAxioms.lean)
+examines types and values including opaque bodies, follows local edges
+across modules and uses Lean's `CollectAxioms` on private SDK declarations.
+The [audit driver](../../tests/boom_axioms.py) checks SHA-256 bindings to
+the sources, public objects and captured dependencies. It rejects missing
+and duplicate declarations, stale bindings and unreviewed axioms. Native
+checks are classified by their generated name and type dependencies.
+The [audit report](../../benchmarks/boom64-soc-axioms.json) lists the
+names used by each of eight roots.
+
+| Theorem | Local modules | Native BV certificate checks | Other native decisions |
+| --- | ---: | ---: | ---: |
+| `BoomFullTrace.independentSRAM` | 375 | 179 | 0 |
+| `BoomFullTrace.qualifiedSRAM` | 375 | 179 | 2 |
+| `BoomSoC.independent64` | 380 | 179 | 1 |
+| `BoomSoC.qualified64` | 380 | 179 | 4 |
+
+The qualified SoC traversal reached 2,318 local and 12,437 SDK declarations.
+Its standard axioms are `propext`, `Classical.choice` and `Quot.sound`.
+The other four decisions check private HW, private FIRRTL and shared
+RAM bytes, and shared controller decoding and reset. All 183 generated
+checks depend on trusted native execution. No further axioms were found.
+
+The result concerns the two-state rising-edge translation of this
+reset-enabled pair. It trusts Slang and CIRCT elaboration and lowering,
+the extraction of signal identities, memory connections and wiring,
+and generation of Lean terms. It leaves external memory behavior as an
+input. It does not establish correctness against the ordinary power-up
+policy, arbitrary Chipyard configurations, four-state simulation, ISA
+refinement, coherence, RVWMO or liveness.
 
 #### Default product counterexamples
 

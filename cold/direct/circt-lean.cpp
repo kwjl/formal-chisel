@@ -619,7 +619,8 @@ class Translation {
     } else if (!isa<hw::OutputOp>(op) &&
                (op.getNumResults() != 1 || op.getNumRegions() ||
                 (!isa<hw::ConstantOp, hw::AggregateConstantOp, hw::BitcastOp,
-                      hw::ArrayGetOp, hw::ArrayCreateOp, hw::ArrayInjectOp>(op) &&
+                      hw::ArrayGetOp, hw::ArrayCreateOp, hw::ArrayConcatOp,
+                      hw::ArrayInjectOp>(op) &&
                  op.getName().getDialectNamespace() != "comb"))) {
       fail("unsupported operation " + op.getName().getStringRef());
     }
@@ -849,8 +850,9 @@ class Translation {
                      .Case("comb.mul", " * ")
                      .Case("comb.shl", " <<< ")
                      .Case("comb.shru", " >>> ")
-                     // Packed array_create has the highest index first, as in concat.
+                     // Both packed array operations put the high part first.
                      .Case("comb.concat", " ++ ").Case("hw.array_create", " ++ ")
+                     .Case("hw.array_concat", " ++ ")
                      .Default(nullptr);
     if (!token || a.empty())
       fail("unsupported operation " + op->getName().getStringRef());

@@ -379,13 +379,14 @@ It writes `build/products/boom64-hw-reset/`. Inspect `backend.json` for
 the original and linked tile digests. The driver applies the reset pass
 to the reviewed split exports and independently repeats it from the
 original ordered bytes in memory. It checks equality with the linked
-tile. The private Lean checks use the original tile for the ordinary
-logic. Wrapper wiring and linked CIRCT import use the actual transformed
-product. Reapplying the pass checks the connection between these inputs.
+tile. The driver also replays the shared reset transformation from
+the original fabric and platform inputs. The private and shared protocol
+checks use the ordinary branches. Wrapper wiring and linked CIRCT import
+use the transformed product. Reapplying the pass checks the connection between these inputs.
 It does not formally prove the transformation preserves the original
 active behavior.
 
-On a synchronous reset, every raw output is clamped to zero.
+On a synchronous reset, every raw tile output is clamped to zero.
 Register state and memory validity clear. Payload arrays retain their
 addressed writes and can contain stale bits. An extra recovery edge
 runs the existing reset assignments. Use `make verify-boom-inference`
@@ -400,7 +401,12 @@ Lean proves both edge projections. A separate consumer requires the
 closed theorem signatures. Inspect `build/native-hw/command/BoomFullTrace.json`
 for instances, ordered writes, open reads, proof names and both pairs of
 digests. The native and FIRRTL exports have the same reset policy.
-These separate qualifications are outside the 67 product checks.
+Use `make verify-boom-axioms` for the [connected 64-hart proof and audit](../direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit).
+It includes the paired tile qualification and checks the actual shared
+controller and cache from independent power-up. The reset variant clamps
+fault and state-dependent AXI payloads during reset, clears small queue
+entries and adds a validity bit per shared RAM row. These separate
+qualifications run outside the 67 product checks.
 
 Identical eligible definitions can
 share work **within one product**. The compiled generator does not store
@@ -1115,7 +1121,62 @@ the public CLI reproduced the same digests and proof list.
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
 ```
 
-The [new comparison](../../benchmarks/boom64-hw-commands.json) alternated
+The [64-hart SoC comparison](../../benchmarks/boom64-hw-soc.json) used
+[the deterministic spec](../../examples/products/boom64-reset.yaml) and
+Large BOOM v4 at `cf8e6d7ac36bd252ccc2a41767588634228da73b`. Three pairs
+alternated the first frontend. All six cold builds and three archive
+reuses matched on hardware, backend audit, 67 proof sources and verified
+product digests. The archived generator and native RTL digests also
+match the CLI build in `build/generators/boom64-reset.fcgen` and
+`build/products/boom64-hw-reset/`. The [SoC qualification](../../benchmarks/boom64-soc-trace.json)
+records the same native RTL hashes.
+
+| Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
+| --- | ---: | ---: | ---: | ---: |
+| Wall seconds | 10.891 | 36.784 | 10.590 | 3.38× |
+| CPU seconds | 62.810 | 164.436 | 62.750 | 2.62× |
+| Mean busy cores | 5.760 | 4.459 | 5.938 | — |
+| Peak RSS in GiB | 2.273 | 3.890 | 2.296 | 1.71× |
+
+Each cold timer starts with fresh sources and generator compilation.
+Scala rebuilds its macros, classes and driver. The native path blocks
+JVM launchers and `firtool`. Both paths use HW/Comb/Seq, with no
+pre-elaborated FIRRTL. Both include reset transformation and replay,
+linked import, the same 67 fresh product checks and publication. The
+paired FIRRTL trace proof, axiom audit, boot replay and Yosys checks
+run separately. Toolchains are installed and OS caches warm. On the
+shared 14-logical-CPU Apple Silicon host, CPU includes waited descendants.
+Sampling summed process-group RSS every 20 ms can double-count shared
+pages and miss short peaks.
+
+Compared with [the previous run](../../benchmarks/boom64-hw-commands.json)
+at `947ff7a`, native wall time fell 3.53%, CPU time fell 6.83% and peak
+RSS fell 0.74%. Native wall and CPU also fell below the earlier SRAM
+medians of 10.979 s and 66.195 CPU seconds. The current shared reset
+hardware changed between revisions. Only comparisons within the new
+run have identical RTL. The increase in Scala RSS accounts for most
+of the improved memory ratio. Three pairs give a limited estimate.
+
+The reset build caps concurrent Lean jobs at seven during early lowering,
+six during extraction and four during linked import. In module mode,
+the generated logic models for 66 proofs are `noncomputable`. This skips
+executable code generation and prevents direct `#eval` of those models.
+Unused constructor injectivity lemmas are suppressed where possible.
+The theorem bodies, kernel and SAT checks remain. The separate replay
+and byte certificates still use executable definitions. An [isolated
+four-run comparison](../../benchmarks/boom64-reset-lean-models.json)
+of the 67 proof sources with three workers reduced median wall time by
+4.25% and CPU by 5.13%.
+
+**All targets remain open.** The measured Scala medians would require
+0.368 s wall, 16.444 CPU seconds and 0.389 GiB peak RSS or less. Median
+native preparation and generator compilation took 0.055 s and 0.157 s.
+Elaboration through verified publication took 10.622 s. Even a reused
+generator still spends most of its time in that phase.
+
+### Earlier SRAM command comparison
+
+The [command comparison](../../benchmarks/boom64-hw-commands.json) alternated
 three pairs of cold builds of [64 Large BOOM v4 harts](../../examples/products/boom64-reset.yaml).
 All six cold builds and three reuses matched on hardware, backend audit
 and verified product digests. The generator and hardware digests also

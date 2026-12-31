@@ -1,0 +1,39 @@
+{
+  "scope": "67 Lean checks using the previously published boom64-hw-reset proof sources at revision 947ff7a. Runs use separate temporary Lean paths. Excludes RTL generation, extraction, linking, and publication.",
+  "method": "Three simultaneous Lean 4.29 jobs with one thread each. /usr/bin/time -l per subprocess. Report the sum of rounded user and system CPU seconds, total instructions and mean peak resident bytes across modules. Wall covers the DAG in a shared environment with other active workloads. Each variant checks all theorems from source.",
+  "note": "New marks generated declarations noncomputable, skips deriving unused constructor injectivity lemmas and retains the original Platform.lean. No changes to SAT checking or theorem statements.",
+  "runs": [
+    {
+      "mode": "new",
+      "checked": 67,
+      "wall_seconds": 21.03,
+      "cpu_seconds": 48.91,
+      "instructions": 539748654793,
+      "mean_module_peak_rss_bytes": 247899457
+    },
+    {
+      "mode": "old",
+      "checked": 67,
+      "wall_seconds": 21.8,
+      "cpu_seconds": 51.49,
+      "instructions": 560398475832,
+      "mean_module_peak_rss_bytes": 251300726
+    },
+    {
+      "mode": "old",
+      "checked": 67,
+      "wall_seconds": 22.4,
+      "cpu_seconds": 53.52,
+      "instructions": 562210633330,
+      "mean_module_peak_rss_bytes": 251141044
+    },
+    {
+      "mode": "new",
+      "checked": 67,
+      "wall_seconds": 21.29,
+      "cpu_seconds": 50.71,
+      "instructions": 540300425507,
+      "mean_module_peak_rss_bytes": 248360165
+    }
+  ]
+}

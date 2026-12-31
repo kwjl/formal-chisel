@@ -1,0 +1,157 @@
+{
+  "theorem": "BoomSoC.independent64",
+  "qualification": "BoomSoC.qualified64",
+  "harts": 64,
+  "reset": "first rising edge",
+  "outputs": [
+    [
+      "fault",
+      1
+    ],
+    [
+      "mem_axi4_0_ar_bits_addr",
+      32
+    ],
+    [
+      "mem_axi4_0_ar_bits_burst",
+      2
+    ],
+    [
+      "mem_axi4_0_ar_bits_cache",
+      4
+    ],
+    [
+      "mem_axi4_0_ar_bits_id",
+      4
+    ],
+    [
+      "mem_axi4_0_ar_bits_len",
+      8
+    ],
+    [
+      "mem_axi4_0_ar_bits_lock",
+      1
+    ],
+    [
+      "mem_axi4_0_ar_bits_prot",
+      3
+    ],
+    [
+      "mem_axi4_0_ar_bits_qos",
+      4
+    ],
+    [
+      "mem_axi4_0_ar_bits_size",
+      3
+    ],
+    [
+      "mem_axi4_0_ar_valid",
+      1
+    ],
+    [
+      "mem_axi4_0_aw_bits_addr",
+      32
+    ],
+    [
+      "mem_axi4_0_aw_bits_burst",
+      2
+    ],
+    [
+      "mem_axi4_0_aw_bits_cache",
+      4
+    ],
+    [
+      "mem_axi4_0_aw_bits_id",
+      4
+    ],
+    [
+      "mem_axi4_0_aw_bits_len",
+      8
+    ],
+    [
+      "mem_axi4_0_aw_bits_lock",
+      1
+    ],
+    [
+      "mem_axi4_0_aw_bits_prot",
+      3
+    ],
+    [
+      "mem_axi4_0_aw_bits_qos",
+      4
+    ],
+    [
+      "mem_axi4_0_aw_bits_size",
+      3
+    ],
+    [
+      "mem_axi4_0_aw_valid",
+      1
+    ],
+    [
+      "mem_axi4_0_b_ready",
+      1
+    ],
+    [
+      "mem_axi4_0_r_ready",
+      1
+    ],
+    [
+      "mem_axi4_0_w_bits_data",
+      64
+    ],
+    [
+      "mem_axi4_0_w_bits_last",
+      1
+    ],
+    [
+      "mem_axi4_0_w_bits_strb",
+      8
+    ],
+    [
+      "mem_axi4_0_w_valid",
+      1
+    ]
+  ],
+  "output_bits": 201,
+  "tile_outputs": 58,
+  "tile_feedback": 17290,
+  "shared_registers": 1231,
+  "shared_bits": 24354,
+  "shared_cache": {
+    "rows": 1024,
+    "width": 146,
+    "validity_bits": 1024
+  },
+  "instructions": 87543,
+  "rtl_sha256": {
+    "hw": {
+      "BoomTile.sv": "9567c9e47986f685dc82c4516272bc2eff0f186be81ba1bd39723ca1ecd9c389",
+      "NativeDevices.sv": "f5fea2ffebf638b19aeb0f077a42a6fa979a53d80fb333dc5f37a5748f7c1260",
+      "NativeFabric.sv": "7b5c239a8e460398cae1155f5f534b2b080e4c64268cfc4acf841b73b58138fa",
+      "NativeMemory.sv": "2ec7d5410c5eebad7035db78653dc524701b8a6d61303db20d7269e5748e4f2a",
+      "NativePlatform.sv": "1a8f6946b227564e30e98f5a87a32752b19a6450a9feca6d1bd3abfff576393f",
+      "NativeResponses.sv": "4c17c51a228d76a196770206cf12da33fe9cdf5d266c3ee85e43b375c45a8700",
+      "NativeSystem.sv": "c0d8bc266f42a3e6d31bd9b1127bdcabcc8b3e50a5b54d8628311ecdc1704a9a"
+    },
+    "firrtl": {
+      "BoomTile.sv": "c264d4f60b10f8b31fec1ab76823b162aacae82f4164ce573f6e6cc16f2b7bff",
+      "NativeDevices.sv": "f5fea2ffebf638b19aeb0f077a42a6fa979a53d80fb333dc5f37a5748f7c1260",
+      "NativeFabric.sv": "7b5c239a8e460398cae1155f5f534b2b080e4c64268cfc4acf841b73b58138fa",
+      "NativeMemory.sv": "2ec7d5410c5eebad7035db78653dc524701b8a6d61303db20d7269e5748e4f2a",
+      "NativePlatform.sv": "9ac2470ede48da0ebf21184459a663adaa918121338664589c1d501ffd08a15a",
+      "NativeResponses.sv": "4c17c51a228d76a196770206cf12da33fe9cdf5d266c3ee85e43b375c45a8700",
+      "NativeSystem.sv": "c0d8bc266f42a3e6d31bd9b1127bdcabcc8b3e50a5b54d8628311ecdc1704a9a"
+    }
+  },
+  "program_sha256": "f13c1e16e102012d1f9757d1ac386df459540ec92b667dd774bb33d06b2c004a",
+  "controller_abi_sha256": "26e95c2c9f5197b1508e2a6a120e76a4768068f913cdcb64f5ef5c33d0688b23",
+  "proofs_sha256": {
+    "BoomFullTrace.lean": "90e0861106ee044f17a60c6bfcae73eca494c087d4712b138694b5ad26bf71fb",
+    "BoomFabric.lean": "2a2c7ad93f395b9d3dd63457a0b029c334a24ad118f403292d6a3cb655a5b796",
+    "BoomSoC.lean": "0c4c44ae7643f565b1292516eebaf4e8808eba8e479c4f2ee28f6db7df01f13e",
+    "FabricReset.lean": "95f4e6753b3778b4d3ee8a1275a0486f755be7492615651397e69760d5a9b80f",
+    "RTLReplay.lean": "c2b3a442f69c026042c7261b20c062a573642d8487aec54ee03553cd35bded57",
+    "RTLReset.lean": "ec5035cffbdb2cea012dbba2b75a2189d54340204aaab1d68ac812b34f337b12"
+  }
+}

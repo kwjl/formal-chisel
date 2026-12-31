@@ -141,7 +141,8 @@ class BoomReset:
     def expected(cls):
         return {"mode": "deterministic", "source_sha256": cls.SOURCE,
                 "linked_sha256": cls.LINKED, "private_tile_proofs": "normal-branch",
-                "reapplied": True}
+                "shared_reset": "queues-controls-and-cache-validity",
+                "shared_proofs": "normal-branch", "reapplied": True}
 
 
 def lower_tile(kind, work, out, profile, backend=None):
@@ -854,15 +855,32 @@ def lean_workers():
     return min(int(value), os.cpu_count() or 1)
 
 
+def _proof_definitions(name, code):
+    """Skip executable IR for the generated system proofs' logical models."""
+    # These closed templates use kernel reduction and BV certificates. Lean
+    # still elaborates each definition, exports its body and checks each
+    # theorem. In particular, Decidable instances may use the logical model.
+    # Keep this local to generated proofs. The reset replay and SRAM byte
+    # checks outside this DAG need executable definitions for native_decide.
+    code = re.sub(r"^(private )?(def|abbrev|instance) ", r"\1noncomputable \2 ", code, flags=re.M)
+    # Avoid deriving unused constructor injectivity lemmas. Three modules
+    # use their own mk.injEq explicitly and Load's bv_decide requires them
+    # during structure normalization. Imported Prod/List lemmas are unchanged.
+    if name not in {"Directory.lean", "Refill.lean", "LoadMiss.lean", "Load.lean"}:
+        code = re.sub(r"\A(?:import [\w.]+\n)+", r"\g<0>set_option genInjectivity false\n", code)
+    return code
+
+
 def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, shared_only=False,
                   reset=None):
-    from build import release_module_scratch
+    from build import module_mode, release_module_scratch
     from fabric_proof import cache_certificates, certificates
 
     # Keep the Lean workers bounded. Extraction runs independently so a
     # newly finished import can unlock its successors even during a large
     # tile import. Only this thread mutates the dependency graph.
     workers = lean_workers()
+    logical = reset is not None and module_mode()
     with (tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=workers) as pool,
           ThreadPoolExecutor(max_workers=1) as translator):
         folder = Path(tmp)
@@ -920,9 +938,15 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
             limit = max(1, workers - 1) if cache_job is not None else workers
             if overlap and not linked.done():
                 # Four proof workers fit alongside the 1.2 GB whole-system
-                # import. The earlier elaboration and extraction are smaller.
-                linking = platform is None and cache_job is None
-                limit = min(limit, 4 if linking else 6)
+                # import. Before the reset tile is available the smaller
+                # lowering job leaves room for a seventh independent proof.
+                # Extraction then needs that slot for the platform checker.
+                if platform is not None and logical:
+                    limit = min(limit, 7)
+                elif platform is not None or cache_job is not None:
+                    limit = min(limit, 6)
+                else:
+                    limit = min(limit, 4)
             for name in sorted(todo, key=lambda k: (priority.get(k, len(order)), k)):
                 if len(jobs) >= limit:
                     break
@@ -932,7 +956,8 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
                     if required_objects is None and platform is None and cache_job is None:
                         required_objects = set().union(*(dependencies(k) for k in proofs))
                     export = required_objects is None or name in required_objects
-                    job = pool.submit(lean, folder, name, proofs[name], module=True, export=export)
+                    code = _proof_definitions(name, proofs[name]) if logical else proofs[name]
+                    job = pool.submit(lean, folder, name, code, module=True, export=export)
                     jobs[job] = name
                     job.add_done_callback(events.put)
                     todo.remove(name)
@@ -1026,8 +1051,11 @@ def verified_build(out, core, count, sodor, lean, *, upstream=UPSTREAM, scala_ti
                         product=product, scala_backend=scala_backend)
             if pending:
                 pending.cache.set_result(_cache_inputs(out))
+                if reset is not None:
+                    import soc_reset
+                    soc_reset.install(out, pending.inputs, pending.cache.result())
         except BaseException as error:
-            if pending:
+            if pending and not pending.cache.done():
                 pending.cache.set_exception(error)
             raise
         verify(out, core, count, lean, product=product, _pending=pending)
@@ -1070,7 +1098,11 @@ def verify(out, core, count, lean, *, product=None, _pending=None):
             replay.result()
         if _pending is not None:
             proofs = _pending.checked.result()
-            if _linked_fabric(out) != _pending.inputs or _cache_inputs(out) != _pending.cache.result():
+            fabric, cache = _pending.inputs, _pending.cache.result()
+            if _pending.reset is not None:
+                import soc_reset
+                fabric, cache = soc_reset.render(fabric), soc_reset.render(cache)
+            if _linked_fabric(out) != fabric or _cache_inputs(out) != cache:
                 raise ValueError("Linked fabric differs from the Lean proof inputs")
             for name, data in proofs.items():
                 (out / name).write_bytes(data)
