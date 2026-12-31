@@ -151,16 +151,19 @@ class VerificationTest(unittest.TestCase):
             files.write_text("./A.sv\n./B.sv\n")
             reset = system.BoomReset()
             reset.apply(self.out)
-            self.assertEqual(reset.normal(), b"first\nnormal")
+            snapshot = self.out / "normal.sv"
+            reset.write_normal(snapshot)
+            self.assertEqual(snapshot.read_bytes(), b"first\nnormal")
             with self.assertRaisesRegex(ValueError, "unchecked"):
                 reset.audit()
             with self.assertRaisesRegex(ValueError, "unexpected linked"):
                 reset.validate(b"first\naltered")
             reset.validate(b"first\nreset")
             self.assertEqual(reset.audit(), reset.expected())
-            with patch("boom_reset.transform_split", return_value=reset.files), \
-                    self.assertRaisesRegex(ValueError, "differs"):
-                reset.validate(b"first\nreset")
+            for replay in (reset.files, {"A.sv": b"first"}, {"A.sv": b"first\nreset!"}):
+                with patch("boom_reset.transform_split", return_value=replay), \
+                        self.assertRaisesRegex(ValueError, "differs"):
+                    reset.validate(b"first\nreset")
             with self.assertRaisesRegex(ValueError, "unchecked"):
                 reset.audit()
 

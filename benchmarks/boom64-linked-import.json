@@ -1,0 +1,16 @@
+{
+  "scope": "Isolated check-sv process, linked 64-hart BOOM system, shared host. This trial excludes generation, proof and publication.",
+  "method": "Alternating pairs, /usr/bin/time -l on macOS arm64. SourceMgr passes memory buffers and direct lets Slang load the same input files. Both verify the complete Moore import.",
+  "moore_ir_sha256": "6cde1e8264505e6ce3688131d74a5951784534cf7f70e78d60e8d0378ebd7dc6",
+  "columns": ["mode", "wall_seconds", "user_seconds", "system_seconds", "peak_rss_bytes", "peak_footprint_bytes"],
+  "runs": [
+    ["SourceMgr", 2.14, 1.97, 0.16, 1290813440, 1243022776],
+    ["direct", 2.52, 2.18, 0.16, 1260896256, 1243383176],
+    ["direct", 2.38, 2.21, 0.16, 1260568576, 1243071904],
+    ["SourceMgr", 2.40, 2.22, 0.16, 1290190848, 1242416592],
+    ["SourceMgr", 2.44, 2.25, 0.16, 1290649600, 1242826120],
+    ["direct", 2.34, 2.16, 0.16, 1260027904, 1242514824],
+    ["direct", 2.38, 2.20, 0.17, 1260355584, 1242826120],
+    ["SourceMgr", 2.44, 2.25, 0.16, 1290469376, 1242678712]
+  ]
+}

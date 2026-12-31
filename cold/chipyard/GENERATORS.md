@@ -393,10 +393,14 @@ to compare the memory primitives, clocks and write logic with Yosys.
 Review the [proof, boot protocol and hardware costs](../direct/NATIVE_HW.md#deterministic-reset-and-independent-traces)
 before selecting this policy. Run `make verify-boom-power` for universal
 reset of all non-payload state and the software-visible store regressions.
-Run `make verify-boom-reset-trace` for SRAM replacement and equivalence
-over arbitrary finite traces from independent power-up. Both use the
-same memory policy on native and FIRRTL exports. These separate
-qualifications are outside the 67 product checks.
+Run `make verify-boom-reset-trace` for equivalence over every finite
+trace starting with reset, from independent power-up. The importer
+reads the actual command connections of all 96 observable SRAMs.
+Lean proves both edge projections. A separate consumer requires the
+closed theorem signatures. Inspect `build/native-hw/command/BoomFullTrace.json`
+for instances, ordered writes, open reads, proof names and both pairs of
+digests. The native and FIRRTL exports have the same reset policy.
+These separate qualifications are outside the 67 product checks.
 
 Identical eligible definitions can
 share work **within one product**. The compiled generator does not store
@@ -1106,6 +1110,60 @@ An additional cold build using the environment setting directly through
 the public CLI reproduced the same digests and proof list.
 
 ### Deterministic reset cold builds
+
+```sh
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
+```
+
+The [new comparison](../../benchmarks/boom64-hw-commands.json) alternated
+three pairs of cold builds of [64 Large BOOM v4 harts](../../examples/products/boom64-reset.yaml).
+All six cold builds and three reuses matched on hardware, backend audit
+and verified product digests. The generator and hardware digests also
+match the [previous SRAM comparison](../../benchmarks/boom64-hw-sram.json).
+The platform proof source changed.
+
+| Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
+| --- | ---: | ---: | ---: | ---: |
+| Wall seconds | 11.289 | 38.132 | 10.763 | 3.38× |
+| CPU seconds | 67.415 | 169.150 | 66.033 | 2.51× |
+| Mean busy cores | 5.972 | 4.508 | 6.147 | — |
+| Peak RSS in GiB | 2.290 | 3.042 | 2.274 | 1.33× |
+
+The cold timers cover source preparation, generator compilation, elaboration,
+CIRCT HW/Comb/Seq lowering, reset transformation and replay, linked import,
+67 fresh Lean checks and publication. Scala rebuilds the macros, classes and
+driver. Native blocks JVM launchers and `firtool`. Neither side starts
+with pre-elaborated FIRRTL. The private checks cover the ordinary tile.
+The wiring and linked import check the reset-enabled hardware. The
+[376-source paired qualification](../direct/NATIVE_HW.md#deterministic-reset-and-independent-traces),
+physical boot replay and Yosys inference run separately. Installed toolchains
+and warm OS caches are shared. CPU includes waited descendants. Summing
+process-group RSS every 20 ms on this 14-logical-CPU host may double-count
+shared pages and miss short peaks.
+
+For identity routes Lean reuses the checked routing equation and
+`List.nodup_range`. Other permutations retain the decision procedure.
+Reset replay compares the ordered RTL fragments directly with the linked
+tile, avoiding extra whole-tile copies. For plain unique input filenames
+the linked checker lets Slang read files once. It still verifies the
+complete Moore module. A separate [four-pair checker trial](../../benchmarks/boom64-linked-import.json)
+gave identical
+Moore IR and a 2.33% reduction in median RSS with little change in physical
+footprint.
+
+Compared with the previous SRAM trial, native wall time rose 2.82%,
+CPU time rose 1.84% and peak RSS fell 1.31%. Three pairs
+provide a limited estimate. The native phases took median times of
+0.057 s to prepare sources, 0.174 s for generator compilation and
+11.015 s for elaboration through verified publication. The remaining
+work dominates even with archive reuse.
+
+**All targets remain open.** The measured Scala medians would require
+at most 0.381 s wall, 16.915 CPU seconds and 0.304 GiB peak RSS.
+
+### Earlier SRAM cold builds
+
+These results use commit `240540c`.
 
 ```sh
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset

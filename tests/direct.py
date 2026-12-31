@@ -558,6 +558,11 @@ endmodule
 endmodule
 """)
     (root / "bad.sv").write_text("module Bad; Unknown child(); endmodule\n")
+    # Such names must remain literal files even when the simple file
+    # list would otherwise take the direct Slang loading path.
+    (root / "--ignore-unknown-modules").write_text("module Extra; endmodule\n")
+    (root / "wild*.sv").write_text("module Wild; endmodule\n")
+    (root / "wildOther.sv").write_text("broken\n")
     # Slang accepts this class, but the pinned Moore importer rejects its
     # constraint block. A parse-only or lint-only check would miss this.
     (root / "unsupported.sv").write_text("""module Unsupported;
@@ -574,12 +579,20 @@ endmodule
         ("Linked", ["linked.sv", "definitions.sv"], False),
         ("Absent", ["definitions.sv", "linked.sv"], False),
         ("Bad", ["bad.sv"], False),
+        ("Bad", ["bad.sv", "--ignore-unknown-modules"], False),
+        ("Extra", ["--ignore-unknown-modules"], True),
+        ("Wild", ["wild*.sv"], True),
         ("Unsupported", ["unsupported.sv"], False),
         ("Bad", ["missing.sv"], False),
     ):
         run = subprocess.run([checker, top, *files], cwd=root, capture_output=True, timeout=10)
         if run.returncode != (0 if valid else 1) or run.stdout or (not valid and not run.stderr):
             raise SystemExit(f"Unexpected SystemVerilog import result for {top} {files}: {run!r}")
+    for path in ("definitions.sv", "./definitions.sv"):
+        run = subprocess.run([checker, "--ports-of", "Source,Linked", "Linked", path, "linked.sv"],
+                             cwd=root, capture_output=True, check=True, timeout=10)
+        expected = {"q": {"width": 1, "direction": "output"}}
+        assert json.loads(run.stdout) == {"Source": expected, "Linked": expected}
 
 
 def main():

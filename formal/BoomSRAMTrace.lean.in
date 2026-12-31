@@ -1,75 +1,114 @@
--- The client controls the rest of the tile, including address pipelines,
--- register feedback and the combinational wiring between different ports.
--- Its two implementations may have different numbers and shapes of RAMs.
-namespace BoomFullTrace
-open BoomSRAM
+-- The controller sees exactly the projected, masked read image of each
+-- array. Packet slots are replaced before every evaluation, including
+-- the first one. No previous write packet can be used as RAM data.
+abbrev Stimulus := Valuation × Valuation
+abbrev Payload := Index → Words
+abbrev Storage := Index → Physical
+abbrev RawState := State × Storage
 
-structure Shell (table : List Pair) where
-  Instance : Type
-  Registers : Type
-  select : Instance → { p // p ∈ table }
-  circuit : Controller Instance Registers Stimulus BoomOutputs.Observation
-  initial : Registers
-  memory : Instance → Physical
+def visible (p : Storage) : Payload := fun j => image (p j)
 
-variable {tab : List Pair}
+def fire (f : Circuit) (q : RawState) (i : Stimulus) :=
+  f (materialize q.1 (visible q.2)) (i.1, i.2, fun _ _ => 0)
 
-def Shell.pins (c : Shell tab) (xs : List Stimulus) :=
-  (physical (fun j => (c.select j).val.bank) c.circuit c.initial c.memory xs).1
+def storeAll (p : Storage) (clear : Bool) (frame : State) (noise : Payload) : Storage :=
+  fun j =>
+    let spec := slots.get j
+    spec.1.advance (p j) clear (spec.2 frame) (noise j)
 
-def Shell.normalized (c : Shell tab) (xs : List Stimulus) :=
-  (logical (fun j => (c.select j).val.bank) c.circuit c.initial
-    (fun j => image (c.memory j)) xs).1
+def physicalStep (f : Circuit) (q : RawState) (i : Stimulus) (noise : Payload) :
+    Observation × RawState :=
+  let cmd := fire f q i
+  (cmd.1, cmd.2, storeAll q.2 (decide (resetPin i.1 = 1)) cmd.2 noise)
 
-theorem Shell.replace (c : Shell tab) (cert : Certified tab) (xs : List Stimulus) :
-    c.pins xs = c.normalized xs :=
-  congrArg Prod.fst (cert.2 c.Instance c.Registers _ _ c.select c.circuit c.initial c.memory xs)
+-- Return all pins and the entire observable feedback image. Raw invalid
+-- payloads are allowed to disagree, even on every future reset edge.
+def view (q : RawState) : State × Payload := (q.1, visible q.2)
+def pins (f : Circuit) (q : RawState) (noise : Nat → Payload) :
+    List Stimulus → List Observation × State × Payload
+  | [] => ([], view q)
+  | i :: xs =>
+    let now := physicalStep f q i (noise xs.length)
+    let later := pins f now.2 noise xs
+    (now.1 :: later.1, later.2)
 
--- CIRCT imports exactly the normalized modules checked by hwBytes and
--- firrtlBytes. State here is the imported logical feedback ABI, with
--- arbitrary RAM contents on both sides before the external reset edge.
-theorem normalizedSRAM (q r : State) (u p : BoomOutputs.Valuation)
-    (h : resetPin u = 1) (xs : List Stimulus) :
-    Certified BoomSRAM.hw ∧ Certified BoomSRAM.firrtl ∧
-    run native q ((u, p) :: xs) = run reference r ((u, p) :: xs) :=
-  ⟨hwReplacement, firrtlReplacement, independentPowerUp q r u p h xs⟩
+-- Evaluate the logical circuit with clear-on-reset memory semantics.
+-- Unlike the physical step there is no validity map or reset payload here.
+def logicalStep (f : Circuit) (q : State × Payload) (i : Stimulus) :
+    Observation × State × Payload :=
+  let cmd := f (materialize q.1 q.2) (i.1, i.2, fun _ _ => 0)
+  (cmd.1, cmd.2, fun j =>
+    let spec := slots.get j
+    let drive := spec.1.decode (decide (resetPin i.1 = 1)) (spec.2 cmd.2)
+    BoomSRAM.clearStep spec.1.storage drive (q.2 j))
 
--- A same-side frontend binding is local to one clock edge. The encoder
--- drops fields outside the feedback cone and packs the projected RAMs.
--- Neither the encoder nor the edge rule depends on a future trace.
-structure Shell.Import (c : Shell tab) (f : Circuit) where
-  encode : c.Registers → (c.Instance → Words) → State
-  edge : ∀ (q : c.Registers) (s : c.Instance → Words) (u p : BoomOutputs.Valuation),
-    let now := c.circuit q (u, p) (fun j => clearRead (c.select j).val.bank (s j))
-    f (encode q s) (u, p, fun _ _ => 0) =
-      (now.1, encode now.2.1 (fun j => BoomSRAM.clearStep (c.select j).val.bank (now.2.2 j) (s j)))
+def projected (result : Observation × RawState) := (result.1, view result.2)
 
-variable {c : Shell tab} {f : Circuit}
+-- Prove the one-edge simulation, including every ordinary feedback bank,
+-- by applying the ordered SRAM store law at each concrete attachment.
+theorem importEdge (f : Circuit) (q : RawState) (i : Stimulus) (noise : Payload) :
+    projected (physicalStep f q i noise) = logicalStep f (view q) i := by
+  refine Prod.ext rfl (Prod.ext rfl ?_)
+  funext j
+  let spec := slots.get j
+  let packet := spec.2 (fire f q i).2
+  change image (spec.1.advance (q.2 j) (decide (resetPin i.1 = 1)) packet (noise j)) =
+    BoomSRAM.clearStep spec.1.storage
+      (spec.1.decode (decide (resetPin i.1 = 1)) packet) (image (q.2 j))
+  cases decide (resetPin i.1 = 1) with
+  | false => exact Shape.active _ _ _ _
+  | true => rw [Shape.reset]; rfl
 
-theorem Shell.Import.trace (b : c.Import f) (xs : List Stimulus)
-    (q : c.Registers) (s : c.Instance → Words) :
-    (logical (fun j => (c.select j).val.bank) c.circuit q s xs).1 =
-      (run f (b.encode q s) xs).1 := by
-  induction xs generalizing q s with
-  | nil => rfl
+theorem hwImport (q : RawState) (i : Stimulus) (x : Payload) :
+    projected (physicalStep native q i x) = logicalStep native (view q) i :=
+  importEdge native q i x
+
+theorem firrtlImport (q : RawState) (i : Stimulus) (x : Payload) :
+    projected (physicalStep reference q i x) = logicalStep reference (view q) i :=
+  importEdge reference q i x
+
+theorem edge (a b : RawState) (h : view a = view b) (i : Stimulus) (x y : Payload) :
+    projected (physicalStep native a i x) = projected (physicalStep reference b i y) := by
+  rw [hwImport, firrtlImport, h, transition]
+
+theorem suffix (a b : RawState) (h : view a = view b)
+    (x y : Nat → Payload) (xs : List Stimulus) :
+    pins native a x xs = pins reference b y xs := by
+  induction xs generalizing a b with
+  | nil => exact pairEq rfl h
   | cons i is ih =>
-    rcases i with ⟨u, p⟩
-    simp only [run, drives, simulate, logical, b.edge]
-    exact congrArg (List.cons _) (ih _ _)
+    have e := edge a b h i (x is.length) (y is.length)
+    have hp := congrArg Prod.fst e
+    have hs := congrArg Prod.snd e
+    simp only [projected] at hp hs
+    simp only [pins, hp, ih _ _ hs]
 
-def Shell.Import.start (b : c.Import f) : State :=
-  b.encode c.initial (fun j => image (c.memory j))
+theorem storeReset (a : Storage) (frame : State) (noise : Payload) :
+    visible (storeAll a true frame noise) = fun _ _ _ _ => false := by
+  funext j
+  exact Shape.reset _ _ _ _
 
-theorem Shell.Import.pins (b : c.Import f) (cert : Certified tab) (xs : List Stimulus) :
-    c.pins xs = (run f b.start xs).1 :=
-  (c.replace cert xs).trans (b.trace xs c.initial (fun j => image (c.memory j)))
+theorem resetEdge (q : RawState) (u p : Valuation) (h : resetPin u = 1) (x : Payload) :
+    (physicalStep native q (u,p) x).1 = observeImage ∧
+    view (physicalStep native q (u,p) x).2 =
+      (powerImage, fun _ _ _ _ => false) := by
+  have hc : fire native q (u,p) = (observeImage, powerImage) := clearStep _ _ h
+  simp only [physicalStep, hc, view, h, decide_true, storeReset]
+  exact ⟨True.intro, True.intro⟩
 
--- The initial states are obtained independently. No physical array
--- correspondence, trace equality or service assumption is a premise.
-theorem independentSRAM (left : Shell BoomSRAM.hw) (right : Shell BoomSRAM.firrtl)
-    (hwImport : left.Import native) (firrtlImport : right.Import reference)
-    (u p : BoomOutputs.Valuation) (h : resetPin u = 1) (xs : List Stimulus) :
-    left.pins ((u,p) :: xs) = right.pins ((u,p) :: xs) := by
-  obtain ⟨a, b, eq⟩ := normalizedSRAM hwImport.start firrtlImport.start u p h xs
-  exact (hwImport.pins a _).trans ((congrArg Prod.fst eq).trans (firrtlImport.pins b _).symm)
-end BoomFullTrace
+theorem independentSRAM (q r : RawState) (u p : Valuation) (h : resetPin u = 1)
+    (x y : Nat → Payload) (xs : List Stimulus) :
+    pins native q x ((u,p) :: xs) = pins reference r y ((u,p) :: xs) := by
+  obtain ⟨hp, hs⟩ := resetEdge q u p h (x xs.length)
+  have right := resetEdge r u p h (y xs.length)
+  rw [transition] at right
+  obtain ⟨kp, ks⟩ := right
+  simp only [pins, hp, kp, suffix _ _ (hs.trans ks.symm) x y xs]
+
+-- Keep the exact leaf-serialization and attachment obligations in the
+-- public qualification alongside the trace of the connected controller.
+theorem qualifiedSRAM (q r : RawState) (u p : Valuation) (h : resetPin u = 1)
+    (x y : Nat → Payload) (xs : List Stimulus) :
+    Certified BoomSRAM.hw ∧ Certified BoomSRAM.firrtl ∧ attachments.all attached = true ∧
+    pins native q x ((u,p) :: xs) = pins reference r y ((u,p) :: xs) :=
+  ⟨hwReplacement, firrtlReplacement, checkedPorts, independentSRAM q r u p h x y xs⟩

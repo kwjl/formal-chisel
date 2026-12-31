@@ -104,8 +104,18 @@ class BoomReset:
             raise ValueError("unexpected normal BOOM reset source")
         boom_reset.apply_reset(work, self.files)
 
-    def normal(self):
-        return b"\n".join(self.files.values())
+    @staticmethod
+    def _fragments(files):
+        # Use the exact separators from lower_tile. Keep split modules
+        # separate during translation and replay to avoid whole-tile copies.
+        for i, data in enumerate(files.values()):
+            if i:
+                yield b"\n"
+            yield data
+
+    def write_normal(self, path):
+        with path.open("wb") as stream:
+            stream.writelines(self._fragments(self.files))
 
     def validate(self, linked):
         """Replay from the exact private proof input, independent of the export directory."""
@@ -113,7 +123,12 @@ class BoomReset:
         if not self.files or hashlib.sha256(linked).hexdigest() != self.LINKED:
             raise ValueError("unexpected linked BOOM reset tile")
         replay = boom_reset.transform_split(self.files)
-        if b"\n".join(replay.values()) != linked:
+        offset = 0
+        for data in self._fragments(replay):
+            if not linked.startswith(data, offset):
+                raise ValueError("reset transformation differs from linked BOOM tile")
+            offset += len(data)
+        if offset != len(linked):
             raise ValueError("reset transformation differs from linked BOOM tile")
         self.checked = True
 
@@ -626,6 +641,17 @@ theorem snoop_mask : snoopRoutes.length = {len(bus["tiles"])} ∧
 """
 
 
+def _slot_uniqueness(slots, ids):
+    # Deciding Nodup compares every pair of slots. For a straight-through
+    # crossbar, Lean can reuse the checked identity wiring and range lemma.
+    # The definitional equality checks the literal slot list independently.
+    if slots == ids:
+        return """by
+  rw [show slots = routed from rfl, wiring]
+  exact List.nodup_range"""
+    return "by decide"
+
+
 def certificate(out, tiles, memory=0x10000000, cache_lines=1024, order=None, adapters=None):
     """Bind the proof to the emitted hart wiring, FDT and resolved bus."""
     sv = (out / "NativeSystem.sv").read_text()
@@ -718,7 +744,7 @@ def certificate(out, tiles, memory=0x10000000, cache_lines=1024, order=None, ada
         index = cache_lines.bit_length() - 1
         geometry = f"""
 def slots : List Nat := {slots}
-theorem slots_unique : slots.Nodup := by decide
+theorem slots_unique : slots.Nodup := {_slot_uniqueness(slots, ids)}
 theorem slots_bound : slots.all (fun i => decide (i < {count})) = true := by decide
 theorem cache_geometry : {depth} = 2^{index} ∧ {index} + ({entry} - 128) + 4 = 32 ∧
     16 * {depth} = {16 * cache_lines} := by decide
@@ -929,7 +955,7 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
                 if reset is not None:
                     private = folder / "normal"
                     private.mkdir()
-                    (private / "BoomTile.sv").write_bytes(reset.normal())
+                    reset.write_normal(private / "BoomTile.sv")
                     options["private_tile"] = private
                 cache_job = translator.submit(cache_certificates, folder, extracted=extracted,
                                               shared_only=shared_only, **options)

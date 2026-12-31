@@ -376,15 +376,30 @@ theorem {label}Eq {binders(False)} : {label}HW {call} = {label}Ref {call} :=
         if deterministic:
             code.append(reset.layer(i, label, terms, result, binders(False), call, pin,
                                     ref.signature["outputs"], layout))
-    code.append((_ROOT / "formal/BoomReadTrace.lean.in").read_text())
+    controller = "commands" in mapping
+    common = (_ROOT / "formal/BoomStep.lean.in").read_text() + "\n"
+    # In SRAM mode a step produces a frame of registers and commands.
+    # Only the physical interpreter may feed these results back.
+    if not controller:
+        common += (_ROOT / "formal/BoomReadTrace.lean.in").read_text()
+    code.append(common)
     code.append(_retired(previous, native.signature))
     if closed and not previous["removed"]:
         pin = list(map(tuple, native.signature["inputs"])).index(("reset", 1))
         code.append(f"def resetPin (u : Valuation) : BitVec 1 := u 1 {pin}\n")
-    if closed:
+    if deterministic:
+        clear = (_ROOT / "formal/BoomClearStep.lean.in").read_text() + "\n"
+    if controller:
+        if not (closed and deterministic):
+            raise ValueError("SRAM commands require the closed independent trace")
+        from boom_sram_controller import wiring
+        code.append(clear)
+        code.append(wiring(mapping, widths, (layout, sources, outer, final_layout)))
+        code.append((_ROOT / "formal/BoomSRAMTrace.lean.in").read_text())
+    elif closed:
         code.append((_ROOT / "formal/BoomFullTrace.lean.in").read_text())
         if deterministic:
-            code.append((_ROOT / "formal/BoomIndependent.lean.in").read_text())
+            code.append(clear + (_ROOT / "formal/BoomIndependent.lean.in").read_text())
         if "revision" in previous:
             # Only the pinned full tile has the 58-pin reset ABI. Bind
             # the proof to these very same bank applications, so Lean
@@ -481,7 +496,13 @@ def prove(native, ref, mapping, layout, support, digests, out, lean, *, complete
         banks = modules + deep + last + tail
         reset.check_outputs(out, lean, layout, support, ref.signature["outputs"])
         _check(banks, out, lean, followup=reset.check_bank)
-        audit.update(reset="independentPowerUp", reset_banks=len(banks) + len(layout))
+        if "commands" in mapping:
+            audit.update(reset="independentSRAM", sram_import_assumptions={},
+                         sram_instances=[key for key, _, _ in mapping["instances"]],
+                         sram_write_lanes=sum(len(m.writes) for _, m, _ in mapping["commands"].values()))
+        else:
+            audit.update(reset="independentPowerUp")
+        audit["reset_banks"] = len(banks) + len(layout)
         boom_complete.check_wiring(out, lean, shards, full, audit)
         return
     code, frontier = _composition(native, ref, mapping, layout, support, modules, deep, last,

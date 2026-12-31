@@ -248,7 +248,7 @@ def _prepare(native, ref, mapping, names, digests):
     modules = []
     for i, (group, fields) in enumerate(groups.items()):
         body, pins = miter(native, ref, mapping, fields, state=True, large=True)
-        if group == "RobRam":
+        if group == "RobRam" and fields[0] not in mapping.get("commands", {}):
             memory, = fields
             body = _ram_miter(native, ref, memory, body, pins)
         elif group == "Execute":

@@ -1,7 +1,10 @@
 // Import and verify a linked SystemVerilog design without printing MLIR.
 #include "circt/Conversion/ImportVerilog.h"
 #include "circt/Dialect/Moore/MooreOps.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSet.h"
+#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/SourceMgr.h"
@@ -9,6 +12,23 @@
 #include "mlir/IR/Diagnostics.h"
 #include "mlir/Support/Timing.h"
 #include <cstdlib>
+
+// Slang's file loader also accepts options and patterns. Only use it for
+// plain, distinct .sv files in the product directory. Leave aliases,
+// symlinks and arbitrary filenames to the literal SourceMgr path.
+static bool plainSources(int argc, char **argv) {
+  llvm::SmallDenseSet<llvm::sys::fs::UniqueID> seen;
+  for (int i = 2; i < argc; ++i) {
+    llvm::StringRef stem(argv[i]);
+    llvm::sys::fs::file_status file;
+    if (!stem.consume_back(".sv") || stem.empty() ||
+        !llvm::all_of(stem, [](char c) { return llvm::isAlnum(c) || c == '_'; }) ||
+        llvm::sys::fs::status(argv[i], file, /*follow=*/false) ||
+        !llvm::sys::fs::is_regular_file(file) || !seen.insert(file.getUniqueID()).second)
+      return false;
+  }
+  return true;
+}
 
 int main(int argc, char **argv) {
   llvm::StringSet<> interfaces;
@@ -27,13 +47,21 @@ int main(int argc, char **argv) {
     return 2;
   }
   llvm::SourceMgr sources;
-  for (int i = 2; i < argc; ++i) {
-    auto buffer = llvm::MemoryBuffer::getFile(argv[i]);
-    if (!buffer) {
-      llvm::errs() << argv[i] << ": " << buffer.getError().message() << "\n";
-      return 1;
+  circt::ImportVerilogOptions opts;
+  if (plainSources(argc, argv)) {
+    // The importer copies each SourceMgr buffer into Slang. Have Slang
+    // read the original files directly to avoid keeping both copies
+    // resident during elaboration, Moore construction and verification.
+    opts.slangArgs.assign(argv + 2, argv + argc);
+  } else {
+    for (int i = 2; i < argc; ++i) {
+      auto buffer = llvm::MemoryBuffer::getFile(argv[i]);
+      if (!buffer) {
+        llvm::errs() << argv[i] << ": " << buffer.getError().message() << "\n";
+        return 1;
+      }
+      sources.AddNewSourceBuffer(std::move(*buffer), llvm::SMLoc());
     }
-    sources.AddNewSourceBuffer(std::move(*buffer), llvm::SMLoc());
   }
 
   // Single-unit Slang import builds the Moore graph on one thread.
@@ -45,7 +73,6 @@ int main(int argc, char **argv) {
   tm.setEnabled(false);
   auto scope = tm.getRootScope();
   auto module = mlir::ModuleOp::create(mlir::UnknownLoc::get(&ctx));
-  circt::ImportVerilogOptions opts;
   opts.mode = circt::ImportVerilogOptions::Mode::OnlyImport;
   opts.singleUnit = true;
   opts.defines = {"SYNTHESIS"};

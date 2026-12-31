@@ -16,9 +16,39 @@ import bench_matrix as matrix
 from sail_boom_refill import import_copy, product_source
 
 import build
+import native_system
 
 
 class ColdMatrixTest(unittest.TestCase):
+    @unittest.skipUnless((matrix.ROOT / ".tools/sail/lean/bin/lean").is_file(), "requires Lean 4.29")
+    def test_slot_uniqueness_rechecks_routing(self):
+        ids = list(range(64))
+        identity = native_system._slot_uniqueness(ids, ids)
+        reverse = native_system._slot_uniqueness(ids[::-1], ids)
+        self.assertIn("List.nodup_range", identity)
+        self.assertEqual(reverse, "by decide")
+        code = f"""import Std.Tactic.BVDecide
+def routed : List Nat := {ids}
+theorem wiring : routed = List.range 64 := by decide
+def slots : List Nat := {ids}
+theorem slots_unique : slots.Nodup := {identity}
+namespace Permutation
+def slots : List Nat := [2, 0, 1]
+theorem slots_unique : slots.Nodup := {reverse}
+end Permutation
+"""
+        run = subprocess.run
+
+        def quiet(*args, **kwargs):
+            return run(*args, **kwargs, capture_output=True, text=True)
+
+        with (tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run", quiet),
+              patch.dict(os.environ, FC_LEAN_MODULES="1", LEAN="", LEAN_SYSROOT="")):
+            build.lean(Path(tmp), "Slots.lean", code, module=True, export=False)
+            changed = code.replace(f"slots : List Nat := {ids}", f"slots : List Nat := {ids[:-1] + [0]}")
+            with self.assertRaises(subprocess.CalledProcessError):
+                build.lean(Path(tmp), "Duplicate.lean", changed, module=True, export=False)
+
     def test_order(self):
         orders = [matrix.round_order(i) for i in range(4)]
         for position in zip(*orders, strict=True):

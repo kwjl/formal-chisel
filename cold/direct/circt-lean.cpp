@@ -87,6 +87,7 @@ struct Options {
   bool signature = false;
   bool replay = false;
   bool stateLayout = false;
+  bool memoryInputs = false;
   bool live = false;
   std::optional<StringRef> inputs, outputs, state;
   StringRef top, name, path = "-";
@@ -147,6 +148,8 @@ struct Options {
         replay = true;
       else if (key == "--state-layout")
         stateLayout = true;
+      else if (key == "--memory-inputs")
+        memoryInputs = true;
       else if (key == "--live")
         live = true;
       else if (key == "--inputs")
@@ -167,6 +170,8 @@ struct Options {
            "[--array-registers] [--indexed-arrays] [--outputs y:8] [--state q:8] Top leanName [file]");
     if (stateLayout && !signature)
       fail("--state-layout requires --signature");
+    if (memoryInputs && (!transition || !stateLayout))
+      fail("--memory-inputs requires --transition --signature --state-layout");
     if (replay && (!signature || stateLayout))
       fail("--replay requires --transition --signature without --state-layout");
     if (moduleClosure && (mlir || linkBytes || !reference.empty() || signature ||
@@ -476,7 +481,21 @@ class Translation {
         auto n = path.size();
         path += name.str() + ".";
         if (opt.stateLayout) layout.observe(mod, inst, copy, path);
+        // Keep the elaborated port connections, including aliases and
+        // constants. Read them after the normal result tuple so that they
+        // use exactly the same SSA namespace as the surrounding controller.
+        auto base = state.size();
         expand(copy);
+        if (opt.memoryInputs) {
+          for (size_t j = base; j < state.size(); ++j) {
+            if (state[j].name != path + "Memory") continue;
+            auto type = copy.getModuleType();
+            for (auto [i, arg] : llvm::enumerate(inst.getOperands())) {
+              if (isa<seq::ClockType>(arg.getType())) continue;
+              memoryInputs.push_back({path, copy.getSymName(), type.getInputName(i), arg});
+            }
+          }
+        }
         path.resize(n);
       } else {
         collect(op);
@@ -490,6 +509,12 @@ class Translation {
   // In the paired transition ABI, record the exact Lean type of each
   // shared let in declaration order. Bool is distinct from BitVec 1.
   llvm::json::Array letWidths;
+  struct MemoryInput {
+    string path;
+    StringRef module, name;
+    Value wire;
+  };
+  std::vector<MemoryInput> memoryInputs;
 
   void addRegister(StringRef name, Value q, Value clock, Register reg) {
     if (!opt.transition || !clk || clk != source(clock))
@@ -1012,6 +1037,13 @@ public:
       append(p.value, read(p.value));
     for (auto p : state)
       append(p.value, next(p.value));
+    if (opt.memoryInputs) {
+      llvm::json::Array pins;
+      for (auto &pin : memoryInputs)
+        pins.emplace_back(llvm::json::Array{pin.path, pin.module, pin.name,
+                                           width(pin.wire.getType()), read(pin.wire)});
+      abi["memory_inputs"] = std::move(pins);
+    }
     for (auto ports : {ArrayRef<Port>(inputs), ArrayRef<Port>(state)})
       for (auto p : ports) {
         auto id = refs.lookup(p.value).text;

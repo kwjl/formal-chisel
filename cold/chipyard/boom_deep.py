@@ -82,7 +82,10 @@ def _prepare_banks(native, ref, mapping, names, digests, group_by, prefix, facto
     for i, (group, fields) in enumerate(groups.items()):
         body, pins = miter(native, ref, mapping, fields, state=True, large=True)
         definitions, goal = boom_frontier._definitions_and_goal(body)
-        if factor is not None:
+        if any(n in mapping.get("commands", {}) for n in fields):
+            # The array slot now carries the command. No array write to factor.
+            pass
+        elif factor is not None:
             body = factor(group, fields.copy(), body, pins.copy())
         elif group == "Ex":
             # The shared execution arbiters can exceed a minute of wall

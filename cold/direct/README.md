@@ -200,6 +200,25 @@ reproduce it from source. This also runs the sound abstract interpreter
 over both replay graphs. Use `make verify-boom-reset-trace` for symbolic
 induction over the reset-enabled tile's closed feedback state.
 
+### Memory controller ports
+
+Use `--transition --signature --state-layout --memory-inputs` to include
+the connections of each child with a register named `Memory`. The
+`memory_inputs` array in the signature contains five values per entry
+in order. They are the hierarchical instance path with a trailing dot,
+module symbol, port name, bit width and Lean expression. Non-clock
+operands are read from the actual instance in the flattened graph.
+Expressions share the input, register and let binders of the transition.
+The result tuple retains its ordinary ABI. The mode reports array
+registers. It does not attempt to identify arbitrary inferred primitives
+by port naming conventions.
+
+The [BOOM SRAM driver](../../tests/verify_boom_reset.py) uses the
+certified logical renderings to keep the array boundary intact. It
+replaces the whole-array results with the connected write commands
+and checks the [physical feedback step](NATIVE_HW.md#deterministic-reset-and-independent-traces)
+in Lean. The separate replay path operates directly on the physical RTL.
+
 ### Indexed arrays and AXI refinement
 
 Use the following commands to inspect the entire AXI memory controller

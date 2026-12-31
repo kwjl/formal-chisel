@@ -1,0 +1,35 @@
+-- A Drive contains the external inputs, padding for the RAM projections
+-- and the current values of the remaining open state. RAM padding can vary
+-- arbitrarily. The retained and complete laws above cover all wide words.
+abbrev Drive := Valuation × Valuation × Valuation
+abbrev State := Registers × Far × Deep
+abbrev Circuit := State → Drive → Observation × State
+abbrev Observe := BankState → Valuation → Observation
+abbrev Update := Registers → Valuation → BankState
+abbrev Supply := Registers → Valuation → Back → Sources
+abbrev Advance := Registers → Valuation → Back → Deep → Far
+abbrev Feed := Registers → Valuation → Back → Deep → Valuation → Deep
+
+def step (o : Observe) (f : Update) (g : Supply) (h : Advance) (r : Feed) : Circuit :=
+  fun q i =>
+    let z : Back := (q.2.1, i.2.1)
+    (o q.1.1 i.1, (f q.1 i.1, g q.1 i.1 z), h q.1 i.1 z q.2.2,
+      r q.1 i.1 z q.2.2 i.2.2)
+
+noncomputable def native := step observeHW updateHW supplyHW advanceHW feedHW
+noncomputable def reference := step observeRef updateRef supplyRef advanceRef feedRef
+
+theorem congr_step {o p : Observe} {f g : Update} {a b : Supply} {c d : Advance} {r s : Feed}
+    (h : o = p) (k : f = g) (l : a = b) (m : c = d) (n : r = s) :
+    step o f a c r = step p g b d s := by rw [h, k, l, m, n]
+
+theorem transition : native = reference := by
+  have ho : observeHW = observeRef := funext fun q => funext (observeEq q)
+  have hf : updateHW = updateRef := funext fun q => funext (updateEq q)
+  have hg : supplyHW = supplyRef :=
+    funext fun q => funext fun u => funext (supplyEq q u)
+  have hh : advanceHW = advanceRef :=
+    funext fun q => funext fun u => funext fun z => funext (advanceEq q u z)
+  have hr : feedHW = feedRef :=
+    funext fun q => funext fun u => funext fun z => funext fun d => funext (feedEq q u z d)
+  exact congr_step ho hf hg hh hr

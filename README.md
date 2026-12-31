@@ -247,9 +247,12 @@ make verify-boom-inference  # requires Yosys
 [Lean's independent-state theorem](cold/direct/NATIVE_HW.md#deterministic-reset-and-independent-traces)
 compares the reset-enabled native and FIRRTL exports of the complete
 tile. The memory replacement proof covers arbitrary payloads and validity
-bits. The normalized transition has 17,290 feedback fields and no open
-reads. All 58 raw outputs agree from the first reset sample through any
-finite continuation, subject to the same-side CIRCT import bindings.
+bits. The controller has 17,290 feedback fields and no open reads.
+Lean proves the two one-edge import lemmas from 96 connected SRAMs and
+339 ordered writes. All 58 raw outputs agree from the first reset sample
+through any finite continuation. The proof trusts CIRCT and the generation
+of Lean terms from RTL. The independent trace theorem has no controller
+correspondence premises.
 The [inference test](benchmarks/boom64-sram-inference.json) preserved all
 41 native and 40 FIRRTL memory definitions. The native design adds
 55,741 validity bits per tile before synthesis optimization.
@@ -271,9 +274,9 @@ use the same native backend. The paired FIRRTL qualification runs
 separately. The 100×, 10× and 10× goals remain open.
 
 Run `make bench-hw-reset` with the same environment for the deterministic
-SRAM product. The [three-pair comparison](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
-measured 10.979 s native and 38.070 s Scala, giving Scala-to-native
-ratios of 3.47× wall, 2.56× CPU and 1.63× peak RSS. The paired reset
+SRAM product. The [matched cold builds](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
+took a median 11.289 s native and 38.132 s Scala. The Scala-to-native
+ratios were 3.38× wall, 2.51× CPU and 1.33× peak RSS. The paired reset
 proofs, boot replay and inference checks run separately.
 
 ### Cold builds on 64 Large BOOM v4 harts

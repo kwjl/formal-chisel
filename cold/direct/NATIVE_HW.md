@@ -604,20 +604,55 @@ a validity update and a reset bit. All four violate the rendering check.
 An Icarus test inspects a partially written word before and after a second
 reset with a simultaneous write. It checks both raw and visible values.
 
-Only the proof uses the equivalent whole-array clear. The published RTL
-uses the masked memories. The [composition](../../formal/BoomSRAMTrace.lean.in)
-makes the boundary explicit. `normalizedSRAM` combines the two replacement
-certificates with the unbounded theorem for the imported logical pair.
-`independentSRAM` transfers the result to physical pin traces given the two
-same-side import bindings. Each binding supplies an encoder from registers
-and logical RAMs to the imported feedback state. Its single-edge rule
-must preserve the pin values and the encoded successor for arbitrary
-inputs and state. `Shell.Import.trace` derives the trace correspondence
-by induction. The two encoders and their edge rules remain frontend trust
-assumptions. Lean does not parse general
-SystemVerilog or prove CIRCT correct. The memory model treats the shared
-address, enable and data expressions as arbitrary inputs. It uses the
-two-state synthesis convention for disabled or out-of-range reads.
+**From the instance ports to Lean.** The [controller importer](../chipyard/boom_sram_controller.py)
+uses CIRCT's elaborated child connections. It asks for
+`--transition --signature --state-layout --memory-inputs`. Each input
+has an instance path, module name, port name, width and actual expression
+in the enclosing transition's SSA namespace. A parent inverter, constant
+or mask permutation therefore changes the proof term. The importer checks
+both memory inventories and requires a direct top-level reset connection.
+
+CIRCT reads the common hierarchy with the certified logical memory leaves
+so that the existing read and pipeline logic operates on the masked image.
+The driver discards the whole-array update equations at those boundaries.
+It replaces them with ordered commands from the actual ports, using the
+guards, lane slices and assignment order of the checked memory description.
+Each command contains the enable, address and data. A disabled command
+carries zeros. A write into a wider native memory uses the existing field
+projection on the **write data**. Reconstructed native reads admit
+arbitrary values for the unused bits on every edge. The reference receives
+the retained fields.
+
+The paired transition compares the ordinary registers, all pins and 339
+ordered write assignments for 96 observable instances. The three other
+native instances are the ROB debug write-data arrays. Their payloads
+do not reach the pins or the transitive feedback set. The command slots
+occupy the array positions in each intermediate result. `materialize`
+replaces every slot with the current masked SRAM **before** evaluating
+any read, preserving adjacent non-memory fields in mixed banks. A command
+can never feed back as the next memory word.
+
+[Lean's SRAM controller](../../formal/BoomSRAMController.lean) checks
+the geometry, port order and lane identity against both leaf tables.
+`Shape.readBit` proves the packing rule for each bit. The unpacked array
+puts the highest address in the low bits of the CIRCT value. The packed
+validity vector indexes the original address. `Shape.advance` executes
+the decoded commands in order on the payload and validity map. During
+reset the payload after the edge is completely arbitrary on each side.
+This includes real writes on that edge. Validity still clears. On all
+other edges the writes are determined by the connected controller.
+
+[The trace theorem](../../formal/BoomSRAMTrace.lean.in) uses this
+construction to remove both former `Shell.Import` premises. The earlier
+abstract shell is gone. `importEdge` proves that projection of one
+physical step yields one logical step, for any controller and every
+physical state. `hwImport` and `firrtlImport` instantiate the result on
+the two generated controllers. `edge` combines those theorems with
+the checked equality of the controller equations. The memory operations
+use the two-state synthesis interpretation of disabled and out-of-range
+reads. [Regression tests](../../tests/test_sram_commands.py) check two
+instances, a narrowed word, stale payload masking and mutations to the
+parent connections that leave the leaf definitions untouched.
 
 **Symbolic trace proof.** [The driver](../../tests/verify_boom_reset.py)
 imports the two ordered logical tiles from scratch and checks ten RAM projections.
@@ -638,33 +673,48 @@ paired comparison and fails the constant-image proof. A small
 | Remaining transitive reads | 9,118 | 112 |
 | Fixed point | 17,290 | 188 |
 
-The new reset muxes change the support partition. Every field must be
-reachable in the union of the two imported dependency graphs, have
-exactly one update and leave zero unmatched reads. The BIM and data RAM
-proofs factor shared commands and store operations. Lean checks the
-factored applications against the original imported functions. The
-[combined theorem](../../formal/BoomIndependent.lean.in) has three steps.
+The closure checks every field in the union of the two imported
+dependency graphs, requires exactly one update per field and leaves zero
+unmatched reads. The argument proceeds as follows.
 
-* `clearStep` and `referenceClear` produce the same all-zero observation
-  and feedback state with only `fcStart` set. The initial states and
-  other first-edge inputs are universally and independently quantified.
-* `independent` consumes that first observation and applies `closedTrace`
-  to the common successor for an arbitrary finite suffix. It retains
-  the first reset sample, all invalid payload bits and the final feedback
-  state. The unused open-read arguments may differ.
-* `independentPowerUp` gives the common-stimulus interface with two
-  independent power-up states. The suffix includes arbitrary external
-  inputs and arbitrary native RAM padding on every edge. The reference
-  sees the retained projection of those words. There is no bound on
-  stalls, resets or trace length.
+* `clearStep` proves the reset image of the controller frame. Only
+  `fcStart` is set. `resetEdge` includes the physical SRAMs and shows
+  that all retained lanes read as zero even when the raw bits differ.
+* `suffix` derives agreement for arbitrary finite continuations by
+  induction on `edge`. All invalid TileLink payloads, subsequent resets,
+  stalls, and the final visible feedback image remain in the statement.
+* `independentSRAM` takes two independent initial states, a common
+  first stimulus with reset asserted, two arbitrary streams of raw
+  reset payloads and a common input suffix. The only proposition it
+  requires is assertion of that first reset. `qualifiedSRAM` includes
+  both leaf certificates and the checked instance attachments.
 
-Inspect `build/native-hw/sram/BoomFullTrace.lean`, `BoomSRAM.lean`,
-`StateLayout.lean` and `BoomFullTrace.json`. The transition is the
-two-state, rising-edge interpretation of the imported synthesis RTL.
-The proof trusts the frontends, CIRCT translation, state and pin
-identification, and construction of the symbolic equations. It gives
-no equality before the first reset sample, no four-state or physical
-power-on guarantee, and no ISA, liveness or 64-tile fabric theorem.
+Inspect `build/native-hw/command/BoomFullTrace.lean`, `BoomSRAM.lean`,
+`BoomSRAMController.lean`, `StateLayout.lean` and `BoomFullTrace.json`.
+The [separate Lean consumer](../../formal/BoomSRAMAudit.lean) requires
+both edge statements and the final trace statement without additional
+hypotheses. The driver imports the freshly built module and type-checks
+that consumer before writing the report. To repeat the signature check
+without rebuilding the proof, run this from the repository root.
+
+```sh
+LEAN_PATH=build/native-hw/command .tools/sail/lean/bin/lean -DwarningAsError=true formal/BoomSRAMAudit.lean
+```
+
+This checks the public theorem types. A full `#print axioms` traversal
+requires private Lean data that the bank compiler removes after successful
+export. The ordinary check uses the pinned Lean toolchain, including
+`native_decide` for the byte certificates and `bv_decide` for the miters.
+
+The theorem applies to the two-state, rising-edge translation of the
+deterministic BOOM tile. The translation still trusts SystemVerilog
+elaboration, CIRCT lowering, signal identification, and generation of
+Lean terms and port connections. Lean checks the restricted RAM
+serializations and circuit equations. It does not verify a general
+SystemVerilog parser or compiler. The separate raw replay below reads
+the unmodified physical exports directly. There is no claim about
+pre-reset samples, four-state startup, ISA refinement, liveness or the
+composition of all 64 tiles.
 
 **Direct physical reset and boot replay.** A second, independent check
 runs on the actual SRAM exports. [RTLReset](../../formal/RTLReset.lean)

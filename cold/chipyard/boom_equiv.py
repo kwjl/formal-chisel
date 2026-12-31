@@ -91,7 +91,7 @@ def miter(native, reference, mapping, names, *, state=False, required_state=None
         terms = []
         for name, expr in zip(names, roots, strict=True):
             term = translate(expr)
-            if hw and state and name in mapping["memories"]:
+            if hw and state and name in mapping["memories"] and name not in mapping.get("commands", {}):
                 term = project(mapping["memories"][name], "(" + term + ")")
             terms.append(term)
         # Concatenate a bank once so bv_decide can share the control
@@ -125,6 +125,8 @@ def miter(native, reference, mapping, names, *, state=False, required_state=None
   | simp only [hw, firrtl, Prod.mk.injEq] <;> bv_decide"""
     if large and state:
         solve = solve.replace("bv_decide ", "bv_decide (maxSteps := 200000) (timeout := 60) ")
+    elif state and "commands" in mapping:
+        solve = solve.replace("  bv_decide ", "  all_goals bv_decide ")
     if hw == ref:
         solve = "  rfl"
     elif state and not params:
@@ -295,10 +297,13 @@ theorem trace_of_shared_reads (q : BankState) (xs : List Valuation) :
 
 
 def prove_outputs(a, hw, b, firrtl, digests, out, lean, *, upstream=False, complete=False,
-                  deterministic=False):
+                  deterministic=False, controllers=None):
     """All outputs before and after one edge with arbitrary paired state."""
     mapping = plan(a, b)
     native, ref = Transition(a, hw, "hw"), Transition(b, firrtl, "firrtl")
+    if controllers is not None:
+        from boom_sram_controller import connect
+        connect(native, ref, mapping, controllers)
     names = [k for k, _ in b["outputs"]]
     if not names:
         raise ValueError("empty output interface")

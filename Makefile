@@ -113,6 +113,7 @@ verify-boom-inference: hybrid-tools
 
 verify-boom-reset-trace: hybrid-tools
 	python3 tests/test_boom_sram.py
+	python3 tests/test_sram_commands.py
 	python3 tests/test_boom_reset.py
 	FC_LEAN_MODULES=1 python3 tests/verify_boom_reset.py
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from comb_proof import TRANSLATOR
 
 
-def _translate(folder: Path, top: str, name: str, *, layout=False):
+def _translate(folder: Path, top: str, name: str, *, layout=False, memory_inputs=False):
     filelist = folder / "filelist.f"
     files = filelist.read_text().splitlines() if filelist.exists() else sorted(
         item.name for item in folder.iterdir() if item.suffix in (".sv", ".v")
@@ -20,6 +20,8 @@ def _translate(folder: Path, top: str, name: str, *, layout=False):
         raise ValueError(f"Invalid equivalence file list for {top}")
     rtl = b"\n".join((folder / f).read_bytes() for f in files)
     flags = ["--state-layout"] if layout else []
+    if memory_inputs:
+        flags.append("--memory-inputs")
     result = subprocess.run(
         [TRANSLATOR, "--transition", "--signature", *flags, top, name, "-"],
         input=rtl, capture_output=True, timeout=180 if layout else 60, check=False,
