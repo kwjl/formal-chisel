@@ -1,0 +1,156 @@
+-- The first seven banks drive the 58 pins in both implementations.
+theorem readClean (q : State) (i : Drive) (h : clean q) :
+    (native q i).1 = image (word q.1.1.1) := by
+  change BoomOutputs.observeHW q.1.1.1 q.1.1.2.1 q.1.1.2.2.1 q.1.1.2.2.2.1
+    q.1.1.2.2.2.2.1 q.1.1.2.2.2.2.2.1 q.1.1.2.2.2.2.2.2 = _
+  rw [h.2.1]
+  exact readEmpty q.1.1.1 h.1
+
+-- All nonempty reset prefixes are allowed. Observe just after the last
+-- reset edge, before consuming the next input, which can deassert reset.
+def asserted (i : Drive) : Prop := resetPin i.1 = 1
+def duringReset (xs : List Drive) : Prop := ∀ i ∈ xs, asserted i
+
+def post (f : Circuit) (q : State) (rst : List Drive) (next : Drive) :=
+  (simulate f q (rst ++ [next])).1.drop rst.length
+
+theorem hold (q : State) (xs : List Drive) (next : Drive)
+    (h : clean q) (hr : duringReset xs) :
+    post native q xs next = [image (word q.1.1.1)] := by
+  induction xs generalizing q with
+  | nil =>
+    change [(native q next).1] = _
+    rw [readClean q next h]
+  | cons i xs ih =>
+    have step := resetStep q i (hr i (by simp))
+    change post native (native q i).2 xs next = _
+    exact (ih _ step.1 (fun j hj => hr j (List.mem_cons_of_mem i hj))).trans
+      (congrArg (fun p => [image p]) (step.2 h.2.2))
+
+theorem resetImage (q : State) (i : Drive) (xs : List Drive) (next : Drive)
+    (h : asserted i) (hr : duringReset xs) :
+    post native q (i :: xs) next = [image (word (native q i).2.1.1.1)] :=
+  hold (native q i).2 xs next (resetStep q i h).1 hr
+
+-- The first edge can write an old message. The words *after* that edge
+-- give a necessary and sufficient test of raw equality at release.
+theorem releaseIff (q r : State) (i j : Drive) (xs ys : List Drive)
+    (u v : Drive) (hi : asserted i) (hj : asserted j)
+    (hx : duringReset xs) (hy : duringReset ys) :
+    post native q (i :: xs) u = post reference r (j :: ys) v ↔
+      word (native q i).2.1.1.1 = word (reference r j).2.1.1.1 := by
+  rw [← transition, resetImage q i xs u hi hx, resetImage r j ys v hj hy]
+  constructor
+  · intro h
+    have eq := congrArg recover (List.cons.inj h).1
+    rw [recoverImage, recoverImage] at eq
+    exact eq
+  · intro h
+    rw [h]
+
+-- Independent power-up values, unrelated side inputs and different
+-- positive reset durations. No memory correspondence is assumed here.
+theorem qualifiedAfterReset (q r : State) (i j : Drive) (xs ys : List Drive)
+    (u v : Drive) (hi : asserted i) (hj : asserted j)
+    (hx : duringReset xs) (hy : duringReset ys) :
+    (post native q (i :: xs) u).map qualified =
+      (post reference r (j :: ys) v).map qualified := by
+  rw [← transition, resetImage q i xs u hi hx, resetImage r j ys v hj hy]
+  simp only [List.map_cons, List.map_nil, idleImage]
+
+-- Exhibit actual initial states. Each selected row is part of the state
+-- type of the closed transition. No writes or force operations occur
+-- during the execution.
+def initial (base : State) (p : Payload) : State :=
+  (((preload p, base.1.1.2), (0, base.1.2.2)), base.2)
+
+theorem selectRow (p : Payload) : word (preload p) = p := by
+  dsimp only [word, preload]
+  bv_decide
+
+theorem anyPayload (base : State) (p : Payload) (i : Drive)
+    (xs : List Drive) (next : Drive) (hi : asserted i) (hx : duringReset xs) :
+    post native (initial base p) (i :: xs) next = [image p] := by
+  have hi0 : idle (initial base p).1.2.1 := by
+    change idle 0
+    unfold idle
+    decide +kernel
+  rw [resetImage _ _ _ _ hi hx, (resetStep _ _ hi).2 hi0]
+  exact congrArg (fun x => [image x]) (selectRow p)
+
+-- This concerns equality of observations alone. It is unnecessary to
+-- demand equality of the final register file to obtain a contradiction.
+theorem independentCounterexample (base : State) (p t : Payload) (ne : p ≠ t)
+    (i : Drive) (xs : List Drive) (next : Drive)
+    (hi : asserted i) (hx : duringReset xs) :
+    post native (initial base p) (i :: xs) next ≠
+      post reference (initial base t) (i :: xs) next := by
+  rw [← transition, anyPayload base p i xs next hi hx, anyPayload base t i xs next hi hx]
+  intro h
+  have eq := congrArg recover (List.cons.inj h).1
+  rw [recoverImage, recoverImage] at eq
+  exact ne eq
+
+theorem noResetLength (base : State) (i : Drive) (xs : List Drive) (next : Drive)
+    (hi : asserted i) (hx : duringReset xs) :
+    ¬ ∀ q r : State, (simulate native q ((i :: xs) ++ [next])).1 =
+                      (simulate reference r ((i :: xs) ++ [next])).1 := by
+  intro universal
+  exact independentCounterexample base 1 0 (by decide +kernel) i xs next hi hx
+    (congrArg (List.drop (i :: xs).length) (universal _ _))
+
+-- With nondeterministic initialization the two machines admit the same
+-- set of entire finite traces. An existential witness on each side is
+-- weaker than demanding agreement for every independently chosen pair.
+def possible (f : Circuit) (prefixInputs commands : List Drive)
+    (observations : List Observation) : Prop :=
+  ∃ q : State, (simulate f q (prefixInputs ++ commands)).1.drop prefixInputs.length =
+    observations
+
+theorem samePossibleTraces (prefixInputs commands : List Drive) (o : List Observation) :
+    possible native prefixInputs commands o ↔ possible reference prefixInputs commands o := by
+  rw [transition]
+
+-- The FIFO contents of every occupied row must agree. Inactive rows
+-- may be chosen independently. All other feedback state corresponds.
+theorem relatedStep (q r : State) (i : Drive) (h : matched q r) :
+    qualified (native q i).1 = qualified (native r i).1 ∧
+    matched (native q i).2 (native r i).2 := by
+  have swap : buffered q r.1.1.1 = r :=
+    Prod.ext (Prod.ext (Prod.ext rfl h.2.1) h.2.2.1) h.2.2.2
+  have step : matched (native q i).2 (native (buffered q r.1.1.1) i).2 :=
+    ⟨pushActive _ _ q.1 i.1 h.1, rest _ _ q i h.1.1⟩
+  have pins := readActive _ _ q i h.1
+  rw [swap] at step pins
+  exact ⟨pins, step⟩
+
+theorem activeTrace (q r : State) (xs : List Drive) (h : matched q r) :
+    (simulate native q xs).1.map qualified =
+      (simulate reference r xs).1.map qualified := by
+  rw [← transition]
+  induction xs generalizing q r with
+  | nil => rfl
+  | cons i xs ih =>
+    have m := relatedStep q r i h
+    simp only [simulate, List.map_cons, m.1, ih _ _ m.2]
+
+-- At power-up the contents of all six output RAM rows may differ,
+-- even when the queue flags initially indicate valid entries. The reset
+-- edge clears occupancy. No subsequent input or reset is constrained.
+theorem fifoPower (q : State) (a b : Outer) (i : Drive) (xs : List Drive)
+    (h : controls a = controls b) (hi : asserted i) :
+    ((simulate native (buffered q a) (i :: xs)).1.drop 1).map qualified =
+    ((simulate reference (buffered q b) (i :: xs)).1.drop 1).map qualified := by
+  have cleanA := (resetStep (buffered q a) i hi).1.1
+  have cleanB := (resetStep (buffered q b) i hi).1.1
+  have clear (x y : Outer) (hx : empty x) (hy : empty y) : occupiedEqual x y := by
+    dsimp only [empty] at hx hy
+    simp only [occupiedEqual, controls, Prod.mk.injEq]
+    bv_decide
+  have next : matched (native (buffered q a) i).2 (native (buffered q b) i).2 :=
+    ⟨clear _ _ cleanA cleanB, rest a b q i h⟩
+  have traces := activeTrace _ _ xs next
+  rw [← transition] at traces ⊢
+  exact traces
+
+end Power

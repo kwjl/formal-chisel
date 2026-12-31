@@ -174,7 +174,7 @@ class HardwareSlice {
           fail("multiple or conditional observed wire drivers");
         data = a.getValue();
       } else if (auto out = dyn_cast<hw::OutputOp>(user)) {
-        if (!s->parent)
+        if (!s->instance)
           fail("observed net leaves the hierarchy");
         for (auto [pin, operand] : llvm::enumerate(out.getOperands()))
           if (operand == wire)
@@ -299,6 +299,24 @@ public:
         opt.select || opt.observe || opt.watchRow)
       fail("slice requires a specialized module and explicit input/output lists");
 
+    if (auto it = opt.anchors.find(opt.top); it != opt.anchors.end()) {
+      auto [parent, instance] = it->second;
+      Scope wrapper(mod.lookupSymbol<hw::HWModuleOp>(parent));
+      if (!wrapper.mod || !wrapper.mod.getParameters().empty())
+        fail("missing or unspecialized slice wrapper " + parent);
+      auto *op = names(&wrapper).instances.lookup(instance);
+      if (!op || cast<hw::InstanceOp>(op).getModuleName() != opt.top)
+        fail("expected " + parent + "." + instance + " to instantiate " + opt.top);
+      // The wrapper can read a preserved wire through a probe. It must
+      // never supply a hidden constant or data operand to the DUT view.
+      // Give wireDriver the actual users, but keep root.parent null.
+      root.instance = cast<hw::InstanceOp>(op);
+      if (!root.instance.getParameters().empty())
+        fail("unspecialized slice anchor");
+      for (Value operand : root.instance.getOperands())
+        if (isa<seq::ClockType>(operand.getType()) && !isa<BlockArgument>(operand))
+          fail("derived clock on slice anchor");
+    }
     SmallVector<hw::PortInfo> ports;
     SmallVector<Endpoint> inputs, outputs;
     auto add = [&](StringRef text, bool input) {

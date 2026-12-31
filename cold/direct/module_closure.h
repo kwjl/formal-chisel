@@ -115,10 +115,10 @@ moduleClosure(StringRef text, const Options &opt) {
     }
     return true;
   };
-  if (!retain(opt.top))
+  if (!retain(opt.entry(opt.top)))
     return {};
   for (auto v : opt.views)
-    if (!v.top.empty() && !retain(v.top))
+    if (!v.top.empty() && !retain(opt.entry(v.top)))
       return {};
   for (auto v : opt.transitions)
     if (!retain(v.top))

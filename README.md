@@ -224,8 +224,17 @@ former open reads and follows their inputs until the 17,289-field
 state relation closes. Lean also replays the previous issue-slot
 counterexample without masking the busy bit. Both raw busy and valid
 are zero. The proof covers the synthesized tile in the 64-hart design.
-It requires matching initial observable state. Independently chosen
-power-up bits and whole-system ISA correctness remain separate questions.
+It requires matching initial observable state.
+
+**Reset alone cannot establish full trace equality from independent
+power-up states.** [Lean's reset analysis](cold/direct/NATIVE_HW.md#independent-power-up-states)
+proves that at release, 42 outputs agree and 16 inactive TileLink
+payload fields can vary. With the other state paired, the six outgoing
+FIFO rows can start independently and all qualified outputs still agree
+after reset for arbitrary finite traces. With independent CSR state,
+a program that reads `mscratch` can issue different accepted stores.
+`make verify-boom-power` replays the 95-cycle counterexample in Lean 4.29
+and Icarus. Both backends agree in each matched control.
 
 Use `--backend hw` for a fresh paired proof inside the build.
 `--backend hw-only` runs the 67 product checks without generating a
@@ -234,8 +243,8 @@ FIRRTL reference.
 Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-full`
 for [matched 67-module cold builds](cold/chipyard/GENERATORS.md#native-hw-full-verification).
 Across [three pairs](benchmarks/boom64-hw-full-8.json) the median
-JVM-free build took 11.002 s and Scala took 37.367 s.
-The ratios were 3.40× wall, 2.57× CPU and 1.31× peak RSS. Both frontends
+JVM-free build took 11.249 s and Scala took 36.912 s.
+The ratios were 3.28× wall, 2.41× CPU and 1.70× peak RSS. Both frontends
 use the same native backend. The paired FIRRTL qualification runs
 separately. The 100×, 10× and 10× goals remain open.
 

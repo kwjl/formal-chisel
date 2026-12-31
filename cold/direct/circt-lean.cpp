@@ -59,6 +59,16 @@ unsigned width(Type type) {
 struct Options {
   struct View { StringRef name, inputs, outputs, top; };
   SmallVector<View> views;
+  struct Anchor { StringRef parent, instance; };
+  llvm::DenseMap<StringRef, Anchor> anchors;
+
+  // An anchored root gets its definition from the named elaborated
+  // instance. It must still expose the original module's input boundary.
+  StringRef entry(StringRef unit) const {
+    auto it = anchors.find(unit);
+    return it == anchors.end() ? unit : it->second.parent;
+  }
+
   struct Transition { StringRef top, name, inputs, outputs, state, projection; };
   SmallVector<Transition, 2> transitions;
   unsigned linkBytes = 0;
@@ -74,6 +84,7 @@ struct Options {
   std::vector<string> parameters;
   bool transition = false;
   bool signature = false;
+  bool replay = false;
   bool stateLayout = false;
   bool live = false;
   std::optional<StringRef> inputs, outputs, state;
@@ -102,7 +113,12 @@ struct Options {
           fail("expected a nonempty pin map");
       } else if (key == "--view")
         views.push_back({next(), next(), next(), {}});
-      else if (key == "--view-at") {
+      else if (key == "--root-instance") {
+        auto unit = next(), parent = next(), instance = next();
+        if (unit.empty() || parent.empty() || instance.empty() || parent == unit ||
+            !anchors.try_emplace(unit, Anchor{parent, instance}).second)
+          fail("invalid or repeated slice anchor");
+      } else if (key == "--view-at") {
         auto topName = next();
         if (topName.empty())
           fail("missing hierarchy for view");
@@ -126,6 +142,8 @@ struct Options {
         transition = true;
       else if (key == "--signature")
         signature = true;
+      else if (key == "--replay")
+        replay = true;
       else if (key == "--state-layout")
         stateLayout = true;
       else if (key == "--live")
@@ -144,13 +162,19 @@ struct Options {
     if (n < argc)
       path = next();
     if (n != argc || top.empty() || (state && !transition))
-      fail("usage: circt-lean [--mlir] [--slice] [--observe] [--watch-row] [--transition] [--signature] [--state-layout] [--live] [--inputs a:8,b:8] "
+      fail("usage: circt-lean [--mlir] [--slice] [--root-instance module parent instance] [--observe] [--watch-row] [--transition] [--signature] [--replay] [--state-layout] [--live] [--inputs a:8,b:8] "
            "[--array-registers] [--indexed-arrays] [--outputs y:8] [--state q:8] Top leanName [file]");
     if (stateLayout && !signature)
       fail("--state-layout requires --signature");
+    if (replay && (!signature || stateLayout))
+      fail("--replay requires --transition --signature without --state-layout");
     if (moduleClosure && (mlir || linkBytes || !reference.empty() || signature ||
                           !parameters.empty()))
       fail("module closure only supports plain SystemVerilog proofs");
+    for (auto [unit, anchor] : anchors)
+      if (!slice || mlir || linkBytes || !parameters.empty() || anchors.contains(anchor.parent) ||
+          (unit != top && llvm::none_of(views, [&](auto v) { return v.top == unit; })))
+        fail("expected a plain SystemVerilog slice root for " + unit);
     if (!views.empty() && !slice)
       fail("additional views require --slice");
     if (!transitions.empty() && (!transition || slice || observe || signature || select ||
@@ -249,6 +273,8 @@ struct Register {
 
 class Translation {
   const Options &opt;
+  struct Replay;
+  string replay(llvm::json::Object abi);
   llvm::DenseMap<Value, Term> refs;
   llvm::DenseSet<Value> pending;
   llvm::DenseMap<Value, Register> regs;
@@ -611,16 +637,23 @@ class Translation {
   // CIRCT packed arrays put index 0 in the least-significant bits.
   // Require total indexing. Compute larger offsets as bit vectors wide
   // enough for the maximum shift, never modulo the address width.
-  string access(Value store, Value index, unsigned bits, string update = {}) {
+  unsigned checkedRows(Value store, Value index, unsigned bits) {
     unsigned w = width(index.getType());
     unsigned total = width(store.getType());
     if (w >= 31 || !bits || total % bits)
       fail("invalid memory width or address size");
     unsigned rows = total / bits;
-    bool bounded = rows != (1u << w);
-    if (bounded && (!opt.signature || !memoryArray(store) ||
-                    w != llvm::Log2_32_Ceil(rows)))
+    if (rows != (1u << w) && (!opt.signature || !memoryArray(store) ||
+                              w != llvm::Log2_32_Ceil(rows)))
       fail("expected a power-of-two packed array with a full-width index");
+    return rows;
+  }
+
+  string access(Value store, Value index, unsigned bits, string update = {}) {
+    unsigned w = width(index.getType());
+    unsigned total = width(store.getType());
+    unsigned rows = checkedRows(store, index, bits);
+    bool bounded = rows != (1u << w);
     if (opt.indexedArrays && isa<hw::ArrayType>(store.getType())) {
       auto data = read(store), addr = read(index);
       if (update.empty())
@@ -686,6 +719,25 @@ class Translation {
     return "BitVec " + to_string(width(type));
   }
 
+  // Both encodings use CIRCT's most-significant array element first.
+  static APInt packConstant(hw::AggregateConstantOp rom) {
+    auto type = rom->getResult(0).getType();
+    auto array = dyn_cast<hw::ArrayType>(type);
+    auto rows = rom.getFields();
+    if (!array || !isa<IntegerType>(array.getElementType()) ||
+        rows.size() != array.getNumElements())
+      fail("expected a constant packed array of integers");
+    auto size = width(array.getElementType());
+    APInt value(width(type), 0);
+    for (auto [i, row] : llvm::enumerate(llvm::reverse(rows))) {
+      auto word = dyn_cast<IntegerAttr>(row);
+      if (!word || word.getType() != array.getElementType())
+        fail("constant array element type mismatch");
+      value.insertBits(word.getValue(), i * size);
+    }
+    return value;
+  }
+
   Term lower(Operation *op) {
     auto a = op->getOperands();
     Type type = op->getResult(0).getType();
@@ -708,20 +760,7 @@ class Translation {
     if (auto rom = dyn_cast<hw::AggregateConstantOp>(op)) {
       // hw.aggregate_constant lists highest index first. Pack directly,
       // so large ROMs need no per-word Lean elaboration.
-      auto array = dyn_cast<hw::ArrayType>(type);
-      auto rows = rom.getFields();
-      if (!array || !isa<IntegerType>(array.getElementType()) ||
-          rows.size() != array.getNumElements())
-        fail("expected a constant packed array of integers");
-      auto size = width(array.getElementType());
-      APInt value(bits, 0);
-      for (auto [i, row] : llvm::enumerate(llvm::reverse(rows))) {
-        auto word = dyn_cast<IntegerAttr>(row);
-        if (!word || word.getType() != array.getElementType())
-          fail("constant array element type mismatch");
-        value.insertBits(word.getValue(), i * size);
-      }
-      auto hex = llvm::toString(value, 16, false);
+      auto hex = llvm::toString(packConstant(rom), 16, false);
       // Parsing very long numerals costs quadratic time in Lean. Preserve
       // every digit as data and leave the identical decoders folded when
       // the kernel checks definitional equality of two ROMs.
@@ -932,6 +971,8 @@ public:
       abi = llvm::json::Object{
           {"clock", clockName}, {"inputs", signaturePins(inputs)},
           {"outputs", signaturePins(outputs)}, {"state", signaturePins(state)}};
+      if (opt.replay)
+        return replay(std::move(abi));
     }
 
     string header = inputs.empty() && state.empty() ? " " : "";
@@ -990,6 +1031,8 @@ public:
   }
 };
 
+#include "replay.h"
+
 string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
                  llvm::raw_ostream &diagnostics) {
   // The contract prefix travels separately from RTL so a large pin map
@@ -1036,12 +1079,12 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
     opts.singleUnit = true;
     opts.defines = {"SYNTHESIS"};
     opts.paramOverrides = opt.parameters;
-    opts.topModules = {opt.top.str()};
+    opts.topModules = {opt.entry(opt.top).str()};
     if (!opt.reference.empty())
       opts.topModules.push_back(opt.reference.str());
     for (const auto &v : opt.views)
-      if (!v.top.empty() && !llvm::is_contained(opts.topModules, v.top.str()))
-        opts.topModules.push_back(v.top.str());
+      if (!v.top.empty() && !llvm::is_contained(opts.topModules, opt.entry(v.top).str()))
+        opts.topModules.push_back(opt.entry(v.top).str());
     for (const auto &v : opt.transitions)
       if (!llvm::is_contained(opts.topModules, v.top.str()))
         opts.topModules.push_back(v.top.str());

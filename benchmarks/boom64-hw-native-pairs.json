@@ -1,0 +1,193 @@
+{
+  "design": "64 Large BOOM v4 tiles on the native platform",
+  "spec": "examples/products/boom64.yaml",
+  "sha256": "eeb82ea19ee6dbe453147b8747dbccea2892d16c6392ecb893438a517c2bb3f8",
+  "hardware_sha256": "bcbae117dc494ea2b01a19b1c394d7d74e280197294ac6d1ec31a4960473d0df",
+  "generator_sha256": "5e8c17c0d3c1637fa7939a022858e95dfdaba0e591a85999b98ccea78c6676f1",
+  "backend": {
+    "requested": "hw-only",
+    "stages": {
+      "NativePlatform": {
+        "backend": "hw",
+        "top": "NativePlatform"
+      },
+      "boom": {
+        "backend": "hw",
+        "inline_hints": 8,
+        "simulation_assertions": 668,
+        "simulation_prints": 668,
+        "synthesis_only": true,
+        "top": "BoomTile"
+      }
+    }
+  },
+  "old_revision": "ec8d814fcc38c53610726972dc9a38c2d6da8a52",
+  "new": "Same revision as this report, with shared CIRCT instance imports, updated Lean scheduling and Platform setup.",
+  "scope": "Three alternating JVM-free cold pairs. Run bench_system.sample in native mode on each checkout with a new output directory each time and the same generator digest. Includes source preparation, generator compilation, elaboration, linked import, 67 Lean checks and publication. Same installed Chisel frontend, direct emitter, check-sv and Lean. Each version uses its own fc and circt-lean. OS cache warm. Excludes compiler installation, paired qualification and power-up replay.",
+  "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "logical_cpus": 14,
+  "method": "wait4 user + system CPU seconds of each worker and waited descendants. Peak RSS is the largest simultaneous sum over that worker's process group. Shared mappings may count repeatedly. Sampling can miss short peaks. RSS byte-seconds are estimated from consecutive samples. On Darwin also report the peak summed physical footprint.",
+  "sample_interval_seconds": 0.02,
+  "lean_module_workers": 8,
+  "lean_num_threads": "1",
+  "lean_modules": true,
+  "medians": {
+    "old": {
+      "wall_seconds": 11.149905708007282,
+      "cpu_seconds": 66.928439,
+      "mean_cores": 6.034207352236388,
+      "peak_rss_bytes": 2522939392,
+      "rss_byte_seconds": 18609747662.12057,
+      "peak_footprint_bytes": 1728777248
+    },
+    "new": {
+      "wall_seconds": 10.967043791984906,
+      "cpu_seconds": 66.317801,
+      "mean_cores": 6.047007950170431,
+      "peak_rss_bytes": 2375532544,
+      "rss_byte_seconds": 18535616362.041435,
+      "peak_footprint_bytes": 1654492584
+    }
+  },
+  "runs": [
+    {
+      "revision": "old",
+      "phases": {
+        "prepare": 0.2905857909936458,
+        "compile_generator": 0.31235183399985544,
+        "elaborate_lower_verify_publish": 10.49624895802117
+      },
+      "wall_seconds": 11.15308799999184,
+      "user_seconds": 58.130175,
+      "system_seconds": 6.321968,
+      "cpu_seconds": 64.452143,
+      "mean_cores": 5.77886079622497,
+      "peak_rss_bytes": 2502082560,
+      "rss_bytes_at_peak_by_executable": {
+        "cadical": 23953408,
+        "lean": 880623616,
+        "check-sv": 1200111616,
+        "Python": 169902080,
+        "fc": 3080192,
+        "exiting": 224411648
+      },
+      "rss_byte_seconds": 17958814035.235992,
+      "samples": 454,
+      "peak_footprint_bytes": 1726450672
+    },
+    {
+      "revision": "new",
+      "phases": {
+        "prepare": 0.0687928749830462,
+        "compile_generator": 0.16246208400116302,
+        "elaborate_lower_verify_publish": 10.54594625000027
+      },
+      "wall_seconds": 10.831625833001453,
+      "user_seconds": 58.922309,
+      "system_seconds": 6.452129,
+      "cpu_seconds": 65.374438,
+      "mean_cores": 6.035514797863423,
+      "peak_rss_bytes": 2406416384,
+      "rss_bytes_at_peak_by_executable": {
+        "lean": 1761820672,
+        "Python": 641531904,
+        "fc": 3063808
+      },
+      "rss_byte_seconds": 18281484791.910446,
+      "samples": 438,
+      "peak_footprint_bytes": 1654492584
+    },
+    {
+      "revision": "new",
+      "phases": {
+        "prepare": 0.060253000003285706,
+        "compile_generator": 0.17024224999477156,
+        "elaborate_lower_verify_publish": 10.677879416994983
+      },
+      "wall_seconds": 10.967043791984906,
+      "user_seconds": 59.865283,
+      "system_seconds": 6.452518,
+      "cpu_seconds": 66.317801,
+      "mean_cores": 6.047007950170431,
+      "peak_rss_bytes": 2375532544,
+      "rss_bytes_at_peak_by_executable": {
+        "lean": 1756479488,
+        "Python": 615972864,
+        "fc": 3080192
+      },
+      "rss_byte_seconds": 18535616362.041435,
+      "samples": 443,
+      "peak_footprint_bytes": 1646169872
+    },
+    {
+      "revision": "old",
+      "phases": {
+        "prepare": 0.05441679200157523,
+        "compile_generator": 0.16531045798910782,
+        "elaborate_lower_verify_publish": 10.721083500015084
+      },
+      "wall_seconds": 10.998243125010049,
+      "user_seconds": 60.399816,
+      "system_seconds": 6.528623,
+      "cpu_seconds": 66.928439,
+      "mean_cores": 6.085375476725411,
+      "peak_rss_bytes": 2522939392,
+      "rss_bytes_at_peak_by_executable": {
+        "lean": 1146109952,
+        "check-sv": 1203142656,
+        "Python": 164659200,
+        "fc": 3063808,
+        "exiting": 5963776
+      },
+      "rss_byte_seconds": 18609747662.12057,
+      "samples": 445,
+      "peak_footprint_bytes": 1728777248
+    },
+    {
+      "revision": "old",
+      "phases": {
+        "prepare": 0.05649045802420005,
+        "compile_generator": 0.16839866698137484,
+        "elaborate_lower_verify_publish": 10.865162709000288
+      },
+      "wall_seconds": 11.149905708007282,
+      "user_seconds": 60.687615,
+      "system_seconds": 6.593228,
+      "cpu_seconds": 67.280843,
+      "mean_cores": 6.034207352236388,
+      "peak_rss_bytes": 2546483200,
+      "rss_bytes_at_peak_by_executable": {
+        "lean": 1166278656,
+        "check-sv": 1203339264,
+        "Python": 165773312,
+        "fc": 3047424,
+        "exiting": 8044544
+      },
+      "rss_byte_seconds": 18712324243.940735,
+      "samples": 452,
+      "peak_footprint_bytes": 1747995920
+    },
+    {
+      "revision": "new",
+      "phases": {
+        "prepare": 0.0651647079794202,
+        "compile_generator": 0.16856858300161548,
+        "elaborate_lower_verify_publish": 10.771704416983994
+      },
+      "wall_seconds": 11.06228970902157,
+      "user_seconds": 60.948408,
+      "system_seconds": 6.521098,
+      "cpu_seconds": 67.469506,
+      "mean_cores": 6.099054334563029,
+      "peak_rss_bytes": 2336964608,
+      "rss_bytes_at_peak_by_executable": {
+        "lean": 1758609408,
+        "Python": 575291392,
+        "fc": 3063808
+      },
+      "rss_byte_seconds": 18714804867.51578,
+      "samples": 447,
+      "peak_footprint_bytes": 1663913456
+    }
+  ]
+}

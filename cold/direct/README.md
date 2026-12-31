@@ -172,6 +172,32 @@ proofs so an RTL port change cannot silently reorder the function.
   the clocked pattern described below. These models assume two-state behavior and trust
   Slang/CIRCT import, including its resolution of unknown bits.
 
+### Concrete transition replay
+
+For a concrete witness on a large design, use the same flattened
+transition with `--transition --signature --replay`. For example,
+from the repository root with a verified 64-hart native product, run
+
+```sh
+.tools/cold/circt-lean --transition --signature --replay BoomTile hw \
+  build/products/boom64-hw-only/BoomTile.sv > build/native-replay.txt
+```
+
+The first line is the ordered JSON interface. [The encoder](replay.h)
+then emits a sequence of five integers per instruction. They represent
+the operation, result width and three arguments. Numbering begins with
+inputs and current state. Each new result gets the next number. The
+`outputs` line precedes the indices of the output pins and next state.
+[Lean](../../formal/RTLReplay.lean) checks the indices, widths and
+instruction types before evaluating any edge. Replay uses unsigned
+natural numbers with explicit width bounds and signed operations.
+
+Use the symbolic translation to prove statements for arbitrary inputs.
+The [BOOM boot check](NATIVE_HW.md#an-accepted-store-after-reset)
+demonstrates how to bind the ordered interface and validate a concrete
+program with a second simulator. Run `make verify-boom-power` to
+reproduce it from source.
+
 ### Indexed arrays and AXI refinement
 
 Use the following commands to inspect the entire AXI memory controller
@@ -415,10 +441,19 @@ same source snapshot, parameters and lowering options. The `--view-at`
 option selects a second entry point within that graph. Probe, refill,
 data, replay and A/D/E routing can share one lowering of
 `BoomNonBlockingDCache`, `BoomMSHRFile` and two branch-killable queues.
-Hierarchical observers stay separate from the modules they observe.
-A second group contains `TagLSU`, `MSHRProbe`, `PrivateDCacheProbe`
-and `GrantHoldProbe`. Compatible observers share lowering unless they
-would generate conflicting declaration names. The individual Lean templates still
+For the native cache batch, `--root-instance BoomNonBlockingDCache
+PrivateDCacheProbe dut` selects the module instantiated at
+`PrivateDCacheProbe.dut`. The same mechanism selects `BoomMSHRFile`
+under `GrantHoldProbe`. Each wrapper and its device share one CIRCT
+lowering. The [slice builder](slice.h) checks the instance name, type,
+clock and read-only observation wires. It stops at the device's own
+input pins. A disconnected or constant wrapper input cannot silently
+replace a required operand in the device view. The
+[instance tests](../../tests/test_instance_view.py) compare the results
+with separate imports and reject missing pins and derived clocks.
+
+The larger `TagLSU` observer runs separately. Compatible observers share
+lowering unless their declaration names conflict. The individual Lean templates still
 receive their own declarations in contract order. A missing template
 binding, duplicate pin after expansion or unequal replica stops the
 build. The [translation regression](../../tests/comb_lean.py) compares

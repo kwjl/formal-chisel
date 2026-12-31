@@ -237,7 +237,7 @@ theorem timing_independent (dw clk rst : BitVec 1) (fn : BitVec 5) (rhs lhs : Bi
 
 
 def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_roots=(),
-                 probe_roots=(), transition_roots=(), raw_views=()):
+                 probe_roots=(), transition_roots=(), raw_views=(), root_instances=None):
     """Lower identical parents once within a single immutable RTL snapshot."""
     params = params or {}
     files = {binding["file"] for binding in bindings.values()}
@@ -345,6 +345,12 @@ def batch_proofs(out, bindings, mixed=False, *, params=None, pool=None, shared_r
     def lower(top, opts, spans):
         (fn, inputs, outputs, *_), *peers = [p for _, _, ports in spans for p in ports]
         extra = {"views": peers} if opts["slice"] else {"transitions": peers}
+        if opts["slice"] and root_instances:
+            roots = {top, *(p[3] for p in peers if len(p) > 3)}
+            # Reuse a DUT only when this batch also observes its wrapper.
+            # Standalone translations retain the original root contract.
+            extra["root_instances"] = {k: v for k, v in root_instances.items()
+                                       if k in roots and v[0] in roots}
         code = extract(sv, top, inputs, outputs, fn, module_closure=native, **extra, **opts)
         if len(spans) == 1:
             return [code]
@@ -417,12 +423,22 @@ def private_batch(out, bindings, mixed, extracted=None, *, buffer_links=None):
     # TagLSU is much larger than the cache probes. Sharing it serializes
     # Load, Permission and HazardBits behind unrelated LSU lowering.
     probes = {"MSHRProbe", "PrivateDCacheProbe", "GrantHoldProbe"}
+    root_instances = {}
+    if buffer_links is not None:
+        # The native tile exposes a read-only observation on each DUT.
+        # Elaborate each wrapper once. Separate DUT views still bind the
+        # original module inputs, never the wrapper's disconnected pins.
+        root_instances = {"BoomNonBlockingDCache": ("PrivateDCacheProbe", "dut"),
+                          "BoomMSHRFile": ("GrantHoldProbe", "dut")}
+        shared.update(probes)
+        probes = set()
     transitions = {"DataBankProbe", "L1MetadataArray", "ForwardingAgeLogic", "LoadReplyRam"}
     raw = ("Buffers",) if buffer_links is not None else ()
     dcache = None
     with ThreadPoolExecutor(max_workers=4) as pool:
         for name, code in batch_proofs(out, bindings, mixed, pool=pool, shared_roots=shared,
-                                       probe_roots=probes, transition_roots=transitions, raw_views=raw):
+                                       probe_roots=probes, transition_roots=transitions,
+                                       raw_views=raw, root_instances=root_instances):
             if name in raw:
                 # Waiting here would hold up unrelated ready Lean modules.
                 dcache = code

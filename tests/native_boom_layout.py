@@ -49,6 +49,11 @@ def check_reset_coverage(out: Path, outputs, digests):
             or full["open_reads"] or header("BoomFullTrace", "-- Open state reads per edge ")
             or header("BoomWiring", "-- Open state reads per edge ")):
         raise AssertionError("incomplete or stale BOOM trace proof")
+    payload = header("BoomFullTrace", "-- Independently variable fields high to low ")
+    if (header("BoomFullTrace", "-- Output ABI ") != full["outputs"]
+            or sorted(payload) != sorted(n for n in outputs if "_bits_" in n)
+            or sum(dict(full["outputs"])[n] for n in payload) != 370):
+        raise AssertionError("wrong power-up observation interface")
     banks = (report["updates"] | report["next_updates"] | report["deep_updates"]
              | full["tail_updates"])
     for name in ("BoomResetState", "BoomIssueBoundary", "BoomReadTrace", "BoomFullTrace",

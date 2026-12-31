@@ -47,7 +47,7 @@ def shared_buffers(out, bindings):
     extract = fabric_proof.extract
 
     def counted(sv, top, *args, **kwargs):
-        imports.append(top)
+        imports.append((top, kwargs.get("root_instances")))
         return extract(sv, top, *args, **kwargs)
 
     with (ThreadPoolExecutor(max_workers=1) as pool,
@@ -55,8 +55,15 @@ def shared_buffers(out, bindings):
           patch.object(buffers_proof, "extract", counted)):
         links = pool.submit(buffers_proof.native_links, out)
         proofs = fabric_proof.private_batch(
-            out, {"Refill": bindings["Refill"]}, False, buffer_links=links)
-    assert imports.count("BoomNonBlockingDCache") == 1, imports
+            out, {k: bindings[k] for k in ("Refill", "HazardBits", "ReplyBits")}, False,
+            buffer_links=links)
+    assert sorted(top for top, _ in imports) == [
+        "BoomFrontend", "BoomNonBlockingDCache", "BoomTile",
+    ], imports
+    assert [roots for _, roots in imports if roots] == [{
+        "BoomNonBlockingDCache": ("PrivateDCacheProbe", "dut"),
+        "BoomMSHRFile": ("GrantHoldProbe", "dut"),
+    }], imports
     return proofs["Buffers.lean"]
 
 

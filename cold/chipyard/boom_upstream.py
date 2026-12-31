@@ -360,6 +360,12 @@ theorem {label}Eq {binders(False)} : {label}HW {call} = {label}Ref {call} :=
         code.append(f"def resetPin (u : Valuation) : BitVec 1 := u 1 {pin}\n")
     if closed:
         code.append((_ROOT / "formal/BoomFullTrace.lean.in").read_text())
+        if "revision" in previous:
+            # Only the pinned full tile has the 58-pin reset ABI. Bind
+            # the proof to these very same bank applications, so Lean
+            # checks the projections against the full step functions.
+            import boom_power
+            code.append(boom_power.generate(ref, layout, modules, banks, producers, len(last)))
     code.append(f"end {ns}\n")
     return "\n".join(code), frontier
 

@@ -507,10 +507,98 @@ Reproduce with
 Inspect `build/native-hw/BoomFullTrace.json` for the input hashes, state
 partition and empty open-read list. A failed check blocks strict
 publication. The product uses 64 instances of the same tile definition.
-The theorem concerns that tile and its pins. It does not establish
-convergence from unrelated power-up states, four-state simulation
-equivalence, system-wide ISA refinement or coherence of the connected
-64-hart system.
+The theorem concerns that tile and its pins. Four-state simulation
+equivalence, system-wide ISA refinement and coherence of the connected
+64-hart system are separate obligations.
+
+#### Independent power-up states
+
+**No positive reset duration guarantees equality of all 58 raw pins.**
+The two implementations allow the same set of possible finite traces.
+Pairing any two independent initial states is a stronger requirement.
+Both exports retain power-up information, including state that software
+can observe. The tests leave the reset logic of both exports unchanged.
+
+[The reset lemmas](../../formal/BoomPower.lean.in) live inside
+`BoomFullTrace.Power`. The [generator](../chipyard/boom_power.py)
+uses the existing bank functions. Lean checks their applications
+against the full transition by definitional equality. The proofs
+quantify all unrelated inputs and all state outside the relevant fields.
+The release sample follows the last asserted synchronous edge and
+precedes the next edge. The theorem permits arbitrary inputs at that
+sample. It never requires equality of outputs before the first edge.
+
+| Theorem | Consequence |
+| --- | --- |
+| `resetImage` | The first reset edge determines the release sample. Further reset edges preserve the selected payloads. |
+| `releaseIff` | Raw release samples agree exactly when the 370 selected payload bits agree after the first reset edge. |
+| `qualifiedAfterReset` | Replacing only invalid TileLink payloads by zero makes the entire release samples equal for unrelated states and independent positive reset durations. |
+| `anyPayload` | All 370 bits can be chosen freely in an initial state. The 16 affected fields comprise 191 A bits, 175 C bits and 4 E bits. The other 42 outputs are fixed at release. |
+| `independentCounterexample`, `noResetLength` | For any common positive reset duration, two initial states give unequal output traces even if the samples taken during reset are discarded. |
+| `samePossibleTraces` | For any common prefix and continuation, each possible suffix of observations on one backend is possible on the other. The initial state on each side is existentially quantified. |
+| `activeTrace` | If controls, occupied rows and the rest of the state correspond, all subsequent samples agree after qualifying invalid payloads. |
+| `fifoPower` | With corresponding controls and other state, all six outgoing FIFO rows can start independently. All qualified outputs agree for any finite continuation after one reset edge. |
+
+The outer FIFOs clear their pointers and fullness flags. Reset does
+not clear the RAMs. For example the high nibble of the E queue word
+can be 1 on one side and 0 on the other with both valid pins low. The
+proof accounts for writes on the first edge. Once the inner queues
+are empty, holding reset longer cannot overwrite that payload.
+
+The positive FIFO result allows **740 independent power-up bits** in each
+machine. All three output queues have depth two. A full queue must agree
+on both rows, a one-entry queue on its head, and an empty queue on neither.
+`readActive` checks the 58-pin observation under this relation.
+`pushActive` proves that the actual queue update preserves it. The
+`rest` lemma unfolds the remaining tile wiring to show that these RAM
+contents cannot affect any other next state. Induction then applies to
+any sequence of common inputs, including backpressure, further resets
+and simultaneous enqueue and dequeue. Qualification retains **every**
+payload bit while valid is high, even when ready is low. Only the first
+pre-reset sample is dropped by `fifoPower`. This relaxation leaves
+software-visible state such as `mscratch` paired.
+
+#### An accepted store after reset
+
+Valid traffic can diverge later. The test program reads `mscratch`
+before writing it, loads the address `0x02000000` and stores a word
+there. Both designs retain the initial CSR in this execution. No
+additional architectural initialization guarantee is assumed.
+
+Run `make verify-boom-power` with Lean 4.29 and Icarus installed.
+The [test](../../tests/boom_power_boot.py) freshly elaborates the
+64-hart configuration and exports the same tile through both pipelines.
+It checks both ordered SV digests. A single tile receives identical
+inputs for 95 cycles. Edges 0 through 24 assert reset. The test checks
+an accepted Get on cycle 29, four accepted D beats on cycles 30–33,
+and an accepted PutFullData on cycle 94. The write mask is `0x000f`.
+All other state starts at zero in these concrete witnesses.
+
+| Initial `mscratch` | Native selected bytes | FIRRTL selected bytes |
+| ---: | ---: | ---: |
+| 0 | `0x00000000` | `0x00000000` |
+| 73 | `0x00000049` | `0x00000049` |
+
+[The Lean replay](../../formal/BoomPowerBoot.lean.in) proves all four
+results and `independentStoresDiffer` compares opposite rows. It uses
+an [executable representation](replay.h) of the complete CIRCT imports
+and a [Lean evaluator](../../formal/RTLReplay.lean). The evaluator
+validates widths, operands and result indices before running every
+transition. `native_decide` trusts Lean's native evaluation. The CIRCT
+import, instruction encoding and ABI binding are also trusted. This
+concrete execution is separate from the symbolic reset induction.
+The [translation test](../../tests/test_replay.py) cross-checks both
+encodings on a small sequential circuit over 4,096 input combinations.
+It does not prove the encodings equivalent for all possible circuits.
+
+The separate [Icarus test](../../tests/boom_power_boot.sv) uses explicit
+power-up initialization and converts automatic local declarations to
+blocking assignments at block entry for simulator compatibility. The
+Lean check uses the unedited synthesis exports. The generated Lean
+source, both ABIs and both programs are in `build/native-hw/power/`.
+The counterexample is a property of this tile in both backends. To
+compare all executions, retain the matching state relation. Any weaker
+software or hardware initialization contract needs a new proof.
 
 [The RAM and hierarchy regression](../../tests/native_boom_ram.py) requires
 byte equality between native files in the full tile and those under

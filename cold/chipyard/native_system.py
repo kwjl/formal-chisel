@@ -817,18 +817,22 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
         # import path, estimated from 64-hart proof times. For instance,
         # Monitor unlocks Composition, GrantOrder, Collector and Match.
         # Actual Lean imports below determine readiness for every design.
-        order = """Memory Ports Slot Ingress Directory Atomic Fabric AXILive Transaction
-                   Progress Permission Data Selection Routing Replay
-                   ProbeBase Transfer Network Monitor HazardBits ProbeUnit
-                   Refill Composition Buffers Cache GrantOrder Snoop Private
-                   RVFI Transit CacheLink Load Grants Writeback ReplyBits
-                   ReplyRoute Collector Hazard Probe Flights CacheLive ReplyA
-                   ReplyManager TagBits LoadMiss Isolation ReplyOrder Live
-                   Wiring ProbeClock LoadLSU Match Coherence Reply Eviction
-                   TagLoad MemoryRTL Visibility BufferGraph Latest Tag
-                   BoomALU Global Xbar CoreLoad LoadGrant""".split()
+        order = """Memory Ports Slot Ingress Directory Fabric Transaction AXILive
+                   Progress Atomic Selection Data Permission Routing Transfer
+                   Network Monitor Replay ProbeBase Composition Buffers Refill
+                   ProbeUnit Cache Snoop HazardBits GrantOrder RVFI Private Load
+                   CacheLink Writeback Transit Probe Grants Collector ReplyRoute
+                   ReplyBits Hazard CacheLive Flights LoadMiss TagBits Wiring Live
+                   ReplyA Isolation ReplyManager LoadLSU ReplyOrder ProbeClock
+                   Match Coherence Eviction Reply TagLoad MemoryRTL Visibility
+                   BufferGraph Latest Tag BoomALU Global Xbar CoreLoad LoadGrant""".split()
         priority = {name + ".lean": i for i, name in enumerate(order)}
         overlap = linked is not None and BOOM_PROOFS <= expected
+
+        if overlap:
+            # Wake the scheduler immediately when the linker's high-water
+            # phase ends. Never require this event to finish the proof DAG.
+            linked.add_done_callback(events.put)
 
         def extracted(name, code):
             events.put((name, code))
@@ -839,8 +843,11 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
             # during elaboration, translation and import. Never block on the
             # linker. Even a single worker can finish the whole proof graph.
             limit = max(1, workers - 1) if cache_job is not None else workers
-            if overlap and not linked.is_set():
-                limit = min(limit, 5)
+            if overlap and not linked.done():
+                # Four proof workers fit alongside the 1.2 GB whole-system
+                # import. The earlier elaboration and extraction are smaller.
+                linking = platform is None and cache_job is None
+                limit = min(limit, 4 if linking else 6)
             for name in sorted(todo, key=lambda k: (priority.get(k, len(order)), k)):
                 if len(jobs) >= limit:
                     break
@@ -857,6 +864,8 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
             if not jobs and platform is None and cache_job is None:
                 raise ValueError(f"Unresolved Lean imports in {sorted(todo)}")
             event = events.get()
+            if event is linked:
+                continue
             if isinstance(event, tuple):
                 key, code = event
                 if key not in expected or key in proofs:
@@ -891,7 +900,7 @@ class _PendingProofs:
         self.inputs = inputs
         self.cache = Future()
         self.translated = Event()
-        self.linked = Event()
+        self.linked = Future()
         self.checked = pool.submit(_prove_fabric, inputs, lean, self.cache, self.translated,
                                    linked=self.linked, shared_only=shared_only)
         # Release the verifier even on a failure before translation starts.
@@ -955,7 +964,7 @@ def verify(out, core, count, lean, *, product=None, _pending=None):
                 check_rtl(out, "NativeSystem")
         finally:
             if _pending is not None:
-                _pending.linked.set()
+                _pending.linked.set_result(None)
         job.result()
         if _pending is not None:
             proofs = _pending.checked.result()

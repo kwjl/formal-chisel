@@ -49,6 +49,7 @@ def extract(
     indexed_arrays: bool = False,
     slice: bool = False,
     views=(),
+    root_instances=None,
     transitions=(),
     links=None,
     topology=None,
@@ -88,6 +89,8 @@ def extract(
         cmd.append("--indexed-arrays")
     if slice:
         cmd.append("--slice")
+    for unit, (parent, instance) in (root_instances or {}).items():
+        cmd.extend(["--root-instance", unit, parent, instance])
     for label, args, results, *parent in views:
         if parent and parent != [top]:
             cmd.extend(["--view-at", *parent])

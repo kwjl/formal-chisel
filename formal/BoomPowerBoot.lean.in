@@ -1,0 +1,58 @@
+import RTLReplay
+
+namespace BoomPowerBoot
+open RTLReplay
+set_option maxRecDepth 10000
+set_option maxHeartbeats 3000000
+
+-- SHA256 of each ordered SV input @DIGESTS@
+-- Ordered ports @PORTS@
+-- 25 synchronous reset edges. A Get fetches four AccessAckData beats
+-- containing csrr a0,mscratch / lui t0,0x2000 / sw a0,0(t0) / j .
+-- No input depends on the machine, its initial state or the outputs.
+def drive (cycle : Nat) : Array Nat :=
+  let d := decide (30 ≤ cycle ∧ cycle < 34)
+  let beat := if cycle == 30 then 0x0000006f00a2a023020002b734002573
+              else if d then 0x0000006f0000006f0000006f0000006f else 0
+  #[(!d).toNat, 0,0,0,0,0,0,0,0,0, 1, 0,beat,0,d.toNat,0,0,
+    if d then 6 else 0, if d then 8 else 0, d.toNat, 1, 0,0,0,0,0,0,
+    0x80000000, (decide (cycle < 25)).toNat]
+
+def stream := (Array.range 95).map drive
+def inputWidths : Array Nat := @INPUTS@
+def outputWidths : Array Nat := @OUTPUTS@
+
+-- A complete simulation either reaches the checked handshakes and
+-- returns the actual four selected bytes or fails with none.
+def store (program : Option Program) (mscratch initial : Nat) : Option Nat := do
+  let p ← program
+  guard (p.state[mscratch]? == some 64)
+  let q := (Array.replicate p.state.size 0).set! mscratch initial
+  let t ← simulate p q stream
+  guard (t.size == 95)
+  for c in [25:95] do
+    let pins := t[c]!
+    if c == 29 then
+      guard (pins[8]! == 1 && stream[c]![0]! == 1 && pins[1]! == 0 &&
+             pins[4]! == 4 && pins[7]! == 8 && pins[6]! == 6 &&
+             pins[0]! == 0x80000000 && pins[3]! == 0xffff)
+    else if c == 94 then
+      guard (pins[8]! == 1 && stream[c]![0]! == 1 && pins[1]! == 0 &&
+             pins[4]! == 0 && pins[6]! == 2 && pins[0]! == 0x02000000 && pins[3]! == 15)
+    else
+      guard (pins[8]! == 0)
+    if stream[c]![19]! == 1 then guard (pins[18]! == 1)
+  return t[94]![2]! % (2^32)
+
+def hw := decode inputWidths outputWidths (include_str "hw.widths") (include_str "hw.ops")
+def firrtl := decode inputWidths outputWidths (include_str "firrtl.widths") (include_str "firrtl.ops")
+def hwStore := store hw @HW_INDEX@
+def firrtlStore := store firrtl @FIRRTL_INDEX@
+
+theorem accepted : hwStore 73 = some 73 ∧ firrtlStore 0 = some 0 ∧
+    hwStore 0 = some 0 ∧ firrtlStore 73 = some 73 := by native_decide
+
+theorem independentStoresDiffer : hwStore 73 ≠ firrtlStore 0 := by
+  rw [accepted.1, accepted.2.1]
+  decide
+end BoomPowerBoot

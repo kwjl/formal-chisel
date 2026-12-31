@@ -357,6 +357,12 @@ and `BoomFullTrace.json` in the paired product. `--backend hw-only`
 keeps the 67 checks and skips paired qualification.
 No path requires a textual FIRRTL round trip.
 
+The paired BOOM proof also [checks the limit of reset](../direct/NATIVE_HW.md#independent-power-up-states).
+Reset empties the queues, yet leaves inactive data bits and some CSR
+contents dependent on power-up state. Use `make verify-boom-power` to
+replay the accepted-store counterexample on both exports. Keep the
+paired proof and this boot regression separate from cold timing.
+
 Identical eligible definitions can
 share work **within one product**. The compiled generator does not store
 the resulting hardware. The fast backend uses the stock width solver on
@@ -1078,34 +1084,43 @@ The [eight-worker report](../../benchmarks/boom64-hw-full-8.json)
 contains three alternating cold pairs and a reuse measurement after
 each pair. Every cold sample starts with fresh source preparation
 and generator compilation. Scala rebuilds macros, classes and its driver.
-Compiler installation, paired FIRRTL qualification, simulations and
-Sail are outside the timer. The OS file cache stays warm. Neither path
+Compiler installation, paired FIRRTL qualification, power-up replay,
+simulation and Sail are outside the timer. The OS file cache stays warm. Neither path
 reuses a circuit, RTL or proof object. The reuse runs start from the
 compiled JVM-free generator. Hardware and proof digests agreed across
 all nine products. The native archive matched across cold compilations.
 
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 11.002 | 37.367 | 10.702 | 3.40× |
-| CPU seconds | 65.954 | 169.613 | 66.172 | 2.57× |
-| Mean busy cores | 5.995 | 4.539 | 6.129 | — |
-| Peak RSS in GiB | 2.337 | 3.052 | 2.338 | 1.31× |
+| Wall seconds | 11.249 | 36.912 | 10.797 | 3.28× |
+| CPU seconds | 69.602 | 167.669 | 66.156 | 2.41× |
+| Mean busy cores | 6.121 | 4.519 | 6.246 | — |
+| Peak RSS in GiB | 2.205 | 3.750 | 2.202 | 1.70× |
 
 CPU includes waited descendants. RSS sums simultaneous process samples
 every 20 ms. Shared mappings can count multiple times and short peaks
 can be missed. The host has 14 logical CPUs.
 
-On the native path, preparation took a median 0.061 s, compilation
-0.167 s and elaboration through publication
-10.694 s. The last phase dominates. Timings for individual
-phases are separate medians.
+Native source preparation took a median 0.057 s and generator compilation
+0.176 s. Elaboration through publication took 10.956 s, including the
+linked import and proof checks. Each phase has its own median.
 
-With eight workers, revision `abfa808` measured 11.442 seconds overall,
-66.765 CPU seconds and 2.389 GiB peak RSS. On the updated tile, native
-wall time fell 3.8%, CPU fell 1.2% and sampled peak RSS
-fell 2.2%. The runs include changes to generated RTL and
-host load. The [six-worker archive](../../benchmarks/boom64-hw-full.json)
-also predates the issue-slot fix.
+Revision `ec8d814` measured 11.002 seconds overall, 65.954 CPU seconds
+and 2.337 GiB peak RSS with eight workers. Native wall time
+rose 2.2%, CPU rose 5.5% and sampled peak RSS fell 5.7%. The archive,
+hardware and verified product hashes match that revision. Host load
+and sampling vary across runs. The [six-worker archive](../../benchmarks/boom64-hw-full.json)
+predates the issue-slot fix.
+
+To check whether the regression repeated, a [separate native comparison](../../benchmarks/boom64-hw-native-pairs.json)
+alternated the two revisions on this host. Three cold builds of each
+used `bench_system.sample` in native mode, eight workers and one thread
+per Lean process. Each revision used its own `fc` and CIRCT translator.
+Every archive and verified product digest matched. The medians moved
+from 11.150 to 10.967 seconds wall, 66.928 to 66.318 CPU seconds and
+2.350 to 2.212 GiB peak RSS. Wall and CPU ranges overlap. All three new
+memory peaks were below all three old ones. The Scala ratios above
+use only the matched Scala comparison.
 
 The [Lean driver](build.py) supplies the public import paths for
 `Init` and `Std` from the installed Lean 4.29 toolchain via `--setup`.
@@ -1115,14 +1130,27 @@ Lean resolves generated dependencies in the fresh product directory
 and checks every generated source. Custom toolchains keep their own
 lookup behavior.
 
-All three goals remain open. The Scala medians put the targets at
-0.374 seconds wall, 16.961 seconds CPU and 0.305 GiB peak RSS.
-Even perfect use of 14 logical CPUs at this wall target allows only
-5.23 CPU seconds. The linked import and Lean checks exceed that budget.
+The platform proof now uses the same import setup as the other 66
+modules. The [scheduler](native_system.py) gives priority to checks
+that other proofs depend on. For the overlapping BOOM build, it admits
+up to six checks during extraction and four as the memory-intensive
+whole-system import starts. Running jobs finish normally. A completion
+callback immediately releases the remaining capacity, up to the chosen
+worker limit. The scheduler still allows progress with one worker.
 
-The [buffer and cache proofs](fabric_proof.py) now share one import
+All three goals remain open. The Scala medians put the targets at
+0.369 seconds wall, 16.767 CPU seconds and 0.375 GiB peak RSS.
+At this wall target, even perfect use of 14 logical CPUs allows only
+5.17 CPU seconds. Tile construction and export alone took
+1.207, 1.263 and 1.272 seconds in the native cold runs. These are
+the sums of `mlir_ms` and `passes_ms` in the [direct compiler](../direct/main.cpp)
+reports for `BoomTile`, converted to seconds. They overlap other work.
+The compiler alone exceeds the wall budget. Improving only the proof
+scheduler cannot close this gap.
+
+The [buffer and cache proofs](fabric_proof.py) share one import
 of `BoomNonBlockingDCache`. The independent frontend and bus views can
-run concurrently. In [three alternating pairs](../../benchmarks/boom64-hw-dcache.json)
+run concurrently. In [an earlier comparison](../../benchmarks/boom64-hw-dcache.json)
 on this same tile, regenerating the 47 cache sources took median times
 of 2.084 s with the separate imports from `abfa808` and 1.941 s with
 the shared import. CPU went from 6.067 to 5.332 seconds and peak RSS
@@ -1130,7 +1158,22 @@ from 905 to 748 MiB. Each fresh process regenerated all 67 sources
 and compared them byte for byte with the verified product after timing.
 This measures extraction alone. Use `python3 cold/chipyard/bench_closure.py
 --worker closure` on the same product with the two versions of
-`buffers_proof.py` and `fabric_proof.py` to repeat the comparison.
+`buffers_proof.py` and `fabric_proof.py` to repeat that comparison.
+
+The [instance selection measurement](../../benchmarks/boom64-hw-instance.json)
+compares revision `ec8d814` with the new `--root-instance` option.
+The DCache and MSHR each share their import with an observation wrapper.
+The proof still takes arbitrary inputs at the original module ports.
+Across three alternating pairs, median process CPU fell from 5.324 to
+4.673 seconds (12.2%) and peak RSS from 757 to 660 MiB (12.8%).
+Median wall time increased from 1.938 to 1.945 seconds (0.3%).
+The timer covers extraction of the 47 cache sources. All 67 generated
+proof sources matched the verified product byte for byte on each run.
+To reproduce this measurement, run `make direct-tools` and
+`python3 cold/chipyard/bench_closure.py --worker closure` at both
+revisions against the same verified product. Alternate which version
+goes first. Each measurement starts a fresh Python process with the
+matching in-process translator.
 
 The private proof translator now [selects the required modules](../direct/README.md)
 from the freshly generated tile before repeated Slang imports. All
@@ -1149,7 +1192,7 @@ excludes Lean compilation and linked import. Reproduce it after
 `make verify-native-private` with `python3 cold/chipyard/bench_closure.py`.
 
 The [earlier fast FIRRTL measurement](#verified-generation-and-archive-reuse)
-was quicker at 11.980 seconds native. Different worker settings,
+took 11.980 seconds native. Different worker settings,
 observation wires, retained RTL and changed proof terms prevent isolating
 a backend cost from these separate runs. The 26-module measurements
 below use a smaller verification scope.
@@ -1370,10 +1413,10 @@ generator compilation and publication.
 `FC_LEAN_JOBS` caps the number of fabric and cache modules checked
 concurrently. Valid values are 1 through 9. The default is the smaller
 of nine and the host CPU count. The platform check can run in parallel.
-For full BOOM verification, at most five fabric and cache workers run
-until the linked system import finishes, so the importer and Lean use
-less memory together. The scheduler then restores the configured limit
-and continues to prioritize ready proofs on long dependency paths.
+For full BOOM verification, the [stage limits](#native-hw-full-verification)
+reduce worker admissions during cache extraction and linked system import.
+The scheduler then restores the configured limit and continues to
+prioritize ready proofs on long dependency paths.
 Lowering the limit leaves all Lean sources and dependency checks in place.
 For a memory-constrained machine, run the same limit for both frontends.
 

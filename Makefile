@@ -99,8 +99,14 @@ verify-native-hw: hybrid-tools
 	python3 tests/test_rob_trace.py
 	python3 tests/test_boom_ops.py
 	python3 tests/test_boom_whens.py
+	python3 tests/test_instance_view.py
 	python3 tests/native_hw.py --proofs build/native-hw
 	python3 tests/native_boom_ram.py --proofs build/native-hw
+
+.PHONY: verify-boom-power
+verify-boom-power: hybrid-tools
+	python3 tests/test_replay.py
+	python3 tests/boom_power_boot.py
 
 .PHONY: verify-core-skills
 verify-core-skills: verify-generators

@@ -121,6 +121,11 @@ def lean(out, filename, code, *, module=False, export=True):
     modern = (module or filename == "Platform.lean") and module_mode()
     binary = ROOT / (".tools/sail/lean/bin/lean" if modern else ".tools/lean/bin/lean")
     if modern:
+        # Platform is a terminal proof, checked concurrently with the
+        # cache imports. Give it the same bounded elaborator and SDK
+        # imports as the other modules without publishing a .olean.
+        if not module:
+            module, export = True, False
         code = module_source(code)
         if not (os.getenv("LEAN") or binary.is_file()):
             raise FileNotFoundError("FC_LEAN_MODULES=1 requires Lean 4.29 from cold/sail/setup.sh --lean")
