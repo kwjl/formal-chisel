@@ -1039,9 +1039,9 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
   // does not consume the operating system's command-line argument limit.
   StringRef contract;
   llvm::SourceMgr sources;
-  bool projected = false;
+  bool projected = false, hasLoops = false;
   if (opt.moduleClosure)
-    if (auto subset = moduleClosure(buffer->getBuffer(), opt)) {
+    if (auto subset = moduleClosure(buffer->getBuffer(), opt, hasLoops)) {
       buffer = std::move(subset);
       projected = true;
     }
@@ -1111,7 +1111,7 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
     LlhdToCorePipelineOptions llhd;
     llhd.detectMemories = !opt.arrayRegisters;
     if (opt.slice)
-      lowerSlices(pm, llhd.detectMemories);
+      lowerSlices(pm, llhd.detectMemories, projected && !hasLoops);
     else
       populateLlhdToCorePipeline(pm, llhd);
     if (failed(pm.run(*mod)))

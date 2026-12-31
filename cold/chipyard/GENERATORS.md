@@ -357,11 +357,43 @@ and `BoomFullTrace.json` in the paired product. `--backend hw-only`
 keeps the 67 checks and skips paired qualification.
 No path requires a textual FIRRTL round trip.
 
-The paired BOOM proof also [checks the limit of reset](../direct/NATIVE_HW.md#independent-power-up-states).
-Reset empties the queues, yet leaves inactive data bits and some CSR
-contents dependent on power-up state. Use `make verify-boom-power` to
-replay the accepted-store counterexample on both exports. Keep the
-paired proof and this boot regression separate from cold timing.
+#### Deterministic BOOM reset
+
+The [ordinary product](../direct/NATIVE_HW.md#default-product-counterexamples)
+leaves some FIFO contents and scratch CSRs dependent on power-up state.
+For independent power-up use `system.reset: deterministic` on the
+homogeneous 64-hart Large BOOM v4 product with `--backend hw-only`.
+The default policy is selected by omitting the key. Compile once and
+select either policy at elaboration.
+
+```sh
+export FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1
+make verify-native-reset
+target/release/fc elaborate build/generators/boom64-reset.fcgen --backend hw-only \
+  --spec examples/products/boom64.yaml --out build/products/boom64-ordinary
+```
+
+The first command after the environment setup builds the generator and
+[reset-enabled spec](../../examples/products/boom64-reset.yaml).
+It writes `build/products/boom64-hw-reset/`. Inspect `backend.json` for
+the original and linked tile digests. The driver applies the reset pass
+to the reviewed split exports and independently repeats it from the
+original ordered bytes in memory. It checks equality with the linked
+tile. The private Lean checks use the original tile for the ordinary
+logic. Wrapper wiring and linked CIRCT import use the actual transformed
+product. Reapplying the pass checks the connection between these inputs.
+It does not formally prove the transformation preserves the original
+active behavior.
+
+On a synchronous reset, every raw output is clamped to zero and
+all writable state clears. An extra recovery edge runs the existing
+reset assignments. Parallel memory clearing can preclude physical
+SRAM inference. Review the [proof, boot protocol and hardware costs](../direct/NATIVE_HW.md#deterministic-reset-and-independent-traces)
+before selecting this policy. Run `make verify-boom-power` for universal
+raw reset and the software-visible store regressions. Run
+`make verify-boom-reset-trace` for equivalence over all finite traces
+from independent power-up. Both use identically reset-enabled reference
+RTL. These separate qualifications are outside the 67 product checks.
 
 Identical eligible definitions can
 share work **within one product**. The compiled generator does not store
@@ -1069,6 +1101,54 @@ peak summed RSS by 2.5%. Median wall time changed by less than 0.1 s.
 Two observations per setting and varying host load limit this estimate.
 An additional cold build using the environment setting directly through
 the public CLI reproduced the same digests and proof list.
+
+### Deterministic reset cold builds
+
+```sh
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
+```
+
+The [reset report](../../benchmarks/boom64-hw-reset.json) covers three
+alternating pairs of fresh 64-hart Large BOOM v4 builds and three
+separate archive reuses. The [source lock](../sources.lock) pins BOOM
+to `cf8e6d7ac36bd252ccc2a41767588634228da73b`. The two frontends
+produce identical hardware, reset audits and 67 Lean proof sources
+on the shared HW/Comb/Seq backend. Both apply and recheck the same
+reset policy. The [separate tile proofs](../direct/NATIVE_HW.md#deterministic-reset-and-independent-traces)
+compare native HW to FIRRTL. They are outside this frontend benchmark.
+
+| Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
+| --- | ---: | ---: | ---: | ---: |
+| Wall seconds | 10.965 | 37.152 | 10.670 | 3.39× |
+| CPU seconds | 65.117 | 165.984 | 64.985 | 2.55× |
+| Mean busy cores | 5.953 | 4.468 | 6.090 | — |
+| Peak RSS in GiB | 2.309 | 3.868 | 2.283 | 1.68× |
+
+Cold includes source preparation, fresh generator compilation, elaboration,
+lowering, linked import, the standard 67 Lean checks and publication.
+Scala recompiles its macros, classes and driver. The native path blocks
+JVM launchers and `firtool`. Installed compilers and warm OS file caches
+are shared. CPU includes waited descendants. The 14-core host samples
+summed process-group RSS every 20 ms. Shared pages can be counted more
+than once and short peaks missed.
+
+The goals would require at most 0.372 s wall, 16.598 CPU seconds and
+0.387 GiB peak RSS. All three remain open. Median phase times were
+0.055 s for native source preparation, 0.166 s for generator compilation and
+10.644 s for the rest. Reusing an archive leaves most of the work.
+Against the earlier ordinary product below, native wall time fell
+2.5% and CPU fell 6.4%. Peak RSS **increased 4.7%**. The reset
+policy changes the RTL, so this comparison cannot isolate any one optimization.
+
+The Lean driver limits import hints to the common SDK dependency tree
+and leaves other lookups to Lean. The CIRCT slice pipeline combines
+redundant canonicalization and common subexpression elimination for
+loop-free selected modules. A [separate extraction test](../../benchmarks/boom64-hw-slices.json)
+on the ordinary tile reduced median wall time from 1.810 to 1.655 s,
+CPU from 4.479 to 4.190 s, and peak RSS from 678 to 663 MiB.
+All 67 generated sources matched. The extraction test excludes Lean
+compilation and linked import. Its wall time alone exceeds the overall
+100× budget.
 
 ### Native HW full verification
 

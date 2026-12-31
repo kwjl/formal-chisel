@@ -4,7 +4,7 @@
 #pragma once
 
 static std::unique_ptr<llvm::MemoryBuffer>
-moduleClosure(StringRef text, const Options &opt) {
+moduleClosure(StringRef text, const Options &opt, bool &hasLoops) {
   // Recognize the generator's flat module records. Anything carrying
   // compilation-unit state or non-local effects needs the original unit.
   struct Record {
@@ -133,7 +133,13 @@ moduleClosure(StringRef text, const Options &opt) {
       auto start = p++;
       while (p != source.end() && ident(*p))
         ++p;
-      retain(StringRef(start, p - start));
+      StringRef token(start, p - start);
+      // A loop may need canonicalization to expose its bounds. Even a
+      // mention in a comment conservatively retains the full schedule.
+      if (token == "for" || token == "foreach" || token == "while" ||
+          token == "do" || token == "repeat" || token == "forever")
+        hasLoops = true;
+      retain(token);
     }
   }
   auto out = llvm::WritableMemoryBuffer::getNewUninitMemBuffer(size);

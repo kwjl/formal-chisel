@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cold/chipyard"))
 from bench_revision import compare
 from bench_system import (
     BOOM_PROOFS,
+    BoomReset,
     CACHE_PROOFS,
     FABRIC_PROOFS,
     backend_report,
@@ -90,6 +91,20 @@ class SystemDigestTest(unittest.TestCase):
 
             save()
             self.assertEqual(backend_report(root), audit)
+            with self.assertRaisesRegex(RuntimeError, "deterministic reset"):
+                backend_report(root, deterministic=True)
+            with patch.object(BoomReset, "LINKED", hashlib.sha256(b"BoomTile.sv").hexdigest()):
+                audit["reset"] = BoomReset.expected()
+                save()
+                self.assertEqual(backend_report(root, deterministic=True), audit)
+                with self.assertRaisesRegex(RuntimeError, "Unexpected reset"):
+                    backend_report(root)
+                for field in ("linked_sha256", "source_sha256", "reapplied"):
+                    audit["reset"] = BoomReset.expected() | {field: False}
+                    save()
+                    with self.assertRaisesRegex(RuntimeError, "deterministic reset"):
+                        backend_report(root, deterministic=True)
+                del audit["reset"]
             stages["boom"]["reference"] = "release"
             save()
             with self.assertRaisesRegex(RuntimeError, "full-proof audit"):

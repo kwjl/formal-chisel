@@ -71,8 +71,8 @@ end {name}
     return modules
 
 
-def _check(modules, out, lean):
-    def verify(m):
+def _check(modules, out, lean, *, followup=None):
+    def check_bank(m):
         name, fields, _, code = m
         lean(out, name + ".lean", code, module=True)
         # The consumer imports only the public proofs and noncomputable
@@ -82,6 +82,13 @@ def _check(modules, out, lean):
         for suffix in (".olean.private", ".olean.server", ".ir"):
             (out / (name + suffix)).unlink(missing_ok=True)
         print(f"PASS {name} updates for {len(fields)} upstream reads", flush=True)
+
+    def verify(m):
+        check_bank(m)
+        # Reset convergence imports only this bank. Start it immediately
+        # so a wide memory lemma need not wait for unrelated SAT jobs.
+        if followup:
+            check_bank(followup(m))
 
     # The largest cones can exceed 1 GiB per Lean process. The combined
     # theorem imports only freshly compiled banks, after all have passed.
@@ -209,6 +216,12 @@ def _composition(native, ref, mapping, layout, support, modules, deep, last, dig
     second, ty = _coordinates(sources, widths, "q.2")
     third, far = _coordinates(outer, widths, "z.1")
     closed = shards is not None
+    deterministic = previous.get("deterministic", False)
+    if deterministic:
+        import boom_reset_trace as reset
+        if not closed or previous["removed"]:
+            raise ValueError("independent reset requires a closed trace")
+        pin = list(map(tuple, native.signature["inputs"])).index(("reset", 1))
     fourth, extra = _coordinates(final_layout, widths, "d", balanced=closed)
     if not fourth.keys() >= _sources(layout + sources + outer):
         raise ValueError("incomplete depth-four feedback")
@@ -292,7 +305,8 @@ def joinBanks {{α β : Type}} (a : Compared α) (b : Compared β) : Compared (�
         pieces, bundle, size = [], [], 0
         def flush():
             name = f"BoomWiring{len(pieces)}"
-            deps = "".join(f"import {k}\n" for k, _ in bundle)
+            prefix = "Clear" if deterministic else ""
+            deps = "".join(f"import {prefix}{k}\n" for k, _ in bundle)
             defs = "\n".join(t for _, t in bundle)
             shards[name] = f"""import BoomWiring
 {deps}
@@ -314,12 +328,18 @@ end {ns}
             used = set(re.findall(r"\b[quzd]\b", args_text))
             params = " ".join(f"({'' if k in used else '_'}{k} : {t})" for k, t in header_vars)
             bits = sum(widths[n] for n in last[j][1])
-            bundle.append((name, f"noncomputable def wire{j} {params} : Compared (BitVec {bits}) :=\n"
-                                 f"  checked ({name}.equal{args_text})\n"))
+            definition = (f"noncomputable def wire{j} {params} : Compared (BitVec {bits}) :=\n"
+                          f"  checked ({name}.equal{args_text})\n")
+            if deterministic:
+                definition += reset.wire(j, name, args_text, header_vars, pin)
+            bundle.append((name, definition))
             size += len(args_text)
         if bundle:
             flush()
-        required = ["BoomWiring", *pieces, *(n for n, _ in producers + final)]
+        required = ["BoomWiring", *pieces]
+        if deterministic:
+            required.append("ClearBoomOutputs")
+        required.extend(("Clear" if deterministic else "") + n for n, _ in producers + final)
         code = ["".join(f"import {n}\n" for n in required) + f"""
 {header}
 -- Open state reads per edge []
@@ -353,6 +373,9 @@ noncomputable def {label}Ref {binders(False)} := ({label}Pair {call}).ref
 theorem {label}Eq {binders(False)} : {label}HW {call} = {label}Ref {call} :=
   ({label}Pair {call}).agrees
 """)
+        if deterministic:
+            code.append(reset.layer(i, label, terms, result, binders(False), call, pin,
+                                    ref.signature["outputs"], layout))
     code.append((_ROOT / "formal/BoomReadTrace.lean.in").read_text())
     code.append(_retired(previous, native.signature))
     if closed and not previous["removed"]:
@@ -360,6 +383,8 @@ theorem {label}Eq {binders(False)} : {label}HW {call} = {label}Ref {call} :=
         code.append(f"def resetPin (u : Valuation) : BitVec 1 := u 1 {pin}\n")
     if closed:
         code.append((_ROOT / "formal/BoomFullTrace.lean.in").read_text())
+        if deterministic:
+            code.append((_ROOT / "formal/BoomIndependent.lean.in").read_text())
         if "revision" in previous:
             # Only the pinned full tile has the 58-pin reset ABI. Bind
             # the proof to these very same bank applications, so Lean
@@ -427,9 +452,11 @@ def check_deep_interface(native, fields, prior):
         raise ValueError("depth-four read set or widths changed from abfa808")
 
 
-def prove(native, ref, mapping, layout, support, digests, out, lean, *, complete=False):
+def prove(native, ref, mapping, layout, support, digests, out, lean, *, complete=False,
+          deterministic=False):
     fields = _sources(layout)
-    previous = _audit(native, ref, fields)
+    previous = ({"deterministic": True, "removed": []} if deterministic else
+                _audit(native, ref, fields))
     modules = _prepare(native, ref, mapping, fields, digests)
     next_fields = _sources(layout + [(fields, pins) for _, fields, pins, _ in modules])
     deep = boom_frontier._prepare(native, ref, mapping, next_fields, digests)
@@ -444,6 +471,19 @@ def prove(native, ref, mapping, layout, support, digests, out, lean, *, complete
         level4.update(additional)
         check_deep_interface(native, level4, historical)
     last = boom_deep._prepare(native, ref, mapping, level4, digests)
+    if deterministic:
+        import boom_complete
+        import boom_reset_trace as reset
+        # The independent-state proof has a different fixed point than the
+        # historical open-frontier regression. Check the exact new closure.
+        tail, shards, full, audit = boom_complete.assemble(
+            native, ref, mapping, layout, support, modules, deep, last, digests, previous)
+        banks = modules + deep + last + tail
+        reset.check_outputs(out, lean, layout, support, ref.signature["outputs"])
+        _check(banks, out, lean, followup=reset.check_bank)
+        audit.update(reset="independentPowerUp", reset_banks=len(banks) + len(layout))
+        boom_complete.check_wiring(out, lean, shards, full, audit)
+        return
     code, frontier = _composition(native, ref, mapping, layout, support, modules, deep, last,
                                   digests, previous)
     first = {n for bank, _ in layout for n in bank}

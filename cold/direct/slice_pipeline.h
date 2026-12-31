@@ -8,7 +8,8 @@
 // CSE immediately after control-flow removal can dominate a large LSU.
 // Canonicalize the newly expanded branches first, then deduplicate once
 // the drive and register passes have reduced them. Retain the final CSE.
-static void lowerSlices(mlir::PassManager &pm, bool detectMemories) {
+static void lowerSlices(mlir::PassManager &pm, bool detectMemories,
+                        bool loopFreeClosure) {
   using namespace circt;
   auto cleanup = [](mlir::OpPassManager &nest) {
     nest.addPass(mlir::createCSEPass());
@@ -24,9 +25,14 @@ static void lowerSlices(mlir::PassManager &pm, bool detectMemories) {
   m.addPass(llhd::createHoistNetsPass());
   m.addPass(llhd::createDeseqPass());
   m.addPass(llhd::createLowerProcessesPass());
-  cleanup(m);
+  // For loop-free, module-selected RTL, defer both cleanups around
+  // unrolling to the canonicalizer after control-flow removal. Keep
+  // unrolling itself so all inputs still use the same LLHD transforms.
+  if (!loopFreeClosure)
+    cleanup(m);
   m.addPass(llhd::createUnrollLoopsPass());
-  cleanup(m);
+  if (!loopFreeClosure)
+    cleanup(m);
   m.addPass(llhd::createRemoveControlFlowPass());
   m.addPass(mlir::createCanonicalizerPass());
   m.addPass(circt::createMapArithToCombPass(true));
@@ -35,7 +41,9 @@ static void lowerSlices(mlir::PassManager &pm, bool detectMemories) {
   cleanup(m);
   if (detectMemories) {
     m.addPass(seq::createRegOfVecToMem());
-    cleanup(m);
+    // Clock inference is followed by a final CSE and canonicalization.
+    if (!loopFreeClosure)
+      cleanup(m);
   }
   pm.addPass(seq::createInferClockPorts());
   cleanup(pm.nestAny());

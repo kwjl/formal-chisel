@@ -298,6 +298,12 @@ class Backend:
             raise ValueError(f"FC_BACKEND must be one of {', '.join(BACKENDS)}")
         self.out = out
         self.stages = {}
+        self.reset = None
+
+    def select_reset(self, policy):
+        if policy != "deterministic" or self.profile != "hw-only":
+            raise ValueError("system.reset requires deterministic with the hw-only backend")
+        self.reset = system.BoomReset()
 
     def lower(self, role, top, events, directory, *flags):
         def run(destination, profile):
@@ -353,6 +359,8 @@ class Backend:
 
     def record(self):
         audit = {"requested": self.profile, "stages": self.stages}
+        if self.reset is not None:
+            audit["reset"] = self.reset.audit()
         if self.profile == "hw-synth":
             if set(self.stages) != {"boom", "NativePlatform"} or not self.stages["boom"].get("synthesis_only"):
                 raise ValueError("Incomplete native synthesis build")
@@ -364,8 +372,10 @@ class Backend:
 class Product:
     def __init__(self, spec, assets, out, *, backend=None):
         self.backend = backend or Backend(out)
-        fields(spec, ("name", "config", "cores", "cache", "memory", "interconnect",
+        fields(spec, ("name", "config", "cores", "cache", "memory", "interconnect", "reset",
                       "peripheral", "adapterParameters", "axiDepths"), "system")
+        if "reset" in spec:
+            self.backend.select_reset(spec["reset"])
         adapters = cpu.available(assets)
         masters = {k for k, d in adapters.items() if cpu.protocol(d) in cpu.AXI}
         depths = fields(spec.get("axiDepths", {}), masters, "axiDepths")

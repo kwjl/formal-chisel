@@ -22,7 +22,7 @@ def _translate(folder: Path, top: str, name: str, *, layout=False):
     flags = ["--state-layout"] if layout else []
     result = subprocess.run(
         [TRANSLATOR, "--transition", "--signature", *flags, top, name, "-"],
-        input=rtl, capture_output=True, timeout=60, check=False,
+        input=rtl, capture_output=True, timeout=180 if layout else 60, check=False,
     )
     if result.returncode:
         raise ValueError(f"CIRCT cannot translate {top}: {result.stderr.decode(errors='replace')}")

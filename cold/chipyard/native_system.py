@@ -1,5 +1,6 @@
 """Integrated native Chisel systems. Never consumes Scala artifacts or generated RTL."""
 
+import hashlib
 import json
 import os
 import re
@@ -11,6 +12,7 @@ from pathlib import Path
 from queue import SimpleQueue
 from threading import Event
 
+import boom_reset
 import cpu_adapters as cpu
 from native_tree import write_tree
 from sources import ROOT, circt_verilog
@@ -84,6 +86,49 @@ def elaborate_tile(kind, count, work, out, upstream, scala_tile):
     return json.loads(report.read_text())["design"]["boundary"]
 
 
+class BoomReset:
+    """Bind normal-branch proofs to the two ordered RTL inputs of the reset check."""
+
+    SOURCE = boom_reset.ORIGINAL["hw"]
+    LINKED = boom_reset.DIGESTS["hw"]
+
+    def __init__(self):
+        self.files = {}
+        self.checked = False
+
+    def apply(self, work):
+        if self.files:
+            raise ValueError("duplicate deterministic BOOM reset input")
+        self.files = boom_reset.read_split(work)
+        if boom_reset.digest_split(self.files) != self.SOURCE:
+            raise ValueError("unexpected normal BOOM reset source")
+        boom_reset.apply_reset(work, self.files)
+
+    def normal(self):
+        return b"\n".join(self.files.values())
+
+    def validate(self, linked):
+        """Replay from the exact private proof input, independent of the export directory."""
+        self.checked = False
+        if not self.files or hashlib.sha256(linked).hexdigest() != self.LINKED:
+            raise ValueError("unexpected linked BOOM reset tile")
+        replay = boom_reset.transform_split(self.files)
+        if b"\n".join(replay.values()) != linked:
+            raise ValueError("reset transformation differs from linked BOOM tile")
+        self.checked = True
+
+    def audit(self):
+        if not self.checked:
+            raise ValueError("unchecked BOOM reset transformation")
+        return self.expected()
+
+    @classmethod
+    def expected(cls):
+        return {"mode": "deterministic", "source_sha256": cls.SOURCE,
+                "linked_sha256": cls.LINKED, "private_tile_proofs": "normal-branch",
+                "reapplied": True}
+
+
 def lower_tile(kind, work, out, profile, backend=None):
     events = work / "events.fcb"
     # Large BOOM's LSU and collapsing issue queues otherwise put thousands
@@ -92,6 +137,8 @@ def lower_tile(kind, work, out, profile, backend=None):
     flags = ["--separate-always"] if kind == "boom" and profile in ("fast", "auto", "hw", "hw-only", "hw-synth", "hw-icarus") else []
     if backend:
         backend.lower(kind, TILE_NAMES[kind], events, work, *flags)
+        if kind == "boom" and backend.reset is not None:
+            backend.reset.apply(work)
     else:
         subprocess.run([TOOLS / "direct", events, profile, *flags], cwd=work, check=True)
     with (out / f"{TILE_NAMES[kind]}.sv").open("wb") as rtl:
@@ -781,7 +828,8 @@ def lean_workers():
     return min(int(value), os.cpu_count() or 1)
 
 
-def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, shared_only=False):
+def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, shared_only=False,
+                  reset=None):
     from fabric_proof import cache_certificates, certificates
 
     # Keep the Lean workers bounded. Extraction runs independently so a
@@ -876,10 +924,21 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
                 for key, data in platform.result().items():
                     (folder / key).write_bytes(data)
                 platform = None
-                cache_job = translator.submit(cache_certificates, folder, extracted=extracted, shared_only=shared_only)
+                options = {}
+                if reset is not None:
+                    private = folder / "normal"
+                    private.mkdir()
+                    (private / "BoomTile.sv").write_bytes(reset.normal())
+                    options["private_tile"] = private
+                cache_job = translator.submit(cache_certificates, folder, extracted=extracted,
+                                              shared_only=shared_only, **options)
                 cache_job.add_done_callback(events.put)
             elif event is cache_job:
                 cache = cache_job.result()
+                if reset is not None:
+                    with (private / "BoomTile.sv").open("rb") as source:
+                        if hashlib.file_digest(source, "sha256").hexdigest() != reset.SOURCE:
+                            raise ValueError("private BOOM tile changed during extraction")
                 if cache.keys() != expected:
                     raise ValueError("Missing cache proof obligations")
                 if any(cache[k] != proofs[k] for k in cache.keys() & proofs.keys()):
@@ -896,13 +955,14 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
 
 
 class _PendingProofs:
-    def __init__(self, pool, inputs, lean, *, shared_only=False):
+    def __init__(self, pool, inputs, lean, *, shared_only=False, reset=None):
         self.inputs = inputs
+        self.reset = reset
         self.cache = Future()
         self.translated = Event()
         self.linked = Future()
         self.checked = pool.submit(_prove_fabric, inputs, lean, self.cache, self.translated,
-                                   linked=self.linked, shared_only=shared_only)
+                                   linked=self.linked, shared_only=shared_only, reset=reset)
         # Release the verifier even on a failure before translation starts.
         self.checked.add_done_callback(lambda _: self.translated.set())
 
@@ -912,6 +972,10 @@ def verified_build(out, core, count, sodor, lean, *, upstream=UPSTREAM, scala_ti
     if scala_backend and (not scala_tile or product):
         raise ValueError("Scala benchmark backend needs a Scala tile")
     backend = product.backend if product else scala_backend
+    reset = backend.reset if backend else None
+    if reset is not None and (backend.profile != "hw-only" or core != "boom" or count != 64
+                              or (product and (product.peripheral or product.adapters))):
+        raise ValueError("deterministic reset requires hw-only and 64 homogeneous Large BOOM harts")
     shared_only = backend is not None and backend.profile == "hw-synth"
     if shared_only and (core != "boom" or (product and (product.peripheral or product.adapters))):
         raise ValueError("hw-synth requires a homogeneous Large BOOM system")
@@ -921,7 +985,9 @@ def verified_build(out, core, count, sodor, lean, *, upstream=UPSTREAM, scala_ti
         if (product or core in TILE_NAMES or core == "mixed") and (assets / "NativeFabric.sv").is_file():
             inputs = _fabric_inputs(assets, _tiles(core, count, product), product.transactions if product else 8,
                                     product.adapters if product else {})
-            pending = _PendingProofs(pool, inputs, lean, shared_only=shared_only)
+            pending = _PendingProofs(pool, inputs, lean, shared_only=shared_only, reset=reset)
+        if reset is not None and pending is None:
+            raise ValueError("deterministic reset requires the nonblocking native fabric")
         if shared_only and pending is None:
             raise ValueError("hw-synth requires the nonblocking native fabric")
         try:
@@ -953,6 +1019,9 @@ def verify(out, core, count, lean, *, product=None, _pending=None):
                 _pending = _PendingProofs(pool, inputs, lean)
                 _pending.cache.set_result(cache_inputs)
         job = pool.submit(lean, out, "Platform.lean", proof)
+        replay = None
+        if _pending is not None and _pending.reset is not None:
+            replay = pool.submit(_pending.reset.validate, _pending.cache.result()["BoomTile.sv"])
         # Adapter certificates already import the complete linked design
         # to read the actual Moore module types before checking Lean.
         try:
@@ -966,6 +1035,8 @@ def verify(out, core, count, lean, *, product=None, _pending=None):
             if _pending is not None:
                 _pending.linked.set_result(None)
         job.result()
+        if replay:
+            replay.result()
         if _pending is not None:
             proofs = _pending.checked.result()
             if _linked_fabric(out) != _pending.inputs or _cache_inputs(out) != _pending.cache.result():

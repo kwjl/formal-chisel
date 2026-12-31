@@ -294,7 +294,8 @@ theorem trace_of_shared_reads (q : BankState) (xs : List Valuation) :
 """
 
 
-def prove_outputs(a, hw, b, firrtl, digests, out, lean, *, upstream=False, complete=False):
+def prove_outputs(a, hw, b, firrtl, digests, out, lean, *, upstream=False, complete=False,
+                  deterministic=False):
     """All outputs before and after one edge with arbitrary paired state."""
     mapping = plan(a, b)
     native, ref = Transition(a, hw, "hw"), Transition(b, firrtl, "firrtl")
@@ -314,12 +315,13 @@ set_option maxHeartbeats 8000000
 {after}
 end BoomOutputs
 """
-    upstream = upstream or complete
+    upstream = upstream or complete or deterministic
     lean(out, "BoomOutputs.lean", code, module=True, export=upstream)
     print(f"PASS {len(names)} BOOM outputs now and after one edge, {len(support)} dependencies", flush=True)
     if upstream:
         from boom_upstream import prove
-        prove(native, ref, mapping, layout, support, digests, out, lean, complete=complete)
+        prove(native, ref, mapping, layout, support, digests, out, lean, complete=complete,
+              deterministic=deterministic)
     return out / "BoomOutputs.lean"
 
 

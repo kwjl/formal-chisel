@@ -82,7 +82,11 @@ verify-generators: hybrid-tools
 	python3 tests/library_ir.py
 	python3 tests/generators.py
 
-.PHONY: verify-native-hw verify-native-private
+.PHONY: verify-native-hw verify-native-private verify-native-reset
+verify-native-reset: hybrid-tools
+	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --output build/generators/boom64-reset.fcgen
+	$(FC) elaborate build/generators/boom64-reset.fcgen --backend hw-only --spec examples/products/boom64-reset.yaml --out build/products/boom64-hw-reset
+
 verify-native-private: hybrid-tools
 	$(FC) compile-generator --top ChipyardSystem --sources .tools/upstream --output build/generators/boom64-full.fcgen
 	$(FC) elaborate build/generators/boom64-full.fcgen --backend hw-only --spec examples/products/boom64.yaml --out build/products/boom64-hw-only
@@ -102,6 +106,12 @@ verify-native-hw: hybrid-tools
 	python3 tests/test_instance_view.py
 	python3 tests/native_hw.py --proofs build/native-hw
 	python3 tests/native_boom_ram.py --proofs build/native-hw
+
+.PHONY: verify-boom-reset-trace
+verify-boom-reset-trace: hybrid-tools
+	python3 tests/test_boom_reset.py
+	FC_LEAN_MODULES=1 python3 tests/verify_boom_reset.py
+
 
 .PHONY: verify-boom-power
 verify-boom-power: hybrid-tools
@@ -201,7 +211,10 @@ boot-cpu-adapters: adapter-products
 boot-generators: hybrid-tools
 	python3 tests/generators.py --boot
 
-.PHONY: bench-hw-synthesis bench-hw-full
+.PHONY: bench-hw-synthesis bench-hw-full bench-hw-reset
+bench-hw-reset: hybrid-tools
+	FC_BACKEND=hw-only python3 cold/chipyard/bench_system.py --generator --deterministic-reset --runs 3 --out build/chipyard/bench-hw-reset.json
+
 bench-hw-full: hybrid-tools
 	FC_BACKEND=hw-only python3 cold/chipyard/bench_system.py --generator --runs 3 --out build/chipyard/bench-hw-full.json
 

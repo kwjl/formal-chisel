@@ -1,0 +1,30 @@
+-- Only the one-cycle recovery pulse is set. All other feedback words
+-- (including the projected RAMs and both scratch CSRs) are zero.
+def powerImage : State := ((updateImage, supplyImage), advanceImage, feedImage)
+
+theorem clearStep (q : State) (i : Drive) (h : resetPin i.1 = 1) :
+    native q i = (observeImage, powerImage) :=
+  pairEq (observeClear q.1.1 i.1 h)
+    (pairEq (pairEq (updateClear q.1 i.1 h)
+                     (supplyClear q.1 i.1 (q.2.1, i.2.1) h))
+            (pairEq (advanceClear q.1 i.1 (q.2.1, i.2.1) q.2.2 h)
+                    (feedClear q.1 i.1 (q.2.1, i.2.1) q.2.2 i.2.2 h)))
+
+theorem referenceClear (q : State) (i : Drive) (h : resetPin i.1 = 1) :
+    reference q i = (observeImage, powerImage) := by
+  rw [← transition]
+  exact clearStep q i h
+
+-- Independent power-up valuations and even independent inputs on the
+-- first edge. From that edge the entire output trace (including the
+-- first observation) and final feedback state agree at every length.
+theorem independent (q r : State) (i j : Drive) (hi : resetPin i.1 = 1)
+    (hj : resetPin j.1 = 1) (xs : List Stimulus) (x y : Nat → Valuation) :
+    simulate native q (i :: drives x xs) = simulate reference r (j :: drives y xs) := by
+  simp only [simulate, clearStep q i hi, referenceClear r j hj]
+  rw [closedTrace powerImage xs x y]
+
+theorem independentPowerUp (q r : State) (u p : Valuation) (h : resetPin u = 1)
+    (xs : List Stimulus) :
+    run native q ((u, p) :: xs) = run reference r ((u, p) :: xs) :=
+  independent q r (u, p, fun _ _ => 0) (u, p, fun _ _ => 0) h h xs (fun _ _ _ => 0) (fun _ _ _ => 0)

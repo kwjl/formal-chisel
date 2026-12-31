@@ -33,6 +33,7 @@ def main():
             shutil.copytree(ROOT / name, work / name)
         (work / "cold/chipyard").mkdir()
         for name in ("build.py", "licensing.py", "sources.py", "generator.py", "cpu_adapters.py", "native_tree.py", "native_system.py", "Fabric.scala",
+                     "boom_reset.py",
                      "comb_proof.py", "hw_equiv.py", "fabric_proof.py", "atomic_proof.py", "axi_proof.py",
                      "buffers_proof.py", "probe_proof.py", "wiring_proof.py",
                      "load_proof.py", "tag_proof.py",
@@ -224,6 +225,16 @@ def main():
                 {p.name for p in synthesis.glob("*.lean")} != FABRIC_PROOFS | cache_proofs(["boom"]) | {"Platform.lean"}):
             raise SystemExit("Unexpected detached native HW backend or proof set")
         print("PASS: detached native BOOM-64, shared and private checks")
+        reset = work / "detached/boom64-reset"
+        subprocess.run([driver, "elaborate", package, "--backend", "hw-only",
+                        "--spec", ROOT / "examples/products/boom64-reset.yaml",
+                        "--out", reset], cwd=work, env=env, check=True)
+        from native_system import BoomReset
+        report["reset"] = BoomReset.expected()
+        if (json.loads((reset / "backend.json").read_bytes()) != report or
+                {p.name for p in reset.glob("*.lean")} != {p.name for p in synthesis.glob("*.lean")}):
+            raise SystemExit("Unexpected detached reset backend or proof set")
+        print("PASS: deterministic reset from the same detached BOOM-64 generator")
         detached = work / "detached/boom64"
         # The detached package also carries the notices of its unused
         # adapter presets. Check both bundles against their own inputs.

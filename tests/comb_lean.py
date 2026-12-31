@@ -308,6 +308,23 @@ endmodule
     assert hw.extract(src, *ports, slice=True, views=peer, module_closure=True) == hw.extract(
         src, *ports, slice=True, views=peer)
 
+    # Compare the selected slice schedule with the full unit on both a
+    # reset/enable mux and a procedural loop whose bounds need lowering.
+    loop = """module Bits(input [7:0] a, output logic [7:0] b);
+  always_comb begin
+    for (int i = 0; i < 8; ++i) b[i] = a[7-i];
+  end
+endmodule
+"""
+    for unit, top, inputs, outputs in (
+        (EDGE, "Edge", {"sum": 8, "reset": 1, "en": 1, "d": 8}, {"sum.next": 8}),
+        (loop, "Bits", {"a": 8}, {"b": 8}),
+    ):
+        args = (REPLICAS + unit, top, inputs, outputs, "selectedHW")
+        assert hw.extract(*args, slice=True, module_closure=True) == hw.extract(*args, slice=True)
+    reject("undeclared slice input", EDGE, "Edge", {"sum": 8, "reset": 1, "d": 8},
+           {"sum.next": 8}, "lostEnable", slice=True, module_closure=True)
+
 
 def tests():
     shared_lowering()

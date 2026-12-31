@@ -52,6 +52,21 @@ def _bim_miter(native, ref, fields, body, pins):
         types = dict(zip(model.nodes, model.signature["let_widths"], strict=True))
         types.update((f"x{i}", w) for i, (_, _, w) in enumerate(pins))
         leaves = {}
+        # Clearing all lanes together makes CIRCT name intermediate masked
+        # writes. Move their whole dependency chain into Store, keeping
+        # one let per node so later lanes share the prior array version.
+        # Commands should never have to bit-blast those 2048-bit writes.
+        memory = {}
+        if "fcStart" in widths:
+            plain = []
+            for row in rows:
+                key, expr = row[6:].split(" := ", 1)
+                if any(x in arrays or x in memory for x in _WIRE.findall(expr)):
+                    memory[key] = expr
+                else:
+                    plain.append(row)
+            rows = plain
+        writes = {}
 
         def operand(expr, typ):
             return f"z{leaves.setdefault((expr, typ), len(leaves))}"
@@ -59,6 +74,10 @@ def _bim_miter(native, ref, fields, body, pins):
         def wire(m):
             key = m[0]
             if key in arrays:
+                return key
+            if key in memory:
+                if key not in writes:
+                    writes[key] = _WIRE.sub(wire, memory[key])
                 return key
             typ = "Bool" if not types[key] else f"BitVec {types[key]}"
             return operand(key, typ)
@@ -82,6 +101,7 @@ def _bim_miter(native, ref, fields, body, pins):
 
         store = split(fields, result)
         typ, cmd, lets = _pack(list(leaves.items()))
+        lets.extend(f"  let {key} := {expr}" for key, expr in writes.items())
         header = text[0].rsplit(" : ", 1)[0].replace(f"def {label} ", f"def {label}Cmd ")
         active = set(_WIRE.findall("\n".join(rows) + cmd))
         header = _WIRE.sub(lambda m: m[0] if m[0] in active else "_" + m[0], header)

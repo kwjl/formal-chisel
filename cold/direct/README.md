@@ -193,10 +193,12 @@ instruction types before evaluating any edge. Replay uses unsigned
 natural numbers with explicit width bounds and signed operations.
 
 Use the symbolic translation to prove statements for arbitrary inputs.
-The [BOOM boot check](NATIVE_HW.md#an-accepted-store-after-reset)
+The [BOOM boot check](NATIVE_HW.md#deterministic-reset-and-independent-traces)
 demonstrates how to bind the ordered interface and validate a concrete
 program with a second simulator. Run `make verify-boom-power` to
-reproduce it from source.
+reproduce it from source. This also runs the sound abstract interpreter
+over both replay graphs. Use `make verify-boom-reset-trace` for symbolic
+induction over the reset-enabled tile's closed feedback state.
 
 ### Indexed arrays and AXI refinement
 

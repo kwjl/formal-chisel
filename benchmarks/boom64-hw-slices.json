@@ -1,0 +1,116 @@
+{
+  "scope": "Regenerate 47 cache sources on the same pre-reset-fix tile, module selection enabled, fresh in-process CIRCT translator per run. Compare all 67 generated sources with the verified product after timing. Excludes Lean compilation and linked RTL import.",
+  "old_revision": "080d3d5",
+  "new": "Combine redundant CSE and canonicalization around loop unrolling and clock inference for loop-free module-selected slices.",
+  "tile_sha256": "81d0905bf543c441ffb0bcd1f654981061203744f64f91380d4c6287b338485d",
+  "medians": {
+    "old": {
+      "wall_seconds": 1.8100132499821484,
+      "cpu_seconds": 4.478964,
+      "peak_rss_bytes": 710901760
+    },
+    "new": {
+      "wall_seconds": 1.6548900410125498,
+      "cpu_seconds": 4.190129000000001,
+      "peak_rss_bytes": 695238656
+    }
+  },
+  "runs": [
+    {
+      "mode": "closure",
+      "wall_seconds": 1.830915416998323,
+      "cpu_seconds": 4.502732,
+      "peak_rss_bytes": 715636736,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "old"
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 1.643566416023532,
+      "cpu_seconds": 4.181794,
+      "peak_rss_bytes": 690241536,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "new"
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 1.6548900410125498,
+      "cpu_seconds": 4.190129000000001,
+      "peak_rss_bytes": 695238656,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "new"
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 1.7942146249988582,
+      "cpu_seconds": 4.441262999999999,
+      "peak_rss_bytes": 710901760,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "old"
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 1.8100132499821484,
+      "cpu_seconds": 4.478964,
+      "peak_rss_bytes": 708296704,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "old"
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 1.6826557920139749,
+      "cpu_seconds": 4.243893,
+      "peak_rss_bytes": 695517184,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "new"
+    }
+  ]
+}

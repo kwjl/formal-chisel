@@ -1,0 +1,59 @@
+import RTLReset
+
+namespace BoomResetReplay
+open RTLReplay RTLReset
+set_option maxRecDepth 10000
+
+-- SHA256 of each ordered synthesis input @DIGESTS@
+-- Ordered pin interface @PORTS@
+-- Power-up register indices @INDICES@
+def inputWidths : Array Nat := @INPUTS@
+def outputWidths : Array Nat := @OUTPUTS@
+def reset := @RESET@
+def hwStart := @HW_START@
+def firrtlStart := @FIRRTL_START@
+def hwScratch := @HW_SCRATCH@
+def firrtlScratch := @FIRRTL_SCRATCH@
+
+def hw := decode inputWidths outputWidths (include_str "hw.widths") (include_str "hw.ops")
+def firrtl := decode inputWidths outputWidths (include_str "firrtl.widths") (include_str "firrtl.ops")
+
+-- This computation inspects every instruction of both programs with
+-- independent unknown initial values. Neither a concrete test vector nor
+-- correspondence between the two sets of registers is required.
+theorem checked :
+    certify hw reset hwStart = true ∧ certify firrtl reset firrtlStart = true := by
+  native_decide
+
+theorem nativeReset :
+    ∃ p, hw = some p ∧ Converges p reset hwStart :=
+  certified checked.1
+
+theorem referenceReset :
+    ∃ p, firrtl = some p ∧ Converges p reset firrtlStart :=
+  certified checked.2
+
+-- Within each raw program, every finite trace and the entire final raw
+-- state are independent of power-up contents after a shared input suffix.
+-- Equality across the two different programs uses the symbolic transition.
+theorem bothErasePowerUp :
+    ∃ p q, hw = some p ∧ firrtl = some q ∧ ErasesPowerUp p reset ∧ ErasesPowerUp q reset := by
+  obtain ⟨p, ep, hp⟩ := nativeReset
+  obtain ⟨q, eq, hq⟩ := referenceReset
+  exact ⟨p, q, ep, eq, hp.erases, hq.erases⟩
+
+theorem dimensions :
+    shape hw 58 @HW_REGS@ hwScratch = true ∧
+    shape firrtl 58 @FIRRTL_REGS@ firrtlScratch = true := by
+  native_decide
+
+-- Independent quantifiers allow entirely different initial contents and
+-- different values of all non-reset inputs on the two sides.
+theorem bothClearMscratch :
+    ∃ p q, hw = some p ∧ firrtl = some q ∧
+      Scrubbed p reset 58 @HW_REGS@ hwScratch ∧
+      Scrubbed q reset 58 @FIRRTL_REGS@ firrtlScratch := by
+  obtain ⟨p, ep, hp⟩ := nativeReset
+  obtain ⟨q, eq, hq⟩ := referenceReset
+  exact ⟨p, q, ep, eq, scratch_ok ep hp dimensions.1, scratch_ok eq hq dimensions.2⟩
+end BoomResetReplay

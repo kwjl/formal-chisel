@@ -513,7 +513,138 @@ equivalence, system-wide ISA refinement and coherence of the connected
 
 #### Independent power-up states
 
-**No positive reset duration guarantees equality of all 58 raw pins.**
+#### Deterministic reset and independent traces
+
+Use [boom64-reset.yaml](../../examples/products/boom64-reset.yaml) for the
+64-hart Large BOOM v4 product with `system.reset: deterministic`.
+The policy applies to both synthesis exports of **one complete tile**.
+The default product retains its original initialization semantics.
+The same compiled generator accepts either specification.
+
+```sh
+export FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1
+make verify-native-reset
+make verify-boom-power
+make verify-boom-reset-trace
+```
+
+The first target produces `build/products/boom64-hw-reset/` with the
+usual 67 checks. The other two targets independently re-elaborate the
+pinned generator, emit both backends and check their ordered SV hashes.
+They need Lean 4.29. The boot regression also needs Icarus. The paired
+proof uses the native generator's events for both backends. Scala
+frontend comparison is a separate hardware digest and timing check.
+
+**Hardware contract.** [The reset pass](../chipyard/boom_reset.py) runs on
+split SystemVerilog after CIRCT. It accepts two reviewed, hash-pinned
+inputs, one native HW/Comb/Seq and one FIRRTL release. The pass checks
+the entire transformed file list before writing it. The upstream Chisel
+sources remain unchanged. This changes hardware, including the reset
+behavior of the comparison reference.
+
+1. Apply synchronous active-high reset for at least one rising edge.
+   The new clear signal has priority over writes to every retained
+   register and RAM, including `mscratch`, `sscratch`, invalid FIFO rows
+   and predictor storage. Self-holds and literal-only registers that the
+   synthesis imports fold become explicit constants. Same-clock disjoint
+   masked RAM writes share one array clear.
+2. A single bit, `fcStart`, samples the external reset. While either is
+   high, the tile drives **all 58 raw outputs** to zero, including ready,
+   valid and inactive payloads. On the first edge with reset low, the
+   clear is inactive and BOOM runs its own reset assignments, including
+   nonzero initialization. This adds one recovery cycle at release.
+3. After recovery, the original write logic runs. Software can write
+   both scratch registers. Every subsequent reset repeats the scrub.
+   This policy has substantial hardware costs. In particular, clearing
+   arrays in parallel can prevent SRAM or FPGA block RAM inference.
+   Reset fanout, clock timing, area and power have no physical sign-off.
+   A tile-only reset with outstanding transactions requires a separate
+   system protocol. Use a coordinated system reset.
+
+**Symbolic trace proof.** [The driver](../../tests/verify_boom_reset.py)
+imports the two ordered tiles from scratch and checks ten RAM projections.
+The [bank generator](../chipyard/boom_reset_trace.py) quantifies every
+operand of the actual native next-state expressions, substitutes only the
+external reset bit and proves a constant result. Ordinary bank equivalence
+transfers this result to the paired FIRRTL transition. The composition
+applies each lemma to its actual pin list. A matching error in both
+backends, such as a deep register that holds during reset, passes a
+paired comparison and fails the constant-image proof. A small
+[negative regression](../../tests/test_boom_reset.py) tests this case.
+
+| Component | Fields in feedback | Banks |
+| --- | ---: | ---: |
+| Immediate output dependencies including `fcStart` | 119 | 8 |
+| Upstream registers | 519 | 12 |
+| Next two layers | 1,649 + 5,885 | 23 + 33 |
+| Remaining transitive reads | 9,118 | 112 |
+| Fixed point | 17,290 | 188 |
+
+The new reset muxes change the support partition. Every field must be
+reachable in the union of the two imported dependency graphs, have
+exactly one update and leave zero unmatched reads. The BIM and data RAM
+proofs factor shared commands and store operations. Lean checks the
+factored applications against the original imported functions. The
+[combined theorem](../../formal/BoomIndependent.lean.in) has three steps.
+
+* `clearStep` and `referenceClear` produce the same all-zero observation
+  and feedback state with only `fcStart` set. The initial states and
+  other first-edge inputs are universally and independently quantified.
+* `independent` consumes that first observation and applies `closedTrace`
+  to the common successor for an arbitrary finite suffix. It retains
+  the first reset sample, all invalid payload bits and the final feedback
+  state. The unused open-read arguments may differ.
+* `independentPowerUp` gives the common-stimulus interface with two
+  independent power-up states. The suffix includes arbitrary external
+  inputs and arbitrary native RAM padding on every edge. The reference
+  sees the retained projection of those words. There is no bound on
+  stalls, resets or trace length.
+
+Inspect `build/native-hw/deterministic/BoomFullTrace.lean`,
+`StateLayout.lean` and `BoomFullTrace.json`. The transition is the
+two-state, rising-edge interpretation of the imported synthesis RTL.
+The proof trusts the frontends, CIRCT translation, state and pin
+identification, and construction of the symbolic equations. It gives
+no equality before the first reset sample, no four-state or physical
+power-on guarantee, and no ISA, liveness or 64-tile fabric theorem.
+
+**Full raw state and boot replay.** A second representation checks
+registers outside the feedback cone as well. [RTLReset](../../formal/RTLReset.lean)
+proves an abstract interpreter sound for [RTLReplay](../../formal/RTLReplay.lean).
+Each value is unknown, an arbitrary bit, zero or one. An unsupported
+precision rule yields unknown. The [generated checker](../../formal/BoomResetReplay.lean.in)
+uses `native_decide` on both complete decoded programs. For correctly
+sized arrays with legal one-bit fields and reset high, every output is
+zero and every next-state field except the recovery pulse is zero.
+`bothClearMscratch` checks the actual 64-bit CSR slots.
+`bothErasePowerUp` proves independence for the entire raw state and
+all outputs within each backend after any common continuation.
+
+| Export | Raw state fields | State bits | Replay instructions |
+| --- | ---: | ---: | ---: |
+| HW/Comb/Seq | 55,516 | 1,137,879 | 299,289 |
+| FIRRTL | 35,043 | 1,041,664 | 279,188 |
+
+The [boot program](../../formal/BoomPowerBoot.lean.in) asserts reset on
+cycles 0–24 and recovers on cycle 25. It accepts an instruction Get on
+cycle 30 and four D beats on cycles 31–34. Both scratch reads, seeded
+with 0 or 73, lead to an accepted zero word store at `0x02000000` on
+cycle 95. A separate `csrw` and `csrr` program starting with opposite
+whole-state fills stores all 64 ones on cycle 96. The [Icarus test](../../tests/boom_power_boot.sv)
+compares all 1,127 output bits on every cycle of twelve runs against
+Lean. Icarus gets explicit initial values, expanded array clears and
+block-entry assignments for automatic variables. Lean reads the actual
+synthesis exports. The replay artifacts are in `build/native-hw/power/`.
+
+The replay check trusts native evaluation, the CIRCT import, instruction
+encoding and ABI binding. The [translation test](../../tests/test_replay.py)
+cross-checks both encodings on a small circuit over 4,096 combinations.
+The symbolic and executable representations are independently checked.
+A general proof that the translators coincide is still open.
+
+#### Default product counterexamples
+
+**On the default product, no positive reset duration guarantees equality of all 58 raw pins.**
 The two implementations allow the same set of possible finite traces.
 Pairing any two independent initial states is a stronger requirement.
 Both exports retain power-up information, including state that software
@@ -565,40 +696,13 @@ before writing it, loads the address `0x02000000` and stores a word
 there. Both designs retain the initial CSR in this execution. No
 additional architectural initialization guarantee is assumed.
 
-Run `make verify-boom-power` with Lean 4.29 and Icarus installed.
-The [test](../../tests/boom_power_boot.py) freshly elaborates the
-64-hart configuration and exports the same tile through both pipelines.
-It checks both ordered SV digests. A single tile receives identical
-inputs for 95 cycles. Edges 0 through 24 assert reset. The test checks
-an accepted Get on cycle 29, four accepted D beats on cycles 30–33,
-and an accepted PutFullData on cycle 94. The write mask is `0x000f`.
-All other state starts at zero in these concrete witnesses.
-
-| Initial `mscratch` | Native selected bytes | FIRRTL selected bytes |
-| ---: | ---: | ---: |
-| 0 | `0x00000000` | `0x00000000` |
-| 73 | `0x00000049` | `0x00000049` |
-
-[The Lean replay](../../formal/BoomPowerBoot.lean.in) proves all four
-results and `independentStoresDiffer` compares opposite rows. It uses
-an [executable representation](replay.h) of the complete CIRCT imports
-and a [Lean evaluator](../../formal/RTLReplay.lean). The evaluator
-validates widths, operands and result indices before running every
-transition. `native_decide` trusts Lean's native evaluation. The CIRCT
-import, instruction encoding and ABI binding are also trusted. This
-concrete execution is separate from the symbolic reset induction.
-The [translation test](../../tests/test_replay.py) cross-checks both
-encodings on a small sequential circuit over 4,096 input combinations.
-It does not prove the encodings equivalent for all possible circuits.
-
-The separate [Icarus test](../../tests/boom_power_boot.sv) uses explicit
-power-up initialization and converts automatic local declarations to
-blocking assignments at block entry for simulator compatibility. The
-Lean check uses the unedited synthesis exports. The generated Lean
-source, both ABIs and both programs are in `build/native-hw/power/`.
-The counterexample is a property of this tile in both backends. To
-compare all executions, retain the matching state relation. Any weaker
-software or hardware initialization contract needs a new proof.
+The historical `make verify-boom-power` test in commit `080d3d5`
+checked this witness in Lean and Icarus. With 25 asserted edges and
+all other initial state zero, the accepted store on cycle 94 carried
+0 or 73 according to the initial CSR. Both implementations agreed
+for a common initial value. The current target exercises the deterministic
+variant described above. The original raw-pin counterexamples remain
+in `make verify-native-hw`.
 
 [The RAM and hierarchy regression](../../tests/native_boom_ram.py) requires
 byte equality between native files in the full tile and those under

@@ -1,5 +1,6 @@
 """Exercise build/verification scheduling without elaborating a CPU."""
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cold/chipyard"))
 import native_system as system
+from generator import Backend
 
 
 class VerificationTest(unittest.TestCase):
@@ -118,6 +120,73 @@ class VerificationTest(unittest.TestCase):
         system.verify(self.out, "mixed", 2, self.lean)
         self.assertEqual(self.checked[1:], [b"modified"])
         self.assertEqual(self.caches[1:], [b"new cache"])
+
+    def test_reset_scope(self):
+        for profile, mode in (("hw-only", None), ("hw-only", "typo"), ("hw-synth", "deterministic"),
+                              ("fast", "deterministic")):
+            backend = Backend(self.out, profile)
+            self.assertIsNone(backend.reset)
+            with self.assertRaisesRegex(ValueError, "system.reset"):
+                backend.select_reset(mode)
+        backend = Backend(self.out, "hw-only")
+        backend.select_reset("deterministic")
+        for core, count in (("boom", 1), ("mixed", 64), ("rocket", 64)):
+            with self.assertRaisesRegex(ValueError, "64 homogeneous Large BOOM"):
+                system.verified_build(self.out, core, count, {}, self.lean,
+                                      scala_tile=True, scala_backend=backend)
+
+    def test_reset_replay(self):
+        def transform(src):
+            return src | {"B.sv": b"reset"}
+
+        (self.out / "A.sv").write_bytes(b"first")
+        (self.out / "B.sv").write_bytes(b"normal")
+        files = self.out / "filelist.f"
+        files.write_text("B.sv\nA.sv\n")
+        with (patch.object(system.BoomReset, "SOURCE", hashlib.sha256(b"first\nnormal").hexdigest()),
+              patch.object(system.BoomReset, "LINKED", hashlib.sha256(b"first\nreset").hexdigest()),
+              patch("boom_reset.transform_split", transform)):
+            with self.assertRaisesRegex(ValueError, "unexpected normal"):
+                system.BoomReset().apply(self.out)
+            files.write_text("./A.sv\n./B.sv\n")
+            reset = system.BoomReset()
+            reset.apply(self.out)
+            self.assertEqual(reset.normal(), b"first\nnormal")
+            with self.assertRaisesRegex(ValueError, "unchecked"):
+                reset.audit()
+            with self.assertRaisesRegex(ValueError, "unexpected linked"):
+                reset.validate(b"first\naltered")
+            reset.validate(b"first\nreset")
+            self.assertEqual(reset.audit(), reset.expected())
+            with patch("boom_reset.transform_split", return_value=reset.files), \
+                    self.assertRaisesRegex(ValueError, "differs"):
+                reset.validate(b"first\nreset")
+            with self.assertRaisesRegex(ValueError, "unchecked"):
+                reset.audit()
+
+    def test_reset_proof_inputs(self):
+        reset = system.BoomReset()
+        reset.files = {"BoomTile.sv": b"normal"}
+        reset.SOURCE = hashlib.sha256(b"normal").hexdigest()
+        inputs = system._fabric_inputs(system.HERE, ["boom"] * 64, 8, {})
+        linked = system.Future()
+        linked.set_result({"BoomTile.sv": b"reset"})
+
+        def cache(src, *, extracted, shared_only, private_tile):
+            self.assertFalse(shared_only)
+            self.assertEqual((src / "BoomTile.sv").read_bytes(), b"reset")
+            self.assertEqual((private_tile / "BoomTile.sv").read_bytes(), b"normal")
+            if mutate:
+                (private_tile / "BoomTile.sv").write_bytes(b"changed")
+            return {name: name for name in system.cache_proofs(["boom"])}
+
+        with patch("fabric_proof.cache_certificates", cache):
+            mutate = False
+            proofs = system._prove_fabric(inputs, self.lean, linked, reset=reset)
+            self.assertEqual(set(proofs), system.FABRIC_PROOFS | system.cache_proofs(["boom"]))
+            mutate = True
+            with self.assertRaisesRegex(ValueError, "private BOOM tile changed"):
+                system._prove_fabric(inputs, self.lean, linked, reset=reset)
 
     def test_changed_while_checking(self):
         for name, data in (

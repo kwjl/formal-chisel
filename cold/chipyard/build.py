@@ -109,11 +109,33 @@ def _sdk_imports(lib):
     # so only the exported object and optional interpreter IR are needed.
     # Supply paths only. Lean still resolves the imports from the source and
     # loads all generated dependencies from this build's fresh LEAN_PATH.
+    # Each Lean process parses this JSON independently. Keep paths
+    # relative to the fixed subprocess cwd and give hints for just the
+    # common import tree. Missing hints always use Lean's own resolver.
+    base = lib.relative_to(ROOT) if lib.is_relative_to(ROOT) else lib
+    src = lib.parents[1] / "src/lean"
     paths = {}
-    for namespace in ("Init", "Std"):
-        for obj in (lib / namespace).rglob("*.olean"):
-            name = ".".join(obj.relative_to(lib).with_suffix("").parts)
-            paths[name] = [str(obj), str(obj.with_suffix(".ir"))]
+    todo = ["Std.Tactic.BVDecide", *re.findall(r"^import (\S+)", MODULE_HEADER, re.M)]
+    try:
+        while todo:
+            name = todo.pop()
+            if name in paths or not name.startswith(("Init.", "Std.")):
+                continue
+            stem = name.replace(".", "/")
+            obj = base / stem
+            paths[name] = [str(obj) + ".olean", str(obj) + ".ir"]
+            # Look only at complete lines on the first page. Later
+            # imports still work through Lean's normal module search.
+            with (src / (stem + ".lean")).open("rb") as stream:
+                header = stream.read(4096).rpartition(b"\n")[0].decode()
+            todo.extend(re.findall(r"^(?:public )?(?:meta )?import (?:all )?([.\w]+)", header, re.M))
+    except (OSError, UnicodeError):
+        # The binary-only distribution need not contain standard sources.
+        paths.clear()
+        for namespace in ("Init", "Std"):
+            for obj in (lib / namespace).rglob("*.olean"):
+                stem = obj.relative_to(lib).with_suffix("")
+                paths[".".join(stem.parts)] = [str(base / stem) + ext for ext in (".olean", ".ir")]
     return json.dumps(paths, separators=(",", ":"))
 
 

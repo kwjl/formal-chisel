@@ -226,15 +226,29 @@ counterexample without masking the busy bit. Both raw busy and valid
 are zero. The proof covers the synthesized tile in the 64-hart design.
 It requires matching initial observable state.
 
-**Reset alone cannot establish full trace equality from independent
-power-up states.** [Lean's reset analysis](cold/direct/NATIVE_HW.md#independent-power-up-states)
-proves that at release, 42 outputs agree and 16 inactive TileLink
-payload fields can vary. With the other state paired, the six outgoing
-FIFO rows can start independently and all qualified outputs still agree
-after reset for arbitrary finite traces. With independent CSR state,
-a program that reads `mscratch` can issue different accepted stores.
-`make verify-boom-power` replays the 95-cycle counterexample in Lean 4.29
-and Icarus. Both backends agree in each matched control.
+**Independent power-up requires the deterministic reset variant.**
+[The default BOOM design](cold/direct/NATIVE_HW.md#default-product-counterexamples)
+retains inactive TileLink payloads and can expose different `mscratch`
+values through accepted stores. Use
+[boom64-reset.yaml](examples/products/boom64-reset.yaml) for a synchronous
+clear of both scratch CSRs, other registers and RAMs. It adds one recovery
+cycle and can prevent SRAM inference.
+
+```sh
+export FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1
+make verify-native-reset
+make verify-boom-power
+make verify-boom-reset-trace
+```
+
+[Lean's independent-state theorem](cold/direct/NATIVE_HW.md#deterministic-reset-and-independent-traces)
+compares the reset-enabled native and FIRRTL exports of the complete
+tile. All 58 raw outputs agree from the first reset sample through every
+finite continuation. The 17,290-field feedback relation has no open
+reads. The raw-state check proves that both scratch registers clear.
+Icarus independently checks the output traces through a software write
+and readback. These checks cover one synthesized tile definition used
+by 64 harts. System-wide coherence and ISA refinement remain separate.
 
 Use `--backend hw` for a fresh paired proof inside the build.
 `--backend hw-only` runs the 67 product checks without generating a
@@ -247,6 +261,11 @@ JVM-free build took 11.249 s and Scala took 36.912 s.
 The ratios were 3.28× wall, 2.41× CPU and 1.70× peak RSS. Both frontends
 use the same native backend. The paired FIRRTL qualification runs
 separately. The 100×, 10× and 10× goals remain open.
+
+Run `make bench-hw-reset` with the same environment for the deterministic
+product. The [three-pair comparison](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
+measured 10.965 s native and 37.152 s Scala, giving
+3.39× wall, 2.55× CPU and 1.68× peak RSS. The paired reset proofs run separately.
 
 ### Cold builds on 64 Large BOOM v4 harts
 

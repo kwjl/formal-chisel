@@ -496,7 +496,7 @@ def cache_obligation(out):
                         params=params)
 
 
-def cache_certificates(out, *, extracted=None, shared_only=False):
+def cache_certificates(out, *, extracted=None, shared_only=False, private_tile=None):
     """Report independent cones as they finish, from one snapshot of the linked RTL."""
     import wiring_proof
 
@@ -505,6 +505,9 @@ def cache_certificates(out, *, extracted=None, shared_only=False):
     depth = bus["transactions"]
     bindings = json.loads((FORMAL / "modules.json").read_text())
     mixed = {"boom", "rocket"}.issubset(bus["tiles"])
+    # Reset-enabled systems still check wrapper connectivity against
+    # the final linked header. Only tile internals use the normal branch.
+    tile = out if private_tile is None else private_tile
     jobs = {"Cache.lean": cache_obligation, "Wiring.lean": wiring_proof.certificate}
     proofs = {}
     # These sources are independent of graph translation. Submit them
@@ -544,15 +547,18 @@ def cache_certificates(out, *, extracted=None, shared_only=False):
             # the private data, reply and refill views. Run only the
             # independent frontend and wiring imports on the other worker.
             buffer_links = None
-            if native_boom(out):
+            if native_boom(tile):
                 del jobs["Buffers.lean"]
-                buffer_links = pool.submit(buffers_proof.native_links, out)
-            results[pool.submit(private_batch, out, private, mixed, extracted,
+                buffer_links = pool.submit(buffers_proof.native_links, tile)
+            results[pool.submit(private_batch, tile, private, mixed, extracted,
                                 buffer_links=buffer_links)] = None
-        results.update({pool.submit(f, out): name for name, f in jobs.items()})
+        for name, f in jobs.items():
+            source = tile if name in ("Buffers.lean", "BufferGraph.lean") else out
+            results[pool.submit(f, source)] = name
         for name, binding in bindings.items():
             if not shared_only and binding.get("tile") in bus["tiles"]:
-                results[pool.submit(module_proof, out, name, binding, mixed)] = name + ".lean"
+                source = tile if binding["file"] == "BoomTile.sv" else out
+                results[pool.submit(module_proof, source, name, binding, mixed)] = name + ".lean"
         for job in as_completed(results):
             name = results[job]
             if name is None:

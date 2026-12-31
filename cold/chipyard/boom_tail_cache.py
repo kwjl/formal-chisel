@@ -3,7 +3,7 @@
 import re
 
 from boom_deep import _prepare_banks
-from boom_frontier import _ram_miter
+from boom_frontier import _definitions_and_goal, _ram_miter
 
 
 def _group(name):
@@ -12,7 +12,7 @@ def _group(name):
     if path.startswith("dcache.data.") and field == "Memory":
         return "Data_" + name
     if path.startswith("dcache.mshrs"):
-        if field == "mem":
+        if field in ("mem", "Memory"):
             return name
         if field.startswith("lb_"):
             return "LineBuffer" + field.split("_")[1]
@@ -64,12 +64,39 @@ def _payload(term, typed, dependent, control):
     return term.replace(mux, key)
 
 
+def _data_miter(native, ref, memory, body, pins):
+    """Order command operands by their use in the final lane mux.
+
+    The reset-enabled FIRRTL export names the clearing mux immediately
+    before the result. The native export inlines it. Inline the terminal
+    mux for factoring only, so both commands visit the outer enable first.
+    Lean still checks reduction against the original imported definitions.
+    """
+    widths = dict(ref.signature["state"])
+    if "fcStart" not in widths:
+        return _ram_miter(native, ref, memory, body, pins, split_commands=_payload)
+
+    def inline(match):
+        key, expr, result = match.groups()
+        return re.sub(rf"\b{key}\b", f"({expr})", result)
+
+    normalized = re.sub(
+        rf"^  let (v\d+) := (bif .+ else \(BitVec.ofNat {widths[memory]} 0x0\))\n(  \(bif .+)$",
+        inline, body, flags=re.M)
+    proof = _ram_miter(native, ref, memory, normalized, pins, split_commands=_payload)
+    if normalized == body:
+        return proof
+    original, _ = _definitions_and_goal(body)
+    changed, _ = _definitions_and_goal(normalized)
+    return original + proof.removeprefix(changed)
+
+
 def _prepare(native, ref, mapping, names, digests):
     def factor(group, fields, body, pins):
         if group.startswith("Data_"):
             memory, = fields
-            return _ram_miter(native, ref, memory, body, pins, split_commands=_payload)
-        if group.endswith(".sdq_ext.mem"):
+            return _data_miter(native, ref, memory, body, pins)
+        if group.endswith((".sdq_ext.mem", ".sdq_ext.Memory")):
             memory, = fields
             return _ram_miter(native, ref, memory, body, pins)
         return body

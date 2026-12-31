@@ -101,6 +101,29 @@ class ColdMatrixTest(unittest.TestCase):
                 matrix.lean(folder, src.name, code, module=True)
             self.assertEqual(run.call_count, 1)
 
+    def test_sdk_hint_closure_and_binary_only_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sdk = Path(tmp)
+            lib = sdk / "lib/lean"
+            modules = {"Std.Tactic.BVDecide": "public import Std.Sat.Model\n",
+                       "Std.Sat.Model": "import Std.Tactic.BVDecide\n",
+                       "Std.Unrelated": ""}
+            for line in build.MODULE_HEADER.splitlines():
+                if line.startswith("import "):
+                    modules[line.split()[1]] = ""
+            for name, text in modules.items():
+                file = Path(*name.split("."))
+                src = (sdk / "src/lean" / file).with_suffix(".lean")
+                src.parent.mkdir(parents=True, exist_ok=True)
+                src.write_text(text)
+                obj = (lib / file).with_suffix(".olean")
+                obj.parent.mkdir(parents=True, exist_ok=True)
+                obj.touch()
+            hints = json.loads(build._sdk_imports(lib))
+            self.assertEqual(set(hints), modules.keys() - {"Std.Unrelated"})
+            (sdk / "src/lean/Std/Tactic/BVDecide.lean").unlink()
+            self.assertEqual(json.loads(build._sdk_imports.__wrapped__(lib)).keys(), modules.keys())
+
     @unittest.skipUnless((matrix.ROOT / ".tools/sail/lean/bin/lean").is_file(), "requires Lean 4.29")
     def test_pinned_sdk_public_imports(self):
         # Compare actual exported objects with normal CLI import resolution.

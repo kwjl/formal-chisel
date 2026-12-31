@@ -14,6 +14,7 @@ _REGISTER_FILES = (
 _WIDE = (
     "frontend.icache.tag_array_ext.Memory",
     "ptw.l2_tlb_ram_ext.mem",
+    "ptw.l2_tlb_ram_ext.Memory",
 )
 
 

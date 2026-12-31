@@ -16,6 +16,7 @@ from pathlib import Path
 from build_usage import measure, summarize
 from native_system import (
     BOOM_PROOFS,
+    BoomReset,
     CACHE_PROOFS,
     FABRIC_PROOFS,
     ROOT,
@@ -30,6 +31,7 @@ import prepare
 
 DRIVER = ROOT / "target/release/fc"
 SPEC = ROOT / "examples/products/boom64.yaml"
+RESET_SPEC = ROOT / "examples/products/boom64-reset.yaml"
 
 
 def compile_archive(out, phases):
@@ -44,19 +46,20 @@ def compile_archive(out, phases):
     return archive
 
 
-def generator_worker(out, mode, archive):
+def generator_worker(out, mode, archive, *, deterministic=False):
     """Time the actual public CLI, including its spec parser and process launches."""
     phases = {}
     if mode == "native":
         archive = compile_archive(out, phases)
     start = time.perf_counter()
-    subprocess.run([DRIVER, "elaborate", archive, "--spec", SPEC, "--out", out / "result"],
+    spec = RESET_SPEC if deterministic else SPEC
+    subprocess.run([DRIVER, "elaborate", archive, "--spec", spec, "--out", out / "result"],
                    cwd=ROOT, check=True)
     phases["elaborate_lower_verify_publish"] = time.perf_counter() - start
     (out / "phases.json").write_text(json.dumps(phases))
 
 
-def worker(out, scala):
+def worker(out, scala, *, deterministic=False):
     start = time.perf_counter()
     if scala:
         subprocess.run([sys.executable, ROOT / "cold/prepare.py", "--force"], cwd=ROOT, check=True)
@@ -71,6 +74,8 @@ def worker(out, scala):
     if scala and os.getenv("FC_BACKEND") in ("hw-only", "hw-synth"):
         from generator import Backend
         backend = Backend(rtl, os.environ["FC_BACKEND"])
+        if deterministic:
+            backend.select_reset("deterministic")
     verified_build(rtl, "boom", 64, {}, lean, upstream=sources, scala_tile=scala, scala_backend=backend)
     if backend:
         backend.record()
@@ -102,13 +107,15 @@ def worker_environment(out, *, scala, verify=True):
     return env
 
 
-def sample(out, mode, archive=None):
+def sample(out, mode, archive=None, *, deterministic=False):
     env = worker_environment(out, scala=mode == "scala")
     if archive and mode != "scala":
         env.setdefault("FC_BACKEND", "fast")
     command = [sys.executable, Path(__file__).resolve(), "--worker", mode, "--out", out]
     if archive:
         command.extend(["--archive", archive])
+    if deterministic:
+        command.append("--deterministic-reset")
     usage = measure(command, env=env, cwd=ROOT)
     elapsed = usage["wall_seconds"]
     if (out / "forbidden").exists():
@@ -179,7 +186,7 @@ def digest_files(result, info, names):
     return fingerprint.hexdigest()
 
 
-def backend_report(result):
+def backend_report(result, *, deterministic=False):
     """Keep the native capability decisions visible even when RTL matches."""
     manifest = json.loads((result / "manifest.json").read_bytes())
     digest_files(result, manifest, ["backend.json"])
@@ -187,6 +194,13 @@ def backend_report(result):
     requested = os.getenv("FC_BACKEND", "fast")
     if report["requested"] != requested or set(report["stages"]) != {"boom", "NativePlatform"}:
         raise RuntimeError("Missing or unexpected native backend selection")
+    if deterministic:
+        if (requested != "hw-only" or report.get("reset") != BoomReset.expected()
+                or manifest["sha256"].get("BoomTile.sv") != BoomReset.LINKED
+                or "BoomTile.sv" not in manifest["rtl"]):
+            raise RuntimeError("Incorrect deterministic reset backend audit")
+    elif "reset" in report:
+        raise RuntimeError("Unexpected reset transformation in ordinary benchmark")
     if requested == "hw-only":
         if (not report["stages"]["boom"].get("synthesis_only")
                 or any(stage.get("backend") != "hw" or {"proof", "fallback", "reference"} & stage.keys()
@@ -214,15 +228,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--generator", action="store_true", help="compare cold .fcgen builds and reuse")
+    parser.add_argument("--deterministic-reset", action="store_true",
+                        help="compare the deterministic reset spec on both hw-only frontends")
     parser.add_argument("--worker", choices=["native", "scala", "reuse"], help=argparse.SUPPRESS)
     parser.add_argument("--archive", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--out", type=Path, default=ROOT / "build/chipyard/bench-system.json")
     args = parser.parse_args()
+    if args.deterministic_reset and (os.getenv("FC_BACKEND") != "hw-only" or
+                                     not (args.archive if args.worker else args.generator)):
+        parser.error("--deterministic-reset requires --generator and FC_BACKEND=hw-only")
     if args.worker:
         if args.archive and args.worker != "scala":
-            generator_worker(args.out, args.worker, args.archive)
+            generator_worker(args.out, args.worker, args.archive, deterministic=args.deterministic_reset)
         else:
-            worker(args.out, args.worker == "scala")
+            worker(args.out, args.worker == "scala", deterministic=args.deterministic_reset)
         return
     if os.getenv("FC_BACKEND") in ("hw-synth", "hw-only") and not args.generator:
         parser.error("native HW comparison requires --generator")
@@ -234,6 +253,7 @@ def main():
 
 
 def compare(args, archive):
+    deterministic = args.deterministic_reset
     times = {"native": [], "scala": []}
     if archive:
         times["reuse"] = []
@@ -247,9 +267,10 @@ def compare(args, archive):
         order = ["scala", "native"] if run % 2 else ["native", "scala"]
         for mode in order + (["reuse"] if archive else []):
             with tempfile.TemporaryDirectory(dir=args.out.parent.absolute()) as tmp:
-                wall, digest, measurements, resources = sample(Path(tmp), mode, archive)
+                wall, digest, measurements, resources = sample(Path(tmp), mode, archive,
+                                                              deterministic=deterministic)
                 if archive and (mode != "scala" or os.getenv("FC_BACKEND") == "hw-only"):
-                    observed = backend_report(Path(tmp) / "result")
+                    observed = backend_report(Path(tmp) / "result", deterministic=deterministic)
                     if backend is not None and observed != backend:
                         raise RuntimeError("Native backend decisions changed between runs")
                     backend = observed
@@ -279,7 +300,7 @@ def compare(args, archive):
             report.update(
                 backend=backend,
                 generator_sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
-                spec=str(SPEC.relative_to(ROOT)),
+                spec=str((RESET_SPEC if deterministic else SPEC).relative_to(ROOT)),
                 scope=("Native includes source extraction, fc compile-generator and fc elaborate. "
                        "Scala recompiles and elaborates the tile with fast FIRRTL on the same native platform. "
                        "Reuse runs fc elaborate against the first archive separately after each pair. "
@@ -295,6 +316,13 @@ def compare(args, archive):
                 "Archive reuse is separate. Installed toolchains and FIRRTL comparison excluded."
             )
             report["proofs"] = sorted(FABRIC_PROOFS | CACHE_PROOFS | BOOM_PROOFS | {"Platform.lean"})
+            if deterministic:
+                report["design"] += " with deterministic reset"
+                report["scope"] += (
+                    " Both paths transform the fresh tile and check exact reapplication. "
+                    "Tile-internal proofs cover the normal branch. Wiring and linked import use "
+                    "the reset-enabled tile. Separate reset trace checks are outside the timer."
+                )
         if backend and backend["requested"] == "hw-synth":
             report["hardware_sha256"] = next(iter(hardware))
             report["scope"] = (
