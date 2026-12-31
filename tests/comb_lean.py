@@ -282,6 +282,38 @@ endmodule
     return valid + good + full, (bad, changed, high, tag)
 
 
+def literal_views():
+    """Keep real constants, order and dependency checks on early Moore views."""
+    source = """module Front(input [3:0] d, output [3:0] mask, output [2:0] op, output ready);
+  assign ready = 1'b1;
+  assign mask = d;
+  assign op = 3'h4;
+endmodule
+module Peer(input flag, output response);
+  assign response = 1'b0;
+endmodule
+"""
+    query = ("Front", {}, {"ready": 1, "op": 3}, "frontHW")
+    batch = dict(slice=True, views=[("peerHW", {}, {"response": 1}, "Peer"),
+                                    ("opcodeHW", {}, {"op": 3}, "Front")])
+    reference = hw.extract(source, *query, **batch)
+    assert reference == hw.extract(source, *query, module_closure=True, **batch)
+    for old, new in (("3'h4", "3'h5"), ("1'b0", "1'b1")):
+        changed = source.replace(old, new)
+        assert reference != hw.extract(changed, *query, module_closure=True, **batch) == hw.extract(
+            changed, *query, **batch)
+    for old, new in (("3'h4", "d[2:0]"), ("1'b0", "flag")):
+        reject("undeclared slice input", source.replace(old, new), *query,
+               module_closure=True, **batch)
+    reject("width mismatch", source, "Front", {}, {"op": 4}, "sizeHW",
+           slice=True, module_closure=True)
+    reject("missing slice signal", source, "Front", {}, {"fake": 1}, "missingHW",
+           slice=True, module_closure=True)
+    # A consumer with an explicit cut retains the real data path.
+    args = (source, "Front", {"d": 4}, {"mask": 4, "op": 3}, "dataHW")
+    assert hw.extract(*args, module_closure=True, **batch) == hw.extract(*args, **batch)
+
+
 def module_closure():
     """The selection is conservative and Slang still reads the real children."""
     child = """module Leaf(input [7:0] d, output [7:0] q);
@@ -329,6 +361,7 @@ endmodule
 def tests():
     shared_lowering()
     module_closure()
+    literal_views()
     # Port order and the order of state elements are specified independently.
     ins = {"reset": 1, "en": 1, "d": 8}
     outs = {"sum": 8, "history": 8}

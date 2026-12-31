@@ -4,6 +4,7 @@
 #include "circt/Conversion/ImportVerilog.h"
 #include "circt/Dialect/Comb/CombOps.h"
 #include "circt/Dialect/HW/HWOps.h"
+#include "circt/Dialect/Moore/MooreOps.h"
 #include "circt/Dialect/Seq/SeqOps.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/StringExtras.h"
@@ -211,6 +212,7 @@ struct Options {
 };
 
 #include "module_closure.h"
+#include "literal_slice.h"
 #include "slice.h"
 #include "links.h"
 #include "topology.h"
@@ -1099,14 +1101,28 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
       return Topology().emit(*mod, opt.top, opt.reference, opt.name);
     }
     PassManager pm(&ctx);
-    if (opt.signature || projected) {
+    bool verifyEnds = opt.signature || projected || opt.select;
+    if (verifyEnds) {
       // Re-verifying a complete imported tile after every intermediate
       // pass dominates large comparisons and cache projections. Check the
       // imported Moore and final HW graphs, then verify each copied slice.
       if (failed(verify(*mod))) fail("invalid Moore import");
       pm.enableVerifier(false);
     }
-    populateVerilogToMoorePipeline(pm);
+    // Only top-level views with no cut inputs can take the early
+    // projection. Other queries retain the original pass manager.
+    if (projected && opt.slice && opt.inputs && opt.inputs->empty() &&
+        opt.outputs && opt.anchors.empty() &&
+        llvm::all_of(opt.views, [](auto v) { return v.inputs.empty(); })) {
+      PassManager pre(&ctx);
+      pre.enableVerifier(false);
+      populateVerilogToMoorePipeline(pre);
+      if (failed(pre.run(*mod)) || failed(verify(*mod)))
+        fail("invalid preprocessed Moore graph");
+      if (auto subset = literalViews(*mod, opt))
+        mod = std::move(subset);
+    } else
+      populateVerilogToMoorePipeline(pm);
     populateMooreToCorePipeline(pm);
     LlhdToCorePipelineOptions llhd;
     llhd.detectMemories = !opt.arrayRegisters;
@@ -1116,7 +1132,7 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
       populateLlhdToCorePipeline(pm, llhd);
     if (failed(pm.run(*mod)))
       fail("cannot lower SystemVerilog");
-    if ((opt.signature || projected) && failed(verify(*mod)))
+    if (verifyEnds && failed(verify(*mod)))
       fail("invalid lowered hardware graph");
   }
   if (opt.slice) {

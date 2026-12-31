@@ -1,0 +1,116 @@
+{
+  "scope": "Regenerate the 47 native cache proof sources on the 64-hart ordinary product using bench_closure.sample, module selection enabled and up to three concurrent CIRCT invocations per process. Each trial starts a fresh process. Compare all 67 generated sources with the verified product after timing. Excludes Lean compilation and linked RTL import. Measurements taken alongside other verification jobs.",
+  "old_revision": "6f61746",
+  "new": "Cut direct literal output-only slices at verified Moore IR and verify constant-selection graphs at the Moore, final HW and projection boundaries.",
+  "tile_sha256": "81d0905bf543c441ffb0bcd1f654981061203744f64f91380d4c6287b338485d",
+  "medians": {
+    "old": {
+      "wall_seconds": 2.7537876249989495,
+      "cpu_seconds": 5.667948,
+      "peak_rss_bytes": 712687616
+    },
+    "new": {
+      "wall_seconds": 2.5990153329912573,
+      "cpu_seconds": 5.188772,
+      "peak_rss_bytes": 607813632
+    }
+  },
+  "runs": [
+    {
+      "mode": "closure",
+      "wall_seconds": 2.3766825000056997,
+      "cpu_seconds": 5.4533450000000006,
+      "peak_rss_bytes": 712687616,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "old"
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 2.4007633340079337,
+      "cpu_seconds": 4.8929480000000005,
+      "peak_rss_bytes": 608780288,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "new"
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 2.5990153329912573,
+      "cpu_seconds": 5.194676,
+      "peak_rss_bytes": 598458368,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "new"
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 2.7537876249989495,
+      "cpu_seconds": 5.667948,
+      "peak_rss_bytes": 656408576,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "old"
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 2.984661541006062,
+      "cpu_seconds": 5.793767,
+      "peak_rss_bytes": 723075072,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "old"
+    },
+    {
+      "mode": "closure",
+      "wall_seconds": 2.7029345000046305,
+      "cpu_seconds": 5.188772,
+      "peak_rss_bytes": 607813632,
+      "roots": [
+        "BoomFrontend",
+        "ForwardingAgeLogic",
+        "PrivateDCacheProbe",
+        "RocketALU",
+        "TLXbar_MasterXbar_BoomTile_i2_o1_a32d128s4k4z4c",
+        "TagLSU"
+      ],
+      "matched_sources": 67,
+      "version": "new"
+    }
+  ]
+}

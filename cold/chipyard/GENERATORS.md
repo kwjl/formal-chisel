@@ -385,15 +385,18 @@ product. Reapplying the pass checks the connection between these inputs.
 It does not formally prove the transformation preserves the original
 active behavior.
 
-On a synchronous reset, every raw output is clamped to zero and
-all writable state clears. An extra recovery edge runs the existing
-reset assignments. Parallel memory clearing can preclude physical
-SRAM inference. Review the [proof, boot protocol and hardware costs](../direct/NATIVE_HW.md#deterministic-reset-and-independent-traces)
+On a synchronous reset, every raw output is clamped to zero.
+Register state and memory validity clear. Payload arrays retain their
+addressed writes and can contain stale bits. An extra recovery edge
+runs the existing reset assignments. Use `make verify-boom-inference`
+to compare the memory primitives, clocks and write logic with Yosys.
+Review the [proof, boot protocol and hardware costs](../direct/NATIVE_HW.md#deterministic-reset-and-independent-traces)
 before selecting this policy. Run `make verify-boom-power` for universal
-raw reset and the software-visible store regressions. Run
-`make verify-boom-reset-trace` for equivalence over all finite traces
-from independent power-up. Both use identically reset-enabled reference
-RTL. These separate qualifications are outside the 67 product checks.
+reset of all non-payload state and the software-visible store regressions.
+Run `make verify-boom-reset-trace` for SRAM replacement and equivalence
+over arbitrary finite traces from independent power-up. Both use the
+same memory policy on native and FIRRTL exports. These separate
+qualifications are outside the 67 product checks.
 
 Identical eligible definitions can
 share work **within one product**. The compiled generator does not store
@@ -1103,6 +1106,65 @@ An additional cold build using the environment setting directly through
 the public CLI reproduced the same digests and proof list.
 
 ### Deterministic reset cold builds
+
+```sh
+FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
+```
+
+The [three paired runs](../../benchmarks/boom64-hw-sram.json) alternate
+the first frontend on the [same 64-hart spec](../../examples/products/boom64-reset.yaml).
+The [source lock](../sources.lock) pins BOOM v4 to
+`cf8e6d7ac36bd252ccc2a41767588634228da73b`. Both frontends elaborate
+from source without pre-elaborated FIRRTL and use the same CIRCT
+HW/Comb/Seq backend. All nine builds matched on hardware, backend
+audit and verified product digests.
+
+| Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
+| --- | ---: | ---: | ---: | ---: |
+| Wall seconds | 10.979 | 38.070 | 10.686 | 3.47× |
+| CPU seconds | 66.195 | 169.669 | 65.951 | 2.56× |
+| Mean busy cores | 6.029 | 4.487 | 6.172 | — |
+| Peak RSS in GiB | 2.320 | 3.777 | 2.312 | 1.63× |
+
+The timers include source preparation, generator compilation, elaboration,
+lowering, applying and rechecking the reset transformation, linked import,
+67 fresh Lean checks and publication. Scala rebuilds its macros, classes
+and driver. Native blocks JVM launchers and `firtool`. Reuse starts with a
+compiled generator. The 41 private checks use the ordinary logic while
+wiring and linked import use the SRAM product. Separate
+[paired trace qualification, boot replay and Yosys inference](../direct/NATIVE_HW.md#deterministic-reset-and-independent-traces)
+are outside these times. Toolchains are installed and OS caches stay warm.
+CPU time includes waited descendants. On this 14-logical-CPU host the
+20 ms process-group RSS samples can double-count shared mappings and
+miss short peaks.
+
+The goals require at most 0.381 s wall, 16.967 CPU seconds and 0.378 GiB
+peak RSS. **All three remain open.** Median native preparation took
+0.056 s and generator compilation took 0.169 s. The remaining stages
+took 10.613 s. At peak RSS the linked CIRCT importer alone used about
+1.20 GiB and Lean workers used 0.86–0.90 GiB. Against the earlier
+parallel-clear product below, median native wall time increased 0.13%,
+CPU time increased 1.66% and peak RSS increased 0.48%. The RTL changed
+and the samples are small. They do not isolate the cost of the memory
+policy or establish an end-to-end performance gain.
+
+The Lean 4.29 driver limits SDK import hints to public dependencies,
+prioritizes proofs that unblock later imports, and releases temporary
+private, server and IR files after a successful export. Ordinary imports
+retain their public objects. The [CIRCT importer](../direct/literal_slice.h)
+can select literal-only output views with no cut inputs in verified
+Moore IR before lowering to LLHD. A missing, hierarchical or nonliteral
+output keeps the full lowering path. In a [separate extraction test](../../benchmarks/boom64-hw-literals.json)
+on the ordinary tile, regenerating the 47 cache sources took a median
+2.599 s versus 2.754 s, 5.189 versus 5.668 CPU seconds and 580 versus
+680 MiB peak RSS. All 67 sources matched byte for byte. This trial used
+three runs per version, up to three CIRCT workers, and shared the host
+with other verification jobs. It excluded Lean compilation and linked import.
+
+### Earlier parallel-clear cold builds
+
+These results use commit `6f61746` and its parallel-clear RAM policy.
+The same command on the current revision selects the SRAM design above.
 
 ```sh
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset

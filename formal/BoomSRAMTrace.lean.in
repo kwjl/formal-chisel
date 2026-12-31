@@ -1,0 +1,75 @@
+-- The client controls the rest of the tile, including address pipelines,
+-- register feedback and the combinational wiring between different ports.
+-- Its two implementations may have different numbers and shapes of RAMs.
+namespace BoomFullTrace
+open BoomSRAM
+
+structure Shell (table : List Pair) where
+  Instance : Type
+  Registers : Type
+  select : Instance → { p // p ∈ table }
+  circuit : Controller Instance Registers Stimulus BoomOutputs.Observation
+  initial : Registers
+  memory : Instance → Physical
+
+variable {tab : List Pair}
+
+def Shell.pins (c : Shell tab) (xs : List Stimulus) :=
+  (physical (fun j => (c.select j).val.bank) c.circuit c.initial c.memory xs).1
+
+def Shell.normalized (c : Shell tab) (xs : List Stimulus) :=
+  (logical (fun j => (c.select j).val.bank) c.circuit c.initial
+    (fun j => image (c.memory j)) xs).1
+
+theorem Shell.replace (c : Shell tab) (cert : Certified tab) (xs : List Stimulus) :
+    c.pins xs = c.normalized xs :=
+  congrArg Prod.fst (cert.2 c.Instance c.Registers _ _ c.select c.circuit c.initial c.memory xs)
+
+-- CIRCT imports exactly the normalized modules checked by hwBytes and
+-- firrtlBytes. State here is the imported logical feedback ABI, with
+-- arbitrary RAM contents on both sides before the external reset edge.
+theorem normalizedSRAM (q r : State) (u p : BoomOutputs.Valuation)
+    (h : resetPin u = 1) (xs : List Stimulus) :
+    Certified BoomSRAM.hw ∧ Certified BoomSRAM.firrtl ∧
+    run native q ((u, p) :: xs) = run reference r ((u, p) :: xs) :=
+  ⟨hwReplacement, firrtlReplacement, independentPowerUp q r u p h xs⟩
+
+-- A same-side frontend binding is local to one clock edge. The encoder
+-- drops fields outside the feedback cone and packs the projected RAMs.
+-- Neither the encoder nor the edge rule depends on a future trace.
+structure Shell.Import (c : Shell tab) (f : Circuit) where
+  encode : c.Registers → (c.Instance → Words) → State
+  edge : ∀ (q : c.Registers) (s : c.Instance → Words) (u p : BoomOutputs.Valuation),
+    let now := c.circuit q (u, p) (fun j => clearRead (c.select j).val.bank (s j))
+    f (encode q s) (u, p, fun _ _ => 0) =
+      (now.1, encode now.2.1 (fun j => BoomSRAM.clearStep (c.select j).val.bank (now.2.2 j) (s j)))
+
+variable {c : Shell tab} {f : Circuit}
+
+theorem Shell.Import.trace (b : c.Import f) (xs : List Stimulus)
+    (q : c.Registers) (s : c.Instance → Words) :
+    (logical (fun j => (c.select j).val.bank) c.circuit q s xs).1 =
+      (run f (b.encode q s) xs).1 := by
+  induction xs generalizing q s with
+  | nil => rfl
+  | cons i is ih =>
+    rcases i with ⟨u, p⟩
+    simp only [run, drives, simulate, logical, b.edge]
+    exact congrArg (List.cons _) (ih _ _)
+
+def Shell.Import.start (b : c.Import f) : State :=
+  b.encode c.initial (fun j => image (c.memory j))
+
+theorem Shell.Import.pins (b : c.Import f) (cert : Certified tab) (xs : List Stimulus) :
+    c.pins xs = (run f b.start xs).1 :=
+  (c.replace cert xs).trans (b.trace xs c.initial (fun j => image (c.memory j)))
+
+-- The initial states are obtained independently. No physical array
+-- correspondence, trace equality or service assumption is a premise.
+theorem independentSRAM (left : Shell BoomSRAM.hw) (right : Shell BoomSRAM.firrtl)
+    (hwImport : left.Import native) (firrtlImport : right.Import reference)
+    (u p : BoomOutputs.Valuation) (h : resetPin u = 1) (xs : List Stimulus) :
+    left.pins ((u,p) :: xs) = right.pins ((u,p) :: xs) := by
+  obtain ⟨a, b, eq⟩ := normalizedSRAM hwImport.start firrtlImport.start u p h xs
+  exact (hwImport.pins a _).trans ((congrArg Prod.fst eq).trans (firrtlImport.pins b _).symm)
+end BoomFullTrace

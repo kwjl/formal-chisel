@@ -1,0 +1,114 @@
+{
+  "firrtl": {
+    "definitions": 40,
+    "instances": 96,
+    "payload_bits_per_tile": 861688,
+    "reset_sha256": "c264d4f60b10f8b31fec1ab76823b162aacae82f4164ce573f6e6cc16f2b7bff",
+    "source_sha256": "9886529ce0b42c47cdc6403e1f22a88845e01149e58917d71eedf36f90e82288",
+    "synchronous_read_definitions": 5,
+    "validity_bits_per_tile": 55645,
+    "xc7_block_ram_per_definition": {
+      "dataArrayB_256x512": {
+        "RAMB36E1": 8
+      },
+      "l2_tlb_ram_512x45": {
+        "RAMB36E1": 1
+      }
+    },
+    "xc7_distributed_changes": {
+      "bim_col_256x8": {
+        "original": {
+          "RAM256X1S": 8
+        },
+        "reset": {
+          "RAM64M": 16
+        }
+      },
+      "tag_array_64x160": {
+        "original": {
+          "RAM64X1S": 160
+        },
+        "reset": {
+          "RAM64M": 56
+        }
+      },
+      "tag_array_64x176": {
+        "original": {
+          "RAM64X1S": 176
+        },
+        "reset": {
+          "RAM64M": 64
+        }
+      }
+    },
+    "xc7_distributed_definitions": 34,
+    "xc7_unmapped_definitions": [
+      "regfile_16x12",
+      "regfile_32x20",
+      "regfile_50x64",
+      "regfile_96x65"
+    ]
+  },
+  "hw": {
+    "definitions": 41,
+    "instances": 99,
+    "payload_bits_per_tile": 869886,
+    "reset_sha256": "9567c9e47986f685dc82c4516272bc2eff0f186be81ba1bd39723ca1ecd9c389",
+    "source_sha256": "81d0905bf543c441ffb0bcd1f654981061203744f64f91380d4c6287b338485d",
+    "synchronous_read_definitions": 5,
+    "validity_bits_per_tile": 55741,
+    "xc7_block_ram_per_definition": {
+      "dataArrayB_256x512": {
+        "RAMB36E1": 8
+      },
+      "l2_tlb_ram_512x45": {
+        "RAMB36E1": 1
+      }
+    },
+    "xc7_distributed_changes": {
+      "bim_col_256x8": {
+        "original": {
+          "RAM256X1S": 8
+        },
+        "reset": {
+          "RAM64M": 16
+        }
+      },
+      "tag_array_64x160": {
+        "original": {
+          "RAM64X1S": 160
+        },
+        "reset": {
+          "RAM64M": 56
+        }
+      },
+      "tag_array_64x176": {
+        "original": {
+          "RAM64X1S": 176
+        },
+        "reset": {
+          "RAM64M": 64
+        }
+      }
+    },
+    "xc7_distributed_definitions": 34,
+    "xc7_unmapped_definitions": [
+      "regfile_16x14",
+      "regfile_32x20",
+      "regfile_50x64",
+      "regfile_96x65",
+      "rob_debug_wdata_32x64"
+    ]
+  },
+  "scope": "Compare $mem_v2 parameters, clocks, write cones and XC7 memory mapping per leaf. Counts precede whole-system optimization. No ASIC macro mapping or place and route.",
+  "script": [
+    "read_verilog -sv leaves.sv",
+    "proc",
+    "opt",
+    "memory -nomap",
+    "write_json inferred.json",
+    "synth_xilinx -family xc7 -run map_memory:map_ffram",
+    "write_json mapped.json"
+  ],
+  "yosys": "Yosys 0.72 (git sha1 fef57373c, Release, Clang /workspace/YoWASP/yosys/wasi-sdk-33.0-x86_64-linux/share/cmake/../..//bin/clang++ 22.1.0)"
+}

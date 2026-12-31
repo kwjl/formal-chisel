@@ -317,11 +317,11 @@ def compare(args, archive):
             )
             report["proofs"] = sorted(FABRIC_PROOFS | CACHE_PROOFS | BOOM_PROOFS | {"Platform.lean"})
             if deterministic:
-                report["design"] += " with deterministic reset"
+                report["design"] += " with deterministic reset and per-lane SRAM validity"
                 report["scope"] += (
                     " Both paths transform the fresh tile and check exact reapplication. "
                     "Tile-internal proofs cover the normal branch. Wiring and linked import use "
-                    "the reset-enabled tile. Separate reset trace checks are outside the timer."
+                    "the SRAM tile. Yosys inference, boot and paired trace checks are outside the timer."
                 )
         if backend and backend["requested"] == "hw-synth":
             report["hardware_sha256"] = next(iter(hardware))

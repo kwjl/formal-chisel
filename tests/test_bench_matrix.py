@@ -106,7 +106,7 @@ class ColdMatrixTest(unittest.TestCase):
             sdk = Path(tmp)
             lib = sdk / "lib/lean"
             modules = {"Std.Tactic.BVDecide": "public import Std.Sat.Model\n",
-                       "Std.Sat.Model": "import Std.Tactic.BVDecide\n",
+                       "Std.Sat.Model": "public import Std.Tactic.BVDecide\nimport Std.Unrelated\n",
                        "Std.Unrelated": ""}
             for line in build.MODULE_HEADER.splitlines():
                 if line.startswith("import "):
@@ -174,15 +174,28 @@ class ColdMatrixTest(unittest.TestCase):
             return run(*args, **kwargs, capture_output=True, text=True)
 
         with (tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run", quiet),
-              patch.dict(os.environ, FC_LEAN_MODULES="1", LEAN="")):
+              patch.dict(os.environ, FC_LEAN_MODULES="1", LEAN="", LEAN_SYSROOT="")):
             folder = Path(tmp)
             source = "import Std.Tactic.BVDecide\ndef inc (x : BitVec 4) := x + 1\n"
             proof = "import Adder\nexample (x : BitVec 4) : inc x = x + 1 := by unfold inc; bv_decide\n"
             matrix.lean(folder, "Adder.lean", source, module=True)
+            build.release_module_scratch(folder, "Adder.lean")
+            self.assertEqual({p.name for p in folder.iterdir()}, {"Adder.lean", "Adder.olean"})
             matrix.lean(folder, "Good.lean", proof, module=True, export=False)
             with self.assertRaises(subprocess.CalledProcessError) as caught:
                 matrix.lean(folder, "Bad.lean", proof.replace("inc x", "inc (x ||| 1)"), module=True, export=False)
             self.assertIn("counterexample", caught.exception.stdout + caught.exception.stderr)
+
+    def test_keep_custom_compiler_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            parts = {folder / ("Check." + s) for s in ("ir", "olean", "olean.server", "olean.private")}
+            for part in parts:
+                part.touch()
+            for modules, compiler, root in [("0", "", ""), ("1", "custom", ""), ("1", "", "/custom")]:
+                with patch.dict(os.environ, FC_LEAN_MODULES=modules, LEAN=compiler, LEAN_SYSROOT=root):
+                    build.release_module_scratch(folder, "Check.lean")
+                    self.assertEqual(set(folder.iterdir()), parts)
 
     def test_leaf_checked_without_object(self):
         with tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run") as run:

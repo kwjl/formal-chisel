@@ -46,10 +46,6 @@ def _simulation_copy(rtl):
                 init.append(f"{name} = {power};")
             elif int(lo) <= int(hi):
                 init.append(f"for (integer i = {lo}; i <= {hi}; i++) {name}[i] = {power};")
-                # Icarus lacks whole-array nonblocking assignments. Expand
-                # the zero assignment in place, preserving edge and guard.
-                body = re.sub(rf"\b{name}\s*<=\s*'\{{\s*default:\s*'0\s*\}};",
-                              f"for (integer i = {lo}; i <= {hi}; i++) {name}[i] <= '0;", body)
             else:
                 raise ValueError(f"unexpected RAM index order {decl}")
         if not init:
@@ -212,8 +208,8 @@ def compare_power_boot(native, reference, proofs):
                 shutil.copyfile(f, proofs / f.name)
 
 
-def exports(root):
-    """Elaborate once, emit both split tiles and apply the common reset policy."""
+def original_exports(root):
+    """Elaborate once and emit both original split tiles."""
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     design = root / "design"
@@ -228,6 +224,11 @@ def exports(root):
     if report["backend"] != "hw" or report["fallback"]:
         raise ValueError("expected native BOOM synthesis")
     subprocess.run([TOOLS / "direct", events, "release", "--separate-always"], cwd=reference, check=True)
+    return native, reference
+
+
+def exports(root):
+    native, reference = original_exports(root)
     apply_reset(native)
     apply_reset(reference)
     return native, reference

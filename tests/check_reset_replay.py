@@ -5,12 +5,43 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+# Bind payload exceptions to the complete ordered physical register ABI.
+# A renamed register, new memory or changed validity bit requires review.
+ABI = {
+    "hw": ("ce3b0588c4aae4a66684f3748bb2c8ff7bd3f7b03748f49317d9de38c264f530", 99, 329),
+    "firrtl": ("0c54f38f837265a1c38851c79c3d6bec78e63c735a46889ffd74e0aa2abe5e1e", 96, 326),
+}
+
+
+def _memory_fields(kind, state):
+    digest, memory_count, valid_count = ABI[kind]
+    if hashlib.sha256(json.dumps(state, separators=(",", ":")).encode()).hexdigest() != digest:
+        raise ValueError(f"unexpected physical {kind} register ABI")
+    # Depending on the CIRCT lowering, a RAM is either the packed original
+    # array (Memory) or a clocked memory (mem). Require a matching lane map.
+    payload, valid = {}, []
+    prefixes = set()
+    for index, (name, _) in enumerate(state):
+        parent, _, field = name.rpartition(".")
+        if field in ("Memory", "mem"):
+            if parent in payload:
+                raise ValueError(f"duplicate physical payload at {parent}")
+            payload[parent] = index
+        if re.fullmatch(r"fcValid_[0-9]+", field):
+            prefixes.add(parent)
+            valid.append(index)
+    if len(payload) != memory_count or len(valid) != valid_count or payload.keys() != prefixes:
+        raise ValueError(f"unmatched memory or validity state in {kind}")
+    return list(payload.values()), valid
 
 
 def _harness(signatures, digests):
@@ -27,7 +58,11 @@ def _harness(signatures, digests):
             raise ValueError(f"invalid register list for {kind}")
         start = state.index(["fcStart", 1])
         scratch = state.index(["core.csr.reg_mscratch", 64])
-        indices[kind] = {"registers": len(state), "fcStart": start, "mscratch": scratch}
+        payload, valid = _memory_fields(kind, state)
+        indices[kind] = {"registers": len(state), "fcStart": start, "mscratch": scratch,
+                         "payloads": len(payload), "validity": len(valid)}
+        text = text.replace("@" + kind.upper() + "_PAYLOAD@", str(payload))
+        text = text.replace("@" + kind.upper() + "_VALID@", str(valid))
         text = text.replace("@" + kind.upper() + "_START@", str(start))
         text = text.replace("@" + kind.upper() + "_SCRATCH@", str(scratch))
         text = text.replace("@" + kind.upper() + "_REGS@", str(len(state)))
@@ -65,8 +100,8 @@ def check(work, signatures, digests):
         plugins.append(plugin)
     subprocess.run([lean, "-DwarningAsError=true", *(f"--plugin={p}" for p in plugins),
                     harness], cwd=work, env=env, check=True)
-    print("PASS Lean universal reset, 58 outputs and all next states",
-          {k: len(s["state"]) for k, s in signatures.items()}, flush=True)
+    print("PASS Lean reset, 58 outputs and all non-payload next states",
+          {k: len(s["state"]) - ABI[k][1] for k, s in signatures.items()}, flush=True)
 
 
 def main():

@@ -830,6 +830,7 @@ def lean_workers():
 
 def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, shared_only=False,
                   reset=None):
+    from build import release_module_scratch
     from fabric_proof import cache_certificates, certificates
 
     # Keep the Lean workers bounded. Extraction runs independently so a
@@ -865,15 +866,15 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
         # import path, estimated from 64-hart proof times. For instance,
         # Monitor unlocks Composition, GrantOrder, Collector and Match.
         # Actual Lean imports below determine readiness for every design.
-        order = """Memory Ports Slot Ingress Directory Fabric Transaction AXILive
-                   Progress Atomic Selection Data Permission Routing Transfer
-                   Network Monitor Replay ProbeBase Composition Buffers Refill
-                   ProbeUnit Cache Snoop HazardBits GrantOrder RVFI Private Load
-                   CacheLink Writeback Transit Probe Grants Collector ReplyRoute
-                   ReplyBits Hazard CacheLive Flights LoadMiss TagBits Wiring Live
-                   ReplyA Isolation ReplyManager LoadLSU ReplyOrder ProbeClock
-                   Match Coherence Eviction Reply TagLoad MemoryRTL Visibility
-                   BufferGraph Latest Tag BoomALU Global Xbar CoreLoad LoadGrant""".split()
+        order = """Memory Ports Slot Directory Ingress Fabric AXILive Transaction
+                   Progress Atomic Data Permission Selection Routing Transfer
+                   Network Replay ProbeBase Monitor HazardBits Composition Refill
+                   ProbeUnit Buffers GrantOrder Cache Snoop Private RVFI Load
+                   Transit CacheLink Writeback ReplyBits Grants ReplyRoute Collector
+                   Probe Hazard Flights ReplyA CacheLive ReplyManager TagBits LoadMiss
+                   Isolation ReplyOrder Live Wiring ProbeClock LoadLSU Match
+                   Coherence Reply Eviction TagLoad MemoryRTL BufferGraph Visibility
+                   Latest Tag BoomALU Global Xbar CoreLoad LoadGrant""".split()
         priority = {name + ".lean": i for i, name in enumerate(order)}
         overlap = linked is not None and BOOM_PROOFS <= expected
 
@@ -950,7 +951,11 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
                     translated.set()
             else:
                 event.result()
-                done.add(jobs.pop(event))
+                name = jobs.pop(event)
+                # Only release successful exports. No consumer may begin
+                # importing this module until its scratch parts are gone.
+                release_module_scratch(folder, name)
+                done.add(name)
         return {name: (folder / name).read_bytes() for name in proofs}
 
 

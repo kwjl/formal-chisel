@@ -107,8 +107,12 @@ verify-native-hw: hybrid-tools
 	python3 tests/native_hw.py --proofs build/native-hw
 	python3 tests/native_boom_ram.py --proofs build/native-hw
 
-.PHONY: verify-boom-reset-trace
+.PHONY: verify-boom-reset-trace verify-boom-inference
+verify-boom-inference: hybrid-tools
+	python3 tests/boom_memory_inference.py $(if $(YOSYS),--yosys "$(YOSYS)") --report build/chipyard/boom64-sram-inference.json
+
 verify-boom-reset-trace: hybrid-tools
+	python3 tests/test_boom_sram.py
 	python3 tests/test_boom_reset.py
 	FC_LEAN_MODULES=1 python3 tests/verify_boom_reset.py
 

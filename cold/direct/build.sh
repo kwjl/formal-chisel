@@ -28,7 +28,7 @@ if [[ -f "$sdk/include/circt/Conversion/ImportVerilog.h" &&
     # Both the command and the in-process proof worker use the same object.
     "${CXX:-c++}" -std=c++20 -fno-rtti -DNDEBUG -O3 -fPIC -fvisibility=hidden \
         -I"$sdk/include" -c cold/direct/circt-lean.cpp -o "$out/circt-lean.o"
-    link=("$out/circt-lean.o" -lCIRCT{ImportVerilog,HW,Seq,Comb,LLHD,Verif,LLHDTransforms,SeqTransforms,Transforms}
+    link=("$out/circt-lean.o" -lCIRCT{ImportVerilog,Moore,HW,Seq,Comb,LLHD,Verif,LLHDTransforms,SeqTransforms,Transforms}
           -lMLIR{IR,FuncInlinerExtension,Pass,SCFToControlFlow,Transforms,Parser,Support,ControlFlowDialect} -lLLVMSupport)
     "${CXX:-c++}" "${args[@]}" "${link[@]}" -o "$out/circt-lean.tmp"
     "${CXX:-c++}" "${args[@]}" -shared "${link[@]}" -o "$out/circt-lean.so.tmp"

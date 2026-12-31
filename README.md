@@ -230,29 +230,37 @@ It requires matching initial observable state.
 [The default BOOM design](cold/direct/NATIVE_HW.md#default-product-counterexamples)
 retains inactive TileLink payloads and can expose different `mscratch`
 values through accepted stores. Use
-[boom64-reset.yaml](examples/products/boom64-reset.yaml) for a synchronous
-clear of both scratch CSRs, other registers and RAMs. It adds one recovery
-cycle and can prevent SRAM inference.
+[boom64-reset.yaml](examples/products/boom64-reset.yaml) to clear scratch
+CSRs and other register state and invalidate each independently writable
+memory lane. The original payload write ports remain inferable. One
+recovery cycle runs BOOM's reset logic. Old SRAM bits are physically
+retained until overwritten.
 
 ```sh
 export FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1
 make verify-native-reset
 make verify-boom-power
 make verify-boom-reset-trace
+make verify-boom-inference  # requires Yosys
 ```
 
 [Lean's independent-state theorem](cold/direct/NATIVE_HW.md#deterministic-reset-and-independent-traces)
 compares the reset-enabled native and FIRRTL exports of the complete
-tile. All 58 raw outputs agree from the first reset sample through every
-finite continuation. The 17,290-field feedback relation has no open
-reads. The raw-state check proves that both scratch registers clear.
+tile. The memory replacement proof covers arbitrary payloads and validity
+bits. The normalized transition has 17,290 feedback fields and no open
+reads. All 58 raw outputs agree from the first reset sample through any
+finite continuation, subject to the same-side CIRCT import bindings.
+The [inference test](benchmarks/boom64-sram-inference.json) preserved all
+41 native and 40 FIRRTL memory definitions. The native design adds
+55,741 validity bits per tile before synthesis optimization.
 Icarus independently checks the output traces through a software write
 and readback. These checks cover one synthesized tile definition used
 by 64 harts. System-wide coherence and ISA refinement remain separate.
 
-Use `--backend hw` for a fresh paired proof inside the build.
-`--backend hw-only` runs the 67 product checks without generating a
-FIRRTL reference.
+Use `--backend hw` for a fresh paired proof of the ordinary spec inside
+the build. The deterministic spec requires `--backend hw-only`, which
+runs the 67 product checks without generating a FIRRTL reference.
+Qualify its paired reset trace separately with `make verify-boom-reset-trace`.
 
 Run `FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-full`
 for [matched 67-module cold builds](cold/chipyard/GENERATORS.md#native-hw-full-verification).
@@ -263,9 +271,10 @@ use the same native backend. The paired FIRRTL qualification runs
 separately. The 100×, 10× and 10× goals remain open.
 
 Run `make bench-hw-reset` with the same environment for the deterministic
-product. The [three-pair comparison](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
-measured 10.965 s native and 37.152 s Scala, giving
-3.39× wall, 2.55× CPU and 1.68× peak RSS. The paired reset proofs run separately.
+SRAM product. The [three-pair comparison](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
+measured 10.979 s native and 38.070 s Scala, giving Scala-to-native
+ratios of 3.47× wall, 2.56× CPU and 1.63× peak RSS. The paired reset
+proofs, boot replay and inference checks run separately.
 
 ### Cold builds on 64 Large BOOM v4 harts
 

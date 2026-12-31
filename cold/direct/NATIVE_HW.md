@@ -543,26 +543,84 @@ sources remain unchanged. This changes hardware, including the reset
 behavior of the comparison reference.
 
 1. Apply synchronous active-high reset for at least one rising edge.
-   The new clear signal has priority over writes to every retained
-   register and RAM, including `mscratch`, `sscratch`, invalid FIFO rows
-   and predictor storage. Self-holds and literal-only registers that the
-   synthesis imports fold become explicit constants. Same-clock disjoint
-   masked RAM writes share one array clear.
-2. A single bit, `fcStart`, samples the external reset. While either is
+   Ordinary writable registers, including `mscratch` and `sscratch`,
+   clear on that edge. Self-holds and literal-only registers that the
+   synthesis imports fold become explicit constants.
+2. [The SRAM pass](../chipyard/boom_sram.py) preserves addressed payload
+   writes and clears a separate packed validity vector per writable lane.
+   A write during reset can change the array. Validity stays zero.
+   A later write marks exactly its addressed lanes valid. A read returns
+   zero for each unwritten lane and the actual payload for each valid
+   lane. The mask uses the same address as the data, including registered
+   addresses. A first partial write therefore cannot reveal stale bits in
+   another lane. Reset provides logical initialization, **no physical data
+   erasure**.
+3. A single bit, `fcStart`, samples the external reset. While either is
    high, the tile drives **all 58 raw outputs** to zero, including ready,
-   valid and inactive payloads. On the first edge with reset low, the
-   clear is inactive and BOOM runs its own reset assignments, including
-   nonzero initialization. This adds one recovery cycle at release.
-3. After recovery, the original write logic runs. Software can write
-   both scratch registers. Every subsequent reset repeats the scrub.
-   This policy has substantial hardware costs. In particular, clearing
-   arrays in parallel can prevent SRAM or FPGA block RAM inference.
-   Reset fanout, clock timing, area and power have no physical sign-off.
-   A tile-only reset with outstanding transactions requires a separate
-   system protocol. Use a coordinated system reset.
+   valid and inactive payloads. The next edge with external reset low runs
+   the existing BOOM reset assignments, including nonzero initialization.
+   This adds one recovery cycle. There is no row-by-row startup delay.
+   A local reset with outstanding transactions needs a separate system
+   protocol. Use a coordinated system reset.
+
+**SRAM inference.** Run `make verify-boom-inference` with Yosys or
+`yowasp-yosys` on PATH. Use `YOSYS=/path/to/yosys` for a specific tool.
+The [test](../../tests/boom_memory_inference.py) re-elaborates both original
+exports, infers each memory before and after the change and compares all
+`$mem_v2` parameters and complete write logic including clocks. It also
+maps memory primitives for Xilinx 7-series devices. The [Yosys 0.72
+report](../../benchmarks/boom64-sram-inference.json) records both results.
+
+| Export | Definitions | Instances per tile | Extra validity bits per tile | Synchronous-read definitions | XC7 block / distributed / unmapped definitions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native | 41 | 99 | 55,741 | 5 | 2 / 34 / 5 |
+| FIRRTL | 40 | 96 | 55,645 | 5 | 2 / 34 / 4 |
+
+Both versions map `dataArrayB_256x512` to eight RAMB36E1 primitives and
+`l2_tlb_ram_512x45` to one per instance. BIM and two tag-array definitions
+change distributed RAM primitive mix. The pre-existing multiwrite
+memories that lacked an XC7 mapping still lack one. Counts precede
+whole-chip optimization. The validity flops and read masks consume area
+and can affect timing and reset fanout. ASIC SRAM mapping, place and route,
+area, timing and power have no sign-off.
+
+**Why the proof can use a logical memory.** The [Lean memory model](../../formal/BoomSRAM.lean)
+represents a physical word by its payload and validity map. Its image
+keeps only valid lanes. `outputs` identifies the read response at every
+bit. `allWrites` proves equivalence through an ordered list of writes,
+including overlapping ports with last-write priority. `successor` proves
+that clearing validity alone gives the same image as a parallel logical
+clear, even if payload writes proceed. `feedback` lifts these laws to
+arbitrary simultaneous instances, read-dependent commands and finite
+traces. Every payload and every validity bit can start independently.
+
+[The checker](../chipyard/boom_sram_proof.py) builds a restricted memory
+description for each changed definition. Lean re-renders the physical
+and logical SystemVerilog from the same description and checks both
+complete module strings using `native_decide`. The driver checks that
+all other files, their order and the reviewed synthesis digests match.
+[Mutation tests](../../tests/test_boom_sram.py) change a mask, a read lane,
+a validity update and a reset bit. All four violate the rendering check.
+An Icarus test inspects a partially written word before and after a second
+reset with a simultaneous write. It checks both raw and visible values.
+
+Only the proof uses the equivalent whole-array clear. The published RTL
+uses the masked memories. The [composition](../../formal/BoomSRAMTrace.lean.in)
+makes the boundary explicit. `normalizedSRAM` combines the two replacement
+certificates with the unbounded theorem for the imported logical pair.
+`independentSRAM` transfers the result to physical pin traces given the two
+same-side import bindings. Each binding supplies an encoder from registers
+and logical RAMs to the imported feedback state. Its single-edge rule
+must preserve the pin values and the encoded successor for arbitrary
+inputs and state. `Shell.Import.trace` derives the trace correspondence
+by induction. The two encoders and their edge rules remain frontend trust
+assumptions. Lean does not parse general
+SystemVerilog or prove CIRCT correct. The memory model treats the shared
+address, enable and data expressions as arbitrary inputs. It uses the
+two-state synthesis convention for disabled or out-of-range reads.
 
 **Symbolic trace proof.** [The driver](../../tests/verify_boom_reset.py)
-imports the two ordered tiles from scratch and checks ten RAM projections.
+imports the two ordered logical tiles from scratch and checks ten RAM projections.
 The [bank generator](../chipyard/boom_reset_trace.py) quantifies every
 operand of the actual native next-state expressions, substitutes only the
 external reset bit and proves a constant result. Ordinary bank equivalence
@@ -600,7 +658,7 @@ factored applications against the original imported functions. The
   sees the retained projection of those words. There is no bound on
   stalls, resets or trace length.
 
-Inspect `build/native-hw/deterministic/BoomFullTrace.lean`,
+Inspect `build/native-hw/sram/BoomFullTrace.lean`, `BoomSRAM.lean`,
 `StateLayout.lean` and `BoomFullTrace.json`. The transition is the
 two-state, rising-edge interpretation of the imported synthesis RTL.
 The proof trusts the frontends, CIRCT translation, state and pin
@@ -608,22 +666,23 @@ identification, and construction of the symbolic equations. It gives
 no equality before the first reset sample, no four-state or physical
 power-on guarantee, and no ISA, liveness or 64-tile fabric theorem.
 
-**Full raw state and boot replay.** A second representation checks
-registers outside the feedback cone as well. [RTLReset](../../formal/RTLReset.lean)
+**Direct physical reset and boot replay.** A second, independent check
+runs on the actual SRAM exports. [RTLReset](../../formal/RTLReset.lean)
 proves an abstract interpreter sound for [RTLReplay](../../formal/RTLReplay.lean).
-Each value is unknown, an arbitrary bit, zero or one. An unsupported
-precision rule yields unknown. The [generated checker](../../formal/BoomResetReplay.lean.in)
+Each value is unknown, an arbitrary bit, zero or one. The [generated checker](../../formal/BoomResetReplay.lean.in)
 uses `native_decide` on both complete decoded programs. For correctly
-sized arrays with legal one-bit fields and reset high, every output is
-zero and every next-state field except the recovery pulse is zero.
-`bothClearMscratch` checks the actual 64-bit CSR slots.
-`bothErasePowerUp` proves independence for the entire raw state and
-all outputs within each backend after any common continuation.
+sized arrays with legal one-bit fields and reset high, all pins are zero
+and every non-payload successor except the recovery pulse is zero.
+The ordered ABI pins the payload exceptions to 99 native and 96 FIRRTL
+arrays. Every array must have corresponding validity metadata.
+`bothClearValidity` checks those maps and `bothClearMscratch` checks
+the actual 64-bit CSR slots. The two raw payload arrays may differ
+indefinitely while their observable values agree.
 
-| Export | Raw state fields | State bits | Replay instructions |
-| --- | ---: | ---: | ---: |
-| HW/Comb/Seq | 55,516 | 1,137,879 | 299,289 |
-| FIRRTL | 35,043 | 1,041,664 | 279,188 |
+| Export | Raw state fields | Fields constrained on reset | Total state bits | Replay instructions |
+| --- | ---: | ---: | ---: | ---: |
+| HW/Comb/Seq | 55,845 | 55,746 | 1,193,620 | 303,369 |
+| FIRRTL | 35,369 | 35,273 | 1,097,309 | 283,111 |
 
 The [boot program](../../formal/BoomPowerBoot.lean.in) asserts reset on
 cycles 0–24 and recovers on cycle 25. It accepts an instruction Get on
@@ -632,7 +691,7 @@ with 0 or 73, lead to an accepted zero word store at `0x02000000` on
 cycle 95. A separate `csrw` and `csrr` program starting with opposite
 whole-state fills stores all 64 ones on cycle 96. The [Icarus test](../../tests/boom_power_boot.sv)
 compares all 1,127 output bits on every cycle of twelve runs against
-Lean. Icarus gets explicit initial values, expanded array clears and
+Lean. Icarus gets explicit initial values and
 block-entry assignments for automatic variables. Lean reads the actual
 synthesis exports. The replay artifacts are in `build/native-hw/power/`.
 

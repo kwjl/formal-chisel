@@ -33,7 +33,7 @@ def main():
             shutil.copytree(ROOT / name, work / name)
         (work / "cold/chipyard").mkdir()
         for name in ("build.py", "licensing.py", "sources.py", "generator.py", "cpu_adapters.py", "native_tree.py", "native_system.py", "Fabric.scala",
-                     "boom_reset.py",
+                     "boom_reset.py", "boom_sram.py",
                      "comb_proof.py", "hw_equiv.py", "fabric_proof.py", "atomic_proof.py", "axi_proof.py",
                      "buffers_proof.py", "probe_proof.py", "wiring_proof.py",
                      "load_proof.py", "tag_proof.py",

@@ -1,7 +1,7 @@
 """Synchronous deterministic reset for CIRCT's split, two-state BoomTile exports.
 
-Keep normal sequential bodies intact and give clear priority over every
-write. The one-cycle recovery pulse runs BOOM's own initialization logic
+Clear register state and invalidate memory lanes without resetting SRAM.
+The one-cycle recovery pulse runs BOOM's own initialization logic
 (including nonzero resets) before the first visible active cycle.
 """
 from collections import Counter
@@ -15,9 +15,14 @@ ORIGINAL = {
     "hw": "81d0905bf543c441ffb0bcd1f654981061203744f64f91380d4c6287b338485d",
     "firrtl": "9886529ce0b42c47cdc6403e1f22a88845e01149e58917d71eedf36f90e82288",
 }
-DIGESTS = {
+LOGICAL = {
     "hw": "dadf07f12a1d74cb065e0d85006df7f45dcf2024f0e66a564f044c6f59368269",
     "firrtl": "97a870f2318ea93dc98264e8d4b2cbd6f0280423b151c25d6c0381fff8c53c66",
+}
+
+DIGESTS = {
+    "hw": "9567c9e47986f685dc82c4516272bc2eff0f186be81ba1bd39723ca1ecd9c389",
+    "firrtl": "c264d4f60b10f8b31fec1ab76823b162aacae82f4164ce573f6e6cc16f2b7bff",
 }
 
 _PROCESS = re.compile(r"\n(  always(?:_ff)? @\(posedge (\w+)\))( begin\n.*?^  end[^\n]*|\n.*?;)", re.M | re.S)
@@ -144,7 +149,7 @@ def digest_split(sources):
     return digest.hexdigest()
 
 
-def transform_split(original):
+def transform_split(original, *, logical=False):
     """Build the new ordered split in memory without modifying the proof inputs."""
     sources = original.copy()
     digest = digest_split(sources)
@@ -168,8 +173,14 @@ def transform_split(original):
             sources[name + ".sv"] = transform(text, name, modules).encode()
         except ValueError as e:
             raise ValueError(f"{name}: {e}") from e
-    if digest_split(sources) != DIGESTS[kind]:
-        raise ValueError("unexpected deterministic BoomTile output")
+    if logical:
+        if digest_split(sources) != LOGICAL[kind]:
+            raise ValueError("unexpected logical BoomTile output")
+    else:
+        from boom_sram import lower_split
+        sources = lower_split(sources)
+        if digest_split(sources) != DIGESTS[kind]:
+            raise ValueError("unexpected SRAM BoomTile output")
     return sources
 
 

@@ -128,7 +128,10 @@ def _sdk_imports(lib):
             # imports still work through Lean's normal module search.
             with (src / (stem + ".lean")).open("rb") as stream:
                 header = stream.read(4096).rpartition(b"\n")[0].decode()
-            todo.extend(re.findall(r"^(?:public )?(?:meta )?import (?:all )?([.\w]+)", header, re.M))
+            # An ordinary module import reexports only public dependencies.
+            # Let Lean locate any private dependencies needed by metaprograms
+            # instead of asking every worker to parse hints for those files.
+            todo.extend(re.findall(r"^public (?:meta )?import (?:all )?([.\w]+)", header, re.M))
     except (OSError, UnicodeError):
         # The binary-only distribution need not contain standard sources.
         paths.clear()
@@ -137,6 +140,19 @@ def _sdk_imports(lib):
                 stem = obj.relative_to(lib).with_suffix("")
                 paths[".".join(stem.parts)] = [str(base / stem) + ext for ext in (".olean", ".ir")]
     return json.dumps(paths, separators=(",", ":"))
+
+
+def release_module_scratch(out, filename):
+    """Retain the public object for ordinary imports in a temporary proof DAG."""
+    if not module_mode() or os.getenv("LEAN") or os.getenv("LEAN_SYSROOT"):
+        return
+    # The pinned compiler opportunistically opens every adjacent part,
+    # including server and private sections, even on an ordinary import.
+    # Generated fabric modules import neither private nor meta declarations.
+    # Keep this scoped to the transient DAG, never to published Lean packages.
+    path = out / filename
+    for suffix in (".olean.private", ".olean.server", ".ir"):
+        path.with_suffix(suffix).unlink(missing_ok=True)
 
 
 def lean(out, filename, code, *, module=False, export=True):

@@ -260,36 +260,79 @@ theorem unique {v : Array Cell} {s target : Array Nat}
 def expected (p : Program) (start : Nat) : Array Nat × Array Nat :=
   (Array.replicate p.outputs.size 0, (Array.replicate p.state.size 0).setIfInBounds start 1)
 
-def check (p : Program) (reset start : Nat) : Bool :=
+-- Leave physical RAM data unobserved only at the post-reset boundary.
+-- The abstract interpreter still uses every original cell as an input and
+-- computes all successors. All other coordinates are unchanged by discard.
+def discard {α : Type} (z : α) (slots : List Nat) (a : Array α) :=
+  slots.foldl (fun b i => b.setIfInBounds i z) a
+
+theorem discard_outside {α : Type} {i : Nat} (z : α)
+    (slots : List Nat) (a : Array α) (h : i ∉ slots) :
+    (discard z slots a)[i]? = a[i]? := by
+  induction slots generalizing a with
+  | nil => rfl
+  | cons j js ih =>
+    simp only [List.mem_cons, not_or] at h
+    rw [show discard z (j :: js) a = discard z js (a.setIfInBounds j z) from rfl,
+        ih _ h.2, Array.getElem?_setIfInBounds, if_neg (Ne.symm h.1)]
+
+theorem Related.discarded {v : Array Cell} {s : Array Nat} (h : Related v s)
+    (slots : List Nat) : Related (discard zero slots v) (discard 0 slots s) := by
+  induction slots generalizing v s with
+  | nil => exact h
+  | cons j js ih =>
+    apply ih (v := v.setIfInBounds j zero) (s := s.setIfInBounds j 0)
+    refine ⟨by simp [h.1], ?_⟩
+    intro i
+    by_cases same : j = i
+    · subst j
+      by_cases valid : i < s.size
+      · simp [h.1, valid, Covers]
+      · simpa [getElem!_def, Array.getElem?_setIfInBounds, h.1, valid] using h.2 i
+    · simpa only [getElem!_def, Array.getElem?_setIfInBounds, if_neg same] using h.2 i
+
+def check (p : Program) (reset start : Nat) (payload : List Nat := []) : Bool :=
   let result := analyze p (fresh p.state) ((fresh p.inputs).setIfInBounds reset one)
   let target := expected p start
   p.inputs[reset]? == some 1 && p.state[start]? == some 1 &&
-  result.1.map value == target.1.map some && result.2.map value == target.2.map some
+  result.1.map value == target.1.map some &&
+  (discard zero payload result.2).map value == target.2.map some
 
-def Converges (p : Program) (reset start : Nat) : Prop :=
+def Converges (p : Program) (reset start : Nat) (payload : List Nat := []) : Prop :=
   p.inputs[reset]? = some 1 ∧ p.state[start]? = some 1 ∧
   ∀ s u, Admissible p.state s → Admissible p.inputs u → u[reset]? = some 1 →
-    step p s u = expected p start
+    ((step p s u).1, discard 0 payload (step p s u).2) = expected p start
 
-theorem check_ok (p : Program) (reset start : Nat) (h : check p reset start = true) :
-    Converges p reset start := by
+theorem check_ok (p : Program) (reset start : Nat) (payload : List Nat)
+    (h : check p reset start payload = true) :
+    Converges p reset start payload := by
   simp only [check, Bool.and_eq_true, beq_iff_eq] at h
   refine ⟨h.1.1.1, h.1.1.2, ?_⟩
   intro s u hs hu hi
   have both := analyze_ok p (fresh_ok hs) (drive_ok hu hi)
-  exact Prod.ext (unique both.1 h.1.2) (unique both.2 h.2)
+  exact Prod.ext (unique both.1 h.1.2) (unique (both.2.discarded payload) h.2)
 
-def certify (code : Option Program) (reset start : Nat) : Bool :=
+def certify (code : Option Program) (reset start : Nat) (payload : List Nat := []) : Bool :=
   match code with
   | none => false
-  | some p => check p reset start
+  | some p => check p reset start payload
 
-theorem certified {code : Option Program} {reset start : Nat}
-    (h : certify code reset start = true) :
-    ∃ p, code = some p ∧ Converges p reset start := by
+theorem certified {code : Option Program} {reset start : Nat} {payload : List Nat}
+    (h : certify code reset start payload = true) :
+    ∃ p, code = some p ∧ Converges p reset start payload := by
   cases code with
   | none => contradiction
-  | some p => exact ⟨p, rfl, check_ok p reset start h⟩
+  | some p => exact ⟨p, rfl, check_ok p reset start payload h⟩
+
+-- A named successor outside the exact payload list is constrained in the
+-- original physical step. This includes each lane's validity register.
+theorem Converges.field {p : Program} {reset start i : Nat} {payload : List Nat}
+    (h : Converges p reset start payload) (hi : i ∉ payload)
+    (s u : Array Nat) (hs : Admissible p.state s) (hu : Admissible p.inputs u)
+    (pin : u[reset]? = some 1) :
+    (step p s u).2[i]? = (expected p start).2[i]? := by
+  rw [← discard_outside 0 payload _ hi]
+  exact congrArg (fun x => x.2[i]?) (h.2.2 s u hs hu pin)
 
 -- Keep the final raw register array as well as all pins. This is a
 -- deterministic iteration of step, with no projection on feedback.
@@ -310,7 +353,9 @@ def ErasesPowerUp (p : Program) (reset : Nat) : Prop :=
 theorem Converges.erases {p : Program} {reset start : Nat} (h : Converges p reset start) :
     ErasesPowerUp p reset := by
   intro s t u v hs ht hu hv iu iv us
-  simp only [run, h.2.2 s u hs hu iu, h.2.2 t v ht hv iv]
+  have left : step p s u = expected p start := h.2.2 s u hs hu iu
+  have right : step p t v = expected p start := h.2.2 t v ht hv iv
+  simp only [run, left, right]
 
 -- Bind the register named in the exported interface to an in-range, wide
 -- field. This makes the scratch CSR claim explicit in the generated theorem.
@@ -325,8 +370,8 @@ def Scrubbed (p : Program) (reset outputs regs scratch : Nat) : Prop :=
     (step p s u).1 = Array.replicate outputs 0 ∧ (step p s u).2[scratch]? = some 0
 
 theorem scratch_ok {code : Option Program} {p : Program} {reset start outputs regs scratch : Nat}
-    (e : code = some p) (h : Converges p reset start)
-    (sh : shape code outputs regs scratch = true) :
+    {payload : List Nat} (e : code = some p) (h : Converges p reset start payload)
+    (kept : scratch ∉ payload) (sh : shape code outputs regs scratch = true) :
     Scrubbed p reset outputs regs scratch := by
   rw [e] at sh
   simp only [shape, Bool.and_eq_true, beq_iff_eq] at sh
@@ -339,6 +384,26 @@ theorem scratch_ok {code : Option Program} {p : Program} {reset start outputs re
     contradiction
   refine ⟨sh.1.2, sh.2, ?_⟩
   intro s u hs hu hi
-  rw [h.2.2 s u hs hu hi]
-  simp [expected, sh.1.1, ne, valid]
+  refine ⟨?_, ?_⟩
+  · have pins := congrArg Prod.fst (h.2.2 s u hs hu hi)
+    simpa [expected, sh.1.1] using pins
+  · rw [h.field kept s u hs hu hi]
+    simp [expected, ne, valid]
+-- Expose the zero result on a group of actual coordinates, without
+-- projecting away any slot in the statement of the theorem.
+def Cleared (p : Program) (reset : Nat) (indices : List Nat) : Prop :=
+  ∀ i ∈ indices, ∀ s u, Admissible p.state s → Admissible p.inputs u →
+    u[reset]? = some 1 → (step p s u).2[i]? = some 0
+
+def ordinary (indices payload : List Nat) (start regs : Nat) : Bool :=
+  indices.all fun i => decide (i < regs ∧ i ≠ start ∧ i ∉ payload)
+
+theorem Converges.cleared {p : Program} {reset start regs : Nat} {payload indices : List Nat}
+    (h : Converges p reset start payload) (size : p.state.size = regs)
+    (ok : ordinary indices payload start regs = true) : Cleared p reset indices := by
+  simp only [ordinary, List.all_eq_true, decide_eq_true_eq] at ok
+  intro i mem s u hs hu pin
+  obtain ⟨valid, ne, kept⟩ := ok i mem
+  rw [h.field kept s u hs hu pin]
+  simp [expected, Ne.symm ne, size, valid]
 end RTLReset
