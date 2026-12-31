@@ -1121,13 +1121,64 @@ the public CLI reproduced the same digests and proof list.
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
 ```
 
+The [current matched build](../../benchmarks/boom64-hw-kernel.json)
+uses [the deterministic spec](../../examples/products/boom64-reset.yaml)
+with 64 Large BOOM v4 harts at
+`cf8e6d7ac36bd252ccc2a41767588634228da73b`. The native reset pass now
+collects module names in a first pass and decodes each module only
+while rewriting it. It keeps the ordered input and output digest checks.
+The timed Lean proofs use the inverse of ID widening, slice and row
+identities, direct tag fanout equality and an eight-case way proof.
+These replace repeated bit-blasting for those goals. Both frontends
+check the same updated product proofs.
+
+| Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
+| --- | ---: | ---: | ---: | ---: |
+| Wall seconds | 10.819 | 36.962 | 10.723 | 3.42× |
+| CPU seconds | 63.073 | 163.638 | 63.169 | 2.59× |
+| Mean busy cores | 5.810 | 4.438 | 5.907 | — |
+| Peak RSS in GiB | 2.272 | 3.927 | 2.275 | 1.73× |
+
+All six cold builds and three archive reuses matched the installed CLI
+product on hardware, backend checks and the 67 verified proof sources.
+Native RTL hashes also match the new [SoC report](../../benchmarks/boom64-soc-trace.json).
+Across the three alternating pairs, compared with the
+[earlier native medians](../../benchmarks/boom64-hw-soc.json), wall time
+fell 0.66%, CPU time rose 0.42% and peak RSS fell 0.05%.
+These are whole-build measurements. They cannot isolate the effect of
+any one code change.
+
+The new Scala medians put the targets at 0.370 s wall, 16.364 CPU
+seconds and 0.393 GiB peak RSS. All three remain open. The median
+native phases took 0.054 s to prepare sources, 0.173 s to compile
+the generator and 10.549 s to elaborate, lower, verify and publish.
+The last phase dominates even when reusing a generator.
+
+The cold timers include generator compilation from sources, elaboration,
+HW/Comb/Seq lowering, reset transformation and replay, linked import,
+all 67 product proofs and publication. Scala recompiles the macros,
+classes and driver. The native worker blocks JVM launchers and
+`firtool`. Neither consumes pre-elaborated FIRRTL. Reuse starts from a
+compiled generator. Installed toolchains and warm OS filesystem caches
+remain available. On this 14-logical-CPU Apple Silicon host, CPU time
+includes waited descendants. Summed process-group RSS sampled every
+20 ms can count shared pages more than once and miss short peaks.
+Three pairs give a limited estimate of speed and resource use.
+
+The [paired trace proof](../direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit)
+and [native dependency audit](../../benchmarks/boom64-soc-axioms.json)
+run separately. They require both exports and a much larger set of Lean
+modules. Boot replay and Yosys inference are also outside the cold timer.
+
+### Earlier 64-hart SoC comparison
+
 The [64-hart SoC comparison](../../benchmarks/boom64-hw-soc.json) used
 [the deterministic spec](../../examples/products/boom64-reset.yaml) and
 Large BOOM v4 at `cf8e6d7ac36bd252ccc2a41767588634228da73b`. Three pairs
 alternated the first frontend. All six cold builds and three archive
 reuses matched on hardware, backend audit, 67 proof sources and verified
-product digests. The archived generator and native RTL digests also
-match the CLI build in `build/generators/boom64-reset.fcgen` and
+product digests. At `52d4de7` the archived generator and native RTL digests also
+matched the CLI build in `build/generators/boom64-reset.fcgen` and
 `build/products/boom64-hw-reset/`. The [SoC qualification](../../benchmarks/boom64-soc-trace.json)
 records the same native RTL hashes.
 
@@ -1168,7 +1219,7 @@ four-run comparison](../../benchmarks/boom64-reset-lean-models.json)
 of the 67 proof sources with three workers reduced median wall time by
 4.25% and CPU by 5.13%.
 
-**All targets remain open.** The measured Scala medians would require
+The measured Scala medians for that run would require
 0.368 s wall, 16.444 CPU seconds and 0.389 GiB peak RSS or less. Median
 native preparation and generator compilation took 0.055 s and 0.157 s.
 Elaboration through verified publication took 10.622 s. Even a reused

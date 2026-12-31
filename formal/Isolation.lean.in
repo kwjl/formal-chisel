@@ -46,9 +46,8 @@ private theorem within_line (s : Slot) (ok : InLine s) (phase : s.state_q = 3) :
   unfold line
   bv_decide
 
-private theorem cast_inj (a b : Id) (eq : a.setWidth 4 = b.setWidth 4) : a = b := by
-  unfold Id Ports.Index at *
-  bv_decide
+private theorem cast_inj (a b : Id) (eq : a.setWidth 4 = b.setWidth 4) : a = b :=
+  widen_injective (by decide) eq
 
 private theorem in_line (z : Network) (wire : Coupled z) (h : Client) (k : Id) (n : Nat) :
     InLine (z.x h n k) := by

@@ -44,13 +44,15 @@ theorem rowLocal (r : Row) (en : BitVec 1) (addr : Row) (we : BitVec 1)
     let y := bankHW r en addr we word mask a q m
     (q = 1 → y.1 = m (255#8-a)) ∧ y.2.1 = r ∧ y.2.2.1 = en ∧
     y.2.2.2 (255#8-k) = (bankHW 0 0 addr we word mask 0 0 (fun _ => m (255#8-k))).2.2.2 (255#8-k) := by
+  refine ⟨?_, rfl, rfl, ?_⟩
+  · rintro rfl
+    rfl
   by_cases same : k = addr
   · subst k
     simp only [bankHW, selectApply]
-    bv_decide
-  · have diff : (255#8-k == 255#8-addr) = false := by bv_decide
-    simp only [bankHW, selectApply, diff]
-    bv_decide
+  · have diff : (255#8-k == 255#8-addr) = false :=
+      beq_eq_false_iff_ne.mpr (mt (BitVec.sub_right_inj _).mp same)
+    simp [bankHW, selectApply, diff]
 
 theorem registerPath (word q : Beat) (ways : BitVec 8) (addr a b : BitVec 40)
     (cmd : BitVec 5) (size : BitVec 2) (data x y : BitVec 64) (u v : BitVec 1) :
@@ -167,7 +169,8 @@ def mux (mask : BitVec 8) (d : Way → Beat) :=
 theorem one_hot_data (k : Way) (d : Way → Beat) :
     mux (1#8 <<< k) d = d k := by
   have cases : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by
-    bv_decide
+    revert k
+    decide +kernel
   rcases cases with h|h|h|h|h|h|h|h <;> subst k <;> simp [mux, muxHW]
 
 -- Edge t+1 registers the SRAM address and enable while writing the

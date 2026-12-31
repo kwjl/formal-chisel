@@ -90,6 +90,17 @@ endmodule
         # on valid SystemVerilog implementing a different transition.
         code = (boom_sram_proof.ROOT / "formal/BoomSRAM.lean").read_text()
         code += "\nnamespace BoomSRAM\n" + boom_sram_proof.table("clean", self.rtl, self.bulk)
+        self.assertNotIn("native_decide", code)
+        # Length is part of the encoding. The data natural alone cannot
+        # distinguish an appended NUL, including inside UTF-8 fragments.
+        literal = boom_sram_proof._bytes("αMemory".encode() + b"\0")
+        code += f"""
+example : Bytes.str "αMemory" ++ Bytes.pack [0] = {literal} := by decide +kernel
+example : Bytes.str "αMemory" ≠ {literal} := by decide +kernel
+example : (Bytes.str "αMemory").mentionsMemory = true := by decide +kernel
+example : (Bytes.str "Memory0").mentionsMemory = true := by decide +kernel
+example : (Bytes.str "Memo").mentionsMemory = false := by decide +kernel
+"""
         for j, (src, dst) in enumerate([
                 (b"fcValid_0[R0_addr]", b"fcValid_1[R0_addr]"),
                 (b"fcValid_0[W0_addr] <= 1'b1", b"fcValid_0[W0_addr] <= 1'b0"),
@@ -100,10 +111,16 @@ endmodule
             name = f"mutant{j}"
             pair = boom_sram_proof.table(name, {"Mask.sv": changed}, self.bulk)
             code += pair.split("theorem")[0]
-            code += f"example : {name}.all Pair.check = false := by native_decide\n"
+            code += f"example : {name}.all Pair.check = false := by decide +kernel\n"
         code += "end BoomSRAM\n"
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, FC_LEAN_MODULES="1"):
-            build.lean(Path(d), "CheckSRAM.lean", code, module=True, export=False)
+            build.lean(Path(d), "CheckSRAM.lean", code, module=True)
+            audit = Path(d) / "Audit.lean"
+            audit.write_text("import CheckSRAM\n#print axioms BoomSRAM.cleanBytes\n")
+            report = subprocess.check_output(
+                [boom_sram_proof.ROOT / ".tools/sail/lean/bin/lean", audit],
+                env=dict(os.environ, LEAN_PATH=d), text=True)
+            self.assertIn("'BoomSRAM.cleanBytes' does not depend on any axioms", report)
 
 
 if __name__ == "__main__":

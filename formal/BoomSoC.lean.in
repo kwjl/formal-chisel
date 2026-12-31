@@ -1,5 +1,12 @@
 import BoomFabric
 import BoomFullTrace
+import CIRCTSSA
+import all Init.Data.String.Search
+import all Init.Data.String.Slice
+import all Init.Data.String.Iterate
+import all Init.Data.String.ToSlice
+import all Init.Data.String.Defs
+import all Init.Data.Repr
 
 namespace BoomSoC
 open BoomFullTrace BoomOutputs
@@ -44,6 +51,8 @@ def reply (rst : BitVec 1) (bus : Bus) (h : Hart) : Valuation :=
 @REPLIES@
     | _ => 0
 
+@WIRING@
+
 theorem resetWire (rst : BitVec 1) (bus : Bus) (h : Hart) :
     resetPin (reply rst bus h) = rst := by
   change BitVec.ofNat 1 rst.toNat = rst
@@ -69,13 +78,16 @@ def shared (f : Circuit) (p : Controller) (q : Chip) (i : Input) :=
 def tick (f : Circuit) (q : Chip) (i : Input) (noise : Noise) (bus : Bus) (h : Hart) :=
   physicalStep f (q.tiles h) (reply i.reset bus h, i.padding h) (noise.tiles h)
 
-def cycle (f : Circuit) (p : Controller) (q : Chip) (i : Input) (x : Noise) :
+def finish (f : Circuit) (q : Chip) (i : Input) (x : Noise) (result : Bus × Bus) :
     Sample × Chip :=
-  let result := shared f p q i
   let t := tick f q i x result.1
   ((ports.map (result.1[·]!), fun h => (t h).1),
    ⟨fun h => (t h).2, result.2,
     cache.advance q.ram (decide (i.reset = 1)) result.1[writeIndex]! x.ram⟩)
+
+def cycle (f : Circuit) (p : Controller) (q : Chip) (i : Input) (x : Noise) :
+    Sample × Chip :=
+  finish f q i x (shared f p q i)
 
 def Related (a b : Chip) :=
   (∀ h, view (a.tiles h) = view (b.tiles h)) ∧ a.fabric = b.fabric ∧
@@ -102,7 +114,7 @@ theorem resetCycle (a b : Chip) (i : Input) (hi : i.reset = 1) (x y : Noise) :
   have last := congrArg Prod.snd ctl
   refine ⟨Prod.ext first (funext fun h => (eq h _ _).1),
           fun h => (eq h _ _).2, last, ?_⟩
-  simp only [cycle, hi, decide_true, BoomSRAM.Shape.reset]
+  simp only [cycle, finish, hi, decide_true, BoomSRAM.Shape.reset]
 
 theorem connected (a b : Chip) (hab : Related a b) (i : Input) :
     shared native BoomFabric.hw a i = shared reference BoomFabric.firrtl b i := by
@@ -124,7 +136,7 @@ theorem nextCycle (a b : Chip) (hab : Related a b) (i : Input) (x y : Noise) :
     Related (cycle native BoomFabric.hw a i x).2 (cycle reference BoomFabric.firrtl b i y).2 := by
   have eq (bus : Bus) (h : Hart) :=
     edge _ _ (hab.1 h) (reply i.reset bus h, i.padding h) (x.tiles h) (y.tiles h)
-  simp only [cycle, connected a b hab i]
+  simp only [cycle, finish, connected a b hab i]
   let bus := (shared reference BoomFabric.firrtl b i).1
   have requests (h : Hart) : (tick native a i x bus h).1 = (tick reference b i y bus h).1 := by
     change (fire native _ _).1 = (fire reference _ _).1
@@ -157,13 +169,57 @@ theorem independent64 (a b : Chip) (i : Input) (hi : i.reset = 1)
 
 theorem qualified64 (a b : Chip) (i : Input) (hi : i.reset = 1)
     (x y : Nat → Noise) (xs : List Input) :
+    BoomFabric.LinkedSources ∧ Wiring.certified ∧
     BoomSRAM.Certified BoomSRAM.hw ∧ BoomSRAM.Certified BoomSRAM.firrtl ∧
     attachments.all attached = true ∧ BoomSRAM.Certified BoomFabric.shared ∧
     BoomFabric.shared.all (fun t => cache.check t t) = true ∧
     BoomFabric.hw = some BoomFabric.program ∧ BoomFabric.firrtl = some BoomFabric.program ∧
+    CIRCTSSA.Realizes BoomFabric.program ∧
     trace native BoomFabric.hw a x (i :: xs) = trace reference BoomFabric.firrtl b y (i :: xs) :=
-  ⟨BoomSRAM.hwReplacement, BoomSRAM.firrtlReplacement, checkedPorts,
+  ⟨BoomFabric.links, Wiring.checked, BoomSRAM.hwReplacement, BoomSRAM.firrtlReplacement, checkedPorts,
    BoomFabric.sharedReplacement, BoomFabric.attached, BoomFabric.decoded.1, BoomFabric.decoded.2.1,
-   independent64 a b i hi x y xs⟩
+   CIRCTSSA.correct _, independent64 a b i hi x y xs⟩
+
+-- Run each exported SSA graph directly under the same reset and feedback
+-- wiring. No assumption on the contents or length of the initial buses.
+def sourceShared (f : Circuit) (g : CIRCTSSA.Graph) (q : Chip) (i : Input) :=
+  CIRCTSSA.run g (FabricReset.pack g.state (fun j => q.fabric.getD j 0))
+    (FabricReset.pack g.inputs
+      (FabricReset.drive resetIndex i.reset (drive i (launch f q i) q.ram)))
+
+def sourceCycle (f : Circuit) (g : CIRCTSSA.Graph) (q : Chip) (i : Input) (x : Noise) :
+    Sample × Chip :=
+  finish f q i x (sourceShared f g q i)
+
+def sourceTrace (f : Circuit) (g : CIRCTSSA.Graph) (q : Chip) (x : Nat → Noise) :
+    List Input → List Sample
+  | [] => []
+  | i :: tail =>
+    let now := sourceCycle f g q i (x tail.length)
+    now.1 :: sourceTrace f g now.2 x tail
+
+theorem translatedTrace (f : Circuit) (g : CIRCTSSA.Graph) (p : Controller)
+    (h : CIRCTSSA.lower g = p.getD default) (q : Chip) (x : Nat → Noise) (xs : List Input) :
+    sourceTrace f g q x xs = trace f p q x xs := by
+  have same (s : Chip) (i : Input) : sourceShared f g s i = shared f p s i := by
+    unfold sourceShared shared FabricReset.clock
+    rw [← h, CIRCTSSA.compile]
+    rfl
+  induction xs generalizing q with
+  | nil => rfl
+  | cons i tail ih =>
+    rw [sourceTrace, trace, sourceCycle, cycle, same, ih]
+
+theorem sourceIndependent64 (a b : Chip) (i : Input) (hi : i.reset = 1)
+    (x y : Nat → Noise) (xs : List Input) :
+    sourceTrace native (BoomFabric.raw.graph BoomFabric.source) a x (i :: xs) =
+    sourceTrace reference (BoomFabric.rawRef.graph BoomFabric.reference) b y (i :: xs) := by
+  have h : CIRCTSSA.lower (BoomFabric.rawRef.graph BoomFabric.reference) =
+      BoomFabric.firrtl.getD default := by
+    rw [← BoomFabric.programs]
+    exact BoomFabric.links.2.1
+  rw [translatedTrace _ _ BoomFabric.hw BoomFabric.links.1.1,
+      translatedTrace _ _ BoomFabric.firrtl h]
+  exact independent64 a b i hi x y xs
 
 end BoomSoC

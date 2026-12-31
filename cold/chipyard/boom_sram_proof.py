@@ -13,6 +13,13 @@ def _quote(text):
     return json.dumps(text, ensure_ascii=False)
 
 
+def _bytes(data):
+    # Exact length and every byte in the order of BoomSRAM.Bytes.pack.
+    # Using base 256 lets Lean check even the large SRAM leaves in its
+    # kernel without evaluating the runtime's String operations.
+    return f"⟨{len(data)}, {hex(int.from_bytes(data, 'little'))}⟩"
+
+
 def _descriptor(m):
     # Lean re-emits the actual declaration from the geometry. The rest
     # of the prefix is unchanged between the two implementations.
@@ -23,7 +30,7 @@ def _descriptor(m):
     writes = ", ".join(f"⟨{_quote(g)}, {_quote(a)}, {l}, {_quote(d)}⟩"
                        for g, a, _, d, l in m.writes)
     reads = ", ".join("⟨" + ", ".join(map(_quote, r)) + "⟩" for r in m.reads)
-    return (f"⟨{_quote(header)}, {m.depth}, {m.lane_bits}, {m.lanes}, {_quote(pipeline)}, "
+    return (f"⟨{_bytes(header.encode())}, {m.depth}, {m.lane_bits}, {m.lanes}, {_bytes(pipeline.encode())}, "
             f"{_quote(m.clock)}, [{writes}], [{reads}]⟩")
 
 
@@ -37,7 +44,7 @@ def table(kind, physical, logical):
                 raise ValueError(f"{name} changed outside SRAM lowering")
             continue
         m = parse(src.decode())
-        pairs.append(f"⟨{_descriptor(m)}, {_quote(physical[name].decode())}, {_quote(src.decode())}⟩")
+        pairs.append(f"⟨{_descriptor(m)}, {_bytes(physical[name])}, {_bytes(src)}⟩")
     if not pairs:
         raise ValueError("empty SRAM table")
     entries = ",\n  ".join(pairs)
@@ -45,7 +52,7 @@ def table(kind, physical, logical):
 def {kind} : List Pair := [
   {entries}]
 
-theorem {kind}Bytes : {kind}.all Pair.check = true := by native_decide
+theorem {kind}Bytes : {kind}.all Pair.check = true := by decide +kernel
 
 theorem {kind}Replacement : Certified {kind} := certificate {kind}Bytes
 """

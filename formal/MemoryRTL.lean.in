@@ -15,7 +15,7 @@ def rows {w : Nat} (f : BitVec @ptr@ → BitVec w) (j : BitVec @ptr@) :=
 
 theorem reverse_id (j : BitVec @ptr@) : reverseID (BitVec.ofNat @ptr@ @last@ - j) = j := by
   unfold reverseID
-  bv_decide
+  rw [BitVec.sub_eq_iff_eq_add, BitVec.add_comm, BitVec.sub_add_cancel]
 
 private theorem app_mux {w : Nat} (c : Bool) (f g : BitVec @ptr@ → BitVec w)
     (j : BitVec @ptr@) : (bif c then f else g) j = bif c then f j else g j := by

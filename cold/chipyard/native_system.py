@@ -861,7 +861,7 @@ def _proof_definitions(name, code):
     # still elaborates each definition, exports its body and checks each
     # theorem. In particular, Decidable instances may use the logical model.
     # Keep this local to generated proofs. The reset replay and SRAM byte
-    # checks outside this DAG need executable definitions for native_decide.
+    # checks outside this DAG have their own execution and proof settings.
     code = re.sub(r"^(private )?(def|abbrev|instance) ", r"\1noncomputable \2 ", code, flags=re.M)
     # Avoid deriving unused constructor injectivity lemmas. Three modules
     # use their own mk.injEq explicitly and Load's bv_decide requires them

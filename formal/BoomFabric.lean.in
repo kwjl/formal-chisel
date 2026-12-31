@@ -1,4 +1,5 @@
 import FabricReset
+import CIRCTBinding
 import BoomSRAMController
 meta import RTLReplay
 meta import RTLReset
@@ -7,7 +8,7 @@ meta import BoomSRAM
 
 namespace BoomFabric
 set_option maxHeartbeats 8000000
-set_option maxRecDepth 5000
+set_option maxRecDepth 18000
 open RTLReplay BoomSRAM
 
 -- Ordered SV SHA256 @DIGESTS@
@@ -17,16 +18,30 @@ def outputs : Array Nat := @OUTPUTS@
 def ports : Array Nat := @PORTS@
 def resetIndex := @RESET@
 def writeIndex := @WRITE@
-def hw := decode inputs outputs (include_str "hw.widths") (include_str "hw.ops")
-def firrtl := decode inputs outputs (include_str "firrtl.widths") (include_str "firrtl.ops")
+open FabricReset.Cert
+def source : Source :=
+  ⟨@HW@, inputs, outputs, @STATE@, @OPS@, resetIndex, ports⟩
+def reference : Source :=
+  ⟨@FIRRTL@, inputs, outputs, @STATE@, @OPS@, resetIndex, ports⟩
+def raw : CIRCTSSA.Raw := @RAW_HW@
+def rawRef : CIRCTSSA.Raw := @RAW_FIRRTL@
+theorem sameGraph : raw = rawRef := rfl
 
-theorem programs : hw = firrtl := rfl
+def hw := source.decode
+def firrtl := reference.decode
 
+theorem contents : source = reference := rfl
+theorem programs : hw = firrtl := congrArg Source.decode contents
 def program := hw.getD default
 def check := hw.isSome && program.state.size == @STATE@ &&
   program.ops.size == @OPS@ && FabricReset.check program resetIndex ports
 
-theorem checked : check = true := by native_decide
+#guard sameReplay source (include_str "hw.widths") (include_str "hw.ops")
+#guard sameReplay reference (include_str "firrtl.widths") (include_str "firrtl.ops")
+
+@BLOCKS@
+
+theorem checked : check = true := Source.accepted validSource
 
 theorem decoded :
     hw = some program ∧ firrtl = some program ∧
@@ -38,6 +53,22 @@ theorem decoded :
     have good := h.1.1.1
     cases eq : hw <;> simp [eq] at good ⊢
   exact ⟨someProgram, programs.symm.trans someProgram, h.2⟩
+
+-- The named graph is exported independently of the opcode stream.
+-- Check each lowering in the kernel, including swapped comparisons.
+def LinkedSources : Prop :=
+  CIRCTSSA.Linked raw source program ∧ CIRCTSSA.Linked rawRef reference program
+
+theorem links : LinkedSources := by
+  have eq : program = source.replay := by
+    unfold program hw Source.decode
+    rw [if_pos validSource]
+    rfl
+  unfold LinkedSources
+  rw [← sameGraph, ← contents, eq]
+  have h : CIRCTSSA.Linked raw source source.replay :=
+    CIRCTSSA.linked (CIRCTSSA.Raw.translated rfl rfl ssa)
+  exact ⟨h, h⟩
 
 @TABLE@
 

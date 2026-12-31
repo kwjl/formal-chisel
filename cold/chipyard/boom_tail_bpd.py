@@ -171,5 +171,29 @@ def _prepare(native, ref, mapping, names, digests):
             return boom_wide.read_miter(body, pins)
         return body
 
-    return boom_deep._prepare_banks(native, ref, mapping, names, digests,
-                                    group_by, "BoomReadBankBpd", factor)
+    banks = boom_deep._prepare_banks(native, ref, mapping, names, digests,
+                                     group_by, "BoomReadBankBpd", factor)
+    if "commands" not in mapping:
+        return banks
+    return [(name, fields, pins, _kernel_writes(code)
+             if len(fields) == 1 and fields[0] in mapping["commands"] else code)
+            for name, fields, pins, code in banks]
+
+
+def _kernel_writes(code):
+    """Change only how Lean proves the original equality of a RAM packet."""
+    if "bv_decide" not in code:
+        return code
+    old, goal = _definitions_and_goal(code)
+    strategy = """  all_goals simp (disch := decide) only [
+    BitVec.cast_eq, BoomNormalize.flipped, BoomNormalize.oneEq,
+    BitVec.extractLsb'_append_eq_right, BitVec.extractLsb'_append_eq_left,
+    BitVec.extractLsb'_eq_self, BoomNormalize.maskR, BoomNormalize.joinTag,
+    BoomNormalize.join, BoomNormalize.foldWord, BoomNormalize.foldBit,
+    BoomNormalize.mask, BoomNormalize.cmp, Bool.or_assoc, Bool.and_assoc,
+    Bool.xor_assoc, BitVec.xor_assoc, BitVec.and_assoc, BitVec.or_assoc,
+    BitVec.add_assoc, BitVec.mul_assoc]"""
+    result, count = re.subn(r"^  all_goals bv_decide .*", strategy, code, flags=re.M)
+    if count != 1 or _definitions_and_goal(result) != (old, goal):
+        raise ValueError("unexpected predictor packet proof")
+    return "import BoomNormalize\n" + result

@@ -11,6 +11,15 @@ set_option maxRecDepth 4096
 abbrev Client := Fin @n@
 abbrev Id := Ports.Index
 
+-- Both TileLink slots and narrower lane IDs ride on four-bit tags.
+-- Recover their original bits with the inverse projection at either width.
+theorem widen_injective {k m : Nat} (h : k ≤ m) {i j : BitVec k}
+    (eq : i.setWidth m = j.setWidth m) : i = j := by
+  have p := congrArg (BitVec.setWidth k) eq
+  rw [BitVec.setWidth_setWidth_of_le _ h, BitVec.setWidth_setWidth_of_le _ h,
+      BitVec.setWidth_eq, BitVec.setWidth_eq] at p
+  exact p
+
 -- Slot arrays are shared. Only the snoop and invalidate masks are
 -- projected for a particular client in the scalar transition circuit.
 def observe (s : Nat → Id → Slot) (b i : Client → Nat → Id → BitVec 1)

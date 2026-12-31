@@ -15,6 +15,9 @@ from boom_power_boot import exports, _source
 from boom_reset import DIGESTS
 import boom_sram
 import boom_sram_proof
+import boom_wiring
+from circt_ssa import raw
+from fabric_certificate import blocks, compile_fabric, literal
 import soc_reset
 from soc_reset import once
 
@@ -122,22 +125,32 @@ def controller(folder, tile, normal):
     controllers = [
         (folder / f"Native{name}.sv").read_text() for name in ("Devices", "Fabric", "Memory", "Responses")
     ]
+    # Retain the exact fragments used by both CIRCT traversals for the
+    # kernel wiring certificate. Never rerun the opening pass to prove them.
+    (folder / "OpenPlatform.sv").write_bytes(body.encode())
+    (folder / "OpenSystem.sv").write_bytes(system.encode())
     src = "\n".join([*controllers, body, system])
-    program = subprocess.check_output(
-        [
-            TOOLS / "circt-lean",
-            "--array-registers",
-            "--transition",
-            "--signature",
-            "--replay",
-            "NativeSystem",
-            "soc",
-            "-",
-        ],
-        input=src.encode(),
-    )
-    sig, code = program.split(b"\n", 1)
-    return json.loads(sig), code, logical, physical
+
+    def export(mode):
+        return subprocess.check_output(
+            [
+                TOOLS / "circt-lean",
+                "--array-registers",
+                "--transition",
+                "--signature",
+                mode,
+                "NativeSystem",
+                "soc",
+                "-",
+            ],
+            input=src.encode(),
+        )
+
+    sig, code = export("--replay").split(b"\n", 1)
+    abi, named = export("--source-ssa").split(b"\n", 1)
+    if json.loads(abi) != json.loads(sig):
+        raise ValueError("CIRCT SSA port or state mismatch")
+    return json.loads(sig), code, named, logical, physical
 
 
 def instantiate(template, replacements):
@@ -152,7 +165,7 @@ def instantiate(template, replacements):
     return code
 
 
-def fabric_proof(sig, operations, logical, physical, digests):
+def fabric_proof(sig, operations, logical, physical, digests, streams, graphs):
     inputs, outputs = sig["inputs"], sig["outputs"]
     top = [i for i, (n, w) in enumerate(outputs) if n == "fault" or n.startswith("mem_axi4_0_")]
     if (
@@ -175,6 +188,11 @@ def fabric_proof(sig, operations, logical, physical, digests):
             WRITE=outputs.index(["fc_write", 157]),
             STATE=len(sig["state"]),
             OPS=operations,
+            HW=literal(sig, streams[0]),
+            FIRRTL=literal(sig, streams[1]),
+            RAW_HW=raw(sig, graphs[0], operations),
+            RAW_FIRRTL=raw(sig, graphs[1], operations),
+            BLOCKS=blocks(sig, operations),
             DIGESTS=json.dumps(digests, sort_keys=True),
             TABLE=table,
         ),
@@ -184,7 +202,7 @@ def fabric_proof(sig, operations, logical, physical, digests):
 def compile_module(out, tile, name, source):
     from build import module_source
 
-    meta = "".join(re.findall(r"^meta import .+\n", source, flags=re.M))
+    meta = "".join(re.findall(r"^(?:meta import|import all) .+\n", source, flags=re.M))
     # Public definitions in a Lean module need exposed helpers. Promote
     # exactly the top-level private definitions from the legacy replay file.
     source = re.sub(r"^private def ", "def ", source.replace(meta, ""), flags=re.M)
@@ -251,7 +269,9 @@ def wiring(sig, tile):
 
     if ti.index(["reset", 1]) != 28 or len(ti) != 29 or len(to) != 58:
         raise ValueError("wrong tile interface")
-    return instantiate("BoomSoC", dict(REQUESTS=lines(si, drive), REPLIES=lines(ti, receive)))
+    return instantiate(
+        "BoomSoC", dict(REQUESTS=lines(si, drive), REPLIES=lines(ti, receive), WIRING="-- INSERT WIRING")
+    )
 
 
 def sha(path):
@@ -298,6 +318,7 @@ def linked_inputs(product, tile):
 def bind(work, product, out, tile):
     bus, names, report = linked_inputs(product, tile)
     designs = exports(work / "tiles")
+    graphs = []
     signatures, streams, leaves, abis, digests = [], [], [], [], {}
     for k, design in zip(("hw", "firrtl"), designs, strict=True):
         folder = work / k
@@ -340,7 +361,9 @@ def bind(work, product, out, tile):
         if abi["outputs"] != report["outputs"]:
             raise ValueError("unexpected tile outputs")
         abis.append(abi)
-        sig, code, logical, physical = controller(folder, abi, normal)
+        sig, code, named, logical, physical = controller(folder, abi, normal)
+        graphs.append(named)
+        (out / (k + ".ssa")).write_bytes(named)
         for side, top in interface("NativeSystem").items():
             external = [
                 item
@@ -360,10 +383,12 @@ def bind(work, product, out, tile):
     sig = signatures[0]
     (out / "tile.json").write_text(json.dumps(abis[0], indent=2) + "\n")
     instructions = len(streams[0].split(b"outputs\n")[0].splitlines())
-    for module in ("RTLReplay", "RTLReset", "FabricReset"):
+    for module in ("RTLReplay", "RTLReset", "FabricReset", "CIRCTSSA", "CIRCTBinding"):
         compile_module(out, tile, module, (ROOT / "formal" / (module + ".lean")).read_text())
-    compile_module(out, tile, "BoomFabric", fabric_proof(sig, instructions, *leaves[0], digests))
-    compile_module(out, tile, "BoomSoC", wiring(sig, abis[0]))
+    fabric = fabric_proof(sig, instructions, *leaves[0], digests, streams, graphs)
+    compile_fabric(compile_module, out, tile, fabric)
+    source = boom_wiring.certify(wiring(sig, abis[0]), sig, abis[0], work, leaves[0][1])
+    compile_module(out, tile, "BoomSoC", source)
     subprocess.run(
         [
             os.getenv("LEAN") or ROOT / ".tools/sail/lean/bin/lean",
@@ -381,6 +406,7 @@ def bind(work, product, out, tile):
     ext = [(n, w) for n, w in sig["outputs"] if n.startswith("mem_axi4_0_") or n == "fault"]
     return dict(
         theorem="BoomSoC.independent64",
+        source_theorem="BoomSoC.sourceIndependent64",
         qualification="BoomSoC.qualified64",
         harts=64,
         reset="first rising edge",
@@ -394,6 +420,9 @@ def bind(work, product, out, tile):
         instructions=instructions,
         rtl_sha256=digests,
         program_sha256=sha(out / "hw.ops"),
+        ssa_sha256={k: sha(out / f"{k}.ssa") for k in ("hw", "firrtl")},
+        translation="BoomFabric.links",
+        wiring="BoomSoC.Wiring.checked",
         controller_abi_sha256=sha(out / "hw.json"),
         proofs_sha256={p.name: sha(p) for p in [tile / "BoomFullTrace.lean", *sorted(out.glob("*.lean"))]},
     )

@@ -1,3 +1,5 @@
+import Init.Data.ByteArray.Lemmas
+import Init.Data.UInt.Lemmas
 import Init.Data.String
 import Std.Tactic.BVDecide
 
@@ -6,6 +8,91 @@ import Std.Tactic.BVDecide
    the unchanged SV expressions at the sampling point, including pipelined
    addresses and output enables. No protocol or exclusivity is assumed. -/
 namespace BoomSRAM
+
+-- A lossless little-endian byte string. The explicit length preserves
+-- all zero bytes. Concatenation and equality reduce on kernel naturals,
+-- including complete SV modules that are thousands of bytes long.
+structure Bytes where
+  size : Nat
+  data : Nat
+  deriving DecidableEq
+
+namespace Bytes
+def pack : List UInt8 → Bytes
+  | [] => ⟨0, 0⟩
+  | c :: cs =>
+    let tail := pack cs
+    ⟨tail.size + 1, c.toNat + 256 * tail.data⟩
+
+def str (s : String) : Bytes := pack s.toByteArray.data.toList
+instance : Coe String Bytes := ⟨str⟩
+instance : Append Bytes where
+  append a b := ⟨a.size + b.size, a.data + (b.data <<< (8 * a.size))⟩
+
+theorem pack_append (a b : List UInt8) : pack (a ++ b) = pack a ++ pack b := by
+  induction a with
+  | nil =>
+    change pack b = ⟨0 + (pack b).size, 0 + ((pack b).data <<< 0)⟩
+    simp
+  | cons c a ih =>
+    simp only [List.cons_append, pack, ih]
+    simp only [HAppend.hAppend, Append.append, Bytes.mk.injEq]
+    constructor
+    · omega
+    · rw [Nat.shiftLeft_eq, Nat.shiftLeft_eq, Nat.mul_add 8, Nat.mul_one, Nat.pow_add]
+      rw [Nat.mul_add, Nat.add_assoc, Nat.mul_comm 256 (_ * _), Nat.mul_assoc]
+
+theorem str_append (s t : String) : str (s ++ t) = str s ++ str t := by
+  simp only [str, String.toByteArray_append, ByteArray.toList_data_append, pack_append]
+
+theorem pack_injective {a b : List UInt8} (eq : pack a = pack b) : a = b := by
+  induction a generalizing b with
+  | nil => cases b <;> simp_all [pack]
+  | cons c a ih =>
+    cases b with
+    | nil => simp [pack] at eq
+    | cons d b =>
+      simp only [pack, Bytes.mk.injEq, Nat.succ.injEq] at eq
+      have lo := congrArg (· % 256) eq.2
+      have hi := congrArg (· / 256) eq.2
+      have hc : c.toNat < 256 := c.toNat_lt
+      have hd : d.toNat < 256 := d.toNat_lt
+      simp only [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hc, Nat.mod_eq_of_lt hd] at lo
+      simp only [Nat.add_mul_div_left _ _ (by decide : 0 < 256), Nat.div_eq_of_lt hc,
+                 Nat.div_eq_of_lt hd, Nat.zero_add] at hi
+      have cd : c = d := UInt8.toNat_inj.mp lo
+      have tail : pack a = pack b := by
+        cases ha : pack a
+        cases hb : pack b
+        simp_all
+      rw [cd, ih tail]
+
+theorem str_injective {a b : String} (eq : str a = str b) : a = b :=
+  String.toByteArray_inj.mp (ByteArray.ext (Array.toList_inj.mp (pack_injective eq)))
+
+def canonical (b : Bytes) : Bool := b.data < (1 <<< (8 * b.size))
+
+-- Same substring test as the SV parser, evaluated at every byte boundary.
+-- Six bytes occupy the low 48 bits of each remaining suffix.
+def mentionsMemory (b : Bytes) : Bool :=
+  let rec go (value : Nat) : Nat → Bool
+    | 0 => false
+    | n + 1 => value % (1 <<< 48) == (str "Memory").data || go (value >>> 8) n
+  go b.data (b.size - 5)
+
+-- Decimal and upper-case hexadecimal encodings for the printed widths
+-- and offsets. In each case the quotient drops until a single digit fits.
+def digits (base n : Nat) : Bytes :=
+  let rec go (v : Nat) : Nat → Bytes
+    | 0 => ⟨0, 0⟩
+    | fuel + 1 =>
+      let d := v % base
+      let digit : Bytes := ⟨1, if d < 10 then 48 + d else 55 + d⟩
+      if v < base then digit else go (v / base) fuel ++ digit
+  go n (n + 1)
+def dec := digits 10
+
+end Bytes
 
 structure Write where
   guardExpr : String
@@ -19,11 +106,11 @@ structure Read where
   addr : String
 
 structure Bank where
-  header : String
+  header : Bytes
   depth : Nat
   bits : Nat
   lanes : Nat
-  pipeline : String
+  pipeline : Bytes
   clock : String
   writes : List Write
   reads : List Read
@@ -142,52 +229,54 @@ theorem feedback (m : ι → Bank) (ctrl : Controller ι Q I O) (q : Q)
 -- Exact serialization of the common restricted RAM IR. Expressions
 -- (enable/address/data) are shared opaque input cones. Only the memory
 -- declaration, destination slices, writes and reads are reconstructed.
-def lines {α : Type} (xs : List α) (f : α → String) := String.join (xs.map f)
-def valid (l : Nat) := "fcValid_" ++ toString l
-def declaration (m : Bank) : String :=
+open Bytes (dec)
+def join (xs : List Bytes) := xs.foldl (· ++ ·) ⟨0, 0⟩
+def lines {α : Type} (xs : List α) (f : α → Bytes) := join (xs.map f)
+def valid (l : Nat) := join ["fcValid_", dec l]
+def declaration (m : Bank) : Bytes :=
   let width := m.bits * m.lanes
-  let range := if width == 1 then "" else "[" ++ toString (width-1) ++ ":0] "
-  "  var logic " ++ range ++ "Memory[0:" ++ toString (m.depth-1) ++ "];\n"
+  let range := if width == 1 then ("" : Bytes) else join ["[", dec (width-1), ":0] "]
+  join ["  var logic ", range, "Memory[0:", dec (m.depth-1), "];\n"]
 
-def payload (m : Bank) (w : Write) : String :=
-  let low := String.ofList (Nat.toDigits 16 (w.lane * m.bits)) |>.toUpper
-  let sel := if m.lanes == 1 then "" else "[32'h" ++ low ++ " +: " ++ toString m.bits ++ "]"
-  "    if (" ++ w.guardExpr ++ ")\n      Memory[" ++ w.addr ++ "]" ++ sel ++ " <= " ++ w.data ++ ";\n"
+def payload (m : Bank) (w : Write) : Bytes :=
+  let low := Bytes.digits 16 (w.lane * m.bits)
+  let sel := if m.lanes == 1 then ("" : Bytes) else join ["[32'h", low, " +: ", dec m.bits, "]"]
+  join ["    if (", w.guardExpr, ")\n      Memory[", w.addr, "]", sel, " <= ", w.data, ";\n"]
 
-def output (isSRAM : Bool) (m : Bank) (a : Read) : String :=
-  let row := "Memory[" ++ a.addr ++ "]"
-  let mask := String.intercalate ", " ((List.range m.lanes).reverse.map fun l =>
-    "{" ++ toString m.bits ++ "{" ++ valid l ++ "[" ++ a.addr ++ "]}}")
-  let value := if isSRAM then "(" ++ row ++ " & {" ++ mask ++ "})" else row
-  "  assign " ++ a.pin ++ " = " ++ a.enable ++ " ? " ++ value ++ " : " ++
-    toString (m.lanes * m.bits) ++ "'bx;\n"
+def output (isSRAM : Bool) (m : Bank) (a : Read) : Bytes :=
+  let row := join ["Memory[", a.addr, "]"]
+  let mask := join (((List.range m.lanes).reverse.map fun l =>
+    join ["{", dec m.bits, "{", valid l, "[", a.addr, "]}}"]).intersperse ", ")
+  let value := if isSRAM then join ["(", row, " & {", mask, "})"] else row
+  join ["  assign ", a.pin, " = ", a.enable, " ? ", value, " : ", dec (m.lanes * m.bits), "'bx;\n"]
 
-def render (m : Bank) (isSRAM : Bool) : String :=
-  let edge := "  always @(posedge " ++ m.clock ++ ") begin\n"
+def render (m : Bank) (isSRAM : Bool) : Bytes :=
+  let edge := join ["  always @(posedge ", m.clock, ") begin\n"]
   let stop := "  end // always @(posedge)\n"
   let rows := List.range m.lanes
   let writes := lines m.writes (payload m)
   let logic := if isSRAM then
-      (lines rows fun l => "  var logic [" ++ toString (m.depth-1) ++ ":0] " ++ valid l ++ ";\n") ++
-      edge ++ writes ++ stop ++ edge ++ "    if (fcClear) begin\n" ++
-      (lines rows fun l => "      " ++ valid l ++ " <= '0;\n") ++ "    end else begin\n" ++
-      (lines m.writes fun w => "      if (" ++ w.guardExpr ++ ")\n        " ++ valid w.lane ++
-         "[" ++ w.addr ++ "] <= 1'b1;\n") ++ "    end\n" ++ stop
+      join [lines rows (fun l => join ["  var logic [", dec (m.depth-1), ":0] ", valid l, ";\n"]),
+        edge, writes, stop, edge, "    if (fcClear) begin\n",
+        lines rows (fun l => join ["      ", valid l, " <= '0;\n"]), "    end else begin\n",
+        lines m.writes (fun w => join ["      if (", w.guardExpr, ")\n        ", valid w.lane,
+          "[", w.addr, "] <= 1'b1;\n"]), "    end\n", stop]
     else
-      edge ++ "    if (fcClear) begin\n      Memory <= '{default:'0};\n    end else begin\n" ++
-      writes ++ stop ++ "  end // fcClear\n"
-  m.header ++ declaration m ++ m.pipeline ++ logic ++ lines m.reads (output isSRAM m) ++ "endmodule\n\n"
+      join [edge, "    if (fcClear) begin\n      Memory <= '{default:'0};\n    end else begin\n",
+        writes, stop, "  end // fcClear\n"]
+  join [m.header, declaration m, m.pipeline, logic, lines m.reads (output isSRAM m), "endmodule\n\n"]
 
 structure Pair where
   bank : Bank
-  sramSV : String
-  logicalSV : String
+  sramSV : Bytes
+  logicalSV : Bytes
 
 def Pair.check (pair : Pair) : Bool :=
   let m := pair.bank
   m.bits > 0 && m.lanes > 0 && m.depth > 0 &&
   m.writes.all (fun w => w.lane < m.lanes) &&
-  !m.header.contains "Memory" && !m.pipeline.contains "Memory" &&
+  m.header.canonical && m.pipeline.canonical &&
+  !m.header.mentionsMemory && !m.pipeline.mentionsMemory &&
   render m true == pair.sramSV && render m false == pair.logicalSV
 
 def Pair.Matches (pair : Pair) : Prop :=

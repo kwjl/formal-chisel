@@ -597,7 +597,9 @@ traces. Every payload and every validity bit can start independently.
 [The checker](../chipyard/boom_sram_proof.py) builds a restricted memory
 description for each changed definition. Lean re-renders the physical
 and logical SystemVerilog from the same description and checks both
-complete module strings using `native_decide`. The driver checks that
+complete module byte strings using kernel reduction. The encoding
+carries the length and the base-256 value. Lean proves concatenation
+and injectivity, including trailing zero bytes. The driver checks that
 all other files, their order and the reviewed synthesis digests match.
 [Mutation tests](../../tests/test_boom_sram.py) change a mask, a read lane,
 a validity update and a reset bit. All four violate the rendering check.
@@ -806,36 +808,51 @@ timing or secure erasure guarantee follows from it.
 
 **Composition.**
 
-1. [The driver](../../tests/verify_boom_soc.py) verifies both complete
-   links with Slang and CIRCT. It checks every instance connection
-   including hart IDs, reset vector, interrupts and the 42 TileLink
-   signals against the port lists. It exposes the 64 packed tile
-   interfaces and the shared RAM's logical read image and write packet.
-   The shared leaf uses the same byte certificate and physical step
-   as the private SRAMs.
-2. CIRCT translates the remaining shared controller on each side into
-   87,543 replay operations with 1,231 register fields (24,354 bits).
-   Signatures and streams must match byte for byte. Lean checks equality
-   by reduction and [successful decoding](../../formal/BoomFabric.lean.in)
-   independently of that equality. [FabricReset](../../formal/FabricReset.lean)
-   proves that the abstract reset check determines all top outputs and
-   register successors. The analysis tracks nonzero constants such as
-   timer reset masks. The tile replies and RAM write packet may differ
-   on the first edge.
-3. [The composition](../../formal/BoomSoC.lean.in) indexes the tiles by
-   `Fin 64`. The equations `stable` and `stableRef` show that current
-   tile outputs are independent of the same-cycle fabric replies. It
-   samples all requests, steps the shared controller and feeds actual
-   interrupts and replies to the tiles on that edge. `resetCycle` uses
-   tile reset convergence and RAM invalidation even when the initial
-   feedback differs. Raw payloads can differ indefinitely. The theorem
-   quantifies over independent streams of reset payload bits.
-4. The invariant relates the visible state of each tile and shared
-   RAM and equates the shared controller registers. `connected` and
-   `nextCycle` preserve it. Induction gives `independent64`.
-   `qualified64` also includes the three RAM byte certificates, instance
-   checks and successful decoding of both shared programs. A separate
-   [Lean consumer](../../formal/BoomSoCAudit.lean) checks the interface.
+1. [The driver](../../tests/verify_boom_soc.py) imports each complete
+   link into Moore and captures the port lists and exact RTL fragments.
+   [The wiring proof](../../formal/BoomWiring.lean.in) independently
+   serializes all 64 rows of the original wrapper and the opened wrapper
+   passed to the controller importer. The kernel checks the header,
+   instances, selectors and trailer, and both versions of the platform
+   around the shared RAM. It checks the 64 distinct hart IDs, reset,
+   interrupts, external pins, 21 request lanes and 21 return lanes,
+   including the bit positions after reset injection and width truncation
+   on input. It also proves the shared RAM row order and decoding of the
+   157-bit write packet. A negative test feeds the kernel a hart-31 row
+   misrouted to hart 30, bypassing the Python connection check.
+2. [The CIRCT exporter](replay.h) visits each opened controller twice.
+   One export contains numeric replay instructions. The other retains
+   source operation names and comparison direction. [The packer](../../tests/circt_ssa.py)
+   converts the latter to a two-state graph with 56-bit rows, a separate
+   width table and arbitrary-width literals. [The Lean compiler](../../formal/CIRCTSSA.lean)
+   lowers the graph to 24 replay opcodes. Its semantics uses the original
+   operand order for all four greater-than comparisons. The proof checks
+   each primitive and inducts over the instruction list for arbitrary
+   state and inputs. [The binding theorem](../../formal/CIRCTBinding.lean)
+   checks every lowered operator, width, argument, output and register
+   successor in these two exports. Each has 87,543 operations and
+   1,231 register fields (24,354 bits).
+3. [FabricReset](../../formal/FabricReset.lean) checks operand bounds,
+   types, topological dependencies and an abstract reset value for each
+   operation. [The generator](../../tests/fabric_certificate.py) proposes
+   witnesses in pages of 256 entries. Lean checks contiguous slices,
+   composes them with matching endpoints and proves agreement with the
+   reset interpreter. Eight independently compiled modules partition the
+   work. The result determines all top outputs and register successors,
+   including nonzero timer masks. Tile replies and the RAM write packet
+   may differ on the first edge. A separate decimal decoder compares the
+   packed program with the text export during the build.
+4. [The composition](../../formal/BoomSoC.lean.in) indexes the tiles by
+   `Fin 64`. The equations `stable` and `stableRef` show that current tile
+   outputs are independent of the same-cycle fabric replies. `resetCycle`
+   uses tile convergence and RAM invalidation even when feedback differs.
+   `connected` and `nextCycle` preserve equality of visible tile state,
+   shared RAM image and fabric registers. Induction gives `independent64`.
+   `qualified64` includes both graph bindings, wiring checks, RAM byte
+   certificates and program decoding. `translatedTrace` lifts compiler
+   correctness through the feedback loop. `sourceIndependent64` compares
+   traces running the two source graphs directly. An [independent
+   consumer](../../formal/BoomSoCAudit.lean) checks these statements.
 
 **Transitive axiom audit.** With `FC_BOOM_AXIOMS=1`, the bank compiler
 [records dependency edges](../chipyard/boom_axiom_graph.py) before
@@ -843,32 +860,67 @@ discarding each large private proof section. The [Lean reader](../../formal/Boom
 examines types and values including opaque bodies, follows local edges
 across modules and uses Lean's `CollectAxioms` on private SDK declarations.
 The [audit driver](../../tests/boom_axioms.py) checks SHA-256 bindings to
-the sources, public objects and captured dependencies. It rejects missing
-and duplicate declarations, stale bindings and unreviewed axioms. Native
-checks are classified by their generated name and type dependencies.
+the sources, replay and SSA exports, public objects and captured dependencies.
+The Make target uses `--baseline benchmarks/boom64-soc-axioms.json`.
+A new native dependency of an existing root fails even when a different
+root lost a dependency. Removing an audited root also fails.
+It rejects missing and duplicate declarations, stale bindings, all
+`native_decide` axioms and any unrecognized native certificate. It also
+rejects any native dependency of the seven kernel-only roots covering
+SRAM bytes, controller reset, translation and wiring. Run the stricter
+check below to require the same property of every root. It currently
+exits unsuccessfully on the private tile. A separate output filename
+protects the normal report.
+
+```sh
+python3 tests/boom_axioms.py --soc build/native-hw/soc --require-kernel
+```
+
 The [audit report](../../benchmarks/boom64-soc-axioms.json) lists the
-names used by each of eight roots.
+dependency sets for each root. The standard axioms are `propext`,
+`Classical.choice` and `Quot.sound`.
 
 | Theorem | Local modules | Native BV certificate checks | Other native decisions |
 | --- | ---: | ---: | ---: |
-| `BoomFullTrace.independentSRAM` | 375 | 179 | 0 |
-| `BoomFullTrace.qualifiedSRAM` | 375 | 179 | 2 |
-| `BoomSoC.independent64` | 380 | 179 | 1 |
-| `BoomSoC.qualified64` | 380 | 179 | 4 |
+| `BoomFabric.checked` | 13 | 0 | 0 |
+| `CIRCTSSA.compile` | 2 | 0 | 0 |
+| `BoomFabric.links` | 15 | 0 | 0 |
+| `BoomSoC.Wiring.checked` | 17 | 0 | 0 |
+| `BoomFullTrace.independentSRAM` | 378 | 133 | 0 |
+| `BoomFullTrace.qualifiedSRAM` | 378 | 133 | 0 |
+| `BoomSoC.independent64` | 392 | 133 | 0 |
+| `BoomSoC.qualified64` | 394 | 133 | 0 |
+| `BoomSoC.sourceIndependent64` | 394 | 133 | 0 |
 
-The qualified SoC traversal reached 2,318 local and 12,437 SDK declarations.
-Its standard axioms are `propext`, `Classical.choice` and `Quot.sound`.
-The other four decisions check private HW, private FIRRTL and shared
-RAM bytes, and shared controller decoding and reset. All 183 generated
-checks depend on trusted native execution. No further axioms were found.
+The qualified SoC traversal reached 4,585 local and 12,259 SDK
+declarations. Comparing the complete names against the audit at
+`52d4de7` removes 50 of 183 local axioms and adds none. Three RAM
+byte checks and controller acceptance now use kernel proofs. Word
+lemmas replace 32 predictor, 13 cache and one FPU input certificate
+while preserving the original paired circuit definitions and equality
+goals. The proofs normalize [packed masks and slices](../../formal/BoomNormalize.lean),
+[cache selectors](../../formal/BoomCacheNormalize.lean) and
+[reset priority](../../formal/BoomCoreNormalize.lean).
+
+**Remaining trust.** The same 133 native checks occur in both tile
+imports. Count them once across the SoC. They span 127 private tile
+modules, with 7 output checks, 12 first-level, 22 frontier, 30 deep,
+27 core, 14 cache, 12 fetch and 9 predictor checks. Each still uses
+native evaluation of a BV certificate. The audit covers the named
+trace theorems and their dependencies. The timed product checks and
+standalone simulation tests are separate.
 
 The result concerns the two-state rising-edge translation of this
-reset-enabled pair. It trusts Slang and CIRCT elaboration and lowering,
-the extraction of signal identities, memory connections and wiring,
-and generation of Lean terms. It leaves external memory behavior as an
-input. It does not establish correctness against the ordinary power-up
-policy, arbitrary Chipyard configurations, four-state simulation, ISA
-refinement, coherence, RVWMO or liveness.
+reset-enabled pair. It trusts Slang and CIRCT elaboration, RTL capture,
+hierarchy expansion, clock and state identification, packing of
+aggregates, normalization of aliases and variadic operations, and
+serialization into Lean data. The private tile still relies on
+the symbolic CIRCT cone exporter and its correspondence to the
+original RTL. The wrapper proof checks the specific serializer and
+port equations for this configuration. A general SystemVerilog
+semantics and a proof of CIRCT's optimization passes remain outside
+the theorem. External memory behavior is an input. ISA refinement,
+coherence, RVWMO and liveness require additional arguments.
 
 #### Default product counterexamples
 

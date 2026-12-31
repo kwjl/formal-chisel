@@ -74,7 +74,7 @@ class Reader:
 def binding(obj, edges):
     source = obj.with_suffix(".lean")
     record = dict(schema=1, source=digest(source), public=digest(obj), dependencies=digest(edges))
-    if obj.stem == "BoomFabric":
+    if obj.stem in ("BoomFabric", "BoomFabricData"):
         for name in re.findall(r'include_str "([a-z.]+)"', source.read_text()):
             path = source.parent / name
             if path.stat().st_mtime_ns > obj.stat().st_mtime_ns:

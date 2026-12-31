@@ -501,6 +501,10 @@ def prove(native, ref, mapping, layout, support, digests, out, lean, *, complete
         tail, shards, full, audit = boom_complete.assemble(
             native, ref, mapping, layout, support, modules, deep, last, digests, previous)
         banks = modules + deep + last + tail
+        for helper in ("BoomNormalize", "BoomCacheNormalize", "BoomCoreNormalize"):
+            if any(code.startswith(f"import {helper}\n") for _, _, _, code in banks):
+                filename = helper + ".lean"
+                lean(out, filename, (_ROOT / "formal" / filename).read_text(), module=True)
         reset.check_outputs(out, lean, layout, support, ref.signature["outputs"])
         _check(banks, out, lean, followup=reset.check_bank)
         if "commands" in mapping:

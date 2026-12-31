@@ -101,5 +101,28 @@ def _prepare(native, ref, mapping, names, digests):
             return _ram_miter(native, ref, memory, body, pins)
         return body
 
-    return _prepare_banks(native, ref, mapping, names, digests, _group,
-                          "BoomReadBankCache", factor=factor)
+    banks = _prepare_banks(native, ref, mapping, names, digests, _group,
+                           "BoomReadBankCache", factor=factor)
+    if "commands" not in mapping:
+        return banks
+    return [(name, fields, pins, _kernel_writes(code)
+             if len(fields) == 1 and fields[0] in mapping["commands"] else code)
+            for name, fields, pins, code in banks]
+
+
+def _kernel_writes(code):
+    """Keep both generated circuits and the original theorem statement intact."""
+    if "bv_decide" not in code:
+        return code
+    old, goal = _definitions_and_goal(code)
+    strategy = """  all_goals simp (disch := decide) only [
+    BoomCacheNormalize.selectOr, BoomCacheNormalize.projectFields, BoomCacheNormalize.priority,
+    BoomCacheNormalize.dedup, BoomCacheNormalize.absorbed, BoomCacheNormalize.join,
+    Bool.cond_self, Bool.cond_not, decide_true, Bool.or_self, Bool.and_self,
+    Bool.not_or, Bool.not_and, Bool.not_not, Bool.xor_true, Bool.true_xor, bne,
+    Bool.or_assoc, Bool.and_assoc, BitVec.getLsbD_ofBool, Bool.true_and, Bool.cond_true,
+    BitVec.xor_assoc, BitVec.and_assoc, BitVec.or_assoc, BitVec.add_assoc, BitVec.mul_assoc]"""
+    result, count = re.subn(r"^  all_goals bv_decide .*", strategy, code, flags=re.M)
+    if count != 1 or _definitions_and_goal(result) != (old, goal):
+        raise ValueError("unexpected cache packet proof")
+    return "import BoomCacheNormalize\n" + result

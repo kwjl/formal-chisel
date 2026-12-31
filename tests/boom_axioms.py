@@ -16,6 +16,16 @@ from boom_axiom_graph import SDK, SOURCE, Reader, binding, captured, command, di
 TILE_ROOTS = [
     "BoomFullTrace." + n for n in ("hwImport", "firrtlImport", "independentSRAM", "qualifiedSRAM")
 ]
+# These must remain independent of any native evaluator, including BV reflection.
+KERNEL_ROOTS = [
+    "BoomSRAM.hwBytes",
+    "BoomSRAM.firrtlBytes",
+    "BoomFabric.sharedBytes",
+    "BoomFabric.checked",
+    "CIRCTSSA.compile",
+    "BoomFabric.links",
+    "BoomSoC.Wiring.checked",
+]
 STANDARD = {"propext", "Quot.sound", "Classical.choice"}
 
 
@@ -41,39 +51,10 @@ def reviewed(module, name, refs):
         ["true", "Bool"],
     ]:
         return "bv_decide"
-    if name[1] == "native_decide":
-        pair_tables = {"BoomSRAM": ("hw", "firrtl"), "BoomFabric": ("shared",)}
-        for side in pair_tables.get(module, ()):
-            if name[3:-3] == [side + "Bytes", module] and refs == [
-                ["Eq"],
-                ["Bool"],
-                ["decide", "Decidable"],
-                ["all", "List"],
-                ["Pair", "BoomSRAM"],
-                [side, module],
-                ["check", "Pair", "BoomSRAM"],
-                ["true", "Bool"],
-                ["instDecidableEqBool"],
-            ]:
-                return "native_decide"
-        if (
-            module == "BoomFabric"
-            and name[3:-3] == ["checked", module]
-            and refs
-            == [
-                ["Eq"],
-                ["Bool"],
-                ["decide", "Decidable"],
-                ["check", module],
-                ["true", "Bool"],
-                ["instDecidableEqBool"],
-            ]
-        ):
-            return "native_decide"
     raise ValueError("unreviewed native axiom " + display(name))
 
 
-def audit(reader, objects, roots):
+def audit(reader, objects, roots, *, require_kernel=False):
     graphs, axioms, bindings = [], {}, {}
     for obj in objects:
         if obj.stat().st_mtime_ns < obj.with_suffix(".lean").stat().st_mtime_ns:
@@ -98,6 +79,8 @@ def audit(reader, objects, roots):
             local[display(name)] = reviewed(module, name, refs)
         if len(local) != len(result["local_axioms"]):
             raise ValueError("ambiguous local axiom name")
+        if local and (require_kernel or result["theorem"] in KERNEL_ROOTS):
+            raise ValueError(f"{result['theorem']} requires {len(local)} native evaluation axioms")
         used.update(local)
         result["native_checks"] = dict(Counter(local.values()))
         result["local_axioms"] = sorted(local)
@@ -110,10 +93,49 @@ def audit(reader, objects, roots):
         "lean": command(SDK / "bin/lean", "--version", text=True, capture_output=True).stdout.strip(),
         "auditor_sha256": digest(SOURCE),
         "objects": len(bindings),
+        "native_free": not used,
         "bindings_sha256": hashlib.sha256(json.dumps(bindings, sort_keys=True).encode()).hexdigest(),
         "local_axioms": names,
         "theorems": reports,
     }
+
+
+def check_inputs(tile, soc):
+    """Reject sidecars from a different export before auditing the checked objects."""
+    report = json.loads((soc / "BoomSoC.json").read_bytes())
+    for side in ("hw", "firrtl"):
+        for ext, expected in (
+            ("ssa", report["ssa_sha256"][side]),
+            ("ops", report["program_sha256"]),
+            ("json", report["controller_abi_sha256"]),
+        ):
+            file = soc / f"{side}.{ext}"
+            if digest(file) != expected:
+                raise ValueError(f"stale controller export {file}")
+    sources = [tile / "BoomFullTrace.lean", *soc.glob("*.lean")]
+    if report["proofs_sha256"] != {p.name: digest(p) for p in sources}:
+        raise ValueError("stale SoC proof sources")
+
+
+def compare_native(result, baseline):
+    """Compare names per root. A reduction elsewhere cannot offset a new dependency."""
+    def dependencies(report):
+        names = report["local_axioms"]
+        return {
+            row["theorem"]: {names[i] for i in row["local_axiom_indices"]}
+            for row in report["theorems"]
+        }
+
+    before, after = dependencies(baseline), dependencies(result)
+    for theorem, allowed in before.items():
+        if theorem not in after:
+            raise ValueError("missing audit root " + theorem)
+        added = after[theorem] - allowed
+        if added:
+            raise ValueError(f"{theorem} gained native dependencies {sorted(added)}")
+    added = set(result["local_axioms"]) - set(baseline["local_axioms"])
+    if added:
+        raise ValueError(f"new native dependencies {sorted(added)}")
 
 
 def main():
@@ -121,20 +143,42 @@ def main():
     parser.add_argument("--tile", type=Path, default=ROOT / "build/native-hw/command")
     parser.add_argument("--soc", type=Path, help="additional directory containing the SoC proof")
     parser.add_argument("--theorem", action="append", default=[], help="extra theorem to audit")
+    parser.add_argument("--baseline", type=Path, help="reject new native dependencies per theorem")
     parser.add_argument("--out", type=Path, help="defaults to BoomAxioms.json in the proof directory")
+    parser.add_argument(
+        "--require-kernel",
+        action="store_true",
+        help="reject all native evaluation axioms including BV certificate checks",
+    )
     args = parser.parse_args()
     roots = TILE_ROOTS.copy()
     objects = sorted(args.tile.glob("*.olean"))
     if args.soc:
-        roots.extend(
-            ["BoomFabric.checked", "BoomFabric.sharedBytes", "BoomSoC.independent64", "BoomSoC.qualified64"]
-        )
-        for name in ("RTLReplay", "RTLReset", "FabricReset", "BoomFabric", "BoomSoC"):
+        roots.extend([*KERNEL_ROOTS, "BoomSoC.independent64", "BoomSoC.qualified64", "BoomSoC.sourceIndependent64"])
+        for name in (
+            "RTLReplay",
+            "RTLReset",
+            "FabricReset",
+            "CIRCTSSA",
+            "CIRCTBinding",
+            "BoomFabricData",
+            *(f"BoomFabricPart{i}" for i in range(8)),
+            "BoomFabric",
+            "BoomSoC",
+        ):
             objects.append(args.soc / (name + ".olean"))
     report = args.out or (args.soc or args.tile) / "BoomAxioms.json"
+    if args.require_kernel and args.out is None:
+        report = report.with_name("BoomKernelAudit.json")
+    if args.baseline and report.resolve() == args.baseline.resolve():
+        parser.error("baseline and output must be different files")
     report.unlink(missing_ok=True)
+    if args.soc:
+        check_inputs(args.tile, args.soc)
     with TemporaryDirectory() as tmp:
-        result = audit(Reader(Path(tmp)), objects, roots + args.theorem)
+        result = audit(Reader(Path(tmp)), objects, roots + args.theorem, require_kernel=args.require_kernel)
+    if args.baseline:
+        compare_native(result, json.loads(args.baseline.read_bytes()))
     report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     for item in result["theorems"]:
         print(
@@ -146,6 +190,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     except subprocess.CalledProcessError as exc:
         if exc.stderr:
             raise SystemExit(exc.stderr) from exc

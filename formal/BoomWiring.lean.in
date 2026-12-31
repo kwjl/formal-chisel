@@ -1,0 +1,550 @@
+/- The 64-hart wiring certificate compares both complete wrapper serializations
+   and both shared RAM openings. It checks the concrete ABI and connects
+   the resulting ports to the drive and reply equations on arbitrary bits. -/
+namespace Wiring
+noncomputable section
+
+abbrev Pin := String × Nat
+def pick (ps : List Pin) (order : List Nat) := order.map (ps.getD · ("", 0))
+
+-- Physical declaration order in the reviewed top. Use the same named fields
+-- for the instance references, packed wire declarations and controller ABI.
+def links : List Pin := [
+  ("auto_buffer_out_a_ready", 1),
+  ("auto_buffer_out_a_valid", 1),
+  ("auto_buffer_out_a_bits_opcode", 3),
+  ("auto_buffer_out_a_bits_param", 3),
+  ("auto_buffer_out_a_bits_size", 4),
+  ("auto_buffer_out_a_bits_source", 4),
+  ("auto_buffer_out_a_bits_address", 32),
+  ("auto_buffer_out_a_bits_mask", 16),
+  ("auto_buffer_out_a_bits_data", 128),
+  ("auto_buffer_out_a_bits_corrupt", 1),
+  ("auto_buffer_out_b_ready", 1),
+  ("auto_buffer_out_b_valid", 1),
+  ("auto_buffer_out_b_bits_opcode", 3),
+  ("auto_buffer_out_b_bits_param", 2),
+  ("auto_buffer_out_b_bits_size", 4),
+  ("auto_buffer_out_b_bits_source", 4),
+  ("auto_buffer_out_b_bits_address", 32),
+  ("auto_buffer_out_b_bits_mask", 16),
+  ("auto_buffer_out_b_bits_data", 128),
+  ("auto_buffer_out_b_bits_corrupt", 1),
+  ("auto_buffer_out_c_ready", 1),
+  ("auto_buffer_out_c_valid", 1),
+  ("auto_buffer_out_c_bits_opcode", 3),
+  ("auto_buffer_out_c_bits_param", 3),
+  ("auto_buffer_out_c_bits_size", 4),
+  ("auto_buffer_out_c_bits_source", 4),
+  ("auto_buffer_out_c_bits_address", 32),
+  ("auto_buffer_out_c_bits_data", 128),
+  ("auto_buffer_out_c_bits_corrupt", 1),
+  ("auto_buffer_out_d_ready", 1),
+  ("auto_buffer_out_d_valid", 1),
+  ("auto_buffer_out_d_bits_opcode", 3),
+  ("auto_buffer_out_d_bits_param", 2),
+  ("auto_buffer_out_d_bits_size", 4),
+  ("auto_buffer_out_d_bits_source", 4),
+  ("auto_buffer_out_d_bits_sink", 4),
+  ("auto_buffer_out_d_bits_denied", 1),
+  ("auto_buffer_out_d_bits_data", 128),
+  ("auto_buffer_out_d_bits_corrupt", 1),
+  ("auto_buffer_out_e_ready", 1),
+  ("auto_buffer_out_e_valid", 1),
+  ("auto_buffer_out_e_bits_sink", 4)]
+
+def floating : List Pin := [
+  ("auto_wfi_out_0", 1),
+  ("auto_cease_out_0", 1),
+  ("auto_halt_out_0", 1),
+  ("auto_trace_core_source_out_group_0_iretire", 1),
+  ("auto_trace_core_source_out_group_0_iaddr", 32),
+  ("auto_trace_core_source_out_group_0_itype", 4),
+  ("auto_trace_core_source_out_group_0_ilastsize", 1),
+  ("auto_trace_core_source_out_priv", 4),
+  ("auto_trace_core_source_out_tval", 32),
+  ("auto_trace_core_source_out_cause", 32),
+  ("auto_trace_core_source_out_time", 32),
+  ("auto_trace_source_out_insns_0_valid", 1),
+  ("auto_trace_source_out_insns_0_iaddr", 40),
+  ("auto_trace_source_out_insns_0_insn", 32),
+  ("auto_trace_source_out_insns_0_priv", 3),
+  ("auto_trace_source_out_insns_0_exception", 1),
+  ("auto_trace_source_out_insns_0_interrupt", 1),
+  ("auto_trace_source_out_insns_0_cause", 64),
+  ("auto_trace_source_out_insns_0_tval", 40),
+  ("auto_trace_source_out_insns_1_valid", 1),
+  ("auto_trace_source_out_insns_1_iaddr", 40),
+  ("auto_trace_source_out_insns_1_insn", 32),
+  ("auto_trace_source_out_insns_1_priv", 3),
+  ("auto_trace_source_out_insns_1_exception", 1),
+  ("auto_trace_source_out_insns_1_interrupt", 1),
+  ("auto_trace_source_out_insns_1_cause", 64),
+  ("auto_trace_source_out_insns_1_tval", 40),
+  ("auto_trace_source_out_insns_2_valid", 1),
+  ("auto_trace_source_out_insns_2_iaddr", 40),
+  ("auto_trace_source_out_insns_2_insn", 32),
+  ("auto_trace_source_out_insns_2_priv", 3),
+  ("auto_trace_source_out_insns_2_exception", 1),
+  ("auto_trace_source_out_insns_2_interrupt", 1),
+  ("auto_trace_source_out_insns_2_cause", 64),
+  ("auto_trace_source_out_insns_2_tval", 40),
+  ("auto_trace_source_out_time", 64),
+  ("auto_trace_source_out_custom_rob_empty", 1)]
+
+def axi : List Pin := [
+  ("mem_axi4_0_ar_bits_id", 4),
+  ("mem_axi4_0_ar_bits_len", 8),
+  ("mem_axi4_0_ar_bits_size", 3),
+  ("mem_axi4_0_ar_bits_burst", 2),
+  ("mem_axi4_0_ar_bits_lock", 1),
+  ("mem_axi4_0_ar_bits_cache", 4),
+  ("mem_axi4_0_ar_bits_prot", 3),
+  ("mem_axi4_0_ar_bits_qos", 4),
+  ("mem_axi4_0_aw_bits_id", 4),
+  ("mem_axi4_0_aw_bits_len", 8),
+  ("mem_axi4_0_aw_bits_size", 3),
+  ("mem_axi4_0_aw_bits_burst", 2),
+  ("mem_axi4_0_aw_bits_lock", 1),
+  ("mem_axi4_0_aw_bits_cache", 4),
+  ("mem_axi4_0_aw_bits_prot", 3),
+  ("mem_axi4_0_aw_bits_qos", 4),
+  ("mem_axi4_0_aw_ready", 1),
+  ("mem_axi4_0_aw_valid", 1),
+  ("mem_axi4_0_aw_bits_addr", 32),
+  ("mem_axi4_0_w_ready", 1),
+  ("mem_axi4_0_w_valid", 1),
+  ("mem_axi4_0_w_bits_data", 64),
+  ("mem_axi4_0_w_bits_strb", 8),
+  ("mem_axi4_0_w_bits_last", 1),
+  ("mem_axi4_0_b_ready", 1),
+  ("mem_axi4_0_b_valid", 1),
+  ("mem_axi4_0_b_bits_id", 4),
+  ("mem_axi4_0_b_bits_resp", 2),
+  ("mem_axi4_0_ar_ready", 1),
+  ("mem_axi4_0_ar_valid", 1),
+  ("mem_axi4_0_ar_bits_addr", 32),
+  ("mem_axi4_0_r_ready", 1),
+  ("mem_axi4_0_r_valid", 1),
+  ("mem_axi4_0_r_bits_id", 4),
+  ("mem_axi4_0_r_bits_data", 64),
+  ("mem_axi4_0_r_bits_resp", 2),
+  ("mem_axi4_0_r_bits_last", 1)]
+
+def receive := pick links [0, 16, 19, 18, 17, 12, 13, 14, 15, 11, 20, 38, 37, 36, 31, 32, 35, 33, 34, 30, 39]
+def transmit := pick links [6, 9, 8, 7, 2, 3, 4, 5, 1, 10, 26, 28, 27, 22, 23, 24, 25, 21, 29, 41, 40]
+def status := pick floating [1, 2, 9, 4, 6, 3, 5, 7, 10, 8, 36, 17, 15, 12, 13, 16, 14, 18, 11, 25, 23, 20, 21, 24, 22, 26, 19, 33, 31, 28, 29, 32, 30, 34, 27, 35, 0]
+def axin := pick axi [28, 16, 26, 27, 25, 34, 33, 36, 35, 32, 19]
+def axout := pick axi [30, 3, 5, 0, 1, 4, 6, 7, 2, 29, 18, 11, 13, 8, 9, 12, 14, 15, 10, 17, 24, 31, 21, 23, 22, 20]
+def toward := [16, 19, 25, 26, 27, 28, 32, 33, 34, 35, 36]
+
+def irqs := [("auto_int_local_in_1_0", "msip"), ("auto_int_local_in_1_1", "mtip"),
+  ("auto_int_local_in_2_0", "meip"), ("auto_int_local_in_3_0", "seip")]
+def tileInputs := receive ++ [("auto_hartid_in", 10), ("auto_int_local_in_0_0", 1)] ++
+  irqs.map (fun p => (p.1, 1)) ++ [("auto_reset_vector_in", 32), ("reset", 1)]
+def tileOutputs := transmit ++ status
+def packed (ps : List Pin) := ps.map (fun p => (p.1, 64 * p.2))
+def controlInputs := packed transmit ++ [("external_irq", 1), ("fc_image", cache.width)] ++
+  axin ++ [("reset", 1)]
+def controlOutputs := packed receive ++ [("fault", 1), ("fc_write", 157), ("meip", 64)] ++
+  axout ++ [("msip", 64), ("mtip", 64), ("seip", 64)]
+def observed := 21 :: (List.range 26).map (24 + ·)
+
+def indexed : Prop :=
+  (@CLOCK@ : String) = "clock" ∧ (@TILE_IN@ : List Pin) = tileInputs ∧
+  (@TILE_OUT@ : List Pin) = tileOutputs ∧ (@CTRL_IN@ : List Pin) = controlInputs ∧
+  (@CTRL_OUT@ : List Pin) = controlOutputs ∧
+  BoomFabric.inputs = (controlInputs.map Prod.snd).toArray ∧
+  BoomFabric.outputs = (controlOutputs.map Prod.snd).toArray ∧
+  ports = observed.toArray ∧ resetIndex = 34 ∧ writeIndex = 22 ∧
+  pick controlOutputs observed = ("fault", 1) :: axout ∧
+  pick controlOutputs [50, 51, 23, 52] = irqs.map (fun p => (p.2, 64))
+
+theorem interface : indexed :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+-- The kernel reconstructs complete byte sequences using the lossless
+-- little-endian representation from the memory certificates. Every field
+-- and selector is in the equality, including unconnected outputs.
+open BoomSRAM (Bytes join lines)
+open BoomSRAM.Bytes (dec)
+def closed : List Bytes := @CLOSED@
+def opened : List Bytes := @OPEN@
+
+def row (cut : Bool) (h : Nat) : Bytes :=
+  let id := dec h
+  let ties := join ["  assign cpu_atomic[", id, "] = 0;\n  assign inv_ready[", id, "] = 0;\n"]
+  if cut then ties else
+  let indexedLine (port wire : String) := join ["    .", port, "(", wire, "[", id, "]),\n"]
+  join [ties, "  BoomTile tile_", id, " (\n    .clock(clock),\n    .reset(reset),\n",
+    "    .auto_hartid_in(10'd", id, "),\n    .auto_reset_vector_in(32'h10000),\n",
+    "    .auto_int_local_in_0_0(1'b0),\n",
+    lines irqs (fun p => indexedLine p.1 p.2),
+    lines links (fun p => indexedLine p.1 p.1),
+    lines floating.zipIdx (fun (p, i) => join ["    .", p.1, if i = 36 then "()\n" else "(),\n"]),
+    "  );\n"]
+
+def exterior (cut : Bool) : Bytes :=
+  lines axi.zipIdx (fun (p, k) =>
+    let input := toward.contains k
+    let key := if p.2 = 1 then
+        (if input then "  input wire  " else if k < 16 then "  output wire " else "  output wire  " : Bytes)
+      else join [if input then "  input wire [" else "  output wire [", dec (p.2-1), ":0] "]
+    join [key, p.1, if cut || k < 36 then ",\n" else "\n"])
+
+def decl (fmt last : Bytes) (p : Pin) :=
+  join [fmt, "[63:0]", if p.2 = 1 then "" else join ["[", dec (p.2 - 1), ":0]"], " ", p.1, last]
+
+def exposed := join [
+  lines receive (decl "  output wire " ",\n"),
+  lines transmit (decl "  input wire " ",\n"),
+  lines irqs.zipIdx (fun (p, i) => decl "  output wire " (if i = 3 then "\n" else ",\n") (p.2, 1))]
+
+def ramPorts : Bytes := "  input wire [0:1023][145:0] fc_image,\n  output wire [156:0] fc_write,\n"
+
+-- Reviewed shared connections, verbatim on both sides of the cut.
+def header (cut : Bool) := join [
+  "module NativeSystem(\n", if cut then ramPorts else "",
+  "  input wire clock, reset, external_irq,\n  output wire fault,\n",
+  exterior cut, if cut then exposed else "", ");\n",
+  lines ["  assign mem_axi4_0_ar_bits_len = 8'd1;\n",
+  "  assign mem_axi4_0_ar_bits_size = 3'd3;\n",
+  "  assign mem_axi4_0_ar_bits_burst = 2'd1;\n",
+  "  assign mem_axi4_0_ar_bits_lock = 1'd0;\n",
+  "  assign mem_axi4_0_ar_bits_cache = 4'd0;\n",
+  "  assign mem_axi4_0_ar_bits_prot = 3'd0;\n",
+  "  assign mem_axi4_0_ar_bits_qos = 4'd0;\n",
+  "  assign mem_axi4_0_aw_bits_len = 8'd1;\n",
+  "  assign mem_axi4_0_aw_bits_size = 3'd3;\n",
+  "  assign mem_axi4_0_aw_bits_burst = 2'd1;\n",
+  "  assign mem_axi4_0_aw_bits_lock = 1'd0;\n",
+  "  assign mem_axi4_0_aw_bits_cache = 4'd0;\n",
+  "  assign mem_axi4_0_aw_bits_prot = 3'd0;\n",
+  "  assign mem_axi4_0_aw_bits_qos = 4'd0;\n"] Bytes.str,
+  if cut then "" else "  wire [63:0] msip, mtip, meip, seip;\n",
+  lines ["  wire valid, ready, error, mem_valid, mem_ready, mem_error, device_valid, device_error;\n",
+  "  wire [31:0] address;\n",
+  "  wire [15:0] wmask;\n",
+  "  wire [127:0] wdata, rdata, mem_rdata, device_rdata;\n"] Bytes.str,
+  if cut then ("" : Bytes) else lines links (decl "  wire " ";\n"),
+  lines ["  wire [63:0][5:0] cpu_atomic;\n",
+  "  wire [63:0] cpu_exokay, inv_valid, inv_ready;\n",
+  "  wire [63:0][31:0] inv_address;\n",
+  "  wire fabric_fault, memory_fault, platform_ready, pause, refill_valid;\n",
+  "  wire resp_valid, resp_error, mem_resp_valid, mem_resp_ready, mem_resp_error;\n",
+  "  wire [3:0] tag, resp_tag, mem_resp_tag;\n",
+  "  wire [31:0] refill_address;\n",
+  "  wire [127:0] resp_data, mem_resp_data;\n",
+  "  assign fault = fabric_fault || memory_fault;\n",
+  "  assign ready = platform_ready && !pause;\n"] Bytes.str]
+
+def footer (cut : Bool) := join [
+  lines ["  NativeFabric #(.N(64), .DEPTH(8), .WT(64'h0)) manager (.*);\n",
+  "  NativeDevices #(.N(64), .SUPERVISOR(1)) devices (\n",
+  "    .clock(clock), .reset(reset), .external_irq(external_irq),\n",
+  "    .msip(msip), .mtip(mtip), .meip(meip), .seip(seip),\n",
+  "    .valid(device_valid), .address(address), .wdata(wdata), .wmask(wmask),\n",
+  "    .rdata(device_rdata), .error(device_error)\n",
+  "  );\n",
+  "  NativeResponses responses (.*);\n",
+  "  NativeMemory #(.DEPTH(8)) master (\n",
+  "    .clock(clock),\n",
+  "    .reset(reset),\n",
+  "    .io_address(address),\n",
+  "    .io_wmask(wmask),\n",
+  "    .io_valid(mem_valid),\n",
+  "    .io_ready(mem_ready),\n",
+  "    .io_wdata(wdata),\n",
+  "    .io_tag(tag),\n",
+  "    .fault(memory_fault),\n",
+  "    .io_resp_valid(mem_resp_valid),\n",
+  "    .io_resp_ready(mem_resp_ready),\n",
+  "    .io_resp_tag(mem_resp_tag),\n",
+  "    .io_resp_error(mem_resp_error),\n",
+  "    .io_resp_data(mem_resp_data),\n",
+  "    .io_ar_bits_id(mem_axi4_0_ar_bits_id),\n",
+  "    .io_aw_bits_id(mem_axi4_0_aw_bits_id),\n",
+  "    .io_aw_ready(mem_axi4_0_aw_ready),\n",
+  "    .io_aw_valid(mem_axi4_0_aw_valid),\n",
+  "    .io_aw_bits_addr(mem_axi4_0_aw_bits_addr),\n",
+  "    .io_w_ready(mem_axi4_0_w_ready),\n",
+  "    .io_w_valid(mem_axi4_0_w_valid),\n",
+  "    .io_w_bits_data(mem_axi4_0_w_bits_data),\n",
+  "    .io_w_bits_strb(mem_axi4_0_w_bits_strb),\n",
+  "    .io_w_bits_last(mem_axi4_0_w_bits_last),\n",
+  "    .io_b_ready(mem_axi4_0_b_ready),\n",
+  "    .io_b_valid(mem_axi4_0_b_valid),\n",
+  "    .io_b_bits_id(mem_axi4_0_b_bits_id),\n",
+  "    .io_b_bits_resp(mem_axi4_0_b_bits_resp),\n",
+  "    .io_ar_ready(mem_axi4_0_ar_ready),\n",
+  "    .io_ar_valid(mem_axi4_0_ar_valid),\n",
+  "    .io_ar_bits_addr(mem_axi4_0_ar_bits_addr),\n",
+  "    .io_r_ready(mem_axi4_0_r_ready),\n",
+  "    .io_r_valid(mem_axi4_0_r_valid),\n",
+  "    .io_r_bits_id(mem_axi4_0_r_bits_id),\n",
+  "    .io_r_bits_data(mem_axi4_0_r_bits_data),\n",
+  "    .io_r_bits_resp(mem_axi4_0_r_bits_resp),\n",
+  "    .io_r_bits_last(mem_axi4_0_r_bits_last)\n",
+  "  );\n",
+  "  NativePlatform platform (\n"] Bytes.str,
+  if cut then "    .fc_image(fc_image), .fc_write(fc_write),\n" else "",
+  lines ["    .clock(clock),\n",
+  "    .reset(reset),\n",
+  "    .io_address(address),\n",
+  "    .io_wmask(wmask),\n",
+  "    .io_valid(valid && !pause),\n",
+  "    .io_ready(platform_ready),\n",
+  "    .io_rdata(rdata),\n",
+  "    .io_error(error),\n",
+  "    .io_mem_valid(mem_valid),\n",
+  "    .io_mem_ready(mem_ready),\n",
+  "    .io_mem_rdata(mem_resp_data),\n",
+  "    .io_mem_error(1'b0),\n",
+  "    .io_device_valid(device_valid),\n",
+  "    .io_device_rdata(device_rdata),\n",
+  "    .io_device_error(device_error),\n",
+  "    .io_refill_valid(refill_valid),\n",
+  "    .io_refill_address(refill_address)\n",
+  "  );\n",
+  "endmodule\n"] Bytes.str]
+
+def wrapper (cut : Bool) := header cut :: (List.range 64).map (row cut) ++ [footer cut]
+
+def physicalHW : List Bytes := @HW_CLOSED@
+def physicalRef : List Bytes := @FIRRTL_CLOSED@
+def openedHW : List Bytes := @HW_OPEN@
+def openedRef : List Bytes := @FIRRTL_OPEN@
+
+def insertRAM (old : List Bytes) (addr en : Bytes) : List Bytes :=
+  [(BoomFabric.shared.map BoomSRAM.Pair.sramSV).getD 0 "", old.getD 1 "", old.getD 2 "",
+   join ["  lines_1024x146 lines_ext (\n    .fcClear (reset),\n    .R0_addr (io_address[13:4]),\n",
+   "    .R0_en   (1'h1),\n    .R0_clk  (clock),\n    .R0_data (_lines_ext_R0_data),\n",
+   "    .W0_addr (", addr, "),\n    .W0_en   (", en, "),\n    .W0_clk  (clock),\n",
+   "    .W0_data ({io_refill_address[31:14], io_mem_rdata})\n  );\n"], old.getD 4 ""]
+
+def exposeRAM (old : List Bytes) (addr en : Bytes) : List Bytes :=
+  [old.getD 1 "", "  input wire [0:1023][145:0] fc_image,\n  output wire [156:0] fc_write,\n",
+   old.getD 2 "", join ["  assign _lines_ext_R0_data = fc_image[io_address[13:4]];\n",
+   "  assign fc_write = {io_refill_address[31:14], io_mem_rdata, ", addr, ", ", en, "};\n"],
+   old.getD 4 ""]
+
+def attachment (old new : List Bytes) (addr en : Bytes) :=
+  old = insertRAM old addr en ∧ new = exposeRAM old addr en
+
+def wired : Prop :=
+  closed = wrapper false ∧ opened = wrapper true ∧
+  attachment physicalHW openedHW "_io_refill_address_13to4" "_GEN" ∧
+  attachment physicalRef openedRef "io_refill_address[13:4]" "_GEN_8"
+
+theorem netlist : wired := by
+  unfold wired attachment
+  decide +kernel
+
+-- The generated Observation type must have the same order and widths as
+-- the actual pin list. A word is projected by its type, never by its name.
+def Bundle : List Pin → Type
+  | [] => Unit
+  | [p] => BitVec p.2
+  | p :: q :: ps => BitVec p.2 × Bundle (q :: ps)
+
+def values : (ps : List Pin) → Bundle ps → List Nat
+  | [], _ => []
+  | [_], v => [v.toNat]
+  | _ :: q :: ps, v => v.1.toNat :: values (q :: ps) v.2
+
+def width (ps : List Pin) (n : Nat) := (ps.getD n ("",0)).2
+def pin (ps : List Pin) (v : Bundle ps) (n : Nat) := (values ps v).getD n 0
+
+theorem inRange : ∀ (ps : List Pin) (v : Bundle ps) (n : Nat), pin ps v n < 2^width ps n
+  | [], _, n => by simp [pin, values, width, List.getD]
+  | [_], v, 0 => BitVec.isLt v
+  | [_], v, _+1 => by simp [pin, values, width, List.getD]
+  | _ :: _ :: _, v, 0 => BitVec.isLt v.1
+  | _ :: q :: ps, v, n+1 => inRange (q :: ps) v.2 n
+
+def word (o : Observation) (n : Nat) := pin tileOutputs o n
+
+theorem ofTable {α : Type} {n : Nat} (f g : Fin n → α)
+    (h : List.ofFn f = List.ofFn g) (k : Fin n) : f k = g k := by
+  have eq := congrArg (fun xs => xs[k.val]?) h
+  simpa [List.getElem?_ofFn] using eq
+
+-- A pin at bit b of hart h drives bit width*h+b. All other harts, even
+-- when active simultaneously, make zero contribution at that bit.
+theorem bitFold (k : Nat) (packed : Nat) (p : Hart → Nat) (ids : List Hart) :
+    (ids.foldl (fun x h => x ||| p h) packed).testBit k =
+    (packed.testBit k || ids.any fun h => (p h).testBit k) := by
+  induction ids generalizing packed with
+  | nil => simp
+  | cons a as ih => simp only [List.foldl_cons, ih, Nat.testBit_or, List.any_cons, Bool.or_assoc]
+
+theorem extract (w : Nat) (p : Hart → Nat) (ok : ∀ h, p h < 2^w) (h : Hart) (b : Fin w) :
+    (send w p).testBit (w*h.val+b.val) = (p h).testBit b.val := by
+  have own (u : Hart) :
+      (p u <<< (w*u.val)).testBit (w*h.val+b.val) =
+        (decide (u = h) && (p h).testBit b.val) := by
+    rw [Nat.testBit_shiftLeft]
+    by_cases eq : u = h
+    · subst u; simp
+    rw [decide_eq_false eq, Bool.false_and]
+    rcases Nat.lt_or_gt_of_ne (show u.val ≠ h.val from fun e => eq (Fin.ext e)) with lt|gt
+    · have le : w*u.val + w ≤ w*h.val := by
+        simpa [Nat.mul_succ] using Nat.mul_le_mul_left w lt
+      have bound : w ≤ w*h.val+b.val - w*u.val := by omega
+      have pow := Nat.pow_le_pow_right (by decide : 0 < 2) bound
+      rw [Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le (ok u) pow), Bool.and_false]
+    · have le : w*h.val + w ≤ w*u.val := by
+        simpa [Nat.mul_succ] using Nat.mul_le_mul_left w gt
+      rw [decide_eq_false (show ¬w*h.val+b.val ≥ w*u.val from by omega), Bool.false_and]
+  unfold send
+  rw [bitFold]
+  simp only [own, Nat.zero_testBit, Bool.false_or]
+  apply Bool.eq_iff_iff.mpr
+  simp only [List.any_eq_true, List.mem_finRange, true_and, Bool.and_eq_true, decide_eq_true_eq]
+  simp
+
+def requestLanes : Prop :=
+  ∀ (i : Input) (req : Hart → Observation) (p : BoomSRAM.Physical) (h : Hart)
+    (k : Fin 21) (b : Fin (width tileOutputs k.val)),
+    (drive i req p k.val).testBit (width tileOutputs k.val * h.val + b.val) =
+      (word (req h) k.val).testBit b.val
+
+theorem drives : requestLanes := by
+  intro i req p h k b
+  have eq := ofTable (n := 21) (fun j => drive i req p j.val)
+    (fun j => send (width tileOutputs j.val) (fun t => word (req t) j.val)) rfl k
+  rw [eq]
+  exact extract _ _ (fun t => inRange tileOutputs (req t) k.val) h b
+
+-- Check the actual register program input, including reset injection and
+-- width truncation at the clock boundary.
+theorem clockBit {ws : Array Nat} {k w : Nat} (size : ws[k]? = some (64 * w))
+    {r : Nat} (other : k ≠ r) (rst : BitVec 1) (u : Nat → Nat) (h : Hart) (b : Fin w) :
+    ((FabricReset.pack ws (FabricReset.drive r rst u))[k]!).testBit (w*h.val+b.val) =
+      (u k).testBit (w*h.val+b.val) := by
+  have bound : w*h.val + b.val < 64*w := by
+    have fits := Nat.mul_le_mul_left w h.isLt
+    rw [Nat.mul_succ, Nat.mul_comm _ 64] at fits
+    omega
+  simp only [FabricReset.pack, getElem!_def, Array.getElem?_mapIdx, size, Option.map_some,
+    FabricReset.drive, if_neg other, BitVec.testBit_toNat, BitVec.getLsbD_ofNat,
+    decide_eq_true bound, Bool.true_and]
+def atController : Prop :=
+  ∀ (i : Input) (req : Hart → Observation) (p : BoomSRAM.Physical) (h : Hart)
+      (k : Fin 21) (b : Fin (width tileOutputs k.val)),
+    let vs := FabricReset.pack BoomFabric.program.inputs
+      (FabricReset.drive resetIndex i.reset (drive i req p))
+    vs[k.val]!.testBit (width tileOutputs k.val * h.val + b.val) =
+      (word (req h) k.val).testBit b.val
+
+theorem controller : atController := by
+  intro i req p h k b
+  have eq : BoomFabric.program = BoomFabric.source.replay := by
+    unfold BoomFabric.program BoomFabric.hw FabricReset.Cert.Source.decode
+    rw [if_pos BoomFabric.validSource]
+    rfl
+  have sizes : BoomFabric.program.inputs = BoomFabric.inputs := congrArg RTLReplay.Program.inputs eq
+  have shape := ofTable (n := 21) (fun j => BoomFabric.inputs[j.val]?)
+    (fun j => some (64 * width tileOutputs j.val)) rfl k
+  have away : k.val ≠ resetIndex := by unfold resetIndex; omega
+  have exactSize : BoomFabric.program.inputs[k.val]? = some (64 * width tileOutputs k.val) := by
+    rw [sizes]
+    exact shape
+  exact (clockBit exactSize away i.reset (drive i req p) h b).trans (drives i req p h k b)
+
+def responseLanes : Prop :=
+  ∀ (rst : BitVec 1) (bus : Bus) (h : Hart) (k : Fin 21) (b : Fin (width tileInputs k.val)),
+    (reply rst bus h (width tileInputs k.val) k.val).getLsbD b.val =
+      (bus.getD k.val 0).testBit (width tileInputs k.val * h.val + b.val)
+
+theorem receives : responseLanes := by
+  intro rst bus h k b
+  let w := width tileInputs k.val
+  have eq := ofTable (n := 21) (fun j => reply rst bus h w j.val)
+    (fun j => BitVec.ofNat w (bus.getD j.val 0 >>> (width tileInputs j.val * h.val))) rfl k
+  change (reply rst bus h w k.val).getLsbD b.val = _
+  rw [eq, BitVec.getLsbD_ofNat, Nat.testBit_shiftRight, decide_eq_true b.isLt, Bool.true_and]
+
+def controlPins : Prop :=
+  ∀ (rst : BitVec 1) (bus : Bus) (h : Hart),
+    reply rst bus h 10 21 = BitVec.ofNat 10 h.val ∧ reply rst bus h 1 22 = 0 ∧
+    (List.ofFn (n := 4) fun j => reply rst bus h 1 (23+j.val)) =
+      [50,51,23,52].map (fun j => BitVec.ofNat 1 (bus.getD j 0 >>> h.val)) ∧
+    reply rst bus h 32 27 = 65536 ∧ reply rst bus h 1 28 = rst
+
+theorem controls : controlPins := by
+  intro rst bus h
+  refine ⟨rfl, rfl, rfl, rfl, ?_⟩
+  change BitVec.ofNat 1 rst.toNat = rst
+  simp
+
+def externalPins : Prop :=
+  ∀ (i : Input) (req : Hart → Observation) (p : BoomSRAM.Physical),
+    drive i req p 21 = (i.pins 1 21).toNat ∧
+    drive i req p 22 = (cache.pack (BoomSRAM.image p)).toNat ∧
+    (List.ofFn (n := 11) fun j => drive i req p (23+j.val)) =
+      axin.zipIdx.map (fun (a,k) => (i.pins a.2 (23+k)).toNat) ∧
+    drive i req p resetIndex = i.reset.toNat
+
+theorem externals : externalPins := fun _ _ _ => ⟨rfl, rfl, rfl, rfl⟩
+
+def rows : Prop :=
+  ∀ (p : BoomSRAM.Physical) (a : Fin 1024) (b : Fin 146),
+    (cache.pack (BoomSRAM.image p)).getLsbD ((1023-a.val)*146 + b.val) =
+      (p.data a.val 0 b.val && p.valid a.val 0)
+
+theorem addresses : rows := by
+  intro p a b
+  have bound : (1023-a.val)*146 + b.val < 149504 := by omega
+  rw [BoomSRAM.Shape.readBit cache p _ bound]
+  change (p.data (1023 - (((1023-a.val)*146+b.val)/146)/1)
+    ((((1023-a.val)*146+b.val)/146)%1) (((1023-a.val)*146+b.val)%146) &&
+    p.valid (1023 - (((1023-a.val)*146+b.val)/146)/1) ((((1023-a.val)*146+b.val)/146)%1)) = _
+  simp only [Nat.div_one, Nat.mod_one, show (1023-a.val)*146+b.val = b.val + 146*(1023-a.val) by omega,
+    Nat.add_mul_div_left _ _ (by decide : 0 < 146), Nat.add_mul_mod_self_left,
+    Nat.mod_eq_of_lt b.isLt, Nat.div_eq_of_lt b.isLt, Nat.zero_add]
+  rw [show 1023 - (1023 - a.val) = a.val by omega]
+
+-- The shared leaf has one lane. Compute the SDK's decimal identifier and
+-- parse it via the list semantics of the string iterator. No compiled
+-- string-decoder oracle participates in this proof.
+private theorem zeroNum : "0".toNat? = some 0 := by
+  simp only [String.toNat?, String.Slice.toNat?, String.Slice.isNat, String.Slice.foldl,
+    ← Std.Iter.foldl_toList, String.Slice.toList_chars, String.copy_toSlice]
+  rfl
+private theorem zeroStr : toString (0:Nat) = "0" := rfl
+
+theorem oneLane : cache.storage.writes = [⟨"0","0",0,"0"⟩] := by
+  change [(⟨toString (0:Nat), toString (0:Nat), 0, toString (0:Nat)⟩ : BoomSRAM.Write)] = _
+  rw [zeroStr]
+
+def writes : Prop :=
+  ∀ (clr : Bool) (d : BitVec 146) (a : BitVec 10) (en : BitVec 1),
+    let io := cache.decode clr (d ++ a ++ en).toNat
+    io.guardVal "fcClear" = clr ∧ io.guardVal "0" = en.getLsbD 0 ∧
+    io.address "0" = a.toNat ∧ io.value "0" = d.toNat
+
+theorem decoding : writes := by
+  intro clr d a en
+  have addr : (d ++ a ++ en).extractLsb' 1 10 = a := by
+    rw [BitVec.extractLsb'_append_eq_of_le (by decide)]
+    exact BitVec.extractLsb'_append_eq_right
+  have word : (d ++ a ++ en).extractLsb' 11 146 = d := by
+    rw [BitVec.extractLsb'_append_eq_of_le (by decide)]
+    exact BitVec.extractLsb'_append_eq_left
+  have z : "0".toNat? = some 0 := zeroNum
+  refine ⟨rfl, ?_, ?_, ?_⟩
+  all_goals simp only [BoomSRAM.Shape.decode, z, Option.getD_some, Nat.zero_mul, Nat.zero_add]
+  case refine_2 => exact congrArg BitVec.toNat addr
+  case refine_3 => exact congrArg BitVec.toNat word
+  change (d ++ a ++ en).toNat.testBit 0 = en.getLsbD 0
+  rw [BitVec.testBit_toNat, BitVec.getLsbD_append, if_pos (by decide)]
+
+def certified := indexed ∧ wired ∧ requestLanes ∧ atController ∧ responseLanes ∧ controlPins ∧ externalPins ∧
+  rows ∧ cache.storage.writes = [⟨"0","0",0,"0"⟩] ∧ writes
+
+theorem checked : certified :=
+  ⟨interface, netlist, drives, controller, receives, controls, externals, addresses, oneLane, decoding⟩
+
+end
+end Wiring

@@ -86,6 +86,7 @@ struct Options {
   bool transition = false;
   bool signature = false;
   bool replay = false;
+  bool sourceSSA = false;
   bool stateLayout = false;
   bool memoryInputs = false;
   bool live = false;
@@ -144,9 +145,11 @@ struct Options {
         transition = true;
       else if (key == "--signature")
         signature = true;
-      else if (key == "--replay")
+      else if (key == "--replay" || key == "--source-ssa") {
+        if (replay) fail("choose one of --replay and --source-ssa");
         replay = true;
-      else if (key == "--state-layout")
+        sourceSSA = key == "--source-ssa";
+      } else if (key == "--state-layout")
         stateLayout = true;
       else if (key == "--memory-inputs")
         memoryInputs = true;
@@ -166,7 +169,7 @@ struct Options {
     if (n < argc)
       path = next();
     if (n != argc || top.empty() || (state && !transition))
-      fail("usage: circt-lean [--mlir] [--slice] [--root-instance module parent instance] [--observe] [--watch-row] [--transition] [--signature] [--replay] [--state-layout] [--live] [--inputs a:8,b:8] "
+      fail("usage: circt-lean [--mlir] [--slice] [--root-instance module parent instance] [--observe] [--watch-row] [--transition] [--signature] [--replay | --source-ssa] [--state-layout] [--live] [--inputs a:8,b:8] "
            "[--array-registers] [--indexed-arrays] [--outputs y:8] [--state q:8] Top leanName [file]");
     if (stateLayout && !signature)
       fail("--state-layout requires --signature");

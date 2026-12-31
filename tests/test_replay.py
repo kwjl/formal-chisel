@@ -58,6 +58,51 @@ def translate(source, *flags):
 
 
 class ReplayTest(unittest.TestCase):
+    def test_source_lowering(self):
+        from circt_ssa import raw
+        from fabric_certificate import literal
+        from verify_boom_soc import compile_module
+
+        def rows(mode):
+            result = translate(SOURCE, "--signature", mode)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            abi, text = result.stdout.split("\n", 1)
+            return json.loads(abi), text.encode()
+
+        sig, replay = rows("--replay")
+        pins, named = rows("--source-ssa")
+        self.assertEqual(sig, pins)
+        initial = len(sig["inputs"]) + len(sig["state"])
+        count = replay.split(b"outputs\n")[0].count(b"\n")
+        source = f"""import CIRCTBinding
+open FabricReset.Cert
+def p : Source := ⟨{literal(sig, replay)}, #[4,4,3,1], #[64], 2, {count}, 3, #[0]⟩
+def original : CIRCTSSA.Raw := {raw(sig, named, count)}
+theorem linked : CIRCTSSA.Linked original p p.replay :=
+  CIRCTSSA.linked (CIRCTSSA.Raw.translated rfl rfl
+    (slice (show allAux (original.matchesAt p) {initial} {count} = true by decide +kernel)))
+"""
+        # Preserve widths and change only the operation or the operand order.
+        # The negative decision itself must pass in the kernel.
+        for idx, (old, new) in enumerate([
+            (b"comb.add", b"comb.sub"),
+            (b"comb.icmp.sgt", b"comb.icmp.slt"),
+            (b"comb.sub 4 0 1", b"comb.sub 4 1 0"),
+        ]):
+            self.assertIn(old, named)
+            bad = named.replace(old, new, 1)
+            source += f"""
+def bad{idx} : CIRCTSSA.Raw := {raw(sig, bad, count)}
+example : allAux (bad{idx}.matchesAt p) {initial} {count} = false := by decide +kernel
+"""
+        with self.assertRaises(ValueError):
+            raw(sig, named.replace(b"comb.add", b"comb.missing"), count)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in ("RTLReplay", "RTLReset", "FabricReset", "CIRCTSSA", "CIRCTBinding"):
+                compile_module(folder, folder, name, (ROOT / "formal" / (name + ".lean")).read_text())
+            compile_module(folder, folder, "SourceTest", source)
+
     def test_deep_selector_and_cycle(self):
         # The shared interrupt and MMIO mux trees exceed the old depth limit.
         source = """module Top(input clock, input [2047:0] s, input [7:0] a, b, output [7:0] y);
@@ -95,10 +140,14 @@ class ReplayTest(unittest.TestCase):
         two_clocks = SOURCE.replace("input clk,", "input clk, other,").replace(
             "ram[pos] <= q;", "end always @(posedge other) begin ram[pos] <= q;")
         for bad, reason in ((two_clocks, "clock"), (SOURCE.replace("a*b", "a/b"), "comb.divu")):
-            with self.subTest(reason=reason):
-                graph = translate(bad, "--signature", "--replay")
-                self.assertNotEqual(graph.returncode, 0)
-                self.assertIn(reason, graph.stderr)
+            for mode in ("--replay", "--source-ssa"):
+                with self.subTest(reason=reason, mode=mode):
+                    graph = translate(bad, "--signature", mode)
+                    self.assertNotEqual(graph.returncode, 0)
+                    self.assertIn(reason, graph.stderr)
+        both = translate(SOURCE, "--signature", "--replay", "--source-ssa")
+        self.assertNotEqual(both.returncode, 0)
+        self.assertIn("choose one", both.stderr)
 
 
 if __name__ == "__main__":

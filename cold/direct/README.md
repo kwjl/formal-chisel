@@ -200,6 +200,14 @@ uses an explicit traversal stack for the long interrupt and MMIO mux
 chains of 64-hart designs. It rejects combinational cycles, including
 cycles in unused logic, and retains the original pin and state order.
 
+Use `--source-ssa` in place of `--replay` to export the normalized
+operation names and original comparison operands. The [Lean compiler](../../formal/CIRCTSSA.lean)
+proves the translation from this flat, two-state graph to replay.
+[The SoC check](NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit) binds both
+controller exports and runs their source semantics in the trace theorem.
+The exporter still supplies the clock and register split, aliases, binary
+folds and packed array layout. The proof begins after those steps.
+
 Use the symbolic translation to prove statements for arbitrary inputs.
 The [BOOM boot check](NATIVE_HW.md#deterministic-reset-and-independent-traces)
 demonstrates how to bind the ordered interface and validate a concrete

@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from boom_axioms import Reader, SDK, audit, captured, reviewed
+from boom_axioms import Reader, SDK, audit, captured, check_inputs, compare_native, digest, reviewed
 import build
 
 
@@ -65,6 +65,63 @@ run_cmd do
         actual = [results["local_axioms"][i] for i in item["local_axiom_indices"]]
         self.assertCountEqual(self.expected, actual + item["sdk_axioms"])
         self.assertEqual(item["native_checks"], {"bv_decide": 1})
+
+    def test_unsupported_native_evaluation(self):
+        with self.assertRaisesRegex(ValueError, "requires 1 native evaluation axiom"):
+            audit(self.reader, self.objects, ["clean"], require_kernel=True)
+        with self.assertRaisesRegex(ValueError, "unreviewed native"):
+            reviewed(
+                "BoomFabric",
+                ["ax_1", "native_decide", "_native", "checked", "BoomFabric", 0, "BoomFabric", "_private"],
+                [
+                    ["Eq"],
+                    ["Bool"],
+                    ["decide", "Decidable"],
+                    ["check", "BoomFabric"],
+                    ["true", "Bool"],
+                    ["instDecidableEqBool"],
+                ],
+            )
+
+    def test_no_native_regression(self):
+        def report(names, indices):
+            return dict(local_axioms=names, theorems=[
+                dict(theorem=name, local_axiom_indices=idx) for name, idx in indices.items()
+            ])
+
+        old = report(["a", "b"], {"left": [0], "right": [1]})
+        compare_native(report(["b"], {"left": [], "right": [0]}), old)
+        with self.assertRaisesRegex(ValueError, "left gained"):
+            compare_native(report(["b"], {"left": [0], "right": []}), old)
+        with self.assertRaisesRegex(ValueError, "missing audit root right"):
+            compare_native(report([], {"left": []}), old)
+        with self.assertRaisesRegex(ValueError, "new native dependencies"):
+            compare_native(report(["c"], {"left": [], "right": [], "extra": [0]}), old)
+
+    def test_export_bindings(self):
+        with TemporaryDirectory() as tmp:
+            soc = Path(tmp)
+            tile = soc / "tile"
+            tile.mkdir()
+            for side in ("hw", "firrtl"):
+                for ext in ("ssa", "ops", "json"):
+                    (soc / f"{side}.{ext}").write_text(ext)
+            full = tile / "BoomFullTrace.lean"
+            full.write_text("import Init")
+            (soc / "BoomSoC.json").write_text(json.dumps({
+                "ssa_sha256": {k: digest(soc / (k + ".ssa")) for k in ("hw", "firrtl")},
+                "program_sha256": digest(soc / "hw.ops"),
+                "controller_abi_sha256": digest(soc / "hw.json"),
+                "proofs_sha256": {full.name: digest(full)},
+            }))
+            check_inputs(tile, soc)
+            (soc / "firrtl.ssa").write_text("mutated")
+            with self.assertRaisesRegex(ValueError, "stale controller export"):
+                check_inputs(tile, soc)
+            (soc / "firrtl.ssa").write_text("ssa")
+            full.write_text("import Std")
+            with self.assertRaisesRegex(ValueError, "stale SoC proof"):
+                check_inputs(tile, soc)
 
     def test_hidden_axiom_rejected(self):
         with self.assertRaisesRegex(ValueError, "unexpected axiom .*assumed"):

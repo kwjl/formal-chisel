@@ -31,22 +31,24 @@ private theorem src (s : BitVec 4) (j : Lane) (low : s.setWidth 3 = j.setWidth 3
     s = j.setWidth 4 ∧ s < 4 := by revert s j; decide
 
 private theorem low (p : BitVec 4) (i : Lane) (ok : p = i.setWidth 4) :
-    p.setWidth 3 = i.setWidth 3 := by revert p i; decide
+    p.setWidth 3 = i.setWidth 3 := by rw [ok, BitVec.setWidth_setWidth_of_le _ (by decide)]
+
+-- All tag and index slices fit below the truncation boundary.
+private theorem slice32 (b : BitVec 40) {start len : Nat} (h : start + len ≤ 32) :
+    (b.setWidth 32).extractLsb' start len = b.extractLsb' start len := by
+  ext i hi
+  simp [BitVec.getElem_setWidth, show start+i < 32 by omega]
 
 private theorem lineEq (b : BitVec 40) (p : Address) (idx : b.extractLsb' 6 6 = Private.index p)
     (tag : b.extractLsb' 12 20 = Private.tag p) : line (b.setWidth 32) = line p := by
-  unfold Private.index at idx
-  unfold Private.tag at tag
-  unfold line
-  bv_decide
+  apply (Directory.line_fields _ _).mpr
+  exact ⟨(slice32 _ (by decide)).trans idx, (slice32 _ (by decide)).trans tag⟩
 
-private theorem sinkInj (i j : Id) (eq : i.setWidth 4 = j.setWidth 4) : i = j := by
-  unfold FabricRTL.Id Ports.Index at *
-  bv_decide
+private theorem sinkInj (i j : Id) (eq : i.setWidth 4 = j.setWidth 4) : i = j :=
+  widen_injective (by decide) eq
 
-private theorem laneInj (m l : Lane) (eq : m.setWidth 4 = l.setWidth 4) : m = l := by
-  revert m l
-  decide
+private theorem laneInj (m l : Lane) (eq : m.setWidth 4 = l.setWidth 4) : m = l :=
+  widen_injective (by decide) eq
 
 private theorem lastFrom (p : Hazard.HState) (u : Hazard.HInputs) (old wire : Sink)
     (st : p.state = 2) (v : u.io_mem_grant_valid = 1)
@@ -56,7 +58,7 @@ private theorem lastFrom (p : Hazard.HState) (u : Hazard.HInputs) (old wire : Si
   slot_decide
 
 private theorem width (r : BitVec 40) (b : Address) (eq : r.extractLsb' 6 26 = b.extractLsb' 6 26) :
-    line (r.setWidth 32) = line b := by unfold line; bv_decide
+    line (r.setWidth 32) = line b := (slice32 _ (by decide)).trans eq
 
 variable {z : Network} {h : Client} {a : Address}
 def tx (c : Cache a) (d : Pipe Packet) (k : Nat) (m : Lane) (old : Sink) :=

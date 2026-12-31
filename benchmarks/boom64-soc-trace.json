@@ -1,5 +1,6 @@
 {
   "theorem": "BoomSoC.independent64",
+  "source_theorem": "BoomSoC.sourceIndependent64",
   "qualification": "BoomSoC.qualified64",
   "harts": 64,
   "reset": "first rising edge",
@@ -145,12 +146,29 @@
     }
   },
   "program_sha256": "f13c1e16e102012d1f9757d1ac386df459540ec92b667dd774bb33d06b2c004a",
+  "ssa_sha256": {
+    "hw": "fe60489fd0142c838fa92f175cafe8dcdd8cd27adb9a94926a4e47bce5082013",
+    "firrtl": "fe60489fd0142c838fa92f175cafe8dcdd8cd27adb9a94926a4e47bce5082013"
+  },
+  "translation": "BoomFabric.links",
+  "wiring": "BoomSoC.Wiring.checked",
   "controller_abi_sha256": "26e95c2c9f5197b1508e2a6a120e76a4768068f913cdcb64f5ef5c33d0688b23",
   "proofs_sha256": {
     "BoomFullTrace.lean": "90e0861106ee044f17a60c6bfcae73eca494c087d4712b138694b5ad26bf71fb",
-    "BoomFabric.lean": "2a2c7ad93f395b9d3dd63457a0b029c334a24ad118f403292d6a3cb655a5b796",
-    "BoomSoC.lean": "0c4c44ae7643f565b1292516eebaf4e8808eba8e479c4f2ee28f6db7df01f13e",
-    "FabricReset.lean": "95f4e6753b3778b4d3ee8a1275a0486f755be7492615651397e69760d5a9b80f",
+    "BoomFabric.lean": "1695e68d8ae1ef72f241689b6cd7873d3af2e313d003c91a48035a1abc818c6d",
+    "BoomFabricData.lean": "cc595bad5a30fcc64b96b1e17991a6acb8113005ba09747b25624a49e3bc4993",
+    "BoomFabricPart0.lean": "0ba948e1fbb202b05e6a4c1bf6a17ee957fee3b41dc9d96d1a648b604d347e84",
+    "BoomFabricPart1.lean": "cf9db239fa032b31efee6498c296b043c36cae0977c248d9c3dd9900c64acc66",
+    "BoomFabricPart2.lean": "7df0b6f426613a0a197e1e6447cc8cc031044a3fcb8dd4792566170a60e50f69",
+    "BoomFabricPart3.lean": "50b50875506b64d9491692782297573b219d4fbaaf64b8a9f991007adbbe509e",
+    "BoomFabricPart4.lean": "cc1ba620cc9ad024d4db4f1944fc23c7b49411f7871971c8e7ed694e8d6047bb",
+    "BoomFabricPart5.lean": "3468d09c75c5f72aa27a676ea9bd0a8909b3e6817de116b1d5b4bb60ce429b50",
+    "BoomFabricPart6.lean": "4aadb3703eeb8ad447dc5236c9885cb00a786f19bc0aeaf904fc1790351e94f4",
+    "BoomFabricPart7.lean": "dd8682854bc2a73932e15f291d194b7e79afcffd7bb1978d9a2e7de0b869a9c9",
+    "BoomSoC.lean": "5c71aa4d2950ce82c127e0543e4439969739582bbc2bd960de9d4b3c8b6d5310",
+    "CIRCTBinding.lean": "1864f204a244cbfe010b1d62bc44dbce2f13e462453eb83cd1f4cc147e86fd82",
+    "CIRCTSSA.lean": "c27d6fc4dd145f0273193840f1929cf339c0fac2e0f1fbbc357320b1ee1f8420",
+    "FabricReset.lean": "4861e66c6c69c8942ab2babecbacdf5171580d9c8c4b15a30141741a63729d08",
     "RTLReplay.lean": "c2b3a442f69c026042c7261b20c062a573642d8487aec54ee03553cd35bded57",
     "RTLReset.lean": "ec5035cffbdb2cea012dbba2b75a2189d54340204aaab1d68ac812b34f337b12"
   }

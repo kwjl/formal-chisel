@@ -60,11 +60,83 @@ struct Translation::Replay {
           push(source);
         continue;
       }
-      ids.try_emplace(frame.value, lower(op));
+      ids.try_emplace(frame.value, t.opt.sourceSSA ? sourceOp(op) : lower(op));
       t.pending.erase(frame.value);
       stack.pop_back();
     }
     return ids.lookup(v);
+  }
+
+  // A separate exporter for the normalized, single-clock SSA used in
+  // the Lean compiler theorem. Read the mnemonic, operands, attributes
+  // and direction of comparisons out of MLIR, never out of replay code.
+  // Shares traversal, constant packing, hierarchy lookup and flat pin order.
+  unsigned named(StringRef name, unsigned width, unsigned a, unsigned b = 0,
+                 unsigned c = 0) {
+    out << name << ' ' << width << ' ' << a << ' ' << b << ' ' << c << '\n';
+    return count++;
+  }
+
+  unsigned sourceOp(Operation *op) {
+    auto args = op->getOperands();
+    unsigned bits = width(op->getResult(0).getType());
+    auto name = op->getName().getStringRef();
+    auto id = [&](unsigned i) {
+      auto it = ids.find(t.source(args[i]));
+      if (it == ids.end()) fail("unbound source SSA operand");
+      return it->second;
+    };
+    auto size = [&](unsigned i) { return width(args[i].getType()); };
+    if (isa<hw::ConstantOp, hw::AggregateConstantOp>(op)) {
+      auto c = dyn_cast<hw::ConstantOp>(op);
+      APInt val = c ? c.getValue() : packConstant(cast<hw::AggregateConstantOp>(op));
+      out << name << ' ' << bits << ' ' << llvm::toString(val, 10, false) << " 0 0\n";
+      return count++;
+    }
+    if (auto cmp = dyn_cast<comb::ICmpOp>(op)) {
+      auto pred = comb::stringifyICmpPredicate(cmp.getPredicate());
+      return named((name + "." + pred).str(), bits, id(0), id(1), size(0));
+    }
+    if (auto ex = dyn_cast<comb::ExtractOp>(op))
+      return named(name, bits, id(0), ex.getLowBit());
+    if (isa<comb::ReplicateOp>(op))
+      return named(name, bits, id(0), size(0));
+    if (isa<hw::BitcastOp, comb::ParityOp>(op))
+      return named(name, bits, id(0));
+    if (isa<hw::ArrayInjectOp, comb::MuxOp>(op))
+      return named(name, bits, id(0), id(1), id(2));
+    if (isa<hw::ArrayGetOp>(op))
+      return named(name, bits, id(0), id(1));
+    bool packed = isa<hw::ArrayCreateOp, hw::ArrayConcatOp, comb::ConcatOp>(op);
+    bool arithmetic = llvm::StringSwitch<bool>(name)
+        .Cases({"comb.and", "comb.or", "comb.xor"}, true)
+        .Cases({"comb.add", "comb.sub", "comb.mul"}, true)
+        .Cases({"comb.shl", "comb.shru", "comb.shrs"}, true)
+        .Default(false);
+    if (args.empty() || (!packed && !arithmetic))
+      fail("unsupported source SSA operation " + name);
+    auto acc = id(0), w = size(0);
+    for (unsigned i = 1; i < args.size(); ++i) {
+      unsigned low = packed ? size(i) : 0;
+      w += low;
+      acc = named(name, w, acc, id(i), low);
+    }
+    if (w != bits) fail("inconsistent source SSA widths");
+    return acc;
+  }
+
+  unsigned sourceNext(Value q) {
+    auto it = t.regs.find(q);
+    if (it == t.regs.end()) fail("source SSA requires flat registers");
+    const auto &r = it->second;
+    unsigned w = width(q.getType());
+    auto d = read(r.next);
+    if (r.enable) d = named("seq.enable", w, read(r.enable), d, read(q));
+    if (r.reset) {
+      auto rst = read(r.reset);
+      d = named("seq.reset", w, rst, read(r.resetValue), d);
+    }
+    return d;
   }
 
   unsigned lower(Operation *op) {
@@ -187,7 +259,8 @@ string Translation::replay(llvm::json::Object abi) {
         fail("duplicate replay input or register");
   SmallVector<unsigned> results;
   for (auto p : outputs) results.push_back(program.read(p.value));
-  for (auto p : state) results.push_back(program.next(p.value));
+  for (auto p : state)
+    results.push_back(opt.sourceSSA ? program.sourceNext(p.value) : program.next(p.value));
   // Check dead logic too, as in --signature. Only the live code is needed
   // by the interpreter. A failure anywhere aborts the whole translation.
   auto live = code.size();

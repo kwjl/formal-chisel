@@ -118,12 +118,14 @@ verify-boom-reset-trace: hybrid-tools
 	FC_LEAN_MODULES=1 FC_BOOM_AXIOMS=1 python3 tests/verify_boom_reset.py
 
 verify-boom-soc: verify-native-reset verify-boom-reset-trace
+	python3 tests/test_replay.py
 	python3 tests/verify_boom_soc.py
 	python3 tests/test_boom_soc.py
+	python3 tests/test_fabric_certificate.py
 
 verify-boom-axioms: verify-boom-soc
 	python3 tests/test_boom_axioms.py
-	python3 tests/boom_axioms.py --soc build/native-hw/soc
+	python3 tests/boom_axioms.py --soc build/native-hw/soc --baseline benchmarks/boom64-soc-axioms.json
 
 
 .PHONY: verify-boom-power

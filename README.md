@@ -253,12 +253,22 @@ clamps fault and state-dependent AXI payloads during reset. The native
 hardware adds 55,741 validity bits per tile and 1,024 for the shared RAM
 before synthesis optimization. The ordinary product is unchanged.
 
-The [trace report](benchmarks/boom64-soc-trace.json) records the RTL,
-controller and proof hashes. The [transitive audit](benchmarks/boom64-soc-axioms.json)
-of `BoomSoC.qualified64` found three standard Lean axioms, 179 native
-`bv_decide` certificate checks and four `native_decide` checks across 380
-modules. This trusts native evaluation and the RTL translation and wiring
-extraction. ISA refinement, coherence and liveness are separate questions.
+Lean now checks the 64-hart wrapper, shared RAM opening and every
+operation in both normalized CIRCT controller graphs. The additional
+`BoomSoC.sourceIndependent64` theorem runs these graphs directly in
+the feedback loop. The [trace report](benchmarks/boom64-soc-trace.json)
+records the RTL, SSA, replay and proof hashes.
+
+The [audit](benchmarks/boom64-soc-axioms.json) found **133 remaining
+native BV certificate checks** in the private tile, down from 183 total
+native checks. The SRAM byte, controller reset, translation and wiring
+proofs use no native axioms. `BoomSoC.qualified64` still uses those 133
+private checks and three standard Lean axioms across 394 modules.
+The build rejects new native dependencies per theorem. To require zero
+native checks, run `python3 tests/boom_axioms.py --soc build/native-hw/soc --require-kernel`.
+This currently fails on the private tile. The proof still trusts
+Slang, CIRCT lowering, graph normalization and private tile extraction.
+ISA refinement, coherence and liveness are separate questions.
 
 Use `--backend hw` for a fresh paired proof of the ordinary spec inside
 the build. The deterministic spec requires `--backend hw-only`, which
@@ -275,8 +285,8 @@ separately. The 100×, 10× and 10× goals remain open.
 
 Run `make bench-hw-reset` with the same environment for the deterministic
 SRAM product. The [matched cold builds](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
-took a median 10.891 s native and 36.784 s Scala. The Scala-to-native
-ratios were 3.38× wall, 2.62× CPU and 1.71× peak RSS. The paired reset
+took a median 10.819 s native and 36.962 s Scala. The Scala-to-native
+ratios were 3.42× wall, 2.59× CPU and 1.73× peak RSS. The paired reset
 proofs, axiom audit, boot replay and inference checks run separately.
 
 ### Cold builds on 64 Large BOOM v4 harts

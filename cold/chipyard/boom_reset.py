@@ -156,21 +156,24 @@ def transform_split(original, *, logical=False):
     kind = next((k for k, v in ORIGINAL.items() if v == digest), None)
     if kind is None:
         raise ValueError("unexpected split BoomTile source")
+    # Collect only the instance targets. Keep a single decoded module live
+    # during rewriting instead of another copy of the entire tile.
     modules = {}
-    for filename, data in sources.items():
+    for filename, data in original.items():
         if not filename.endswith(".sv"):
             continue
-        source = data.decode()
-        if "(\n" not in source.partition(");")[0]:
-            if "always" in source or "input" in source or "output" in source:
+        end = data.find(b");")
+        if data.find(b"(\n", 0, len(data) if end < 0 else end) < 0:
+            if b"always" in data or b"input" in data or b"output" in data:
                 raise ValueError("unsupported empty module")
+            data.decode()  # Empty modules must still be valid source text.
             continue
-        modules[filename[:-3]] = source
+        modules[filename[:-3]] = filename
     if "BoomTile" not in modules:
         raise ValueError("missing BoomTile")
-    for name, text in modules.items():
+    for name, filename in modules.items():
         try:
-            sources[name + ".sv"] = transform(text, name, modules).encode()
+            sources[filename] = transform(original[filename].decode(), name, modules).encode()
         except ValueError as e:
             raise ValueError(f"{name}: {e}") from e
     if logical:

@@ -11,21 +11,15 @@ set_option maxHeartbeats 2000000
 
 -- The two module boundaries use the same ready/valid signals as the
 -- internal register updates. Prove this even for a stalled request.
-theorem request_valid (req : BitVec 1) : lsuRequestHW req = req := by
-  unfold lsuRequestHW
-  bv_decide
+theorem request_valid (req : BitVec 1) : lsuRequestHW req = req := rfl
 
-theorem request_ready (ready : BitVec 1) : lsuReadyHW ready = ready := by
-  unfold lsuReadyHW
-  bv_decide
+theorem request_ready (ready : BitVec 1) : lsuReadyHW ready = ready := rfl
 
 def matchHW (ways : BitVec 8) := (fanoutHW ways).1
 
 theorem all_lanes (ways : BitVec 8) :
     let hit := matchHW ways
-    fanoutHW ways = (hit, hit, hit, hit) := by
-  simp only [matchHW, fanoutHW, Prod.mk.injEq]
-  all_goals bv_decide
+    fanoutHW ways = (hit, hit, hit, hit) := rfl
 
 -- Register updates on the first edge become independent inputs of the
 -- second view, in physical REG_1 .. REG_26, io_dmem_s1_kill_0_REG order.

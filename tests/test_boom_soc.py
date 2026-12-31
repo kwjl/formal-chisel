@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from verify_boom_soc import ROOT, TOOLS, compile_module, open_tiles, soc_reset
+from boom_wiring import packed
 
 
 class SoCTest(unittest.TestCase):
@@ -31,6 +32,31 @@ class SoCTest(unittest.TestCase):
             self.assertIn(old, src)
             with self.subTest(old=old), self.assertRaises(ValueError):
                 open_tiles(src.replace(old, new, 1), abi)
+
+    def test_lean_selectors(self):
+        # Bypass open_tiles and present the kernel with an original instance
+        # and a miswired one. Prove rejection of the second, so neither
+        # a compiler error nor a failing external parser can pass this test.
+        text = (self.product / "NativeSystem.sv").read_bytes().decode()
+        block = text[text.index("  assign cpu_atomic[31]") : text.index("  assign cpu_atomic[32]")]
+        wrong = block.replace("auto_buffer_out_a_bits_data[31]", "auto_buffer_out_a_bits_data[30]")
+        self.assertNotEqual(block, wrong)
+        source = f"""module
+import BoomSoC
+open BoomSoC.Wiring BoomSRAM
+set_option maxRecDepth 16000
+example : [row false 31] = {packed([block])} ∧
+    [row false 31] ≠ {packed([wrong])} := by decide +kernel
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Selectors.lean"
+            path.write_text(source)
+            paths = [self.proof, self.proof.parent / "command"]
+            subprocess.run(
+                [os.getenv("LEAN") or ROOT / ".tools/sail/lean/bin/lean", "-DwarningAsError=true", path],
+                env=dict(os.environ, LEAN_PATH=os.pathsep.join(map(str, paths))),
+                check=True,
+            )
 
     def test_render(self):
         root = ROOT / "cold/chipyard"
