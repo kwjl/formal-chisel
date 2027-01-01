@@ -4,7 +4,10 @@
 #pragma once
 #include "boom_ops.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/Support/Allocator.h"
 #include <deque>
+#include <memory>
+#include <type_traits>
 
 namespace direct::boom {
 using namespace circt;
@@ -33,16 +36,16 @@ struct Expr {
     Vec,
     Invalid
   };
-  Kind kind = Wire;
   Bits type{-1, false};
+  unsigned nparams = 0;
+  Kind kind = Wire;
   bool busy = false;
   E widthVar = nullptr; // Shared by every occurrence of a vector or port type.
   E drive = nullptr, mask = nullptr;
   StringRef text;
-  SmallVector<E, 3> args;
+  llvm::MutableArrayRef<E> args;
   int params[2]{};
-  unsigned nparams = 0;
-  std::vector<Field> fields;
+  llvm::MutableArrayRef<Field> fields;
   Value result;
   bool aggregate() const { return kind == Bundle || kind == Vec; }
   Bits bits() const { return widthVar ? widthVar->type : type; }
@@ -92,7 +95,13 @@ struct Memory {
 
 struct Graph : ShapeReader {
   StringRef id;
+
+  // The arity of every node is known on entry. Keep operands and fields
+  // in exact-size slices of this graph's arena instead of reserving inline
+  // operands and a vector on every signal. Only the elements change later.
+  llvm::BumpPtrAllocator arena;
   std::deque<Expr> pool;
+
   E ports;
   Operation *module = nullptr;
   ArrayAttr parameters;
@@ -116,6 +125,15 @@ struct Graph : ShapeReader {
   E one, zero;
   unsigned assertions = 0, prints = 0;
 
+  template <typename T> llvm::MutableArrayRef<T> allocate(size_t n) {
+    static_assert(std::is_trivially_destructible_v<T>);
+    if (!n)
+      return {};
+    auto *data = arena.Allocate<T>(n);
+    std::uninitialized_default_construct_n(data, n);
+    return {data, n};
+  }
+
   E make(Expr::Kind kind, Bits t = {-1, false}) {
     auto &e = pool.emplace_back();
     e.kind = kind;
@@ -135,9 +153,9 @@ struct Graph : ShapeReader {
       return e;
     }
     auto e = make(type->kind);
-    e->fields.reserve(type->fields.size());
-    for (auto &a : type->fields)
-      e->fields.push_back({a.name, clone(a.value, kind, inverse, pin), a.flip});
+    e->fields = type->fields.copy(arena);
+    for (auto &field : e->fields)
+      field.value = clone(field.value, kind, inverse, pin);
     return e;
   }
 
@@ -147,13 +165,14 @@ struct Graph : ShapeReader {
     auto t = tag();
     if (t == 6) {
       auto e = make(Expr::Bundle);
-      for (auto n = count(); n; --n) {
+      e->fields = allocate<Field>(count());
+      for (auto &field : e->fields) {
         auto name = str();
         bool flip = tag();
         auto flow = pin && flip
                         ? (kind == Expr::Input ? Expr::Wire : Expr::Input)
                         : kind;
-        e->fields.push_back({name, shape(flow, pin, depth + 1), flip});
+        field = {name, shape(flow, pin, depth + 1), flip};
       }
       return e;
     }
@@ -163,9 +182,9 @@ struct Graph : ShapeReader {
         unsupported("invalid vector length");
       auto e = make(Expr::Vec);
       auto item = shape(kind, pin, depth + 1);
-      e->fields.reserve(n);
+      e->fields = allocate<Field>(n);
       for (int i = 0; i < n; ++i)
-        e->fields.push_back({{}, i ? clone(item, kind, false, pin) : item});
+        e->fields[i] = {{}, i ? clone(item, kind, false, pin) : item};
       return e;
     }
     if (t == 9)
@@ -187,11 +206,12 @@ struct Graph : ShapeReader {
     id = name;
     bytes = src.bytes;
     ports = make(Expr::Bundle);
-    for (auto n = count(); n; --n) {
+    ports->fields = allocate<Field>(count());
+    for (auto &field : ports->fields) {
       auto key = str();
       bool output = tag();
       auto e = shape(output ? Expr::Wire : Expr::Input, true);
-      ports->fields.push_back({key, e, !output});
+      field = {key, e, !output};
       vars[key] = e;
     }
     src.bytes = bytes;
@@ -238,7 +258,7 @@ struct Graph : ShapeReader {
   E prim(StringRef op, ArrayRef<E> a) {
     auto e = make(Expr::Prim);
     e->text = op;
-    e->args.assign(a.begin(), a.end());
+    e->args = a.copy(arena);
     return typed(e);
   }
   E conjunction(E a, E b) {
@@ -257,6 +277,7 @@ struct Graph : ShapeReader {
     auto t = values.front();
     if (t->aggregate()) {
       auto e = make(t->kind);
+      e->fields = allocate<Field>(t->fields.size());
       for (size_t i = 0; i < t->fields.size(); ++i) {
         auto &a = t->fields[i];
         SmallVector<E> lanes;
@@ -266,13 +287,14 @@ struct Graph : ShapeReader {
             fail("incompatible vector shapes");
           lanes.push_back(v->fields[i].value);
         }
-        e->fields.push_back({a.name, select(k, cond, lanes), a.flip});
+        e->fields[i] = {a.name, select(k, cond, lanes), a.flip};
       }
       return e;
     }
     auto e = make(k, t->type);
-    e->args.push_back(cond);
-    e->args.append(values.begin(), values.end());
+    e->args = allocate<E>(1 + values.size());
+    e->args[0] = cond;
+    llvm::copy(values, e->args.begin() + 1);
     if (k == Expr::Mux)
       return typed(e);
     e->widthVar = t->widthVar;
@@ -318,8 +340,9 @@ struct Graph : ShapeReader {
       fail("invalid expression");
     auto e = make(Expr::Prim);
     e->text = str();
-    for (auto n = count(); n; --n)
-      e->args.push_back(expr(depth + 1));
+    e->args = allocate<E>(count());
+    for (auto &arg : e->args)
+      arg = expr(depth + 1);
     e->nparams = count();
     if (e->nparams > 2)
       unsupported("primitive arity");
@@ -375,7 +398,7 @@ struct Graph : ShapeReader {
         // Pad before taking the low address bits, even for narrow indices.
         auto pad = make(Expr::Prim);
         pad->text = "pad";
-        pad->args = {index};
+        pad->args = ArrayRef<E>{index}.copy(arena);
         pad->params[0] = bits;
         pad->nparams = 1;
         index = typed(pad);
@@ -383,7 +406,7 @@ struct Graph : ShapeReader {
       if (bits && (index->widthVar || index->bits().width > int(bits))) {
         auto cut = make(Expr::Prim);
         cut->text = "bits";
-        cut->args = {index};
+        cut->args = ArrayRef<E>{index}.copy(arena);
         cut->params[0] = bits - 1;
         cut->nparams = 2;
         index = typed(cut);
@@ -423,7 +446,7 @@ struct Graph : ShapeReader {
       // Coercion is to the sink type on both branches, before selection.
       auto mux = make(Expr::Mux, dest->type);
       mux->widthVar = dest->widthVar;
-      mux->args = {enable, src, dest->drive};
+      mux->args = ArrayRef<E>{enable, src, dest->drive}.copy(arena);
       src = mux;
     }
     dest->drive = src;
@@ -443,7 +466,7 @@ struct Graph : ShapeReader {
     for (size_t i = 0; i < target->fields.size(); ++i) {
       auto &a = target->fields[i];
       addRegister(
-          a.value, clk, reset, init ? init->fields.at(i).value : nullptr,
+          a.value, clk, reset, init ? init->fields[i].value : nullptr,
           name + "_" + (a.name.empty() ? std::to_string(i) : a.name.str()));
     }
   }
@@ -483,7 +506,7 @@ struct Graph : ShapeReader {
           else {
             auto mux = make(Expr::Mux, dest->type);
             mux->widthVar = dest->widthVar;
-            mux->args = {c, value, other};
+            mux->args = ArrayRef<E>{c, value, other}.copy(arena);
             dest->drive = mux;
           }
         }
@@ -604,6 +627,20 @@ struct Graph : ShapeReader {
       }
     }
     return changed;
+  }
+
+  // After the fixed point and annotation lookup, each body can use only
+  // local widths. Drop parser and solver tables before allocating MLIR.
+  void freezeWidths() {
+    for (auto &e : pool)
+      if (e.widthVar) {
+        e.type = e.widthVar->type;
+        e.widthVar = nullptr;
+      }
+    vars = {};
+    declaredUnder = {};
+    widths = decltype(widths){};
+    pending = decltype(pending){};
   }
 };
 } // namespace direct::boom

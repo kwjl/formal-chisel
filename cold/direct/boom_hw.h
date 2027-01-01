@@ -11,7 +11,7 @@ namespace direct::boom {
 
 struct LowerGraph {
   Graph &g;
-  ImplicitLocOpBuilder b;
+  ModuleBuilder b;
   BackedgeBuilder back;
   struct Deferred {
     Backedge ref;
@@ -22,7 +22,7 @@ struct LowerGraph {
   llvm::DenseMap<E, Value> edges, clocks;
 
   Value constant(int width, int n = 0) {
-    return hw::ConstantOp::create(b, APInt(width, n));
+    return b.constant(APInt(width, n));
   }
   Value defer(E e, int width) {
     if (!width)
@@ -58,8 +58,8 @@ struct LowerGraph {
       auto v = decimal(e->text);
       if (!(e->type.sign ? v.isSignedIntN(width) : v.isIntN(width)))
         fail(g.id + ": integer overflow");
-      return hw::ConstantOp::create(b, e->type.sign ? v.sextOrTrunc(width)
-                                                    : v.zextOrTrunc(width));
+      return b.constant(e->type.sign ? v.sextOrTrunc(width)
+                                      : v.zextOrTrunc(width));
     }
     case Expr::Invalid:
       return constant(width);
@@ -210,7 +210,7 @@ struct LowerGraph {
           if (e->kind != Expr::Prim)
             continue;
           if (e->text == "and")
-            todo.append(e->args);
+            todo.append(e->args.begin(), e->args.end());
           else if (e->text == "not" ||
                    (e->text == "eq" && e->args[1]->kind == Expr::Literal &&
                     e->args[1]->text == "0"))
@@ -613,6 +613,10 @@ inline mlir::ModuleOp construct(MLIRContext &ctx, StringRef data,
   }
   if (!observations.empty())
     observe(lib, observations);
+  // Resolve any references to child widths before releasing individual
+  // module graphs. Cross-module propagation copies constants locally.
+  for (auto *g : order)
+    g->freezeWidths();
   if (!simulation)
     propagateOutputs(order, top);
   b.setInsertionPointToEnd(root->getBody());
@@ -664,6 +668,10 @@ inline mlir::ModuleOp construct(MLIRContext &ctx, StringRef data,
                           } catch (const native::Unsupported &e) {
                             errors[i] = (g->id + ": " + e.why).str();
                           }
+                          // Other workers only need the signature installed
+                          // above. Reclaim each graph as its body reaches HW.
+                          g->pool.clear();
+                          g->arena.Reset();
                         });
   for (auto &e : errors)
     if (!e.empty())

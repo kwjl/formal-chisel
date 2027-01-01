@@ -155,7 +155,30 @@ def release_module_scratch(out, filename):
         path.with_suffix(suffix).unlink(missing_ok=True)
 
 
-def lean(out, filename, code, *, module=False, export=True):
+def product_checker(out):
+    """Build a fresh, public-export-only Lean driver inside the measured job."""
+    sdk = ROOT / ".tools/sail/lean"
+    leanc = sdk / "bin/leanc"
+    if (not module_mode() or os.getenv("LEAN") or os.getenv("LEAN_SYSROOT") or
+            os.getenv("FC_LEAN_ELAB_ASYNC", "auto") != "auto" or
+            os.getenv("FC_LEAN_JOBS") == "1" or not leanc.is_file() or not os.access(leanc, os.X_OK)):
+        return lean
+    # The linker runs inside this folder, while proof subprocesses run at
+    # ROOT. Both must refer to the same executable for relative output paths.
+    folder = out.resolve() / "checker"
+    folder.mkdir()
+    (folder / "ProductCheck.lean").write_bytes((ROOT / "formal/ProductCheck.lean.in").read_bytes())
+    # leanc treats an empty LEAN_SYSROOT as "/" when locating clang.
+    env = dict(os.environ, LEAN_SYSROOT=str(sdk), LEAN_PATH=str(folder), LEAN_ABORT_ON_PANIC="1")
+    subprocess.run([sdk / "bin/lean", "-DwarningAsError=true", "-c", "ProductCheck.c",
+                    "ProductCheck.lean"], cwd=folder, env=env, check=True)
+    binary = folder / "check"
+    subprocess.run([leanc, "-O1", "-leanshared", "-Xlinker", "-rpath", "-Xlinker", sdk / "lib/lean",
+                    "-o", binary, "ProductCheck.c"], cwd=folder, env=env, check=True)
+    return functools.partial(lean, _public_driver=binary)
+
+
+def lean(out, filename, code, *, module=False, export=True, _public_driver=None):
     modern = (module or filename == "Platform.lean") and module_mode()
     binary = ROOT / (".tools/sail/lean/bin/lean" if modern else ".tools/lean/bin/lean")
     if modern:
@@ -168,7 +191,7 @@ def lean(out, filename, code, *, module=False, export=True):
         if not (os.getenv("LEAN") or binary.is_file()):
             raise FileNotFoundError("FC_LEAN_MODULES=1 requires Lean 4.29 from cold/sail/setup.sh --lean")
     lean = os.getenv("LEAN") or (str(binary) if binary.is_file() else "lean")
-    path = out / filename
+    path = out.absolute() / filename
     path.write_text(code)
     command = [lean, "-DwarningAsError=true"]
     # Lean 4.19 can exhaust the worker stack adding the thousands of
@@ -220,7 +243,13 @@ def lean(out, filename, code, *, module=False, export=True):
                 header.write('{"isModule":true,"options":{},"plugins":[],"dynlibs":[],"name":')
                 header.write(json.dumps(path.stem) + ',"importArts":' + artifacts + '}')
                 header.flush()
-                subprocess.run([*command, "--setup=" + header.name, path], cwd=ROOT, check=True, env=env)
+                if _public_driver is not None and export:
+                    # The transient reset DAG never imports private proof data.
+                    # Terminal proofs and all audited modules keep the SDK CLI.
+                    argv = [_public_driver, binary.parents[1], header.name, path, path.with_suffix(".olean")]
+                else:
+                    argv = [*command, "--setup=" + header.name, path]
+                subprocess.run(argv, cwd=ROOT, check=True, env=env)
             return
     subprocess.run([*command, path], cwd=ROOT, check=True, env=env)
 

@@ -24,6 +24,13 @@ _SWEEP = {
 }
 _JOINT = {"Deep3", "Deep4", "Deep5", "Deep6"}
 _INDEXED = {"Cache13", "Deep17"}
+_RESOLVE = {
+    "Core7", "Core10", "Core11", "Core12", "Core14", "Core16", "Core18", "Core21", "Core22",
+    "Core26", "Deep2", "Deep11", "Deep12", "Deep19", "Deep22", "Fetch0", "Fetch3", "Fetch8",
+    "Front0", "Front1", "Front5", "Front11", "Front12", "Front18",
+}
+_SUPPORT = {"Deep0", "Deep23", "Deep24"}
+_REUSE = {"Core17", "Core25", "Deep7", "Deep18", "Deep20", "Fetch2", "Front10", "Front13"}
 
 
 def enabled(mapping, digests):
@@ -31,7 +38,8 @@ def enabled(mapping, digests):
 
 
 def compile_prover(out, lean):
-    for name in ("GateProof.lean", "GateSweep.lean", "GateMul.lean"):
+    for name in ("GateProof.lean", "GateSweep.lean", "GateMul.lean",
+                 "GateResolve.lean", "GateSupport.lean", "GateReuse.lean"):
         lean(out, name, (_ROOT / "formal" / name).read_text(), module=True)
 
 
@@ -47,6 +55,12 @@ def prove(code, tactic="gate_check"):
         module = "GateSweep"
     elif tactic == "gate_mul":
         module = "GateMul"
+    elif tactic == "gate_resolve":
+        module = "GateResolve"
+    elif tactic == "gate_support":
+        module = "GateSupport"
+    elif tactic == "gate_reuse":
+        module = "GateReuse"
     else:
         module = "GateProof"
     return f"import {module}\n" + body
@@ -65,13 +79,16 @@ def strategies():
         **dict.fromkeys(_SWEEP, "gate_sweep"),
         **dict.fromkeys(_JOINT, "gate_joint"),
         **dict.fromkeys(_INDEXED, "gate_index"),
+        **dict.fromkeys(_RESOLVE, "gate_resolve"),
+        **dict.fromkeys(_SUPPORT, "gate_support"),
+        **dict.fromkeys(_REUSE, "gate_reuse"),
         "Core28": "gate_mul",
     }
 
 
 def kernel_roots():
-    # The TAGE update uses a separate word simplifier before gate replay.
-    return [f"BoomReadBank{k}.equal" for k in sorted({*strategies(), "Bpd10"})]
+    # The BIM and TAGE updates use a separate word simplifier before gate replay.
+    return [f"BoomReadBank{k}.equal" for k in sorted({*strategies(), "Bpd0", "Bpd10"})]
 
 
 def apply(banks):

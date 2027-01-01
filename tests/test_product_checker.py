@@ -1,0 +1,158 @@
+"""Regression checks for public Lean exports in the measured reset product."""
+
+from contextlib import chdir
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from threading import Event
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cold/chipyard"))
+import build
+import native_system as system
+
+SDK = build.ROOT / ".tools/sail/lean/bin"
+
+
+class ProductCheckerTest(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, FC_LEAN_MODULES="1", FC_LEAN_JOBS="2",
+                         FC_LEAN_ELAB_ASYNC="auto", LEAN_NUM_THREADS="1", LEAN="", LEAN_SYSROOT="")
+        env.start()
+        self.addCleanup(env.stop)
+
+    @unittest.skipUnless(all(os.access(SDK / name, os.X_OK) for name in ("lean", "leanc", "cadical")),
+                         "requires the Lean 4.29 SDK")
+    def test_public_exports_and_rejection(self):
+        model = """import Std.Tactic.BVDecide
+structure Register where
+  data : BitVec 8
+def invertByte (x : BitVec 8) := ~~~x
+private theorem hidden (x : BitVec 8) : invertByte x = ~~~x := rfl
+theorem spec (x : BitVec 8) : invertByte x = ~~~x := hidden x
+"""
+        proof = """import Model
+theorem twice (x : BitVec 8) : invertByte (invertByte x) = x := by
+  rw [spec, spec]
+  bv_decide
+"""
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            # Keep both paths relative and outside the repository. The linker,
+            # SDK and driver each resolve paths from different working directories.
+            stock, product = Path("stock"), Path("product proofs")
+            stock.mkdir()
+            product.mkdir()
+            check = build.product_checker(product)
+            self.assertIsNot(check, build.lean)
+            for name, source in (("Model", model), ("Consumer", proof)):
+                filename = name + ".lean"
+                code = system._proof_definitions(filename, source)
+                build.lean(stock, filename, code, module=True)
+                check(product, filename, code, module=True)
+                for suffix in (".lean", ".olean"):
+                    self.assertEqual((stock / (name + suffix)).read_bytes(),
+                                     (product / (name + suffix)).read_bytes())
+                for suffix in (".olean.private", ".olean.server", ".ir"):
+                    self.assertFalse((product / (name + suffix)).exists())
+                build.release_module_scratch(stock, filename)
+
+            # The final consumer of a public object uses the ordinary CLI.
+            terminal = """import Consumer
+theorem endProof (r : Register) : invertByte (invertByte r.data) = r.data := twice r.data
+"""
+            check(product, "End.lean", terminal, module=True, export=False)
+            self.assertFalse((product / "End.olean").exists())
+            run = subprocess.run
+
+            def capture(*args, **kwargs):
+                return run(*args, **kwargs, capture_output=True, text=True)
+
+            for name, bad, reason in (
+                ("FalseGoal", proof.replace("= x :=", "= 0 :="), "counterexample"),
+                ("Unfinished", "import Model\ntheorem unfinished : True := by sorry\n", "sorry"),
+            ):
+                with self.subTest(name=name), patch("build.subprocess.run", capture):
+                    with self.assertRaises(subprocess.CalledProcessError) as rejected:
+                        check(product, name + ".lean", bad, module=True)
+                    self.assertIn(reason, rejected.exception.stdout + rejected.exception.stderr)
+                    self.assertFalse((product / (name + ".olean")).exists())
+
+    def test_cli_fallbacks(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run") as run,
+              patch.object(build, "ROOT", Path(tmp))):
+            out = Path(tmp)
+            sdk = out / ".tools/sail/lean/bin"
+            sdk.mkdir(parents=True)
+            for tool in ("lean", "leanc"):
+                (sdk / tool).touch(mode=0o755)
+            for env in ({"FC_LEAN_MODULES": "0"}, {"FC_LEAN_JOBS": "1"}, {"LEAN": "custom"},
+                        {"LEAN_SYSROOT": tmp}, {"FC_LEAN_ELAB_ASYNC": "true"},
+                        {"FC_LEAN_ELAB_ASYNC": "false"}):
+                with self.subTest(env=env), patch.dict(os.environ, env):
+                    self.assertIs(build.product_checker(out), build.lean)
+            # A binary-only Lean installation might omit leanc.
+            (sdk / "leanc").chmod(0o644)
+            self.assertIs(build.product_checker(out), build.lean)
+            (sdk / "leanc").unlink()
+            self.assertIs(build.product_checker(out), build.lean)
+            run.assert_not_called()
+
+    def test_scheduler_scope_and_compiler_failure(self):
+        inputs = {"fabric.json": b'{"tiles":["boom"]}'}
+        cases = {"Memory.lean": "import Std\n"}
+
+        def stock(out, name, code, **kwargs):
+            (out / name).write_text(code)
+
+        with (patch.object(system, "FABRIC_PROOFS", set(cases)),
+              patch("fabric_proof.certificates", return_value=cases),
+              patch("build.lean", stock), patch("build.product_checker") as compile_checker):
+            system._prove_fabric(inputs, stock)
+            system._prove_fabric(inputs, lambda *a, **kw: stock(*a, **kw), reset=object())
+            with patch.dict(os.environ, FC_LEAN_MODULES="0"):
+                system._prove_fabric(inputs, stock, reset=object())
+            compile_checker.assert_not_called()
+            compile_checker.side_effect = subprocess.CalledProcessError(1, ["leanc"])
+            with self.assertRaises(subprocess.CalledProcessError):
+                system._prove_fabric(inputs, stock, reset=object())
+
+    def test_compilation_shares_worker_limit_and_hands_off(self):
+        # Two independent proofs, followed by a common consumer. With two
+        # workers, the checker build occupies one slot. Hold the first proof
+        # until the other slot has switched to the compiled checker.
+        cases = {"Memory.lean": "import Std\n", "Ports.lean": "import Std\n",
+                 "Slot.lean": "import Memory\nimport Ports\n"}
+        first, ready = Event(), Event()
+        calls = []
+
+        def stock(out, name, code, *, module, export):
+            self.assertEqual(name, "Memory.lean")
+            calls.append(("stock", name, export))
+            first.set()
+            self.assertTrue(ready.wait(5), "checker compilation blocked early proofs")
+            (out / name).write_text(code)
+
+        def checked(out, name, code, *, module, export):
+            calls.append(("driver", name, export))
+            ready.set()
+            (out / name).write_text(code)
+
+        def compile_checker(out):
+            self.assertTrue(first.wait(5), "proof work did not overlap driver compilation")
+            return checked
+
+        with (patch.object(system, "FABRIC_PROOFS", set(cases)),
+              patch("fabric_proof.certificates", return_value=cases),
+              patch("build.lean", stock), patch("build.product_checker", compile_checker),
+              patch("os.cpu_count", return_value=2)):
+            result = system._prove_fabric({"fabric.json": b'{"tiles":["boom"]}'}, stock, reset=object())
+        self.assertEqual(set(result), set(cases))
+        self.assertEqual(calls, [("stock", "Memory.lean", True), ("driver", "Ports.lean", True),
+                                 ("driver", "Slot.lean", False)])
+
+
+if __name__ == "__main__":
+    unittest.main()

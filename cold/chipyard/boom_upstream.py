@@ -5,7 +5,7 @@ transition inputs and mapped state, with no guessed constants. The joint
 step feeds all four layers back to their consumers on every subsequent edge.
 """
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -103,13 +103,34 @@ def _check(modules, out, lean, *, followup=None):
                        boom_deep._group(fields[0]) == "Ex"))
         return not execute, -len(code)
 
+    # Some joint refutations exceed 10 GiB during checking or serialization.
+    # Share the ordinary worker budget but bound concurrent large proofs.
+    # A waiting gate job must not occupy a slot needed by smaller checks.
+    large, small = deque(), []
+    for m in sorted(modules, key=priority):
+        heavy = m[0] == "BoomReadBankDeep25" or any(
+            tactic in m[-1] for tactic in ("gate_resolve", "gate_reuse", "gate_support"))
+        (large if heavy else small).append(m)
+
+    def drain():
+        while True:
+            try:
+                item = large.popleft()
+            except IndexError:
+                return
+            verify(item)
+
     workers = max(1, min(8, int(os.getenv("FC_LEAN_JOBS", "4"))))
+    gate_workers = max(1, min(workers, int(os.getenv("FC_BOOM_GATE_JOBS", "2"))))
     with TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=workers) as pool:
         reader = None
         if os.getenv("FC_BOOM_AXIOMS") == "1":
             from boom_axiom_graph import Reader
             reader = Reader(Path(tmp))
-        list(pool.map(verify, sorted(modules, key=priority)))
+        jobs = [pool.submit(drain) for _ in range(min(gate_workers, len(large)))]
+        list(pool.map(verify, small))
+        for job in jobs:
+            job.result()
 
 
 def _coordinates(layout, widths, value, balanced=False):

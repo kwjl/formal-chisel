@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import threading
 import subprocess
 import unittest
 from types import SimpleNamespace
@@ -31,6 +33,14 @@ endmodule
 module Top(input clk, reset, input [5:0] d, output [5:0] y);
   Pipe core(clk, reset, d, y);
 endmodule"""
+
+
+def capture_diagnostics(*args, _run=subprocess.run, **kwargs):
+    # The axiom reader streams JSON to its own file. Only capture unredirected
+    # commands, including Lean's diagnostics on the deliberately broken RTL.
+    if "stdout" not in kwargs and "stderr" not in kwargs:
+        kwargs["capture_output"] = True
+    return _run(*args, **kwargs)
 
 
 class ReadTest(unittest.TestCase):
@@ -69,8 +79,7 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(list(report["tail_updates"].values()), [["core.far"]])
         proof = (self.root / "BoomFullTrace.lean").read_text()
         self.assertIn("theorem closedTrace", proof)
-        run = subprocess.run
-        with patch("subprocess.run", lambda *a, **kw: run(*a, **(kw | {"capture_output": True}))):
+        with patch("subprocess.run", capture_diagnostics):
             with self.assertRaises(subprocess.CalledProcessError) as err:
                 self.prove(PIPE.replace("far <= d", "far <= ~d"), complete=True)
             self.assertIn(b"counterexample", err.exception.stdout + err.exception.stderr)
@@ -106,24 +115,42 @@ class ReadTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.prove(PIPE)
 
+    def test_bounded_gate_proofs(self):
+        # A small bank can pass an outstanding gate proof even when several
+        # other large banks are queued. Every update still gets a reset proof.
+        seen, active = [], threading.Lock()
+        ready = threading.Event()
+
+        def check(_, name, code, **options):
+            if code == "gate_resolve":
+                self.assertTrue(active.acquire(blocking=False))
+                self.assertTrue(ready.wait(timeout=10))
+                active.release()
+            if code == "small":
+                ready.set()
+            seen.append(name)
+
+        banks = [(f"Bank{i}", [], [], "gate_resolve" if i else "small") for i in range(5)]
+        with patch.dict(os.environ, FC_LEAN_JOBS="3", FC_BOOM_GATE_JOBS="1", FC_BOOM_AXIOMS="0"):
+            boom_upstream._check(banks, self.root, check,
+                                 followup=lambda m: ("Clear" + m[0], [], [], "reset"))
+        self.assertCountEqual(seen, [prefix + b[0] + ".lean" for prefix in ("", "Clear") for b in banks])
+
     def test_historical_reset(self):
         prior = {"count": 3, "removed": [["old", 1]], "former_hw_sha256": "fixture",
                  "lets": [], "updates": ["(q &&& ~~~rst)"]}
         self.prove(PIPE, prior)
         self.assertIn("theorem allUpstream", (self.root / "BoomReadTrace.lean").read_text())
         prior["updates"] = ["(q ||| rst)"]
-        run = subprocess.run
-        with patch("subprocess.run", lambda *a, **kw: run(*a, **(kw | {"capture_output": True}))):
+        with patch("subprocess.run", capture_diagnostics):
             with self.assertRaises(subprocess.CalledProcessError) as err:
                 self.prove(PIPE, prior)
             self.assertIn(b"counterexample", err.exception.stdout + err.exception.stderr)
 
     def test_corrupt(self):
-        run = subprocess.run
         for src, dst in (("c[2:0]", "~c[2:0]"), ("later ^ a", "later | a"),
                          ("later <= far", "later <= ~far")):
-            with self.subTest(edit=dst), patch("subprocess.run",
-                    lambda *a, **kw: run(*a, **(kw | {"capture_output": True}))):
+            with self.subTest(edit=dst), patch("subprocess.run", capture_diagnostics):
                 with self.assertRaises(subprocess.CalledProcessError) as err:
                     self.prove(PIPE.replace(src, dst))
                 self.assertIn(b"counterexample", err.exception.stdout + err.exception.stderr)
@@ -147,8 +174,7 @@ class ReadTest(unittest.TestCase):
         # Moving one retained field must break the round trip.
         edited = text.replace("BitVec.extractLsb' 3 2 y", "BitVec.extractLsb' 2 2 y")
         self.assertNotEqual(edited, text)
-        run = subprocess.run
-        with patch("subprocess.run", lambda *a, **kw: run(*a, **(kw | {"capture_output": True}))):
+        with patch("subprocess.run", capture_diagnostics):
             with self.assertRaises(subprocess.CalledProcessError) as err:
                 build.lean(self.root, "Restore.lean", edited, module=True, export=False)
             self.assertIn(b"counterexample", err.exception.stdout + err.exception.stderr)

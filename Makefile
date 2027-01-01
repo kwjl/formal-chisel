@@ -131,7 +131,8 @@ verify-boom-soc: verify-native-reset verify-boom-reset-trace
 verify-boom-axioms: verify-boom-soc
 	python3 tests/test_gate_proof.py
 	python3 tests/test_boom_axioms.py
-	python3 tests/boom_axioms.py --soc build/native-hw/soc --baseline benchmarks/boom64-soc-axioms.json
+	python3 tests/boom_axioms.py --soc build/native-hw/soc --require-kernel \
+	  --baseline benchmarks/boom64-soc-axioms.json --out build/native-hw/soc/BoomAxioms.json
 
 
 .PHONY: verify-boom-power
@@ -184,6 +185,7 @@ $(PRIVATE_CHECKS): verify-private-%: private-cache-product
 verify-fabric-proofs: direct-tools native-tools
 	python3 tests/comb_lean.py
 	python3 tests/test_fabric_verification.py
+	python3 tests/test_product_checker.py
 	python3 tests/test_bench_system.py
 	python3 tests/test_bench_matrix.py
 	python3 tests/test_build_usage.py

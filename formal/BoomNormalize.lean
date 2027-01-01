@@ -192,4 +192,10 @@ theorem skipFalse (a b : Bool) :
 theorem chooseJump {w : Nat} (a : Bool) (jal : BitVec 1) (i j : BitVec w) :
     ((a && jal.getLsbD 0) && (i == j)) = ((a && (i == j)) && jal.getLsbD 0) := by
   cases a <;> simp [Bool.and_comm]
+
+-- The four BIM commands occupy the low 44 bits of a 2048-bit array slot.
+set_option exponentiation.threshold 2048 in
+theorem bimPacket (x : BitVec 44) :
+    x.setWidth 2048 = (0#2004 ++ x) := by
+  exact setWidth_eq_append (by decide)
 end BoomNormalize

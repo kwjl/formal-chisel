@@ -223,6 +223,37 @@ theorem shiftStep (w m : Nat) (x : BitVec w) (s : BitVec m)
     · by_cases h : i < 2^k <;> simp [hi, h]
     · simp [hi]
 
+-- Specialize the branch at a barrel stage using arithmetic facts about
+-- indices alone. Definitional equality on an unspecialized conditional
+-- may unfold an entire signed floating-point datapath in the kernel.
+theorem shiftRightIn (w m : Nat) (x : BitVec w) (s : BitVec m) (ar : Bool)
+    (k i u : Nat) (eq : 2^k + i = u) (ok : decide (u < w) = true) :
+    shiftStage w m x s false ar (k+1) i =
+      (bif s.getLsbD k then shiftStage w m x s false ar k u else shiftStage w m x s false ar k i) := by
+  have hu := of_decide_eq_true ok
+  have hi : i < w := Nat.lt_of_le_of_lt (Nat.le_add_left i (2^k)) (eq.symm ▸ hu)
+  rw [shiftStep, if_pos hi, Bool.cond_false, eq, if_pos hu]
+
+theorem shiftRightOut (w m : Nat) (x : BitVec w) (s : BitVec m) (ar : Bool)
+    (k i : Nat) (hi : decide (i < w) = true) (bad : decide (2^k + i < w) = false) :
+    shiftStage w m x s false ar (k+1) i =
+      (bif s.getLsbD k then (bif ar then x.getLsbD (w-1) else false)
+       else shiftStage w m x s false ar k i) := by
+  rw [shiftStep, if_pos (of_decide_eq_true hi), Bool.cond_false, if_neg (of_decide_eq_false bad)]
+
+theorem shiftLeftIn (w m : Nat) (x : BitVec w) (s : BitVec m)
+    (k i u : Nat) (eq : u + 2^k = i) (ok : decide (i < w) = true) :
+    shiftStage w m x s true false (k+1) i =
+      (bif s.getLsbD k then shiftStage w m x s true false k u else shiftStage w m x s true false k i) := by
+  rw [shiftStep, if_pos (of_decide_eq_true ok), Bool.cond_true, if_neg (show ¬i < 2^k by omega),
+      show i-2^k=u by omega]
+
+theorem shiftLeftOut (w m : Nat) (x : BitVec w) (s : BitVec m)
+    (k i : Nat) (hi : decide (i < w) = true) (bad : decide (i < 2^k) = true) :
+    shiftStage w m x s true false (k+1) i =
+      (bif s.getLsbD k then false else shiftStage w m x s true false k i) := by
+  rw [shiftStep, if_pos (of_decide_eq_true hi), Bool.cond_true, if_pos (of_decide_eq_true bad)]
+
 -- Padded shifts are common in the imported RTL. A single shared zero
 -- test on the high bits replaces one saturating mux per bit per stage.
 theorem shiftHigh (w m : Nat) (x : BitVec w) (s : BitVec m)
@@ -298,6 +329,36 @@ theorem indexStep (w m : Nat) (x : BitVec w) (s : BitVec m) (k d i : Nat) :
   unfold indexed
   rw [dist]
   cases s.getLsbD d <;> simp [Nat.add_mul, Nat.add_assoc]
+
+-- Expose a bit with its final index. Keeping conditions about constant
+-- widths separate prevents kernel reduction of a data-dependent shift.
+theorem sliceBit (w start len : Nat) (x : BitVec w) (i u : Nat)
+    (hi : decide (i < len) = true) (hu : start + i = u) :
+    (x.extractLsb' start len).getLsbD i = x.getLsbD u := by
+  rw [getLsbD_extractLsb', hi, Bool.true_and, hu]
+
+theorem resizeBit (w len : Nat) (x : BitVec w) (i : Nat) (hi : decide (i < len) = true) :
+    (x.setWidth len).getLsbD i = x.getLsbD i := by
+  rw [getLsbD_setWidth, hi, Bool.true_and]
+
+theorem appendLo (w m i : Nat) (x : BitVec w) (y : BitVec m) (hi : decide (i < m) = true) :
+    (x ++ y).getLsbD i = y.getLsbD i := by
+  rw [getLsbD_append, if_pos (of_decide_eq_true hi)]
+
+theorem appendHi (w m i : Nat) (x : BitVec w) (y : BitVec m) (u : Nat) (hu : u + m = i) :
+    (x ++ y).getLsbD i = x.getLsbD u := by
+  rw [getLsbD_append, if_neg (show ¬i < m by omega), show i-m=u by omega]
+
+theorem sumAdd (w : Nat) (x y : BitVec w) (i : Nat) (hi : decide (i < w) = true) :
+    (x + y).getLsbD i = (x.getLsbD i ^^ ((y.getLsbD i ^^ false) ^^ ripple w x y false i)) := by
+  exact (sumBit w x y false i).trans (if_pos (of_decide_eq_true hi))
+
+theorem sumSub (w : Nat) (x y : BitVec w) (i : Nat) (hi : decide (i < w) = true) :
+    (x - y).getLsbD i = (x.getLsbD i ^^ ((y.getLsbD i ^^ true) ^^ ripple w x y true i)) := by
+  exact (sumBit w x y true i).trans (if_pos (of_decide_eq_true hi))
+
+theorem takeTrue (x y : Bool) : (bif true then x else y) = x := rfl
+theorem takeFalse (x y : Bool) : (bif false then x else y) = y := rfl
 
 meta section
 open Lean Meta Elab Tactic
@@ -375,26 +436,44 @@ def derive (vars : Array Expr) (clauses : Std.HashMap Nat Clause)
 
 -- Trace the empty clause backwards before building any proof objects.
 -- Forgetting deletion hints is safe since all referenced proofs are retained.
-def replay (g : Graph) (lrat : String) : MetaM Expr := do
-  let mut clauses : Std.HashMap Nat Clause := {}
-  let mut proof := #[]
-  for row in lrat.splitOn "\n" do
-    if row.isEmpty || row.contains "d" then continue
-    let s :: tail := row.splitOn " " | throwError "bad LRAT row"
-    let id := s.toNat!
-    let ls := (tail.takeWhile (· != "0")).map String.toInt! |>.toArray
-    let hints := ((tail.drop (ls.size + 1)).takeWhile (· != "0")).map String.toNat! |>.toArray
-    proof := proof.push (id, ls, hints)
+abbrev RUPStep := Nat × Array Int × Array Nat
+
+-- All replay strategies consume the same unit-propagation fragment.
+-- Keep input clauses in order of first use from the final conflict.
+def traceSupport (g : Graph) (lrat : String) : MetaM (Array Nat × Array RUPStep) := do
+  let mut proof : Array RUPStep := #[]
+  for line in lrat.splitOn "\n" do
+    if line.isEmpty then continue
+    let s :: tail := line.splitOn " " | throwError "invalid LRAT row"
+    if tail.head? == some "d" then continue
+    let some id := s.toNat? | throwError "invalid LRAT index"
+    let lits := tail.takeWhile (· != "0")
+    let some ls := lits.mapM String.toInt? | throwError "invalid literal"
+    let "0" :: rest := tail.drop lits.length | throwError "unterminated LRAT clause"
+    let hints := rest.takeWhile (· != "0")
+    let some hs := hints.mapM String.toNat? | throwError "unsupported LRAT hint"
+    unless rest[hints.length]? == some "0" do throwError "unterminated LRAT hints"
+    if id <= g.clauses.size || hs.any (fun n => n == 0 || n >= id) ||
+        ls.any (fun l => l == 0 || l.natAbs >= g.vars.size) then
+      throwError "LRAT reference out of bounds"
+    proof := proof.push (id,ls.toArray,hs.toArray)
     if ls.isEmpty then break
-  unless !proof.isEmpty do throwError "empty proof"
+  if proof.isEmpty || !proof.back!.2.1.isEmpty then throwError "missing final refutation"
   let mut active := ({} : Std.HashSet Nat).insert proof.back!.1
-  for (id,_,hints) in proof.reverse do
-    if active.contains id then
-      for i in hints do
-        if i > g.clauses.size then active := active.insert i
-        else clauses := clauses.insert i g.clauses[i-1]!
-  for (id,ls,hints) in proof do
+  let mut inputs := #[]
+  for (id,_,hs) in proof.reverse do
     if !active.contains id then continue
+    for i in hs do
+      if active.contains i then continue
+      active := active.insert i
+      if i <= g.clauses.size then inputs := inputs.push i
+  return (inputs,proof.filter fun (id,_,_) => active.contains id)
+
+def replay (g : Graph) (lrat : String) : MetaM Expr := do
+  let (inputs,proof) ← traceSupport g lrat
+  let mut clauses : Std.HashMap Nat Clause := {}
+  for i in inputs do clauses := clauses.insert i g.clauses[i-1]!
+  for (id,ls,hints) in proof do
     let pf ← derive g.vars clauses ls hints
     if ls.isEmpty then return pf
     clauses := clauses.insert id ⟨ls, pf⟩
@@ -475,13 +554,13 @@ def simple (k : Name) (x y : Expr) : Option (Expr × Expr) := Id.run do
   let t := bool true; let f := bool false
   if k == ``Bool.and then
     if x == f then return some (f, yes f)
-    if x == t then return some (y, yes y)
+    if x == t then return some (y, mkApp (mkConst ``Bool.true_and) y)
     if y == f then return some (f, mkApp (mkConst ``falseRight) x)
     if y == t then return some (x, mkApp (mkConst ``trueRight) x)
     if x == y then return some (x, mkApp (mkConst ``sameGate) x)
   if k == ``Bool.or then
     if x == t then return some (t, yes t)
-    if x == f then return some (y, yes y)
+    if x == f then return some (y, mkApp (mkConst ``Bool.false_or) y)
     if y == f then return some (x, mkApp (mkConst ``orFalse) x)
     if y == t then return some (t, mkApp (mkConst ``orTrue) x)
     if x == y then return some (x, mkApp (mkConst ``sameOr) x)
@@ -584,7 +663,16 @@ def reduceGate (shifts indexedReads : Bool) (e : Expr) : MetaM (Option (Expr × 
         if i < d then bool false else stage m s j (i-d)
       else if d + i < w then stage m s j (d+i)
       else fill
-    return link (muxB (getBit m s j) moved (stage m s j i)) (step ``shiftStep j)
+    let common := #[num w, num m, x, s]
+    let eqNat (v : Nat) := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Nat) (num v)
+    let ok := yes (bool true)
+    let proof := if l == bool true then
+        if i < d then mkAppN (mkConst ``shiftLeftOut) (common ++ #[num j,num i,ok,ok])
+        else mkAppN (mkConst ``shiftLeftIn) (common ++ #[num j,num i,num (i-d),eqNat i,ok])
+      else if d + i < w then
+        mkAppN (mkConst ``shiftRightIn) (common ++ #[ar,num j,num i,num (d+i),eqNat (d+i),ok])
+      else mkAppN (mkConst ``shiftRightOut) (common ++ #[ar,num j,num i,ok,yes (bool false)])
+    return link (muxB (getBit m s j) moved (stage m s j i)) proof
   else if k == ``ripple then
     let w ← n a[0]!; let i ← n a[4]!
     let x := a[1]!; let y := a[2]!; let b := a[3]!
@@ -611,6 +699,8 @@ def reduceGate (shifts indexedReads : Bool) (e : Expr) : MetaM (Option (Expr × 
     let op := x.getAppFn.constName?.getD `unknown
     let b := x.getAppArgs
     let num := mkRawNatLit
+    let eqNat (v : Nat) := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Nat) (num v)
+    let ok := yes (bool true)
     if e != orig then return link orig (yes orig)
     else if i >= w then return link (bool false) (mkApp4 (mkConst ``BitVec.getLsbD_of_ge) (num w) x (num i) (← mkDecideProof (← mkAppM ``LE.le #[num w,num i])))
     else if op == ``BitVec.ofBool then return link x.appArg! (mkApp (mkConst ``bb) x.appArg!)
@@ -644,12 +734,16 @@ def reduceGate (shifts indexedReads : Bool) (e : Expr) : MetaM (Option (Expr × 
     else if op == ``HAppend.hAppend then
       let m ← n b[1]!.appArg!
       let v := if i < m then getBit m b[5]! i else getBit (w-m) b[4]! (i-m)
-      return link v (mkApp5 (mkConst ``BitVec.getLsbD_append) (num (w-m)) (num m) (num i) b[4]! b[5]!)
+      let common := #[num (w-m),num m,num i,b[4]!,b[5]!]
+      let pf := if i < m then mkAppN (mkConst ``appendLo) (common.push ok)
+        else mkAppN (mkConst ``appendHi) (common ++ #[num (i-m), eqNat i])
+      return link v pf
     else if op == ``BitVec.extractLsb' then
-      return link (getBit (← n b[0]!) b[3]! ((← n b[1]!) + i))
-        (mkAppN (mkConst ``BitVec.getLsbD_extractLsb') (b.push (num i)))
+      let u := (← n b[1]!) + i
+      return link (getBit (← n b[0]!) b[3]! u)
+        (mkAppN (mkConst ``sliceBit) (b ++ #[num i, num u, ok, eqNat u]))
     else if op == ``BitVec.setWidth then
-      return link (getBit (← n b[0]!) b[2]! i) (mkAppN (mkConst ``BitVec.getLsbD_setWidth) (b.push (num i)))
+      return link (getBit (← n b[0]!) b[2]! i) (mkAppN (mkConst ``resizeBit) (b ++ #[num i,ok]))
     else if op == ``BitVec.replicate then
       let m ← n b[0]!
       return link (getBit m b[2]! (i%m)) (mkApp4 (mkConst ``BitVec.getLsbD_replicate) (num i) b[1]! b[0]! b[2]!)
@@ -664,7 +758,8 @@ def reduceGate (shifts indexedReads : Bool) (e : Expr) : MetaM (Option (Expr × 
       let u := getBit w b[4]! i
       let v := gateXor (getBit w b[5]! i) neg
       let c := rip (num w) b[4]! b[5]! neg i
-      return link (gateXor u (gateXor v c)) (mkApp5 (mkConst ``sumBit) (num w) b[4]! b[5]! neg (num i))
+      return link (gateXor u (gateXor v c))
+        (mkApp5 (mkConst (if op == ``HAdd.hAdd then ``sumAdd else ``sumSub)) (num w) b[4]! b[5]! (num i) ok)
     else if op == ``HAnd.hAnd || op == ``HOr.hOr || op == ``HXor.hXor then
       let (fn,th) := if op == ``HAnd.hAnd then (gateAnd,``BitVec.getLsbD_and)
         else if op == ``HOr.hOr then (gateOr,``BitVec.getLsbD_or)
@@ -698,7 +793,10 @@ partial def normalizeWith (shifts indexedReads : Bool) (e : Expr) : N (Expr × E
     z := muxB x y v
     p := mkAppN (mkConst ``branch) #[a[1]!,a[2]!,a[3]!,x,y,v,l,r,b]
     if x == bool false || x == bool true then
-      z := if x == bool false then v else y
+      let choice := if x == bool false then v else y
+      let rule := if x == bool false then ``takeFalse else ``takeTrue
+      p := combine e z choice p (mkApp2 (mkConst rule) y v)
+      z := choice
     else if y == v then
       p := combine e z y p (mkApp2 (mkConst ``condSelf) x y)
       z := y

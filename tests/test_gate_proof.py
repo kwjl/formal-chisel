@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from boom_axioms import Reader, audit
 import boom_gate
+import boom_tail_bpd
 import build
 
 
@@ -18,7 +19,8 @@ class GateTest(unittest.TestCase):
         ):
             root = Path(tmp)
             boom_gate.compile_prover(root, build.lean)
-            build.lean(root, "Gates.lean", """import GateMul
+            build.lean(root, "Gates.lean", """import GateResolve
+import GateReuse
 meta import Lean.Elab.Tactic.Basic
 open BitVec
 set_option maxRecDepth 10000
@@ -59,6 +61,23 @@ theorem tableRead (x : BitVec 12) (s : BitVec 2) :
        else (bif s.getLsbD 0 then x.extractLsb' 3 3 else x.extractLsb' 0 3)) := by
   gate_index
 
+theorem resolved (x y : BitVec 6) : (x + y) - x = y := by gate_resolve
+-- Bypass sweeping so resolution must actually consume several wires.
+theorem conflict (x y : Bool) :
+    (((x || y) ^^ (y || x) ^^ true) = true → False) → False := by
+  run_tac
+    let g ← Lean.Elab.Tactic.getMainGoal
+    let target ← g.getType
+    let some (_,e,_) := target.bindingDomain!.bindingDomain!.eq?
+      | throwError "expected a Boolean equality"
+    g.assign (← GateProof.Resolution.refute e #[])
+    Lean.Elab.Tactic.replaceMainGoal []
+
+theorem supported (x y : BitVec 4) : x + y = y + x := by gate_support
+theorem reused (x y : BitVec 8) (c : Bool) :
+    (bif c then x else y) = ((replicate 8 (ofBool c) &&& x) |||
+      (replicate 8 (ofBool (c ^^ true)) &&& y)) := by gate_reuse
+
 -- Each broken miter must fail inside the tactic. The final proofs use
 -- hypotheses here only to allow the negative tests to compile.
 example (x : BitVec 4) (h : x + 1#4 = x) : x + 1#4 = x := by
@@ -73,6 +92,9 @@ example (x : BitVec 6) (s : BitVec 8) (h : x <<< s = x <<< s.extractLsb' 0 3) :
   exact h
 example (x y : BitVec 4) (h : x + y = x) : x + y = x := by
   fail_if_success gate_sweep
+  fail_if_success gate_resolve
+  fail_if_success gate_support
+  fail_if_success gate_reuse
   exact h
 example (x y z : BitVec 4) (h : x * y = x * z) : x * y = x * z := by
   fail_if_success gate_mul
@@ -102,12 +124,34 @@ example : True := by
     catch _ => pure true
     unless rejected do throwError "accepted a missing LRAT conflict"
   trivial
+-- Reject malformed, circular and out-of-range propagation traces.
+example : True := by
+  run_tac
+    for bad in ["1 0 1 0", "1 0 0", "1 0 -2 0", "1 1 0 0", "1 0 2"] do
+      let rejected ← try
+        let _ ← GateProof.Resolution.reconstruct {} bad
+        pure false
+      catch _ => pure true
+      unless rejected do throwError "accepted an invalid LRAT trace"
+  trivial
 end Gates
 """, module=True)
             roots = ["Gates." + name for name in ("carry", "compare", "packed", "stride", "signed", "high",
-                                                   "swept", "signedCompare", "lowProduct", "joined", "tableRead")]
+                                                   "swept", "signedCompare", "lowProduct", "joined", "tableRead",
+                                                   "resolved", "conflict", "supported", "reused")]
             report = audit(Reader(root), sorted(root.glob("*.olean")), roots, require_kernel=True)
             self.assertTrue(report["native_free"])
+
+    def test_predictor_padding(self):
+        code = ("noncomputable def hw (x : BitVec 1) := x\n"
+                "noncomputable def firrtl (x : BitVec 1) := x\n"
+                "theorem equal (x : BitVec 1) : hw x = firrtl x := by\n"
+                "  all_goals bv_decide (timeout := 60)\n")
+        for bim, command in [(True, "gate_resolve"), (False, "gate_sweep")]:
+            result = boom_tail_bpd._swept_update(code, bim=bim)
+            self.assertIn(code.split("  all_goals")[0], result)
+            self.assertIn("all_goals " + command, result)
+            self.assertEqual(bim, "bimPacket" in result)
 
     def test_cut_graph(self):
         planner = build.ROOT / ".tools/cold/gatecuts"
@@ -126,6 +170,9 @@ end Gates
             "gate_check": boom_gate._WHOLE, "gate_lanes": boom_gate._LANES,
             "gate_shift": boom_gate._SHIFTS, "gate_sweep": boom_gate._SWEEP,
             "gate_index": boom_gate._INDEXED, "gate_joint": boom_gate._JOINT,
+            "gate_resolve": boom_gate._RESOLVE,
+            "gate_support": boom_gate._SUPPORT,
+            "gate_reuse": boom_gate._REUSE,
             "gate_mul": {"Core28"},
         }
         before = "import Std\ntheorem t (x y : BitVec 2) (e : x = y) : x = y := by\n"

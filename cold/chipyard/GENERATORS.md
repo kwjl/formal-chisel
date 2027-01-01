@@ -1121,41 +1121,47 @@ the public CLI reproduced the same digests and proof list.
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
 ```
 
-The [current matched build](../../benchmarks/boom64-hw-sweep.json)
+The [current matched build](../../benchmarks/boom64-hw-resolution.json)
 uses [the deterministic spec](../../examples/products/boom64-reset.yaml)
 with 64 Large BOOM v4 harts at
-`cf8e6d7ac36bd252ccc2a41767588634228da73b`. Both frontends use the
-[same synthesis passes](../direct/NATIVE_HW.md#native-synthesis-of-the-64-hart-product)
-after building the graph. The product checks use direct Lean
-rewrites for common cache and fabric operations and overlap proof
-workers with lowering until the linked import needs the memory.
-The separate [HW versus FIRRTL qualification](../direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit)
-checks the private tile with kernel reconstruction and audits the
-remaining native evaluations. Its cost is outside these measurements.
+`cf8e6d7ac36bd252ccc2a41767588634228da73b`. Both frontends use the same
+[CIRCT passes](../direct/NATIVE_HW.md#native-synthesis-of-the-64-hart-product).
+Each module now allocates operand and field arrays at their actual
+sizes. After cross-module width inference the lowerer freezes widths,
+shares identical constants within each HW block and releases the graph
+as soon as its body is lowered.
+
+For the deterministic product the [Lean driver](../../formal/ProductCheck.lean.in)
+builds from source inside the timed run. It occupies one proof worker
+during compilation. Other workers use the SDK command line until the
+driver is ready. The driver runs the SDK frontend and kernel, then
+writes only the public object needed by later jobs. It omits the unused
+private sections and executable IR. Terminal jobs still use the CLI.
+Setting `FC_LEAN_ELAB_ASYNC=false` selects the stock CLI for comparison.
+The separate [paired qualification](../direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit)
+retains private proof dependencies for the axiom audit.
 
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 10.334 | 37.206 | 10.423 | 3.60× |
-| CPU seconds | 62.945 | 166.638 | 64.366 | 2.65× |
-| Mean busy cores | 6.091 | 4.492 | 6.339 | — |
-| Peak RSS in GiB | 2.281 | 3.809 | 2.277 | 1.67× |
+| Wall seconds | 10.271 | 36.632 | 10.074 | 3.57× |
+| CPU seconds | 61.619 | 162.117 | 61.746 | 2.63× |
+| Mean busy cores | 5.947 | 4.426 | 6.275 | — |
+| Peak RSS in GiB | 2.252 | 3.764 | 2.238 | 1.67× |
 
 All six cold builds and three archive reuses matched the installed CLI
 product on hardware, backend checks and the 67 verified proof sources.
 Native RTL hashes also match the [SoC report](../../benchmarks/boom64-soc-trace.json).
-The hardware and generator hashes match the
-[previous run](../../benchmarks/boom64-hw-gates.json). The revised Lean proofs
-changed the product digest. Median native
-wall time fell 10.28%, CPU time fell 4.35% and peak RSS rose 0.20%.
-The 10.334 s median is also below the 10.819 s measured
-[before the regression](../../benchmarks/boom64-hw-kernel.json).
+The generator, hardware and verified product digests also match the
+[previous run](../../benchmarks/boom64-hw-sweep.json). Compared with that
+run the native medians fell 0.62% for wall time, 2.11% for CPU time
+and 1.28% for peak RSS.
 These are whole-build measurements. They cannot isolate the effect of
 any one code change.
 
-The new Scala medians put the targets at 0.372 s wall, 16.664 CPU
-seconds and 0.381 GiB peak RSS. All three remain open. The median
-native phases took 0.055 s to prepare sources, 0.191 s to compile
-the generator and 10.049 s to elaborate, lower, verify and publish.
+The new Scala medians put the targets at 0.366 s wall, 16.212 CPU
+seconds and 0.376 GiB peak RSS. All three remain open. The median
+native phases took 0.066 s to prepare sources, 0.194 s to compile
+the generator and 9.832 s to elaborate, lower, verify and publish.
 The last phase dominates even when reusing a generator.
 
 The cold timers include generator compilation from sources, elaboration,

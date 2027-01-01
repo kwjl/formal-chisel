@@ -95,7 +95,21 @@ inline Bits infer(StringRef op, ArrayRef<Bits> a, ArrayRef<int> p) {
   unsupported("primitive or arity: " + op);
 }
 
-inline Value extract(ImplicitLocOpBuilder &b, Value v, int lo, int w) {
+// Share integer constants only within the current module's single block.
+// APInt keys include both the width and the exact extended bit pattern.
+struct ModuleBuilder : ImplicitLocOpBuilder {
+  using ImplicitLocOpBuilder::ImplicitLocOpBuilder;
+  llvm::DenseMap<APInt, Value> constants;
+
+  Value constant(const APInt &bits) {
+    Value &result = constants[bits];
+    if (!result)
+      result = hw::ConstantOp::create(*this, bits);
+    return result;
+  }
+};
+
+inline Value extract(ModuleBuilder &b, Value v, int lo, int w) {
   if (!w)
     return {};
   int size = v ? v.getType().getIntOrFloatBitWidth() : 0;
@@ -109,18 +123,18 @@ inline Value extract(ImplicitLocOpBuilder &b, Value v, int lo, int w) {
     v = inner.getInput();
   }
   if (auto c = v.getDefiningOp<hw::ConstantOp>())
-    return hw::ConstantOp::create(b, c.getValue().extractBits(w, lo));
+    return b.constant(c.getValue().extractBits(w, lo));
   return comb::ExtractOp::create(b, v, lo, w);
 }
 
-inline Value resize(ImplicitLocOpBuilder &b, Arg arg, int width) {
+inline Value resize(ModuleBuilder &b, Arg arg, int width) {
   if (!width)
     return {};
   native::checked(width);
   auto [w, sign] = arg.type;
   auto x = arg.value;
   if (!w)
-    return hw::ConstantOp::create(b, APInt(width, 0));
+    return b.constant(APInt(width, 0));
   if (!x || w < 0)
     unsupported("missing value for resize");
   if (w == width)
@@ -129,8 +143,7 @@ inline Value resize(ImplicitLocOpBuilder &b, Arg arg, int width) {
     return extract(b, x, 0, width);
   if (auto c = x.getDefiningOp<hw::ConstantOp>()) {
     auto value = c.getValue();
-    return hw::ConstantOp::create(b,
-                                  sign ? value.sext(width) : value.zext(width));
+    return b.constant(sign ? value.sext(width) : value.zext(width));
   }
   Value pad;
   if (sign) {
@@ -138,12 +151,12 @@ inline Value resize(ImplicitLocOpBuilder &b, Arg arg, int width) {
     if (width - w > 1)
       pad = comb::ReplicateOp::create(b, pad, width - w);
   } else {
-    pad = hw::ConstantOp::create(b, APInt(width - w, 0));
+    pad = b.constant(APInt(width - w, 0));
   }
   return comb::ConcatOp::create(b, pad, x);
 }
 
-inline Value emit(ImplicitLocOpBuilder &b, StringRef op, ArrayRef<Arg> a,
+inline Value emit(ModuleBuilder &b, StringRef op, ArrayRef<Arg> a,
                   ArrayRef<int> p, Bits result) {
   using P = comb::ICmpPredicate;
   auto cmp = [&](P pred, Value x, Value y) -> Value {
@@ -151,7 +164,7 @@ inline Value emit(ImplicitLocOpBuilder &b, StringRef op, ArrayRef<Arg> a,
     return comb::ICmpOp::create(b, attr, x, y);
   };
   auto constant = [&](int n, uint64_t val = 0) -> Value {
-    return hw::ConstantOp::create(b, APInt(n, val));
+    return b.constant(APInt(n, val));
   };
   // Validate resolved operands, including size-dependent checks that were
   // deferred until the width solver reached its fixed point.
@@ -211,8 +224,7 @@ inline Value emit(ImplicitLocOpBuilder &b, StringRef op, ArrayRef<Arg> a,
       return constant(1);
     }
     if (op == "not")
-      return comb::XorOp::create(
-          b, x, hw::ConstantOp::create(b, APInt::getAllOnes(w)));
+      return comb::XorOp::create(b, x, b.constant(APInt::getAllOnes(w)));
     if (!wx)
       return constant(1, op == "andr");
     if (wx == 1)
@@ -220,7 +232,7 @@ inline Value emit(ImplicitLocOpBuilder &b, StringRef op, ArrayRef<Arg> a,
     if (op == "orr")
       return cmp(P::ne, x, constant(wx));
     if (op == "andr")
-      return cmp(P::eq, x, hw::ConstantOp::create(b, APInt::getAllOnes(wx)));
+      return cmp(P::eq, x, b.constant(APInt::getAllOnes(wx)));
     if (op == "xorr")
       return comb::ParityOp::create(b, x);
   }

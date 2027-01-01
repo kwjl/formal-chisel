@@ -156,8 +156,13 @@ def main():
         help="reject all native evaluation axioms including BV certificate checks",
     )
     args = parser.parse_args()
-    roots = TILE_ROOTS + OUTPUT_ROOTS + BANK_ROOTS
     objects = sorted(args.tile.glob("*.olean"))
+    # Audit even a bank the composition no longer references. Require all
+    # expected gate proofs and let the baseline pin every individual name.
+    banks = {obj.stem + ".equal" for obj in objects if obj.stem.startswith("BoomReadBank")}
+    if len(banks) != 180 or not banks.issuperset(BANK_ROOTS):
+        raise ValueError("incomplete bank set for the 64-hart BOOM audit")
+    roots = TILE_ROOTS + OUTPUT_ROOTS + sorted(banks)
     if args.soc:
         roots.extend([*KERNEL_ROOTS, "BoomSoC.independent64", "BoomSoC.qualified64", "BoomSoC.sourceIndependent64"])
         for name in (

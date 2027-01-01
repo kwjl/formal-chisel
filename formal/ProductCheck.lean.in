@@ -1,0 +1,23 @@
+/- The temporary modular proof DAG only consumes public declarations.
+   Use the SDK's command-line frontend, including diagnostics and kernel
+   checking. Export exactly the first part of Lean.writeModule. -/
+module
+prelude
+public import Lean.Elab.Frontend
+
+open Lean
+
+public def main (args : List String) : IO UInt32 := do
+  let [root, paths, file, out] := args | return 1
+  initSearchPath root
+  let opts := Options.empty.setBool `warningAsError true
+    |>.setBool `genSizeOf false
+    |>.setBool `genSizeOfSpec false
+    |>.setBool `Elab.async false
+    |>.setBool `compiler.extract_closed false
+    |>.set `sat.solver (root ++ "/bin/cadical")
+  let setup ← ModuleSetup.load paths
+  let some env ← Elab.runFrontend (← IO.FS.readFile file) opts file setup.name
+      (setup? := some setup) | return 1
+  saveModuleData out env.mainModule (← mkModuleData env .exported)
+  return 0

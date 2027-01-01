@@ -180,8 +180,8 @@ def _prepare(native, ref, mapping, names, digests):
     def certify(fields, code):
         if len(fields) == 1 and fields[0] in mapping["commands"]:
             return _kernel_writes(code)
-        if group_by(fields[0]) == "tage" and boom_gate.enabled(mapping, digests):
-            return _swept_update(code)
+        if group_by(fields[0]) in ("tage", "Shared") and boom_gate.enabled(mapping, digests):
+            return _swept_update(code, bim=group_by(fields[0]) == "Shared")
         if group_by(fields[0]) in ("bim", "btb", "ubtb"):
             return _kernel_predictor(code)
         return code
@@ -246,7 +246,7 @@ def _predictor_proof(code, strategy):
     return result
 
 
-def _swept_update(code):
+def _swept_update(code, *, bim=False):
     """Normalize branch masks and PC alignment before replaying the gate proof."""
     if "bv_decide" not in code:
         return code
@@ -256,8 +256,12 @@ def _swept_update(code):
         "BoomNormalize.split4, BoomNormalize.prefixMask]\n"
         "  all_goals try unfold BoomNormalize.prefix8\n"
         "  all_goals try dsimp only\n"
-        "  all_goals gate_sweep"
     )
+    if bim:
+        strategy += "  all_goals try simp only [BoomNormalize.bimPacket]\n  all_goals gate_resolve"
+    else:
+        strategy += "  all_goals gate_sweep"
     result = _predictor_proof(code, strategy)
     result = result.replace("maxHeartbeats 32000000", "maxHeartbeats 100000000")
-    return "import BoomNormalize\nimport GateSweep\n" + result
+    helper = "GateResolve" if bim else "GateSweep"
+    return f"import BoomNormalize\nimport {helper}\n" + result

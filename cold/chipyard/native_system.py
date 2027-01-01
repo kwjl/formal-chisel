@@ -873,7 +873,7 @@ def _proof_definitions(name, code):
 
 def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, shared_only=False,
                   reset=None):
-    from build import module_mode, release_module_scratch
+    from build import lean as sdk_lean, module_mode, product_checker, release_module_scratch
     from fabric_proof import cache_certificates, certificates
 
     # Keep the Lean workers bounded. Extraction runs independently so a
@@ -884,6 +884,10 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
     with (tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=workers) as pool,
           ThreadPoolExecutor(max_workers=1) as translator):
         folder = Path(tmp)
+        # Compile the export driver from source in this invocation. Count it
+        # against the same worker budget. Early proofs use the stock CLI
+        # while it builds, so checking never waits on this optimization.
+        checker = pool.submit(product_checker, folder) if logical and lean is sdk_lean else None
         for name, data in inputs.items():
             (folder / name).write_bytes(data)
         proofs = certificates(folder)
@@ -892,6 +896,9 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
             raise ValueError("Missing fabric proof obligations")
         todo, done, jobs = set(proofs), set(), {}
         events = SimpleQueue()
+        if checker is not None:
+            jobs[checker] = None
+            checker.add_done_callback(events.put)
         cache_job = None
         imports = {}
 
@@ -1000,6 +1007,9 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
                 cache_job = None
                 if translated is not None:
                     translated.set()
+            elif event is checker:
+                lean = checker.result()
+                jobs.pop(checker)
             else:
                 event.result()
                 name = jobs.pop(event)
