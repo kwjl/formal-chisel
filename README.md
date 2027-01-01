@@ -259,13 +259,14 @@ operation in both normalized CIRCT controller graphs. The additional
 the feedback loop. The [trace report](benchmarks/boom64-soc-trace.json)
 records the RTL, SSA, replay and proof hashes.
 
-The [audit](benchmarks/boom64-soc-axioms.json) found **73 remaining
-native BV certificate checks**, down from 133. [Lean gate reconstruction](formal/GateProof.lean)
-and word-level lemmas removed 60. The 58 tile outputs now and after
-one edge, SRAM bytes, controller reset, translation and wiring have
-kernel-checked proofs with no native evaluation axioms. The full
-`BoomSoC.qualified64` theorem still depends on the 73 private state
-checks and three standard Lean axioms across 395 modules.
+The [audit](benchmarks/boom64-soc-axioms.json) found **36 remaining
+native BV certificate checks**, down from 73. [Lean gate proofs](formal/GateSweep.lean),
+indexed reads and multiplier congruence removed 37. All first-level
+read and cache banks now have kernel proofs. The 58 tile outputs now
+and after one edge, SRAM bytes, controller reset, translation and
+wiring remain free of native evaluation. The full `BoomSoC.qualified64`
+theorem still depends on 36 private state checks and three standard
+Lean axioms across 397 modules.
 The build rejects new native dependencies per theorem. To require zero
 native checks, run `python3 tests/boom_axioms.py --soc build/native-hw/soc --require-kernel`.
 This currently fails on the private tile. The proof still trusts
@@ -287,8 +288,8 @@ separately. The 100×, 10× and 10× goals remain open.
 
 Run `make bench-hw-reset` with the same environment for the deterministic
 SRAM product. The [matched cold builds](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
-took a median 11.519 s native and 38.433 s Scala. The Scala-to-native
-ratios were 3.34× wall, 2.58× CPU and 1.65× peak RSS. The paired reset
+took a median 10.334 s native and 37.206 s Scala. The Scala-to-native
+ratios were 3.60× wall, 2.65× CPU and 1.67× peak RSS. The paired reset
 proofs, axiom audit, boot replay and inference checks run separately.
 
 ### Cold builds on 64 Large BOOM v4 harts

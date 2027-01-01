@@ -115,8 +115,10 @@ theorem probe_valid (i : Inputs) (p : POutputs) (r : Request)
     valid i p r = 1 := by
   unfold valid
   rw [kill_free _ _ _ _ stall,stall,probe,active,accepted]
-  dsimp only [validStepHW,validOutHW]
-  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+  first
+  | simp [validStepHW, validOutHW]; done
+  | dsimp only [validStepHW,validOutHW]
+    bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 theorem request (i : Inputs) (p : POutputs) (ready : BitVec 1) :
     let r := read i p ready
@@ -170,8 +172,10 @@ theorem stable (m p : Write) (row : BitVec 176) (idx ridx : BitVec 6)
 theorem write_equiv (s : HState) (i : HInputs) (coh : BitVec 2) (way : BitVec 8) :
     (installHW s.state coh s.req_addr way).1 = (hOut s i).write ∧
     (installHW s.state coh s.req_addr way).2.1 = s.req_addr.extractLsb' 6 6 := by
-  dsimp only [installHW,hOut, hOutHW]
-  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+  first
+  | simp [installHW, hOut, hOutHW]; done
+  | dsimp only [installHW,hOut, hOutHW]
+    bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 end NativeSystem.Tag
 -- module Tag

@@ -60,8 +60,10 @@ theorem read_index (i : Inputs) (r : BitVec 1) (x : Line) (j : Index) (v : BitVe
     let p := cacheHW i.reset i.valid i.addr i.mask i.memReady i.memError i.data i.fill
       i.returning i.deviceData i.deviceError i.bootData r x j v
     p.2.2.2.2.2.2.2.2.2 = index i.addr := by
-  unfold cacheHW index
-  bv_decide
+  first
+  | rfl
+  | unfold cacheHW index
+    bv_decide
 
 def atRow (s : State) (i : Inputs) (j : Index) : Outputs :=
   evaluate i (s.present (index i.addr)) (s.line (index i.addr)) j (s.present j)

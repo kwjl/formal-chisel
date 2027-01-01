@@ -267,6 +267,38 @@ theorem stride (w : Nat) (x : BitVec w) (k i : Nat) :
   | zero => simp [times]
   | succ k ih => rw [times, ← ih, BitVec.ofNat_add, BitVec.mul_add, BitVec.mul_one]
 
+theorem signedLt (w : Nat) (x y : BitVec w) :
+    x.slt y = ((x.getLsbD (w-1) ^^ y.getLsbD (w-1)) ^^ x.ult y) := by
+  rw [BitVec.slt_eq_ult, BitVec.msb_eq_getLsbD_last, BitVec.msb_eq_getLsbD_last]
+
+-- A packed table indexed at a fixed stride only needs a mux for each
+-- address bit. Require that the product fits the widened shift distance.
+def indexed (w m : Nat) (x : BitVec w) (s : BitVec m) (k d i : Nat) : Bool :=
+  x.getLsbD ((s.toNat % 2^d) * k + i)
+
+theorem indexStart (w m n : Nat) (x : BitVec w) (s : BitVec m) (k i : Nat)
+    (wide : m ≤ n) (fits : (2^m-1)*k < 2^n) :
+    (x >>> (s.setWidth n * BitVec.ofNat n k)).getLsbD i = indexed w m x s k m i := by
+  change (x >>> (s.setWidth n * BitVec.ofNat n k).toNat).getLsbD i = _
+  unfold indexed
+  rw [getLsbD_ushiftRight, toNat_mul, toNat_setWidth_of_le wide, toNat_ofNat,
+      Nat.mul_mod_mod, toNat_mod_cancel, Nat.mod_eq_of_lt]
+  exact Nat.lt_of_le_of_lt (Nat.mul_le_mul_right k (Nat.le_sub_one_of_lt s.isLt)) fits
+
+theorem indexZero (w m : Nat) (x : BitVec w) (s : BitVec m) (k i : Nat) :
+    indexed w m x s k 0 i = x.getLsbD i := by simp [indexed,Nat.mod_one]
+
+theorem indexStep (w m : Nat) (x : BitVec w) (s : BitVec m) (k d i : Nat) :
+    indexed w m x s k (d+1) i =
+      (bif s.getLsbD d then indexed w m x s k d (2^d*k+i) else indexed w m x s k d i) := by
+  have dist : s.toNat % 2^(d+1) =
+      s.toNat % 2^d + (bif s.getLsbD d then 2^d else 0) := by
+    rw [Nat.mod_pow_succ, ← testBit_toNat, Nat.testBit_eq_decide_div_mod_eq]
+    rcases Nat.mod_two_eq_zero_or_one (s.toNat / 2^d) with h | h <;> simp [h]
+  unfold indexed
+  rw [dist]
+  cases s.getLsbD d <;> simp [Nat.add_mul, Nat.add_assoc]
+
 meta section
 open Lean Meta Elab Tactic
 
@@ -368,7 +400,7 @@ def replay (g : Graph) (lrat : String) : MetaM Expr := do
     clauses := clauses.insert id ⟨ls, pf⟩
   throwError "missing final clause"
 
-def solve? (g : Graph) : MetaM (Option String) := do
+def solve? (g : Graph) (opts : Array String := #[]) : MetaM (Option String) := do
   let solver := (← IO.appPath).parent.get! / "cadical"
   let cert ← IO.FS.withTempFile fun input path => IO.FS.withTempFile fun _ proof => do
     let mut text := s!"p cnf {g.vars.size - 1} {g.clauses.size}\n"
@@ -377,7 +409,7 @@ def solve? (g : Graph) : MetaM (Option String) := do
       text := text ++ "0\n"
     input.putStr text
     input.flush
-    let result ← IO.Process.output {cmd := solver.toString, args := #["-q","--lrat","--no-binary",path.toString,proof.toString]}
+    let result ← IO.Process.output {cmd := solver.toString, args := opts ++ #["-q","--lrat","--no-binary",path.toString,proof.toString]}
     if result.exitCode == 10 then return none
     if result.exitCode != 20 then throwError "CaDiCaL failed with exit code {result.exitCode}"
     return some (← IO.FS.readFile proof)
@@ -468,7 +500,7 @@ def rip (w x y m : Expr) (i : Nat) := mkApp5 (mkConst ``ripple) w x y m (mkRawNa
 
 -- One equation at a time. All index computations made by the tactic must
 -- agree by definitional equality with the theorem applied in the proof.
-def reduceGate (shifts : Bool) (e : Expr) : MetaM (Option (Expr × Expr)) := do
+def reduceGate (shifts indexedReads : Bool) (e : Expr) : MetaM (Option (Expr × Expr)) := do
   let k := e.getAppFn.constName?.getD `unknown
   let a := e.getAppArgs
   let link (x p : Expr) := some (x,p)
@@ -498,6 +530,20 @@ def reduceGate (shifts : Bool) (e : Expr) : MetaM (Option (Expr × Expr)) := do
       for i in [:w] do
         val := gateAnd val (gateXor (gateXor (getBit w x i) (getBit w y i)) (bool true))
       return link val (pf ``sameWord)
+  else if k == ``indexed then
+    let w ← n a[0]!
+    let m ← n a[1]!
+    let k ← n a[4]!
+    let d ← n a[5]!
+    let i ← n a[6]!
+    let num := mkRawNatLit
+    let args := a.extract 0 5
+    if d == 0 then
+      return link (getBit w a[2]! i) (mkAppN (mkConst ``indexZero) (args.push (num i)))
+    let j := d-1
+    let stage (h : Nat) := mkAppN (mkConst ``indexed) (args ++ #[num j, num h])
+    return link (muxB (getBit m a[3]! j) (stage (2^j*k+i)) (stage i))
+      (mkAppN (mkConst ``indexStep) (args ++ #[num j, num i]))
   else if k == ``shiftStage then
     let w ← n a[0]!
     let m ← n a[1]!
@@ -548,6 +594,10 @@ def reduceGate (shifts : Bool) (e : Expr) : MetaM (Option (Expr × Expr)) := do
     let c := rip a[0]! x y b j
     return link (gateOr (gateOr (gateAnd u v) (gateAnd u c)) (gateAnd v c))
       (mkApp5 (mkConst ``rippleStep) a[0]! x y b (mkRawNatLit j))
+  else if k == ``BitVec.slt then
+    let w ← n a[0]!
+    let sign := gateXor (getBit w a[1]! (w-1)) (getBit w a[2]! (w-1))
+    return link (gateXor sign (mkAppN (mkConst ``BitVec.ult) a)) (mkAppN (mkConst ``signedLt) a)
   else if k == ``BitVec.ult || k == ``BitVec.ule then
     let w ← n a[0]!
     if k == ``BitVec.ult then
@@ -576,6 +626,17 @@ def reduceGate (shifts : Bool) (e : Expr) : MetaM (Option (Expr × Expr)) := do
       let m ← n (if signed then b[1]! else b[1]!.appArg!)
       let data := b[b.size-2]!
       let dist := b.back!
+      if indexedReads && op == ``HShiftRight.hShiftRight && dist.isAppOf ``HMul.hMul &&
+          dist.appArg!.isAppOf ``OfNat.ofNat && dist.appFn!.appArg!.isAppOf ``BitVec.setWidth then
+        let k ← n dist.appArg!
+        let addr := dist.appFn!.appArg!
+        let r ← n addr.getAppArgs[0]!
+        if k > 1 && r ≤ m && r ≤ 12 && (2^r-1)*k < 2^m then
+          let args := #[num w, num r, data, addr.appArg!, num k, num r, num i]
+          let le ← mkDecideProof (← mkAppM ``LE.le #[num r, num m])
+          let fits ← mkDecideProof (← mkAppM ``LT.lt #[num ((2^r-1)*k), num (2^m)])
+          return link (mkAppN (mkConst ``indexed) args)
+            (mkAppN (mkConst ``indexStart) #[num w,num r,num m,data,addr.appArg!,num k,num i,le,fits])
       let l := bool (op == ``HShiftLeft.hShiftLeft)
       let ar := bool signed
       return link (mkAppN (mkConst ``shiftStage) #[num w, num m, data, dist, l, ar, num m, num i])
@@ -614,7 +675,7 @@ def reduceGate (shifts : Bool) (e : Expr) : MetaM (Option (Expr × Expr)) := do
 -- Reuse the proof of each normalized wire. This is particularly important
 -- for high fanout selectors feeding many independently addressed lanes.
 abbrev N := StateT (Std.HashMap Expr (Expr × Expr)) MetaM
-partial def normalize (shifts : Bool) (e : Expr) : N (Expr × Expr) := do
+partial def normalizeWith (shifts indexedReads : Bool) (e : Expr) : N (Expr × Expr) := do
   let e := e.consumeMData
   if let some i := (← get)[e]? then return i
   let k := e.getAppFn.constName?.getD `unknown
@@ -622,8 +683,8 @@ partial def normalize (shifts : Bool) (e : Expr) : N (Expr × Expr) := do
   let mut z := e
   let mut p := yes e
   if k == ``Bool.and || k == ``Bool.or || k == ``Bool.xor then
-    let (x,l) ← normalize shifts a[0]!
-    let (y,r) ← normalize shifts a[1]!
+    let (x,l) ← normalizeWith shifts indexedReads a[0]!
+    let (y,r) ← normalizeWith shifts indexedReads a[1]!
     z := mkApp2 (mkConst k) x y
     if z != e then
       p := mkApp7 (mkConst ``binary) (mkConst k) a[0]! a[1]! x y l r
@@ -631,9 +692,9 @@ partial def normalize (shifts : Bool) (e : Expr) : N (Expr × Expr) := do
       p := combine e z v p h
       z := v
   else if k == ``cond then
-    let (x,l) ← normalize shifts a[1]!
-    let (y,r) ← normalize shifts a[2]!
-    let (v,b) ← normalize shifts a[3]!
+    let (x,l) ← normalizeWith shifts indexedReads a[1]!
+    let (y,r) ← normalizeWith shifts indexedReads a[2]!
+    let (v,b) ← normalizeWith shifts indexedReads a[3]!
     z := muxB x y v
     p := mkAppN (mkConst ``branch) #[a[1]!,a[2]!,a[3]!,x,y,v,l,r,b]
     if x == bool false || x == bool true then
@@ -644,12 +705,14 @@ partial def normalize (shifts : Bool) (e : Expr) : N (Expr × Expr) := do
     else if y == bool true && v == bool false then
       p := combine e z x p (mkApp (mkConst ``condBit) x)
       z := x
-  else if let some (v,h) ← reduceGate shifts e then
-    let (y,q) ← normalize shifts v
+  else if let some (v,h) ← reduceGate shifts indexedReads e then
+    let (y,q) ← normalizeWith shifts indexedReads v
     z := y
     p := combine e v y h q
   modify (·.insert e (z,p))
   return (z,p)
+
+def normalize (shifts : Bool) (e : Expr) := normalizeWith shifts false e
 
 -- Solve independent lanes once, even when the actual BOOM pin names
 -- differ. A cut treats common subexpressions as arbitrary Boolean inputs.
@@ -689,13 +752,13 @@ partial def pattern (e : Expr) (shared : ExprSet) (depth : Nat) : StateM Pattern
 
 abbrev Lanes := StateT (Std.HashMap Expr (Option Expr)) MetaM
 
-def lane (goal : Expr) (s : Pattern) : Lanes (Option Expr) := do
+def lane (goal : Expr) (s : Pattern) (opts : Array String := #[]) : Lanes (Option Expr) := do
   if let some p := (← get)[goal]? then return p
   let (v,g) ← (visit goal).run {}
   let id ← mkFreshFVarId
   let h := mkFVar id
   let g := { g with clauses := g.clauses.push ⟨#[-v], h⟩ }
-  let some cert ← solve? g | do
+  let some cert ← solve? g opts | do
     modify (·.insert goal none)
     return none
   let proof ← replay g cert

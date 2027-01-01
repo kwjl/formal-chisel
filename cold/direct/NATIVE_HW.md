@@ -78,6 +78,25 @@ Large BOOM configurations. It contains generator programs and sources
 for the platform primitives. Each invocation creates fresh event streams.
 No FIRRTL importer or FIRRTL lowering pipeline runs on this path.
 
+The [native synthesis pipeline](main.cpp) releases the mapped event
+stream after the builder has copied its strings. It lowers registers
+and memories, runs a simple canonicalizer and common subexpression
+elimination once after sequential lowering, cleans up SV and checks
+inner references. The input graph has already undergone common
+subexpression elimination. The pass manager still verifies the IR.
+This sequence relies on both native builders emitting ordinary clock
+edges and no debug, test, contract or simulation operations. Review
+these preconditions when extending the builders. Simulation and
+FIRRTL use the standard HW-to-SV sequence.
+
+In four alternating before/after pairs, exporting the same tile events
+took a median 1.521 s before and 1.300 s after the change. CPU time
+went from 3.785 to 3.210 seconds and peak RSS from 420.46 to 376.88 MiB.
+All 253 exported files matched byte for byte. This isolates export from
+generator compilation, elaboration, platform assembly and Lean. See
+[the cold builds](../chipyard/GENERATORS.md#deterministic-reset-cold-builds)
+for the complete product measurement.
+
 ```sh
 make hybrid-tools
 fc=target/release/fc
@@ -897,10 +916,40 @@ kernel proof with native evaluation.
   subexpressions, and proves one universally quantified Boolean lemma per
   distinct pattern. It applies that lemma to each lane's actual operands.
   If treating the common signals independently loses a needed relation,
-  the tactic opens additional gates. Hard cones can still require several
-  GiB or exceed the proof budget. Run `python3 tests/test_gate_proof.py`
-  to check reconstruction, the kernel-only audit and deliberately false
-  arithmetic, lane-order and shift claims.
+  the tactic opens additional gates.
+* [GateSweep](../../formal/GateSweep.lean) first numbers the Boolean
+  wires without constructing SAT proof terms. A [C++ search](gatecuts.cpp)
+  uses 512 simulated assignments to suggest equal wires. It tries
+  replacing internal gates with independent inputs to shrink each
+  candidate proof. A bounded three-valued search filters collisions.
+  Its output contains only wire indices. A collision or a faulty search
+  cannot certify an equality. Lean must prove each proposed replacement
+  under **all** assignments to its input wires and combine those proofs
+  by congruence.
+* For at most 15 independent inputs, Lean represents each Boolean
+  truth table as a natural number. A symbolic row selects the actual
+  input values. Theorems for each operator relate this row to the
+  original Boolean expression. The kernel checks packed arithmetic
+  by definitional equality. The tactic shares identical abstract proof
+  patterns across wires. Wider cuts use LRAT. The residual goal can
+  be split into lanes or proved jointly when many outputs share logic.
+* Packed reads use a mux per address bit when the widened shift
+  distance can represent the maximum offset. A proof of this bound
+  prevents accidental removal of modular wraparound. For differently
+  sized multipliers, [GateMul](../../formal/GateMul.lean) first proves
+  agreement on the low operand bits. The product congruence then
+  applies only to the corresponding low result bits.
+
+Build the helper with `make direct-tools` and run
+`python3 tests/test_gate_proof.py`. The tests check transitive dependencies
+and include incorrect cuts, malformed graphs, a wrapped offset and
+mismatched multiplier operands. The search and the size of the final
+kernel term still limit coverage. Individual banks can take several
+minutes and multiple GiB of memory. Reduce `FC_LEAN_JOBS` if running
+the full paired qualification on a memory-constrained machine. One
+`Deep25` trial reached a 12.3 GiB macOS process footprint while Lean
+serialized the proof. This diagnostic is separate from the aggregate
+peak RSS of the timed product builds.
 
 **Transitive axiom audit.** With `FC_BOOM_AXIOMS=1`, the bank compiler
 [records dependency edges](../chipyard/boom_axiom_graph.py) before
@@ -914,9 +963,13 @@ A new native dependency of an existing root fails even when a different
 root lost a dependency. Removing an audited root also fails.
 It rejects missing and duplicate declarations, stale bindings, all
 `native_decide` axioms and any unrecognized native certificate. It also
-rejects any native dependency of the nine kernel-only roots covering
-tile outputs, SRAM bytes, controller reset, translation and wiring. Run the stricter
-check below to require the same property of every root. It currently
+rejects any native dependency of the nine roots covering tile outputs,
+SRAM bytes, controller reset, translation and wiring. The audit now
+checks each of the 66 gate-replayed bank equalities separately under
+the same restriction. This keeps those checks active even if the
+composition stops using a bank. The baseline rejects removal of any
+of these roots. Run the stricter check below to extend this restriction
+to the full trace and both tile imports. It currently
 exits unsuccessfully on the private tile. A separate output filename
 protects the normal report.
 
@@ -936,38 +989,47 @@ dependency sets for each root. The standard axioms are `propext`,
 | `CIRCTSSA.compile` | 2 | 0 | 0 |
 | `BoomFabric.links` | 15 | 0 | 0 |
 | `BoomSoC.Wiring.checked` | 17 | 0 | 0 |
-| `BoomFullTrace.independentSRAM` | 379 | 73 | 0 |
-| `BoomFullTrace.qualifiedSRAM` | 379 | 73 | 0 |
-| `BoomSoC.independent64` | 393 | 73 | 0 |
-| `BoomSoC.qualified64` | 395 | 73 | 0 |
-| `BoomSoC.sourceIndependent64` | 395 | 73 | 0 |
+| `BoomFullTrace.independentSRAM` | 381 | 36 | 0 |
+| `BoomFullTrace.qualifiedSRAM` | 381 | 36 | 0 |
+| `BoomSoC.independent64` | 395 | 36 | 0 |
+| `BoomSoC.qualified64` | 397 | 36 | 0 |
+| `BoomSoC.sourceIndependent64` | 397 | 36 | 0 |
 
 The reported run regenerated both tile exports and used an incremental
 Lean build. It reused bank objects after comparing exact generated Lean
 sources and validating their object and dependency hashes, including
-objects checked individually while developing the gate tactic. It
-rechecked affected reset and wiring consumers, the full trace and the
-SoC composition. The Make target above rebuilds all banks.
+36 bank objects checked individually while developing the gate tactics.
+It rebuilt the multiplier bank, the reset checks for all 37 affected
+banks, wiring, the full trace and the SoC composition. The Make target
+above rebuilds all 180 banks. The incremental run does not measure cold
+qualification time.
 
-The qualified SoC traversal reached 4,775 local and 12,399 SDK
-declarations. Comparing complete axiom names with commit `113566e`
-shows 60 removals and zero additions. No native evaluations remain in
-the two output theorems. The full trace also requires the private
-state transitions below.
+The qualified SoC traversal reached 10,577 local and 12,390 SDK
+declarations. Comparing complete axiom names with commit `fdeb90c`
+shows 37 removals and zero additions. The output, first-level read and
+cache banks are now free of native evaluation. The full trace also
+depends on the private state transitions below.
 
 | Proof group | Previous native checks | Removed | Remaining |
 | --- | ---: | ---: | ---: |
-| Outputs | 7 | 7 | 0 |
-| First-level reads | 12 | 9 | 3 |
-| Frontier | 22 | 2 | 20 |
-| Deep reads | 30 | 9 | 21 |
-| Core | 27 | 8 | 19 |
-| Cache | 14 | 11 | 3 |
-| Fetch | 12 | 7 | 5 |
-| Predictor | 9 | 7 | 2 |
-| Total | 133 | 60 | 73 |
+| First-level reads | 3 | 3 | 0 |
+| Frontier | 20 | 12 | 8 |
+| Deep reads | 21 | 10 | 11 |
+| Core | 19 | 7 | 12 |
+| Cache | 3 | 3 | 0 |
+| Fetch | 5 | 1 | 4 |
+| Predictor | 2 | 1 | 1 |
+| Total | 73 | 37 | 36 |
 
-**Remaining trust.** Both tile imports reach the same 73 native BV
+Two of the open cases illustrate different limits. Replaying the
+`Core10` comparison together reduced work relative to separate lanes,
+but the kernel still stopped with a deep recursion error. An attempt
+to split out padding in `Bpd0` did not finish within a 500-second
+trial. These failed experiments do not establish an RTL mismatch.
+Both banks retain their original certificate checks. For the exact
+outstanding names, inspect `local_axioms` in the audit report.
+
+**Remaining trust.** Both tile imports reach the same 36 native BV
 certificate checks. Count each once across all 64 harts. The audit
 covers the named trace theorems and their dependencies. The timed
 product checks and standalone simulation tests are separate.

@@ -69,6 +69,9 @@ run_cmd do
     def test_unsupported_native_evaluation(self):
         with self.assertRaisesRegex(ValueError, "requires 1 native evaluation axiom"):
             audit(self.reader, self.objects, ["clean"], require_kernel=True)
+        with patch("boom_axioms.BANK_ROOTS", ["clean"]):
+            with self.assertRaisesRegex(ValueError, "requires 1 native evaluation axiom"):
+                audit(self.reader, self.objects, ["clean"])
         with self.assertRaisesRegex(ValueError, "unreviewed native"):
             reviewed(
                 "BoomFabric",

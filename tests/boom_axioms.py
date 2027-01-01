@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
 from boom_axiom_graph import SDK, SOURCE, Reader, binding, captured, command, digest
+from boom_gate import kernel_roots
 
 TILE_ROOTS = [
     "BoomFullTrace." + n for n in ("hwImport", "firrtlImport", "independentSRAM", "qualifiedSRAM")
@@ -19,6 +20,7 @@ TILE_ROOTS = [
 # This interface covers both current outputs and every successor bank, even
 # if the full trace proof stops referencing one of its component lemmas.
 OUTPUT_ROOTS = ["BoomOutputs.observe_equal", "BoomOutputs.after_one_edge"]
+BANK_ROOTS = kernel_roots()
 # These must remain independent of any native evaluator, including BV reflection.
 KERNEL_ROOTS = [
     "BoomSRAM.hwBytes",
@@ -82,7 +84,7 @@ def audit(reader, objects, roots, *, require_kernel=False):
             local[display(name)] = reviewed(module, name, refs)
         if len(local) != len(result["local_axioms"]):
             raise ValueError("ambiguous local axiom name")
-        if local and (require_kernel or result["theorem"] in OUTPUT_ROOTS + KERNEL_ROOTS):
+        if local and (require_kernel or result["theorem"] in OUTPUT_ROOTS + KERNEL_ROOTS + BANK_ROOTS):
             raise ValueError(f"{result['theorem']} requires {len(local)} native evaluation axioms")
         used.update(local)
         result["native_checks"] = dict(Counter(local.values()))
@@ -154,7 +156,7 @@ def main():
         help="reject all native evaluation axioms including BV certificate checks",
     )
     args = parser.parse_args()
-    roots = TILE_ROOTS + OUTPUT_ROOTS
+    roots = TILE_ROOTS + OUTPUT_ROOTS + BANK_ROOTS
     objects = sorted(args.tile.glob("*.olean"))
     if args.soc:
         roots.extend([*KERNEL_ROOTS, "BoomSoC.independent64", "BoomSoC.qualified64", "BoomSoC.sourceIndependent64"])

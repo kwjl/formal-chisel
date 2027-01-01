@@ -69,8 +69,10 @@ def delivered (s : Slot) (old : BitVec 128) :=
 
 private theorem read_mask (s : Slot) (c : BitVec 128 × BitVec 16) (rd : s.write_op_q = 0) :
     (outgoing s c).2.2.1 = 0 := by
-  unfold outgoing sectorHW
-  bv_decide
+  first
+  | simp [outgoing, sectorHW, rd]; done
+  | unfold outgoing sectorHW
+    bv_decide
 
 -- A hit returns on the next edge. On a miss no other ID (including
 -- bypass traffic) can supply the same manager tag before retirement.
@@ -239,8 +241,10 @@ private theorem last_write (x : Cache.Trace) (a t : Nat) (lt : a < t)
 private theorem send_full (s : Slot) (v : BitVec 128) (wr : s.write_op_q = 1) :
     let w := outgoing s (v,0xffff)
     w.2.1 = v ∧ w.2.2.1 = 0xffff ∧ w.2.2.2.1 = sectorAddress s := by
-  unfold outgoing sectorAddress sectorHW
-  bv_decide
+  first
+  | simp [outgoing, sectorAddress, sectorHW, wr]; done
+  | unfold outgoing sectorAddress sectorHW
+    bv_decide
 
 -- Each accepted dirty C beat, even a continuation, eventually overwrites
 -- all sixteen bytes of the corresponding sector in the serialized image.

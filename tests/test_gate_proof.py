@@ -1,5 +1,6 @@
 """Check the kernel terms, the rejection path, and the scope of BOOM gate replay."""
 import os
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,7 +18,7 @@ class GateTest(unittest.TestCase):
         ):
             root = Path(tmp)
             boom_gate.compile_prover(root, build.lean)
-            build.lean(root, "Gates.lean", """import GateProof
+            build.lean(root, "Gates.lean", """import GateMul
 meta import Lean.Elab.Tactic.Basic
 open BitVec
 set_option maxRecDepth 10000
@@ -39,6 +40,25 @@ theorem high (x : BitVec 8) (s : BitVec 8) :
     x <<< s = (bif s.extractLsb' 3 5 == 0#5 then x <<< s.extractLsb' 0 3 else 0#8) := by
   gate_shift
 
+theorem swept (x y : BitVec 8) (c : Bool) :
+    (bif c then x else y) = ((replicate 8 (ofBool c) &&& x) |||
+      (replicate 8 (ofBool (c ^^ true)) &&& y)) := by gate_sweep
+theorem signedCompare (x y : BitVec 5) :
+    ofBool (x.slt y) = ofBool ((x.msb ^^ y.msb) ^^ x.ult y) := by
+  simp only [msb_eq_getLsbD_last]
+  gate_sweep
+
+theorem lowProduct (x y : BitVec 4) :
+    ((x.setWidth 8) * (y.setWidth 8)).setWidth 4 = x * y := by gate_mul
+theorem joined (x y : BitVec 6) : (x + y) - x = y := by gate_joint
+
+theorem tableRead (x : BitVec 12) (s : BitVec 2) :
+    (x >>> ((s.setWidth 4) * 3)).extractLsb' 0 3 =
+      (bif s.getLsbD 1 then
+        (bif s.getLsbD 0 then x.extractLsb' 9 3 else x.extractLsb' 6 3)
+       else (bif s.getLsbD 0 then x.extractLsb' 3 3 else x.extractLsb' 0 3)) := by
+  gate_index
+
 -- Each broken miter must fail inside the tactic. The final proofs use
 -- hypotheses here only to allow the negative tests to compile.
 example (x : BitVec 4) (h : x + 1#4 = x) : x + 1#4 = x := by
@@ -51,6 +71,27 @@ example (x : BitVec 6) (s : BitVec 8) (h : x <<< s = x <<< s.extractLsb' 0 3) :
     x <<< s = x <<< s.extractLsb' 0 3 := by
   fail_if_success gate_shift
   exact h
+example (x y : BitVec 4) (h : x + y = x) : x + y = x := by
+  fail_if_success gate_sweep
+  exact h
+example (x y z : BitVec 4) (h : x * y = x * z) : x * y = x * z := by
+  fail_if_success gate_mul
+  exact h
+-- The narrow multiplication wraps, so using the wider index is invalid.
+example (x : BitVec 12) (s : BitVec 2)
+    (h : x >>> ((s.setWidth 3) * 3) = x >>> ((s.setWidth 4) * 3)) :
+    x >>> ((s.setWidth 3) * 3) = x >>> ((s.setWidth 4) * 3) := by
+  fail_if_success gate_index
+  exact h
+-- Force an incorrect cut, even when the search program would skip it.
+example : True := by
+  run_tac
+    let rejected ← try
+      let _ ← (GateProof.localProof (GateProof.bool false) (GateProof.bool true) {}).run {}
+      pure false
+    catch _ => pure true
+    unless rejected do throwError "accepted an incorrect gate cut"
+  trivial
 -- A claimed empty clause with no propagation justifying it cannot
 -- discharge a goal, even if supplied as a successful solver result.
 example : True := by
@@ -63,9 +104,42 @@ example : True := by
   trivial
 end Gates
 """, module=True)
-            roots = ["Gates." + name for name in ("carry", "compare", "packed", "stride", "signed", "high")]
+            roots = ["Gates." + name for name in ("carry", "compare", "packed", "stride", "signed", "high",
+                                                   "swept", "signedCompare", "lowProduct", "joined", "tableRead")]
             report = audit(Reader(root), sorted(root.glob("*.olean")), roots, require_kernel=True)
             self.assertTrue(report["native_free"])
+
+    def test_cut_graph(self):
+        planner = build.ROOT / ".tools/cold/gatecuts"
+        good = b"Bool.false\nBool.xor 2 2\nb\n"
+        result = subprocess.run([planner], input=good, capture_output=True, check=True)
+        self.assertEqual(result.stdout.split()[:2], [b"1", b"0"])
+        for bad in (b"", b"b\nb", b"Bool.false\nm 1 1", b"Bool.false\nBool.and 2 3\nb",
+                    b"Bool.false\nBool.or 1 1", b"Bool.false\nBool.xor -1 1"):
+            with self.subTest(bad=bad):
+                self.assertNotEqual(subprocess.run([planner], input=bad, capture_output=True).returncode, 0)
+
+    def test_proof_selection(self):
+        # A proof substitution must preserve the definitions, hypotheses,
+        # equality and all input names even for the largest banks.
+        groups = {
+            "gate_check": boom_gate._WHOLE, "gate_lanes": boom_gate._LANES,
+            "gate_shift": boom_gate._SHIFTS, "gate_sweep": boom_gate._SWEEP,
+            "gate_index": boom_gate._INDEXED, "gate_joint": boom_gate._JOINT,
+            "gate_mul": {"Core28"},
+        }
+        before = "import Std\ntheorem t (x y : BitVec 2) (e : x = y) : x = y := by\n"
+        code = before + "  all_goals bv_decide\n"
+        banks = [("BoomReadBank" + k, ["x"], ["y"], code)
+                 for names in groups.values() for k in sorted(names)]
+        self.assertEqual(len(banks), len({b[0] for b in banks}))
+        untouched = ("Other", [], [], code)
+        result = boom_gate.apply([*banks, untouched])
+        self.assertEqual(result[-1], untouched)
+        for (name, fields, pins, body), expected in zip(result, banks):
+            self.assertEqual((name, fields, pins), expected[:3])
+            tactic = next(cmd for cmd, names in groups.items() if name.removeprefix("BoomReadBank") in names)
+            self.assertEqual(body.split("\n", 1)[1], before + "  all_goals " + tactic + "\n")
 
     def test_scope(self):
         self.assertTrue(boom_gate.enabled({"commands": {}}, boom_gate.LOGICAL))

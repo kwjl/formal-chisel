@@ -3,6 +3,7 @@
 import re
 
 import boom_deep
+import boom_gate
 import boom_wide
 from boom_equiv import _VAR
 from boom_frontier import _definitions_and_goal
@@ -179,6 +180,8 @@ def _prepare(native, ref, mapping, names, digests):
     def certify(fields, code):
         if len(fields) == 1 and fields[0] in mapping["commands"]:
             return _kernel_writes(code)
+        if group_by(fields[0]) == "tage" and boom_gate.enabled(mapping, digests):
+            return _swept_update(code)
         if group_by(fields[0]) in ("bim", "btb", "ubtb"):
             return _kernel_predictor(code)
         return code
@@ -229,6 +232,10 @@ def _kernel_predictor(code):
   all_goals try simp (config := {maxSteps := 800000}) (disch := decide) only [
     BoomNormalize.bitPick, BoomNormalize.read2, BitVec.getLsbD_extractLsb', BitVec.getLsbD_append,
     if_pos, if_neg, decide_eq_true, Bool.true_and]"""
+    return "import BoomNormalize\nimport BoomCacheNormalize\n" + _predictor_proof(code, strategy)
+
+
+def _predictor_proof(code, strategy):
     # rowsEqual occurs before the final theorem. Keep both statements
     # and the original pair of circuits byte-for-byte.
     before, goal = _definitions_and_goal(code)
@@ -236,4 +243,21 @@ def _kernel_predictor(code):
     result, count = re.subn(tactic, strategy, code, flags=re.M)
     if count != 1 or _definitions_and_goal(result) != (re.sub(tactic, strategy, before, flags=re.M), goal):
         raise ValueError("unexpected predictor proof")
-    return "import BoomNormalize\nimport BoomCacheNormalize\n" + result
+    return result
+
+
+def _swept_update(code):
+    """Normalize branch masks and PC alignment before replaying the gate proof."""
+    if "bv_decide" not in code:
+        return code
+    strategy = (
+        "  all_goals try simp only [BoomNormalize.splitTag, BoomNormalize.flipped, "
+        "BoomNormalize.align40, BoomNormalize.cmp, BoomNormalize.oneEq, BoomNormalize.mask, "
+        "BoomNormalize.split4, BoomNormalize.prefixMask]\n"
+        "  all_goals try unfold BoomNormalize.prefix8\n"
+        "  all_goals try dsimp only\n"
+        "  all_goals gate_sweep"
+    )
+    result = _predictor_proof(code, strategy)
+    result = result.replace("maxHeartbeats 32000000", "maxHeartbeats 100000000")
+    return "import BoomNormalize\nimport GateSweep\n" + result

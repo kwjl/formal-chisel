@@ -1,5 +1,7 @@
 #include "boom_hw.h"
 #include "pipeline.h"
+#include "circt/Conversion/SeqToSV.h"
+#include "circt/Dialect/SV/SVPasses.h"
 #include "circt/Firtool/Firtool.h"
 #include "circt/Dialect/HW/HWDialect.h"
 #include "circt/Dialect/Seq/SeqDialect.h"
@@ -20,6 +22,31 @@
 
 using namespace circt;
 using namespace circt::firtool;
+
+// Native synthesis only. Both FCB1 builders emit HW, Comb and Seq with
+// ordinary clock edges. There are no clock gates, contracts, symbolic
+// values, tests, sim or verif operations to lower. Match the pinned
+// firtool release settings for registers, memories and SV cleanup.
+static void populateNativeSV(mlir::PassManager &pm, const FirtoolOptions &opts) {
+  LowerSeqToSVOptions regs;
+  regs.disableRegRandomization = true;
+  regs.disableMemRandomization = true;
+  regs.emitSeparateAlwaysBlocks = opts.shouldEmitSeparateAlwaysBlocks();
+  pm.addPass(createLowerSeqToSVPass(regs));
+  seq::HWMemSimImplOptions memories;
+  memories.disableRegRandomization = true;
+  memories.disableMemRandomization = true;
+  pm.addPass(seq::createHWMemSimImpl(memories));
+  auto &post = pm.nest<hw::HWModuleOp>();
+  // CSE has already run on the input graph. Combine duplicates from
+  // sequential lowering and canonicalization in one subsequent walk.
+  post.addPass(createSimpleCanonicalizerPass());
+  post.addPass(mlir::createCSEPass());
+  sv::HWCleanupOptions cleanup;
+  cleanup.mergeAlwaysBlocks = !opts.shouldEmitSeparateAlwaysBlocks();
+  post.addPass(sv::createHWCleanup(cleanup));
+  pm.addPass(hw::createVerifyInnerRefNamespace());
+}
 
 int main(int argc, char **argv) {
   if (argc < 3) direct::fail("usage: direct events profile [--timing] [--separate-always]");
@@ -48,9 +75,14 @@ int main(int argc, char **argv) {
   llvm::DefaultThreadPool pool(strategy);
   mlir::MLIRContext ctx(mlir::MLIRContext::Threading::DISABLED);
   ctx.setThreadPool(pool);
-  ctx.loadDialect<emit::EmitDialect, hw::HWDialect, comb::CombDialect,
-      seq::SeqDialect, om::OMDialect, sv::SVDialect, verif::VerifDialect,
-      ltl::LTLDialect, debug::DebugDialect, sim::SimDialect>();
+  if (attemptHW && !sim && profile != "auto")
+    ctx.loadDialect<emit::EmitDialect, hw::HWDialect, comb::CombDialect,
+                    seq::SeqDialect, sv::SVDialect>();
+  else
+    ctx.loadDialect<emit::EmitDialect, hw::HWDialect, comb::CombDialect,
+                    seq::SeqDialect, om::OMDialect, sv::SVDialect,
+                    verif::VerifDialect, ltl::LTLDialect, debug::DebugDialect,
+                    sim::SimDialect>();
 
   using Clock = std::chrono::steady_clock;
   auto start = Clock::now();
@@ -83,10 +115,19 @@ int main(int argc, char **argv) {
     ctx.loadDialect<chirrtl::CHIRRTLDialect, firrtl::FIRRTLDialect>();
     mod = direct::construct(ctx, (*buf)->getBuffer(), top, profile == "fast", shared);
   }
+  if (profile == "hw") {
+    // The FCB1 readers and their StringRefs are gone. Native MLIR owns
+    // its interned attributes, and the report owns any inline Verilog.
+    // Release the mapped event stream before Seq lowering and SV export.
+    top = {};
+    buf.get().reset();
+  }
   auto built = Clock::now();
+  // Native builders use UnknownLoc throughout and create no debug IR.
+  const bool nativeSynthesis = profile == "hw" && !sim;
   FirtoolOptions opts;
   opts.setOutputFilename(".").setBuildMode(FirtoolOptions::BuildModeRelease)
-      .setStripDebugInfo(true).setStripFirDebugInfo(false);
+      .setStripDebugInfo(!nativeSynthesis).setStripFirDebugInfo(false);
   if (separateAlways)
     opts.setEmitSeparateAlwaysBlocks(true);
   LoweringOptions lowering;
@@ -113,8 +154,11 @@ int main(int argc, char **argv) {
       failed(populateCHIRRTLToLowFIRRTL(pm, opts)) ||
       failed(populateLowFIRRTLToHW(pm, opts, top)))
     direct::fail("invalid FIRRTL pipeline");
-  if (failed(populateHWToSV(pm, opts)) ||
-      failed(populateExportSplitVerilog(pm, opts, ".")) ||
+  if (nativeSynthesis)
+    populateNativeSV(pm, opts);
+  else if (failed(populateHWToSV(pm, opts)))
+    direct::fail("invalid HW pipeline");
+  if (failed(populateExportSplitVerilog(pm, opts, ".")) ||
       failed(pm.run(mod)))
     direct::fail("lowering failed");
   if (graph && profile == "hw") graphReport.publish();

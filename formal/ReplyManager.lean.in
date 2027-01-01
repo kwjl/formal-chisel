@@ -17,8 +17,10 @@ def saveSource (old a c : BitVec 4) (p : Pins) := (tag old a c p).2
 -- the slot is being allocated. Reset disables sampling rather than clearing it.
 private theorem tag_output (old a c : BitVec 4) (p : Pins) :
     (tag old a c p).1 = old ∧ (p.reset = 1 → saveSource old a c p = old) := by
-  unfold saveSource tag managerHW
-  slot_decide
+  first
+  | simp_all [saveSource, tag, managerHW]; done
+  | unfold saveSource tag managerHW
+    slot_decide
 
 private def silent (s : Slot) :=
   s.eviction_q = 1 ∧ s.voluntary_q = 0 ∧ s.state_q ≠ 2 ∧ s.state_q ≠ 5 ∧ s.state_q ≠ 6
@@ -35,8 +37,10 @@ private theorem installs (r : Router) (p : Pins) (fresh : Fresh p) (a : p.is_c =
     (op : p.op = 6) (sz : p.sz = 6) (addr : p.addr.getLsbD 31 = true)
     (atomic : p.atomic = 0) (corrupt : p.corrupt = 0) : Directory.installs (allocation r p) := by
   unfold Fresh at fresh
-  dsimp only [Directory.installs, allocation, Ports.installHW]
-  slot_decide
+  first
+  | simp_all [Directory.installs, allocation, Ports.installHW]; done
+  | dsimp only [Directory.installs, allocation, Ports.installHW]
+    slot_decide
 
 def sendD (v : BitVec 4) (j : Id) (s : Slot) :=
   selectedDHW v (j.setWidth 4) s.response_q s.size_q s.acquire_q

@@ -937,14 +937,14 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
             # linker. Even a single worker can finish the whole proof graph.
             limit = max(1, workers - 1) if cache_job is not None else workers
             if overlap and not linked.done():
-                # Four proof workers fit alongside the 1.2 GB whole-system
-                # import. Before the reset tile is available the smaller
-                # lowering job leaves room for a seventh independent proof.
-                # Extraction then needs that slot for the platform checker.
+                # Reset modules skip executable IR. Fit eight of these
+                # workers alongside lowering, then reserve a slot for the
+                # platform checker during extraction. Retain the four-job
+                # limit alongside the 1.2 GB whole-system import.
                 if platform is not None and logical:
-                    limit = min(limit, 7)
+                    limit = min(limit, 8)
                 elif platform is not None or cache_job is not None:
-                    limit = min(limit, 6)
+                    limit = min(limit, 7 if logical else 6)
                 else:
                     limit = min(limit, 4)
             for name in sorted(todo, key=lambda k: (priority.get(k, len(order)), k)):

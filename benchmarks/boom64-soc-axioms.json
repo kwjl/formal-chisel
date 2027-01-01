@@ -1,18 +1,9 @@
 {
   "auditor_sha256": "6588c79ba7ec13755926534b99185281cda0bfda5060b901d55e2828854fd8b9",
-  "bindings_sha256": "4377d7d58f52a81572cd5f51f6109c828d4897f4b6ea29bb78958fccc5f0d2ea",
+  "bindings_sha256": "05ee59f5de8beea22e3637ffb336d6b9a91a72959ac1c27e05552357b4a0dd69",
   "lean": "Lean (version 4.29.0, arm64-apple-darwin24.6.0, commit 98dc76e3c0a9b856c9b98726b713fb04fab16740, Release)",
   "local_axioms": [
-    "_private.BoomReadBank1.0.BoomReadBank1.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBank2.0.BoomReadBank2.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBank3.0.BoomReadBank3.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankBpd0.0.BoomReadBankBpd0.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankBpd10.0.BoomReadBankBpd10.rowsEqual._native.bv_decide.ax_1",
-    "_private.BoomReadBankCache0.0.BoomReadBankCache0.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankCache13.0.BoomReadBankCache13.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankCache23.0.BoomReadBankCache23.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankCore0.0.BoomReadBankCore0.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankCore1.0.BoomReadBankCore1.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankCore10.0.BoomReadBankCore10.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankCore11.0.BoomReadBankCore11.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankCore12.0.BoomReadBankCore12.equal._native.bv_decide.ax_1",
@@ -20,39 +11,23 @@
     "_private.BoomReadBankCore16.0.BoomReadBankCore16.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankCore17.0.BoomReadBankCore17.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankCore18.0.BoomReadBankCore18.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankCore2.0.BoomReadBankCore2.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankCore21.0.BoomReadBankCore21.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankCore22.0.BoomReadBankCore22.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankCore25.0.BoomReadBankCore25.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankCore26.0.BoomReadBankCore26.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankCore28.0.BoomReadBankCore28.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankCore29.0.BoomReadBankCore29.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankCore3.0.BoomReadBankCore3.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankCore4.0.BoomReadBankCore4.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankCore7.0.BoomReadBankCore7.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankDeep0.0.BoomReadBankDeep0.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankDeep11.0.BoomReadBankDeep11.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankDeep12.0.BoomReadBankDeep12.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankDeep13.0.BoomReadBankDeep13.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankDeep15.0.BoomReadBankDeep15.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankDeep16.0.BoomReadBankDeep16.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankDeep17.0.BoomReadBankDeep17.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankDeep18.0.BoomReadBankDeep18.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankDeep19.0.BoomReadBankDeep19.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankDeep2.0.BoomReadBankDeep2.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankDeep20.0.BoomReadBankDeep20.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankDeep21.0.BoomReadBankDeep21.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankDeep22.0.BoomReadBankDeep22.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankDeep23.0.BoomReadBankDeep23.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankDeep24.0.BoomReadBankDeep24.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankDeep25.0.BoomReadBankDeep25.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankDeep3.0.BoomReadBankDeep3.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankDeep4.0.BoomReadBankDeep4.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankDeep5.0.BoomReadBankDeep5.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankDeep6.0.BoomReadBankDeep6.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankDeep7.0.BoomReadBankDeep7.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankFetch0.0.BoomReadBankFetch0.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFetch1.0.BoomReadBankFetch1.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankFetch2.0.BoomReadBankFetch2.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankFetch3.0.BoomReadBankFetch3.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankFetch8.0.BoomReadBankFetch8.rowsEqual._native.bv_decide.ax_1",
@@ -62,26 +37,14 @@
     "_private.BoomReadBankFront11.0.BoomReadBankFront11.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankFront12.0.BoomReadBankFront12.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankFront13.0.BoomReadBankFront13.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront14.0.BoomReadBankFront14.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront15.0.BoomReadBankFront15.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront16.0.BoomReadBankFront16.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront17.0.BoomReadBankFront17.equal._native.bv_decide.ax_1",
     "_private.BoomReadBankFront18.0.BoomReadBankFront18.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront19.0.BoomReadBankFront19.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront2.0.BoomReadBankFront2.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront20.0.BoomReadBankFront20.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront21.0.BoomReadBankFront21.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront3.0.BoomReadBankFront3.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront4.0.BoomReadBankFront4.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront5.0.BoomReadBankFront5.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront8.0.BoomReadBankFront8.equal._native.bv_decide.ax_1",
-    "_private.BoomReadBankFront9.0.BoomReadBankFront9.equal._native.bv_decide.ax_1"
+    "_private.BoomReadBankFront5.0.BoomReadBankFront5.equal._native.bv_decide.ax_1"
   ],
   "native_free": false,
-  "objects": 395,
+  "objects": 397,
   "theorems": [
     {
-      "declarations": 1782,
+      "declarations": 7584,
       "local_axiom_indices": [
         0,
         1,
@@ -118,59 +81,22 @@
         32,
         33,
         34,
-        35,
-        36,
-        37,
-        38,
-        39,
-        40,
-        41,
-        42,
-        43,
-        44,
-        45,
-        46,
-        47,
-        48,
-        49,
-        50,
-        51,
-        52,
-        53,
-        54,
-        55,
-        56,
-        57,
-        58,
-        59,
-        60,
-        61,
-        62,
-        63,
-        64,
-        65,
-        66,
-        67,
-        68,
-        69,
-        70,
-        71,
-        72
+        35
       ],
-      "modules": 198,
+      "modules": 200,
       "native_checks": {
-        "bv_decide": 73
+        "bv_decide": 36
       },
       "sdk_axioms": [
         "propext",
         "Classical.choice",
         "Quot.sound"
       ],
-      "sdk_declarations": 11926,
+      "sdk_declarations": 11916,
       "theorem": "BoomFullTrace.hwImport"
     },
     {
-      "declarations": 1782,
+      "declarations": 7584,
       "local_axiom_indices": [
         0,
         1,
@@ -207,59 +133,22 @@
         32,
         33,
         34,
-        35,
-        36,
-        37,
-        38,
-        39,
-        40,
-        41,
-        42,
-        43,
-        44,
-        45,
-        46,
-        47,
-        48,
-        49,
-        50,
-        51,
-        52,
-        53,
-        54,
-        55,
-        56,
-        57,
-        58,
-        59,
-        60,
-        61,
-        62,
-        63,
-        64,
-        65,
-        66,
-        67,
-        68,
-        69,
-        70,
-        71,
-        72
+        35
       ],
-      "modules": 198,
+      "modules": 200,
       "native_checks": {
-        "bv_decide": 73
+        "bv_decide": 36
       },
       "sdk_axioms": [
         "propext",
         "Classical.choice",
         "Quot.sound"
       ],
-      "sdk_declarations": 11926,
+      "sdk_declarations": 11916,
       "theorem": "BoomFullTrace.firrtlImport"
     },
     {
-      "declarations": 2149,
+      "declarations": 7951,
       "local_axiom_indices": [
         0,
         1,
@@ -296,59 +185,22 @@
         32,
         33,
         34,
-        35,
-        36,
-        37,
-        38,
-        39,
-        40,
-        41,
-        42,
-        43,
-        44,
-        45,
-        46,
-        47,
-        48,
-        49,
-        50,
-        51,
-        52,
-        53,
-        54,
-        55,
-        56,
-        57,
-        58,
-        59,
-        60,
-        61,
-        62,
-        63,
-        64,
-        65,
-        66,
-        67,
-        68,
-        69,
-        70,
-        71,
-        72
+        35
       ],
-      "modules": 379,
+      "modules": 381,
       "native_checks": {
-        "bv_decide": 73
+        "bv_decide": 36
       },
       "sdk_axioms": [
         "propext",
         "Classical.choice",
         "Quot.sound"
       ],
-      "sdk_declarations": 11934,
+      "sdk_declarations": 11925,
       "theorem": "BoomFullTrace.independentSRAM"
     },
     {
-      "declarations": 2219,
+      "declarations": 8021,
       "local_axiom_indices": [
         0,
         1,
@@ -385,55 +237,18 @@
         32,
         33,
         34,
-        35,
-        36,
-        37,
-        38,
-        39,
-        40,
-        41,
-        42,
-        43,
-        44,
-        45,
-        46,
-        47,
-        48,
-        49,
-        50,
-        51,
-        52,
-        53,
-        54,
-        55,
-        56,
-        57,
-        58,
-        59,
-        60,
-        61,
-        62,
-        63,
-        64,
-        65,
-        66,
-        67,
-        68,
-        69,
-        70,
-        71,
-        72
+        35
       ],
-      "modules": 379,
+      "modules": 381,
       "native_checks": {
-        "bv_decide": 73
+        "bv_decide": 36
       },
       "sdk_axioms": [
         "propext",
         "Classical.choice",
         "Quot.sound"
       ],
-      "sdk_declarations": 11937,
+      "sdk_declarations": 11928,
       "theorem": "BoomFullTrace.qualifiedSRAM"
     },
     {
@@ -460,6 +275,864 @@
       ],
       "sdk_declarations": 2411,
       "theorem": "BoomOutputs.after_one_edge"
+    },
+    {
+      "declarations": 107,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2374,
+      "theorem": "BoomReadBank0.equal"
+    },
+    {
+      "declarations": 124,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2505,
+      "theorem": "BoomReadBank1.equal"
+    },
+    {
+      "declarations": 81,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2448,
+      "theorem": "BoomReadBank10.equal"
+    },
+    {
+      "declarations": 94,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2179,
+      "theorem": "BoomReadBank11.equal"
+    },
+    {
+      "declarations": 144,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2473,
+      "theorem": "BoomReadBank2.equal"
+    },
+    {
+      "declarations": 219,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2370,
+      "theorem": "BoomReadBank3.equal"
+    },
+    {
+      "declarations": 54,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2223,
+      "theorem": "BoomReadBank4.equal"
+    },
+    {
+      "declarations": 62,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2234,
+      "theorem": "BoomReadBank5.equal"
+    },
+    {
+      "declarations": 61,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2327,
+      "theorem": "BoomReadBank6.equal"
+    },
+    {
+      "declarations": 60,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2222,
+      "theorem": "BoomReadBank7.equal"
+    },
+    {
+      "declarations": 56,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2222,
+      "theorem": "BoomReadBank8.equal"
+    },
+    {
+      "declarations": 94,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2403,
+      "theorem": "BoomReadBank9.equal"
+    },
+    {
+      "declarations": 180,
+      "local_axiom_indices": [],
+      "modules": 4,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2492,
+      "theorem": "BoomReadBankBpd10.equal"
+    },
+    {
+      "declarations": 70,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2318,
+      "theorem": "BoomReadBankBpd29.equal"
+    },
+    {
+      "declarations": 71,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2318,
+      "theorem": "BoomReadBankBpd30.equal"
+    },
+    {
+      "declarations": 70,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2318,
+      "theorem": "BoomReadBankBpd8.equal"
+    },
+    {
+      "declarations": 71,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2318,
+      "theorem": "BoomReadBankBpd9.equal"
+    },
+    {
+      "declarations": 467,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2516,
+      "theorem": "BoomReadBankCache0.equal"
+    },
+    {
+      "declarations": 141,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2415,
+      "theorem": "BoomReadBankCache13.equal"
+    },
+    {
+      "declarations": 384,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2415,
+      "theorem": "BoomReadBankCache23.equal"
+    },
+    {
+      "declarations": 169,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2491,
+      "theorem": "BoomReadBankCore0.equal"
+    },
+    {
+      "declarations": 242,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2371,
+      "theorem": "BoomReadBankCore1.equal"
+    },
+    {
+      "declarations": 242,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2371,
+      "theorem": "BoomReadBankCore2.equal"
+    },
+    {
+      "declarations": 63,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2249,
+      "theorem": "BoomReadBankCore23.equal"
+    },
+    {
+      "declarations": 60,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2222,
+      "theorem": "BoomReadBankCore27.equal"
+    },
+    {
+      "declarations": 130,
+      "local_axiom_indices": [],
+      "modules": 4,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2346,
+      "theorem": "BoomReadBankCore28.equal"
+    },
+    {
+      "declarations": 260,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2380,
+      "theorem": "BoomReadBankCore29.equal"
+    },
+    {
+      "declarations": 243,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2371,
+      "theorem": "BoomReadBankCore3.equal"
+    },
+    {
+      "declarations": 373,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2549,
+      "theorem": "BoomReadBankCore4.equal"
+    },
+    {
+      "declarations": 64,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2335,
+      "theorem": "BoomReadBankCore6.equal"
+    },
+    {
+      "declarations": 84,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2469,
+      "theorem": "BoomReadBankCore9.equal"
+    },
+    {
+      "declarations": 77,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2469,
+      "theorem": "BoomReadBankDeep1.equal"
+    },
+    {
+      "declarations": 366,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2371,
+      "theorem": "BoomReadBankDeep13.equal"
+    },
+    {
+      "declarations": 82,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2327,
+      "theorem": "BoomReadBankDeep14.equal"
+    },
+    {
+      "declarations": 413,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2380,
+      "theorem": "BoomReadBankDeep15.equal"
+    },
+    {
+      "declarations": 248,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2463,
+      "theorem": "BoomReadBankDeep16.equal"
+    },
+    {
+      "declarations": 708,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2522,
+      "theorem": "BoomReadBankDeep17.equal"
+    },
+    {
+      "declarations": 144,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2418,
+      "theorem": "BoomReadBankDeep21.equal"
+    },
+    {
+      "declarations": 626,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2545,
+      "theorem": "BoomReadBankDeep25.equal"
+    },
+    {
+      "declarations": 51,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2107,
+      "theorem": "BoomReadBankDeep26.equal"
+    },
+    {
+      "declarations": 51,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2107,
+      "theorem": "BoomReadBankDeep27.equal"
+    },
+    {
+      "declarations": 51,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2107,
+      "theorem": "BoomReadBankDeep28.equal"
+    },
+    {
+      "declarations": 51,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2107,
+      "theorem": "BoomReadBankDeep29.equal"
+    },
+    {
+      "declarations": 209,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2371,
+      "theorem": "BoomReadBankDeep3.equal"
+    },
+    {
+      "declarations": 51,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2107,
+      "theorem": "BoomReadBankDeep30.equal"
+    },
+    {
+      "declarations": 51,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2107,
+      "theorem": "BoomReadBankDeep31.equal"
+    },
+    {
+      "declarations": 205,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2371,
+      "theorem": "BoomReadBankDeep4.equal"
+    },
+    {
+      "declarations": 210,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2371,
+      "theorem": "BoomReadBankDeep5.equal"
+    },
+    {
+      "declarations": 150,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2358,
+      "theorem": "BoomReadBankDeep6.equal"
+    },
+    {
+      "declarations": 77,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2236,
+      "theorem": "BoomReadBankDeep8.equal"
+    },
+    {
+      "declarations": 91,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2418,
+      "theorem": "BoomReadBankFetch1.equal"
+    },
+    {
+      "declarations": 61,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2309,
+      "theorem": "BoomReadBankFetch5.equal"
+    },
+    {
+      "declarations": 137,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2453,
+      "theorem": "BoomReadBankFront14.equal"
+    },
+    {
+      "declarations": 137,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2453,
+      "theorem": "BoomReadBankFront15.equal"
+    },
+    {
+      "declarations": 137,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2453,
+      "theorem": "BoomReadBankFront16.equal"
+    },
+    {
+      "declarations": 137,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2453,
+      "theorem": "BoomReadBankFront17.equal"
+    },
+    {
+      "declarations": 528,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2298,
+      "theorem": "BoomReadBankFront19.equal"
+    },
+    {
+      "declarations": 188,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2414,
+      "theorem": "BoomReadBankFront2.equal"
+    },
+    {
+      "declarations": 222,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2544,
+      "theorem": "BoomReadBankFront20.equal"
+    },
+    {
+      "declarations": 181,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2418,
+      "theorem": "BoomReadBankFront21.equal"
+    },
+    {
+      "declarations": 263,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2507,
+      "theorem": "BoomReadBankFront3.equal"
+    },
+    {
+      "declarations": 195,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2337,
+      "theorem": "BoomReadBankFront4.equal"
+    },
+    {
+      "declarations": 63,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2329,
+      "theorem": "BoomReadBankFront6.equal"
+    },
+    {
+      "declarations": 58,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2265,
+      "theorem": "BoomReadBankFront7.equal"
+    },
+    {
+      "declarations": 120,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2358,
+      "theorem": "BoomReadBankFront8.equal"
+    },
+    {
+      "declarations": 375,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2516,
+      "theorem": "BoomReadBankFront9.equal"
     },
     {
       "declarations": 63,
@@ -541,7 +1214,7 @@
       "theorem": "BoomSoC.Wiring.checked"
     },
     {
-      "declarations": 3495,
+      "declarations": 9297,
       "local_axiom_indices": [
         0,
         1,
@@ -578,59 +1251,22 @@
         32,
         33,
         34,
-        35,
-        36,
-        37,
-        38,
-        39,
-        40,
-        41,
-        42,
-        43,
-        44,
-        45,
-        46,
-        47,
-        48,
-        49,
-        50,
-        51,
-        52,
-        53,
-        54,
-        55,
-        56,
-        57,
-        58,
-        59,
-        60,
-        61,
-        62,
-        63,
-        64,
-        65,
-        66,
-        67,
-        68,
-        69,
-        70,
-        71,
-        72
+        35
       ],
-      "modules": 393,
+      "modules": 395,
       "native_checks": {
-        "bv_decide": 73
+        "bv_decide": 36
       },
       "sdk_axioms": [
         "propext",
         "Classical.choice",
         "Quot.sound"
       ],
-      "sdk_declarations": 12092,
+      "sdk_declarations": 12083,
       "theorem": "BoomSoC.independent64"
     },
     {
-      "declarations": 4775,
+      "declarations": 10577,
       "local_axiom_indices": [
         0,
         1,
@@ -667,59 +1303,22 @@
         32,
         33,
         34,
-        35,
-        36,
-        37,
-        38,
-        39,
-        40,
-        41,
-        42,
-        43,
-        44,
-        45,
-        46,
-        47,
-        48,
-        49,
-        50,
-        51,
-        52,
-        53,
-        54,
-        55,
-        56,
-        57,
-        58,
-        59,
-        60,
-        61,
-        62,
-        63,
-        64,
-        65,
-        66,
-        67,
-        68,
-        69,
-        70,
-        71,
-        72
+        35
       ],
-      "modules": 395,
+      "modules": 397,
       "native_checks": {
-        "bv_decide": 73
+        "bv_decide": 36
       },
       "sdk_axioms": [
         "propext",
         "Classical.choice",
         "Quot.sound"
       ],
-      "sdk_declarations": 12399,
+      "sdk_declarations": 12390,
       "theorem": "BoomSoC.qualified64"
     },
     {
-      "declarations": 4617,
+      "declarations": 10419,
       "local_axiom_indices": [
         0,
         1,
@@ -756,55 +1355,18 @@
         32,
         33,
         34,
-        35,
-        36,
-        37,
-        38,
-        39,
-        40,
-        41,
-        42,
-        43,
-        44,
-        45,
-        46,
-        47,
-        48,
-        49,
-        50,
-        51,
-        52,
-        53,
-        54,
-        55,
-        56,
-        57,
-        58,
-        59,
-        60,
-        61,
-        62,
-        63,
-        64,
-        65,
-        66,
-        67,
-        68,
-        69,
-        70,
-        71,
-        72
+        35
       ],
-      "modules": 395,
+      "modules": 397,
       "native_checks": {
-        "bv_decide": 73
+        "bv_decide": 36
       },
       "sdk_axioms": [
         "propext",
         "Classical.choice",
         "Quot.sound"
       ],
-      "sdk_declarations": 12102,
+      "sdk_declarations": 12093,
       "theorem": "BoomSoC.sourceIndependent64"
     }
   ]

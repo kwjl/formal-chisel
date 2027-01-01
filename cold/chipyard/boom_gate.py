@@ -16,6 +16,14 @@ _LANES = {
     "Bpd8", "Bpd9", "Bpd29", "Bpd30", "Core27",
 }
 _SHIFTS = {"0", "9", "10", "Core9", "Deep1"}
+_SWEEP = {
+    "1", "2", "3", "Cache0", "Cache23", "Core0", "Core1", "Core2", "Core3", "Core4", "Core29",
+    "Deep13", "Deep15", "Deep16", "Deep21", "Deep25", "Fetch1", "Front2", "Front3", "Front4",
+    "Front8", "Front9", "Front14", "Front15", "Front16", "Front17", "Front19", "Front20",
+    "Front21",
+}
+_JOINT = {"Deep3", "Deep4", "Deep5", "Deep6"}
+_INDEXED = {"Cache13", "Deep17"}
 
 
 def enabled(mapping, digests):
@@ -23,7 +31,8 @@ def enabled(mapping, digests):
 
 
 def compile_prover(out, lean):
-    lean(out, "GateProof.lean", (_ROOT / "formal/GateProof.lean").read_text(), module=True)
+    for name in ("GateProof.lean", "GateSweep.lean", "GateMul.lean"):
+        lean(out, name, (_ROOT / "formal" / name).read_text(), module=True)
 
 
 def prove(code, tactic="gate_check"):
@@ -34,7 +43,13 @@ def prove(code, tactic="gate_check"):
         raise ValueError("missing BOOM gate proof obligation")
     if tactic != "gate_check":
         body = body.replace("maxHeartbeats 32000000", "maxHeartbeats 100000000")
-    return "import GateProof\n" + body
+    if tactic in ("gate_sweep", "gate_joint", "gate_index"):
+        module = "GateSweep"
+    elif tactic == "gate_mul":
+        module = "GateMul"
+    else:
+        module = "GateProof"
+    return f"import {module}\n" + body
 
 
 def outputs(code):
@@ -42,13 +57,29 @@ def outputs(code):
         "maxHeartbeats 8000000", "maxHeartbeats 100000000")
 
 
+def strategies():
+    return {
+        **dict.fromkeys(_WHOLE, "gate_check"),
+        **dict.fromkeys(_LANES, "gate_lanes"),
+        **dict.fromkeys(_SHIFTS, "gate_shift"),
+        **dict.fromkeys(_SWEEP, "gate_sweep"),
+        **dict.fromkeys(_JOINT, "gate_joint"),
+        **dict.fromkeys(_INDEXED, "gate_index"),
+        "Core28": "gate_mul",
+    }
+
+
+def kernel_roots():
+    # The TAGE update uses a separate word simplifier before gate replay.
+    return [f"BoomReadBank{k}.equal" for k in sorted({*strategies(), "Bpd10"})]
+
+
 def apply(banks):
-    strategies = {**dict.fromkeys(_WHOLE, "gate_check"), **dict.fromkeys(_LANES, "gate_lanes"),
-                  **dict.fromkeys(_SHIFTS, "gate_shift")}
+    pending = strategies()
     result = []
     for name, fields, pins, code in banks:
-        tactic = strategies.pop(name.removeprefix("BoomReadBank"), None)
+        tactic = pending.pop(name.removeprefix("BoomReadBank"), None)
         result.append((name, fields, pins, prove(code, tactic) if tactic else code))
-    if strategies:
-        raise ValueError(f"missing BOOM gate banks {sorted(strategies)}")
+    if pending:
+        raise ValueError(f"missing BOOM gate banks {sorted(pending)}")
     return result

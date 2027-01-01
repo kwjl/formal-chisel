@@ -39,7 +39,12 @@ check-boom: boom
 
 # The fixed 64-tile source benchmark never depends on the snapshot targets.
 .PHONY: direct-tools native-tools cold-tools scala-tools cold check-cold verify-direct boot-cold bench-cold bench-cold-source verify-native verify-scala check-jvm-free
-direct-tools: .tools/cold/direct
+direct-tools: .tools/cold/direct .tools/cold/gatecuts
+
+.tools/cold/gatecuts: cold/direct/gatecuts.cpp
+	mkdir -p .tools/cold
+	$(CXX) -std=c++20 -O3 $< -o $@.tmp
+	mv $@.tmp $@
 
 .tools/cold/direct: cold/direct/main.cpp cold/direct/check-sv.cpp cold/direct/circt-lean.cpp $(wildcard cold/direct/*.h) cold/direct/build.sh cold/sdk.sh
 	cold/sdk.sh

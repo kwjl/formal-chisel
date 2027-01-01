@@ -195,8 +195,7 @@ theorem miss_until_install (a : Address) (s r : Row) (absent : Covered a 0 s)
     cases bit : selected v.1 k
     · rfl
     · have bad := h k ((match_bit _ _).mp (eq.symm.trans bit))
-      unfold selected at bad
-      bv_decide
+      simp [selected] at bad
   obtain ⟨a1,a2,a3⟩ := normal_gates v.1 v.2.2 cmd blocked valid scFail nack respond nackHit secondary
   refine ⟨none, a1.trans ?_,a2.trans ?_,fun hit => ?_⟩
   · simp [none]

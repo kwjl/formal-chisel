@@ -108,8 +108,10 @@ theorem selectedData (addr a b c : BitVec 40) (u v w : BitVec 1) (x y z : BitVec
     (ways : BitVec 8) (p q r s t e f g : Beat) :
     (s3DataHW addr u a x v b y w c z ways p q r s t e f g).extractLsb' 0 64 =
     forwardHW addr (muxHW ways p q r s t e f g) u a x v b y w c z := by
-  unfold forwardHW s3DataHW muxHW
-  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+  first
+  | simp [forwardHW, s3DataHW, muxHW]; done
+  | unfold forwardHW s3DataHW muxHW
+    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 -- Select the youngest matching store to the same 64-bit word. This is
 -- the old operand registered for the next S3 write, including an AMO.
