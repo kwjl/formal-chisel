@@ -270,6 +270,25 @@
   "private_graph_trace": "CIRCTSSA.Deep.independent64",
   "private_graph_source_trace": "CIRCTSSA.Deep.source64",
   "private_graph_qualification": "CIRCTSSA.Deep.qualified64",
+  "packed_rtl": {
+    "qualification": "CIRCTSSA.SV.qualified64",
+    "simulation": [
+      "CIRCTSSA.SV.hw64",
+      "CIRCTSSA.SV.ref64"
+    ],
+    "transport": "CIRCTSSA.Wire.exactBytes",
+    "reader_sha256": "76d7b876b340f93a5cad9d1d0de3efe604bf1c1ffb680562d5bd87e765b15b21",
+    "sha256": {
+      "TileHW.fcg": "db206cf764c05fbb4ae1fcb80a46393e9b1f029c0fb1c1741bb2fc80918e6f66",
+      "TileHW.sv": "fec70560bd948f8af85a6262739439c1f9527db49b6b698d6703d643197fc9ba",
+      "TileRef.fcg": "608edce937ce2c86959b9dda929f19939d212e501865677083d46ca8551d8494",
+      "TileRef.sv": "3104380a8f8cb736ec396911d4b12b00d684d8e6317974e32aeddb03284de0dd",
+      "FabricHW.fcg": "af47d1168d56377480d0969e5e7cadca2787405bdde3d6be35b505ea34b0fb7f",
+      "FabricHW.sv": "9587f56b4b67e96c2bae75f0a61d48aa524303ff19615ee889ec822dfeb34127",
+      "FabricRef.fcg": "af47d1168d56377480d0969e5e7cadca2787405bdde3d6be35b505ea34b0fb7f",
+      "FabricRef.sv": "6ffd6c04f04df73bd656e04b1eaf05b6aab1ca6c33818085a7b55f317f752e85"
+    }
+  },
   "private_immediate_trace": "CIRCTSSA.Immediate.independent64",
   "private_extraction": [
     "CIRCTSSA.Feedback.hw64",
@@ -350,6 +369,8 @@
     "Coordfirrtl.lean": "baebf4feb2d84439c0f25f5045a90d01ef412025d862db9b3ed9d2db79079226",
     "Coordhw.lean": "82ea31310aeb1dc9bc93a27f7bcdf30d91c3918fe4f67dd8bc8c97c5b47dbd26",
     "FabricReset.lean": "4e5259564394b7d9048a4308bd3268894e9616fdcc9ca25b65fe9c9d983d32d0",
+    "GraphImages.lean": "407b5d2ee9d1e7d174ae9817f8fd3707ab9ef8644dab1ac705836ff42c5f7f46",
+    "GraphWire.lean": "0a3c7b41bcc469cdd806f5923a80aca03e9e37dd1691c31d67281e134ba61230",
     "Groupfirrtl.lean": "8e6ad321be5236c84c45fce64e49c7254079ba3f64b13b46c5d8837031b10de4",
     "Grouphw.lean": "b88cf20aecdc4abbb282d75c3ee0c38e34bf3ca55785fdf8f0b505546b42df53",
     "Linkfirrtl0.lean": "0af7d69e227f0f2c41efcdf54fe7da14211e07ffac55333408293ed20d36d9ec",
@@ -802,6 +823,10 @@
     "ProjectedPorts.lean": "a9de7bcc628ee2dffb7ca249f41ebb20673b65b80a976ecf4a20437145036a8a",
     "RTLReplay.lean": "c2b3a442f69c026042c7261b20c062a573642d8487aec54ee03553cd35bded57",
     "RTLReset.lean": "ec5035cffbdb2cea012dbba2b75a2189d54340204aaab1d68ac812b34f337b12",
+    "SVExpression.lean": "c572d4a2292bda6ad2cb4f9c96ec94e0b6b8ea6aa92518458f2cde3628f0b15f",
+    "SVModule.lean": "4997f37ecfa316d150420f01e7a1e31f507a3016ca32bda6dba338bc4cb21c48",
+    "SVProjection.lean": "2764a125621c0fd24ef62f5d0b2d6a277f9d1780e1e8e992c1bc6da78685077b",
+    "SVTrace.lean": "589fe2f2f238983a4f3abe6907f9609242f943fca6737ac431baa04f1a86e449",
     "StoreProjectedPorts.lean": "eff8732e37469f428ba7125fc2d720a35063a346687a3918896b4c40a62a8bb2",
     "Storefirrtl0Ports.lean": "eef95cc9eaa0e1548b878bb2d600a14d16fa73d85ae7a6fef6759f5f051c5fd5",
     "Storefirrtl1Ports.lean": "6f5bf81ab926b4c2f1a7189c88f5e3be111263207f04a5d8a0ec35b8e6992751",

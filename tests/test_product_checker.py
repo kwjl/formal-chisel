@@ -1,6 +1,6 @@
 """Regression checks for public Lean exports in the measured reset product."""
 
-from contextlib import chdir, redirect_stderr
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from io import StringIO
 import os
 from pathlib import Path
@@ -146,6 +146,22 @@ theorem arithmetic (a b : BitVec 8) : a + b - a = b := by bv_decide
                 for timer in timers:
                     timer.join(3)
                     self.assertFalse(timer.is_alive())
+                self.assertFalse(driver.idle)
+                # A generated dependency need not export BVDecide. Checking
+                # the actual imports must discard the cached SDK prefix in
+                # that case, even after a root used it in the same worker.
+                driver.idle_seconds = 2
+                with redirect_stdout(StringIO()) as warm:
+                    check(folder, "Warm.lean", leaf + "#check Std.Sat.AIG\n", module=True)
+                self.assertIn("Std.Sat.AIG", warm.getvalue())
+                check(folder, "Minimal.lean", "import Init.ByCases\ndef minimal : Nat := 4\n",
+                      module=True)
+                with redirect_stderr(StringIO()), self.assertRaises(subprocess.CalledProcessError) as err:
+                    check(folder, "NoBV.lean", "import Minimal\n#check minimal\n#check Std.Sat.AIG\n",
+                          module=True)
+                self.assertIn("Std.Sat.AIG", err.exception.stdout)
+                self.assertEqual(spawn.call_count, 4)
+                self.assertFalse((folder / "NoBV.olean").exists())
                 self.assertFalse(driver.idle)
 
     def test_cli_fallbacks(self):

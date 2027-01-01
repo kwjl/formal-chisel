@@ -1121,7 +1121,7 @@ the public CLI reproduced the same digests and proof list.
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
 ```
 
-The [eight-worker matched build](../../benchmarks/boom64-hw-banks.json)
+The [eight-worker matched build](../../benchmarks/boom64-hw-wire.json)
 uses [the deterministic spec](../../examples/products/boom64-reset.yaml)
 with 64 Large BOOM v4 harts at
 `cf8e6d7ac36bd252ccc2a41767588634228da73b`. Both frontends use the same
@@ -1154,52 +1154,54 @@ Setting `FC_LEAN_ELAB_ASYNC=false` selects the stock CLI for comparison.
 The separate [paired qualification](../direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit)
 retains private proof dependencies for the axiom audit.
 
-On Darwin each freshly compiled checker worker can process up to four
-proof modules in one product. It shares SDK import data, starts a new
-environment for each module and exits after 5 ms without work. Workers
-never carry generated declarations across builds. The private proof
-pipeline also [simplifies selected Moore slices](../direct/slice_pipeline.h)
+On Darwin a freshly compiled checker worker processes up to four proof
+modules in one product. Each worker now saves one immutable SDK environment
+before setting a module name or running user commands. Reuse requires
+matching imports and pinned SDK paths. Generated dependencies are reloaded
+for every consumer. The checker verifies the public path to BVDecide on
+those actual loaded objects, discarding the seed when that path fails.
+Each module has fresh command state. Workers exit after 5 ms without work
+and never carry generated declarations across builds.
+
+Six scalar proofs reduce repeated bit-vector normalization. The AXI queue
+head proof uses bit-vector cancellation directly, avoiding a solver call.
+The [isolation tests](../../tests/test_product_checker.py) exercise missing
+imports and declarations left behind by previous work in the same process.
+
+The private proof pipeline also [simplifies selected Moore slices](../direct/slice_pipeline.h)
 before LLHD lowering. It delays a canonicalization pass on loop-free
 slices. The reset verifier releases the normal split RTL once the
 private translation and independent replay have both finished.
 
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 9.260 | 36.660 | 9.085 | 3.96× |
-| CPU seconds | 62.427 | 167.448 | 62.676 | 2.68× |
-| Mean busy cores | 6.768 | 4.568 | 6.902 | — |
-| Peak RSS in GiB | 2.331 | 3.791 | 2.316 | 1.63× |
+| Wall seconds | 8.947 | 34.760 | 8.424 | 3.89× |
+| CPU seconds | 58.944 | 159.678 | 58.184 | 2.71× |
+| Mean busy cores | 6.630 | 4.554 | 6.898 | — |
+| Peak RSS in GiB | 2.342 | 3.874 | 2.326 | 1.65× |
 
-All six cold builds and three archive reuses matched the installed CLI
-product on hardware, backend checks and the 67 verified proof sources.
-Native RTL hashes also match the [SoC report](../../benchmarks/boom64-soc-trace.json).
-Against the [previous eight-worker run](../../benchmarks/boom64-hw-next.json),
-native median wall time fell 9.4% and CPU time fell 5.2%. Peak summed
-RSS **rose 1.9%**. Worker reuse can keep more imports resident. The
-three cold wall measurements were 10.117, 9.260 and 9.224 seconds.
-The Darwin physical footprint medians were 1.693 GiB native and 3.751 GiB
-Scala. Integrated RSS was 15.93 and 57.92 GiB·s respectively. The memory
-target uses peak summed RSS.
+All six cold builds and three archive reuses passed the product comparison.
+The fresh native product matched the hardware, backend, generator archive
+and 67 proof sources recorded by the benchmark. Its RTL hashes match the
+[SoC report](../../benchmarks/boom64-soc-trace.json).
 
-A [second three-pair run](../../benchmarks/boom64-hw-banks-7.json)
-with `FC_LEAN_JOBS=7` reproduced the same hardware, generator archive,
-verified product and proof digests. Relative to eight workers the native
-wall median rose 5.1% and peak summed RSS fell
-2.8%. Each ratio below uses that run's Scala median.
+Against the [prior eight-worker run](../../benchmarks/boom64-hw-banks.json),
+native median wall time fell 3.4% and CPU time fell 5.6%. Peak summed RSS
+**rose 0.5%**. The Scala wall median fell more, reducing the observed
+speed ratio from 3.96×. Native wall samples were 8.947, 8.766 and 8.947 s.
+The Darwin physical footprint medians were 1.707 GiB native and 3.833 GiB
+Scala. Integrated RSS was 15.21 and 55.74 GiB·s respectively. The memory
+target uses peak summed RSS. The previous
+[seven-worker comparison](../../benchmarks/boom64-hw-banks-7.json) uses
+the older proof templates and driver.
 
-| Seven workers | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
-| --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 9.733 | 36.500 | 9.130 | 3.75× |
-| CPU seconds | 62.608 | 166.202 | 60.550 | 2.65× |
-| Mean busy cores | 6.402 | 4.535 | 6.627 | — |
-| Peak RSS in GiB | 2.267 | 3.779 | 2.282 | 1.67× |
-
-At the eight-worker Scala medians, reaching the requested factors would
-require at most 0.367 s wall, 16.745 CPU seconds and 0.379 GiB peak
-RSS. All three targets remain open. The median native phases took
-0.062 s for source preparation, 0.177 s for generator compilation
-and 8.967 s for elaboration through verified publication. Reusing the
-generator leaves most of the work in that final phase.
+At these Scala medians, reaching the requested factors requires at most
+0.348 s wall, 15.968 CPU seconds and 0.387 GiB peak RSS. All three targets
+remain open. Median native phases took 0.056 s for source preparation,
+0.171 s for generator compilation and 8.596 s from elaboration through
+verified publication. The phases are medians taken separately. The final
+phase alone exceeds the total wall budget by about 25×. Generator reuse
+leaves that work in place.
 
 The cold timers include generator compilation from sources, elaboration,
 HW/Comb/Seq lowering, reset transformation and replay, linked import,

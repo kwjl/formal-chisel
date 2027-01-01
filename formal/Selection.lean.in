@@ -58,7 +58,7 @@ private theorem local_step (x : FabricRTL.Slot) (u : FabricRTL.Pins)
   unfold entry_phase at he
   unfold delivery at hg
   unfold pushed lastBeat delivery FabricRTL.tick FabricRTL.slotHW
-  bv_decide
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 theorem issue_phase (w : Wiring s p x u mine) (n : Nat) (j : Index)
     (sel : selected .m (s n) (p n) j) : (x n j).state_q = 3 := by

@@ -158,7 +158,7 @@ theorem refill_correct {s c r start q i u o t k response} (issued : Link s c r s
   have addr : sector k.returning = sector start.address := by
     rw [recv.refillAddress, atSector]
     unfold sector
-    bv_decide
+    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
   have correct := recv.memData.trans (word.trans slave)
   rw [issued.address, ← value_preserved lock m] at correct
   exact ⟨fun _ => by rw [addr]; exact recv.data.trans correct,

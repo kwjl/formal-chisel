@@ -63,7 +63,7 @@ theorem track (p : PState) (pi : PInputs) (rst : pi.reset = 0) :
     (waiting p → ¬looked p pi → waiting n ∧ same n p) ∧
     (waiting p → ¬b p pi) := by
   dsimp only [b, waiting, same, looked, pStep, pStepHW, pOut, pOutHW]
-  bv_decide -structures -fixedInt -enums
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 abbrev Beat := BitVec 3 × BitVec 4
 abbrev Header := BitVec 32 × BitVec 2 × BitVec 4
@@ -98,7 +98,7 @@ theorem pushed (s : PState) (i : PInputs) (rst : i.reset = 0)
   have rule := track s i rst
   have idle : ¬waiting s → ¬b s i → ¬waiting (pStep s i) := by
     dsimp only [waiting,b,pOut, pOutHW,pStep, pStepHW]
-    bv_decide -structures -fixedInt -enums
+    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
   unfold pre input pulse
   by_cases wait : waiting s
   · obtain ⟨hn,addr,_,param,size⟩ := rule.2.1 wait stop

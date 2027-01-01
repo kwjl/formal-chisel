@@ -270,17 +270,28 @@ native SRAMs and preserves the order of competing writes.
 The [trace report](benchmarks/boom64-soc-trace.json) records the RTL,
 graph, replay and proof hashes.
 
+[Canonical graph images](formal/GraphWire.lean) preserve every operand,
+width, literal and result. Lean proves both directions of the byte codec.
+The [packed RTL proof](formal/SVTrace.lean) decodes the two tile and two
+controller images, executes a structured two-state SystemVerilog subset,
+and proves success with a common 64-hart trace. Run `make check-boom-images`
+after qualification to compare the files to the proof values and exercise
+corruption tests. The four flat SV renderings are inspection artifacts.
+They leave the inference-preserving production RTL unchanged.
+
 The [strict Lean audit](benchmarks/boom64-soc-axioms.json) found
-**zero local or native evaluation axioms** across 2,607 theorem roots. It checks all 180
+**zero local or native evaluation axioms** across 2,636 theorem roots. It checks all 180
 bank equalities, both tile imports and the 64-hart trace theorems.
 [Resolution replay](formal/GateResolve.lean) and
 [reusable bit proofs](formal/GateReuse.lean) turn solver hints into
-kernel-checked proof terms. `CIRCTSSA.Deep.qualified64` reaches 905 local
+kernel-checked proof terms. `CIRCTSSA.SV.qualified64` reaches 912 local
 modules and only the standard Lean axioms `propext`, `Classical.choice`
 and `Quot.sound`. The paired qualification was incremental. See
 [reproduction and scope](cold/direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit).
 The remaining trust includes Slang, the C++ compiler, CIRCT passes,
-graph capture, normalization and serialization. The result compares visible
+graph capture, normalization and the correspondence of the original
+SV files with the normalized input. The codec theorem covers the new
+binary format. Rendering and file I/O have executable checks. The result compares visible
 traces under a shared first reset. Discarded padding, unused internal
 state and invalid RAM data can differ between the exports.
 ISA refinement, coherence and liveness are separate questions.
@@ -300,8 +311,8 @@ separately. The 100×, 10× and 10× goals remain open.
 
 Run `make bench-hw-reset` with the same environment for the deterministic
 SRAM product. The [matched cold builds](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
-took a median 9.260 s native and 36.660 s Scala. The Scala-to-native
-ratios were 3.96× wall, 2.68× CPU and 1.63× peak RSS. The paired reset
+took a median 8.947 s native and 34.760 s Scala. The Scala-to-native
+ratios were 3.89× wall, 2.71× CPU and 1.65× peak RSS. The paired reset
 proofs, axiom audit, boot replay and inference checks run separately.
 
 ### Cold builds on 64 Large BOOM v4 harts

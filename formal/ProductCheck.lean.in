@@ -4,6 +4,7 @@ module
 prelude
 public import Lean.Elab.Frontend
 import Lean.Compiler.ModPkgExt
+import all Lean.Environment
 import all Lean.LibrarySuggestions.SymbolFrequency
 import all Lean.LibrarySuggestions.SineQuaNon
 import Init.Data.String
@@ -81,46 +82,71 @@ private def failed (opts : Options) (msgs : MessageLog)
 /- The generated modules have a common prefix of private Init imports.
    The first public import reaches Std.Tactic.BVDecide either immediately
    or via the first public dependency of another generated module. Check
-   that path in the actual public objects before sharing SDK import data.
+   that path in the exact objects loaded by importModulesCore. A separate
+   readModuleData pass maps another copy of every object along the path
+   and could check a different file from the one ultimately imported.
    Do not silently add an import if the path or the import mode changes. -/
-private def reachesBV (arts : NameMap ImportArtifacts) (i : Import) : Nat → IO Bool
-  | 0 => return false
-  | n + 1 => do
+private def reachesBV (state : ImportState) (i : Import) : Nat → Bool
+  | 0 => false
+  | n + 1 => Id.run do
     if !i.isExported || i.importAll || i.isMeta then return false
     if i.module == `Std.Tactic.BVDecide then return true
-    if !i.module.isAtomic || (arts.find? i.module).isSome then return false
-    let (data, _) ← readModuleData (← findOLean i.module)
+    if !i.module.isAtomic then return false
+    let some mod := state.moduleNameMap[i.module]? | return false
+    let some data := mod.publicModule? | return false
     if !data.isModule then return false
     let some next := data.imports.find? (·.isExported) | return false
-    reachesBV arts next n
+    return reachesBV state next n
 
-private abbrev PreludeState := IO.Ref (Option (Array Import × ImportState))
+private structure PreludeData where
+  imports : Array Import
+  state : ImportState
+  root? : Option Environment := none
+
+private abbrev PreludeState := IO.Ref (Option PreludeData)
 
 private def importHeader (saved : PreludeState) (header : HeaderSyntax) (opts : Options)
     (ictx : Parser.InputContext) (setup : ModuleSetup) : IO (Option Environment) := do
   let imports := header.imports
   let common := imports.takeWhile fun i => i.module.getRoot == `Init
-  let supported ← if let some first := imports[common.size]? then
-    reachesBV setup.importArts first 64
-  else pure false
-  if !header.isModule || !supported then
+  let base := common.push { module := `Std.Tactic.BVDecide }
+  -- Only memoize a prefix for which the pinned SDK supplied every path.
+  -- Never cache a locally resolved module, even if it has an Init name.
+  if !header.isModule || imports.size == common.size ||
+      !base.all (fun i => setup.importArts.contains i.module) then
     let (env, msgs) ← processHeaderCore header.startPos imports header.isModule opts {} ictx
       (mainModule := setup.name) (arts := setup.importArts)
     if ← failed opts msgs then return none
     return some env
   withImporting do
-    let base := common.push { module := `Std.Tactic.BVDecide }
-    let state ← match ← saved.get with
-      | some (used, seed) => pure (if used == base then seed else default)
+    let data ← match ← saved.get with
+      | some data => pure data
       | none => do
-        let (_, seed) ← (importModulesCore base .exported setup.importArts true).run
-        saved.set (some (base, seed))
-        pure seed
-    -- Repeat the complete import traversal. Only the immutable SDK prefix
-    -- survives this command. Never retain generated declarations or proofs.
-    let (_, state) ← (importModulesCore imports .exported setup.importArts true).run state
-    let env ← finalizeImport state imports opts (leakEnv := false) (loadExts := true)
-      (level := .exported)
+        let (_, state) ← (importModulesCore base .exported setup.importArts true).run
+        let data : PreludeData := { imports := base, state }
+        saved.set (some data)
+        pure data
+    let env ← if imports == data.imports then do
+      -- At most one immutable, SDK-only environment per bounded worker.
+      -- Save it before setting a module name or elaborating any commands.
+      match data.root? with
+      | some env => pure env
+      | none => do
+        let env ← finalizeImport data.state imports opts (leakEnv := true) (loadExts := true)
+          (level := .exported)
+        saved.set (some { data with root? := some env })
+        pure env
+    else do
+      -- All generated dependencies are reloaded for each module. If
+      -- the public chain fails, discard the speculative seed *before*
+      -- finalizing extensions or handing the environment to elaboration.
+      let load := (importModulesCore imports .exported setup.importArts true)
+      let (_, state) ← load.run (if data.imports == base then data.state else default)
+      let state ← if data.imports == base && !(imports[common.size]?).any (reachesBV state · 64)
+        then pure (← load.run).2
+        else pure state
+      finalizeImport state imports opts (leakEnv := false) (loadExts := true)
+        (level := .exported)
     return some (env.setMainModule setup.name |>.setModulePackage none)
 
 /- Each worker checks one module at a time synchronously. Run the

@@ -766,9 +766,13 @@ structure Rings (s : State) : Prop where
   beats : Ordered s true true (dataQ s)
 
 private theorem head_queued (q : Ring) (ne : q.head ≠ q.tail) : queued q q.head := by
-  unfold queued
-  unfold Cursor at *
-  axi_decide
+  unfold queued Cursor
+  rw [BitVec.sub_self, BitVec.lt_def]
+  refine Nat.pos_of_ne_zero (fun h => ne ?_)
+  have eq : q.tail - q.head = 0#@cursor@ := BitVec.eq_of_toNat_eq h
+  have ht := BitVec.sub_add_cancel q.tail q.head
+  rw [eq, BitVec.zero_add] at ht
+  exact ht
 
 theorem front {s : State} {wr d : Bool} {q : Ring} (ok : Ordered s wr d q)
     (ne : q.head ≠ q.tail) : Pending s wr d (key q q.head) := by

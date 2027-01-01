@@ -84,7 +84,7 @@ private theorem exchange (p : PState) (pi : PInputs) (w : WState) (wi : WInputs)
       pi.io_req_bits_param = ci.auto_out_b_bits_param ∧ pi.io_req_bits_size = ci.auto_out_b_bits_size := by
     dsimp only [connected,pOut, pOutHW,wOut, wOutHW,cOut, cOutHW] at pins
     dsimp only [b,pOut, pOutHW,cOut, cOutHW]
-    bv_decide -structures -fixedInt -enums
+    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
   unfold enqB input pulse
   simp only [rule.1,rule.2.1,rule.2.2.1,rule.2.2.2]
 
@@ -119,7 +119,7 @@ private theorem reset (s : Block) (d : Drives) (a : d.ci.reset = 1)
     let bus := cStep s.c d.ci
     valid w bus ∧ bus.beatsLeft = 0 ∧ ¬owed w ∧ ¬Snoop.pending (pStep s.p d.pi) := by
   dsimp only [valid,well,locked,Probe.pending,received,owed,Snoop.pending,wStep, wStepHW,cStep, cStepHW,pStep, pStepHW]
-  bv_decide -structures -fixedInt -enums
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 private theorem small {a b c d e f : Prop} [Decidable a] [Decidable b] [Decidable c]
     [Decidable d] [Decidable e] [Decidable f]
@@ -270,7 +270,10 @@ private theorem capacity (n : Nat) :
     unfold pre bit
     split
     next ready =>
-      have ok : Snoop.pending (p n) := by unfold waiting at ready; unfold Snoop.pending; bv_decide -structures
+      have ok : Snoop.pending (p n) := by
+        unfold waiting at ready
+        unfold Snoop.pending
+        bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
       rw [if_pos ok]; exact Nat.le_refl _
     next => exact Nat.zero_le _
   rw [front,List.length_append,debt,due]

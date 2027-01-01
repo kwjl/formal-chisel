@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
 from boom_axiom_graph import SDK, SOURCE, Reader, binding, captured, command, digest
 from boom_gate import kernel_roots
+import flat_graphs
 import private_commands
 import private_deep
 import private_physical
@@ -31,6 +32,7 @@ BANK_ROOTS = kernel_roots()
 # These must remain independent of any native evaluator, including BV reflection.
 WITNESSES = (private_deep, private_rows, private_commands, private_projected, private_physical)
 KERNEL_ROOTS = [
+    *flat_graphs.ROOTS,
     *(root for group in WITNESSES for root in group.ROOTS),
     "PrivateHW.allImages",
     "PrivateFIRRTL.allImages",
@@ -168,6 +170,10 @@ def check_inputs(tile, soc):
                for side in ("hw", "firrtl") for ext in ("ssa", "ops")}
     if report["private_sha256"] != private:
         raise ValueError("stale private export")
+    packed = report.get("packed_rtl", {})
+    if (packed.get("reader_sha256") != digest(flat_graphs.READER)
+            or packed.get("sha256") != {n: digest(soc / n) for n in flat_graphs.FILES}):
+        raise ValueError("stale packed RTL evidence")
     sources = [tile / "BoomFullTrace.lean", *soc.glob("*.lean")]
     if report["proofs_sha256"] != {p.name: digest(p) for p in sources}:
         raise ValueError("stale SoC proof sources")
@@ -249,6 +255,7 @@ def main():
             "CIRCTQueueLink",
             "CIRCTOutbound",
             *(module for group in WITNESSES for module in group.MODULES),
+            *flat_graphs.MODULES,
         ):
             objects.append(args.soc / (name + ".olean"))
     report = args.out or (args.soc or args.tile) / "BoomAxioms.json"

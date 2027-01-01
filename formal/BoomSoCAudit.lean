@@ -5,6 +5,7 @@ import CIRCTFeedback
 import CIRCTStore
 import CIRCTOutbound
 import CIRCTComplete
+import SVTrace
 
 open BoomSoC BoomFullTrace
 
@@ -149,3 +150,15 @@ example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
     sourceTrace (Deep.native l) (BoomFabric.raw.graph BoomFabric.source) a x (i :: xs) =
       sourceTrace (Deep.reference r) (BoomFabric.rawRef.graph BoomFabric.reference) b y (i :: xs) :=
   Deep.qualified64 l r a b i hi x y xs
+
+-- Pin both input byte streams and both projections in the statement. An
+-- empty decoder result or accidental comparison of the same side fails.
+open CIRCTSSA in
+example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
+    (x y : Nat → Noise) (xs : List Input) :
+    ∃ result,
+      SV.execute PrivateHW.Pins.machine (Wire.serialize PrivateHW.tile.graph)
+        (Wire.serialize (BoomFabric.raw.graph BoomFabric.source)) l a x (i :: xs) = some result ∧
+      SV.execute PrivateFIRRTL.Pins.machine (Wire.serialize PrivateFIRRTL.tile.graph)
+        (Wire.serialize (BoomFabric.rawRef.graph BoomFabric.reference)) r b y (i :: xs) = some result :=
+  (SV.qualified64 l r a b i hi x y xs).2.2.2.2.2.2

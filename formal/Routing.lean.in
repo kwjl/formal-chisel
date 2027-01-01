@@ -149,7 +149,7 @@ theorem Routed.stalled (link : Routed r s p) (j : Ports.Index) (hit : (p j).stal
   refine ⟨k,?_⟩
   unfold dependent admissionHW conflictHW eligibleHW drainHW at bit
   unfold line
-  bv_decide
+  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 theorem authorized (link : Routed r s p) (j k : Ports.Index) (fresh : Fresh (p j)) :
     let q := s k

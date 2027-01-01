@@ -122,6 +122,12 @@ verify-boom-reset-trace: hybrid-tools
 	python3 tests/test_boom_reset.py
 	FC_LEAN_MODULES=1 FC_BOOM_AXIOMS=1 python3 tests/verify_boom_reset.py
 
+.PHONY: check-boom-images
+check-boom-images:
+	python3 tests/flat_graphs.py
+	python3 tests/test_graph_files.py
+	python3 tests/test_sv_module.py
+
 verify-boom-soc: verify-native-reset verify-boom-reset-trace
 	python3 tests/test_replay.py
 	python3 tests/verify_boom_soc.py
@@ -132,6 +138,8 @@ verify-boom-soc: verify-native-reset verify-boom-reset-trace
 	python3 tests/test_circt_packets.py
 	python3 tests/test_private_rows.py
 	python3 tests/test_private_deep.py
+	python3 tests/test_graph_files.py
+	python3 tests/test_sv_module.py
 
 verify-boom-axioms: verify-boom-soc
 	python3 tests/test_gate_proof.py

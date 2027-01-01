@@ -1153,6 +1153,88 @@ and include incorrect cuts, malformed graphs, invalid LRAT hints, a
 wrapped offset and mismatched multiplier operands. The resolution test
 also bypasses the wire simplifier to exercise the conflict proof directly.
 
+**Canonical graph images and packed RTL.** The proof runs a second
+backend in Lean, starting at the normalized graph. This path does not
+call Slang or run a CIRCT pass to construct the two-state module.
+Reproducing the graph from the original design still uses both tools.
+
+| Artifact stem | Operations | State slots | Image bytes |
+| --- | ---: | ---: | ---: |
+| `TileHW` | 299,289 | 55,516 | 3,403,534 |
+| `TileRef` | 279,188 | 35,043 | 3,056,971 |
+| `FabricHW` | 87,543 | 1,231 | 835,386 |
+| `FabricRef` | 87,543 | 1,231 | 835,386 |
+
+For each stem, `make verify-boom-soc` writes a binary `.fcg` and an
+inspection `.sv` in `build/native-hw/soc`. To replay the file checks and
+adversarial tests against an existing qualification, run
+
+```sh
+make check-boom-images
+```
+
+1. [GraphImages](../../formal/GraphImages.lean) makes the existing private
+   proof values executable. Two definitional equalities check the copies
+   against the actual tile constants. The shared graphs already have
+   executable definitions.
+2. [GraphWire](../../formal/GraphWire.lean) uses unsigned base-128
+   varints, low seven bits first, bit 7 indicating continuation. Six
+   independently length-prefixed sequences carry input widths, output
+   widths, register widths, nodes, result IDs and all wire widths. Each
+   node has five numbers in tag, width, a, b, c order. Tags 24 through 27
+   preserve the four greater-than predicates without commuting operands.
+   The codec preserves out-of-domain tags too. A separate graph obligation
+   establishes well-typed hardware. `Wire.roundtrip` proves successful
+   recovery of every graph. `Wire.exactBytes` proves that accepting a byte
+   array as a particular graph is equivalent to exact equality to its
+   canonical encoding. This rejects extra bytes and redundant digits.
+   `Wire.putFast` checks the stack-safe encoder used for large ROMs.
+3. [SVExpression](../../formal/SVExpression.lean) translates all 28
+   operators into sized expressions. The semantics use unsigned packed
+   vectors with explicit signed operations, a low lane at index zero,
+   and guards on dynamic selects. [SVModule](../../formal/SVModule.lean)
+   separates net definitions, output drivers and register D inputs.
+   `SV.allWires` and `SV.correct` preserve every wire, observation and
+   next state. There is no implicit initialization. The Nat extension
+   on malformed or out-of-range inputs has no SystemVerilog claim.
+4. [SVProjection](../../formal/SVProjection.lean) reads one snapshot of
+   ports, next registers and internal signals per evaluation. Its
+   metaprogram replaces graph reads in the three immediate queues and
+   all 180 deeper banks. A missing bank, an unbound argument or a wrong
+   field prevents the proof from checking. The kernel compares the
+   resulting projection to the original frame on each side.
+5. [SVTrace](../../formal/SVTrace.lean) decodes and executes both pairs
+   of images. `SV.hw64` and `SV.ref64` preserve the complete per-export
+   flat-array simulations, including final state. `SV.qualified64`
+   requires a **successful common result** for both decoded, banked
+   64-hart systems from independent power-up, first reset asserted and
+   arbitrary finite continuations. It includes controller links, wrapper
+   wiring, command selectors and physical SRAM images. The independent
+   [consumer](../../formal/BoomSoCAudit.lean) names the concrete operands
+   and both projections.
+
+The separate [file reader](../../formal/CheckGraphFiles.lean) parses
+the raw named SSA streams and ordered signature widths independently
+of the Python table packers. It compares the complete encodings with
+those of the theorem values, rereads each file and renders from the
+decoded bytes. The report records all eight artifact hashes and the
+reader hash. The file tests flip an SSA operand and a graph byte and
+invert a rendered driver. The [simulation](../../tests/test_sv_module.py)
+exercises all operations over 144 clock cycles and two wide ROM fixtures.
+These are executable checks. The file reader, Lean execution machinery,
+text renderer, JSON parsing and operating system I/O are outside the
+kernel proof. The four renderings have numbered ports and flattened
+state. The product retains its original SRAM implementations.
+
+In this run Icarus parsed the four complete files and elaborated both
+controllers. Full Icarus elaboration of the native tile was stopped after
+six minutes. Both tiles and both controllers passed `circt-verilog
+--import-only` separately. Neither import nor simulation establishes
+the correspondence of printed SystemVerilog with the AST. The separate
+file generation and readback took 23.24 s and about 1 GiB maximum RSS
+in one development run. This time excludes checking the proof modules
+and is outside the [cold product benchmark](../chipyard/GENERATORS.md#deterministic-reset-cold-builds).
+
 **Transitive axiom audit.** With `FC_BOOM_AXIOMS=1`, the bank compiler
 [records dependency edges](../chipyard/boom_axiom_graph.py) before
 discarding each large private proof section. The [Lean reader](../../formal/BoomAxioms.lean)
@@ -1210,9 +1292,14 @@ dependency sets for each root. The standard axioms are `propext`,
 | `PrivateHW.allImages` | 91 | 0 | 0 |
 | `PrivateFIRRTL.allImages` | 88 | 0 | 0 |
 | `CIRCTSSA.Deep.qualified64` | 905 | 0 | 0 |
+| `CIRCTSSA.Wire.roundtrip`, `exactBytes`, `injective` | 2 each | 0 | 0 |
+| `CIRCTSSA.SV.allWires`, `correct` | 3 each | 0 | 0 |
+| `CIRCTSSA.SV.hw64`, `ref64` | 42 each | 0 | 0 |
+| `CIRCTSSA.SV.trace64` | 830 | 0 | 0 |
+| `CIRCTSSA.SV.qualified64` | 912 | 0 | 0 |
 
-The strict audit covered 2,607 roots in 915 objects. It traversed 77,144
-local and 5,682 SDK declarations for `CIRCTSSA.Deep.qualified64`.
+The strict audit covered 2,636 roots in 921 objects. It traversed 77,780
+local and 5,790 SDK declarations for `CIRCTSSA.SV.qualified64`.
 It checks every graph-to-bank equality, every binding into the feedback
 tree, the direct physical image proofs and all ten projection lemmas
 as separate roots.
@@ -1231,14 +1318,12 @@ theorem pass independently. Count shared declarations once for all
 | Predictor | 1 | 0 |
 | Total | 36 | 0 |
 
-This qualification was incremental. It reused the pinned logical exports,
-the 180 paired bank proofs and their reset checks, and previously checked
-controller and graph objects. Lean checked the additional bank,
-routing, SRAM and composition proofs. Fresh elaboration reproduced the
-two RTL exports, shared graphs and wiring. All 531 regenerated SoC proof
-sources matched the checked files. The separate consumer and full
-dependency audit ran against those objects. The Make target rebuilds
-all banks. A clean qualification time has not been measured.
+This qualification reused the previously checked logical private
+exports, controller and bank objects. It checked six new Lean modules,
+re-elaborated the paired RTL and shared graphs, compared all 537
+regenerated SoC sources with the checked files and ran the separate
+consumer and full dependency audit. The Make target rebuilds all banks.
+A clean qualification time has not been measured.
 
 Large proofs can consume substantial memory outside the cold benchmark.
 The scheduler runs at most two of the largest banks concurrently by
@@ -1258,8 +1343,13 @@ The result concerns the two-state rising-edge translation of this
 reset-enabled pair. It trusts Slang and CIRCT elaboration, RTL capture,
 hierarchy expansion, clock and state identification, packing of
 aggregates, normalization of aliases and variadic operations, and
-serialization into Lean data. The kernel checks both private observations and all
-successors in the closed feedback set against their normalized graphs.
+the association of these normalized operations with the original RTL.
+The binary codec proof closes the transport step for the graph values
+in Lean. The original SSA printer, the mapping into proof tables and
+the independent reader are still outside that theorem. Their comparison
+detects differences at the normalized graph boundary. An error shared by
+both imports can survive it. The kernel checks both private observations
+and all successors in the closed feedback set against their normalized graphs.
 Cross-export equivalence compares the banked visible traces after a
 common first reset. The two exports have different raw state layouts.
 The per-export simulation results cover those complete arrays separately.

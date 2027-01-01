@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from boom_axioms import Reader, SDK, audit, captured, check_inputs, compare_native, digest, reviewed
 import build
+import flat_graphs
 
 
 class AuditTest(unittest.TestCase):
@@ -114,14 +115,25 @@ run_cmd do
                 (tile / name).write_text(name)
             full = tile / "BoomFullTrace.lean"
             full.write_text("import Init")
+            for name in flat_graphs.FILES:
+                (soc / name).write_text(name)
             (soc / "BoomSoC.json").write_text(json.dumps({
                 "ssa_sha256": {k: digest(soc / (k + ".ssa")) for k in ("hw", "firrtl")},
                 "program_sha256": digest(soc / "hw.ops"),
                 "controller_abi_sha256": digest(soc / "hw.json"),
                 "private_sha256": {name: digest(tile / name) for name in private},
                 "proofs_sha256": {full.name: digest(full)},
+                "packed_rtl": {
+                    "reader_sha256": digest(flat_graphs.READER),
+                    "sha256": {n: digest(soc / n) for n in flat_graphs.FILES},
+                },
             }))
             check_inputs(tile, soc)
+            for name in flat_graphs.FILES:
+                (soc / name).write_text("changed")
+                with self.assertRaisesRegex(ValueError, "stale packed RTL"):
+                    check_inputs(tile, soc)
+                (soc / name).write_text(name)
             (soc / "firrtl.ssa").write_text("mutated")
             with self.assertRaisesRegex(ValueError, "stale controller export"):
                 check_inputs(tile, soc)

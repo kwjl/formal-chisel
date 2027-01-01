@@ -17,6 +17,7 @@ from boom_reset import DIGESTS
 import boom_sram
 import boom_sram_proof
 import boom_wiring
+import flat_graphs
 import private_banks
 import private_certificate
 import private_deep
@@ -209,7 +210,7 @@ def compile_module(out, tile, name, source):
     source = source.replace("@[expose] public section", meta + "@[expose] public section", 1)
     if name in ("CIRCTTerms", "CIRCTRoute"):
         source = source.replace("\nmeta import ", "\npublic meta import ")
-    large = name.startswith(("Bind", "Group")) or name.endswith(
+    large = name.startswith(("Bind", "Group", "SVProjection")) or name.endswith(
         ("Ports", "Registers", "CSR", "Buffers", "Attach", "Feedback")
     )
     (out / (name + ".lean")).write_text(source)
@@ -457,6 +458,9 @@ def bind(work, product, out, tile):
     source = boom_wiring.certify(wiring(sig, abis[0]), sig, abis[0], work, leaves[0][1])
     compile_module(out, tile, "BoomSoC", source)
     records = private_proofs(out, tile, report, abis[0])
+    for name in flat_graphs.MODULES:
+        compile_module(out, tile, name, (ROOT / "formal" / (name + ".lean")).read_text())
+    flat_graphs.check(out, tile, emit=True)
     subprocess.run(
         [
             os.getenv("LEAN") or ROOT / ".tools/sail/lean/bin/lean",
@@ -499,6 +503,13 @@ def bind(work, product, out, tile):
         private_graph_trace="CIRCTSSA.Deep.independent64",
         private_graph_source_trace="CIRCTSSA.Deep.source64",
         private_graph_qualification="CIRCTSSA.Deep.qualified64",
+        packed_rtl=dict(
+            qualification="CIRCTSSA.SV.qualified64",
+            simulation=["CIRCTSSA.SV.hw64", "CIRCTSSA.SV.ref64"],
+            transport="CIRCTSSA.Wire.exactBytes",
+            reader_sha256=sha(flat_graphs.READER),
+            sha256={name: sha(out / name) for name in flat_graphs.FILES},
+        ),
         private_immediate_trace="CIRCTSSA.Immediate.independent64",
         private_extraction=["CIRCTSSA.Feedback.hw64", "CIRCTSSA.Feedback.firrtl64"],
         private_queues=[f"{name}.physicalQueue{i}" for name in ("PrivateHW", "PrivateFIRRTL") for i in (2, 3, 4)],
