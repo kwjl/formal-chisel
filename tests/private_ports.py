@@ -99,7 +99,7 @@ end PrivatePair
     return "\n".join(code)
 
 
-def bridge(tile):
+def observation_inputs(tile, sig):
     """Reconstruct the argument map used by the symbolic feedback loop.
 
     The final proof checks the map directly against observeHW and observeRef.
@@ -107,8 +107,6 @@ def bridge(tile):
     """
     import re
 
-    with (tile / "hw.ssa").open("rb") as stream:
-        sig = json.loads(stream.readline())
     params = parameters(tile, sig)
     source = (tile / "BoomFullTrace.lean").read_text()
     marker = "  checked (BoomOutputs.equal "
@@ -118,6 +116,13 @@ def bridge(tile):
     terms = re.findall(r"\((?:u \d+ \d+|BitVec.extractLsb' \d+ \d+ q(?:\.[12])+)\)", rhs)
     if " ".join(terms) + ")" != rhs or len(terms) != len(params):
         raise ValueError("unexpected observation projection")
+    return terms
+
+
+def bridge(tile):
+    with (tile / "hw.ssa").open("rb") as stream:
+        sig = json.loads(stream.readline())
+    terms = observation_inputs(tile, sig)
     fields = ", ".join(f"x{i}" for i in range(len(sig["outputs"])))
     packed = ", ".join(f"BitVec.ofNat {w} (xs[{i}]!)" for i, (_, w) in enumerate(sig["outputs"]))
     inputs = "\n".join(f"  if i == {i} then {x}.toNat else" for i, x in enumerate(terms))

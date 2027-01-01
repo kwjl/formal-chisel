@@ -13,6 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
 from boom_axiom_graph import SDK, SOURCE, Reader, binding, captured, command, digest
 from boom_gate import kernel_roots
+import private_commands
+import private_deep
+import private_physical
+import private_projected
+import private_rows
 from private_certificate import PARTS
 from private_next import PARTS as NEXT_PARTS
 
@@ -24,7 +29,11 @@ TILE_ROOTS = [
 OUTPUT_ROOTS = ["BoomOutputs.observe_equal", "BoomOutputs.after_one_edge"]
 BANK_ROOTS = kernel_roots()
 # These must remain independent of any native evaluator, including BV reflection.
+WITNESSES = (private_deep, private_rows, private_commands, private_projected, private_physical)
 KERNEL_ROOTS = [
+    *(root for group in WITNESSES for root in group.ROOTS),
+    "PrivateHW.allImages",
+    "PrivateFIRRTL.allImages",
     "BoomSRAM.hwBytes",
     "BoomSRAM.firrtlBytes",
     "BoomFabric.sharedBytes",
@@ -239,6 +248,7 @@ def main():
             "CIRCTImmediate",
             "CIRCTQueueLink",
             "CIRCTOutbound",
+            *(module for group in WITNESSES for module in group.MODULES),
         ):
             objects.append(args.soc / (name + ".olean"))
     report = args.out or (args.soc or args.tile) / "BoomAxioms.json"

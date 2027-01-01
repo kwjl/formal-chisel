@@ -357,6 +357,28 @@ endmodule
     reject("undeclared slice input", EDGE, "Edge", {"sum": 8, "reset": 1, "d": 8},
            {"sum.next": 8}, "lostEnable", slice=True, module_closure=True)
 
+    # Both updates sample the same pre-edge register. Preserve every
+    # enable dependency and keep the unused sibling out of the selection.
+    pair = REPLICAS + """module Guarded(input clk, rst, en, input [7:0] d,
+                  output logic [7:0] q, history);
+  always_ff @(posedge clk) begin
+    if (rst) q <= 0;
+    else if (en) q <= q + d;
+    if (en) history <= q ^ d;
+  end
+endmodule
+"""
+    cuts = {"q": 8, "rst": 1, "en": 1, "d": 8, "history": 8}
+    observed = {"q.next": 8, "history.next": 8}
+    query = ("Guarded", cuts, observed, "guardedHW")
+    reference = hw.extract(pair, *query, slice=True)
+    assert reference == hw.extract(pair, *query, slice=True, module_closure=True)
+    for changed in (pair.replace("q + d", "q - d"), pair.replace("q ^ d", "q | d")):
+        actual = hw.extract(changed, *query, slice=True, module_closure=True)
+        assert reference != actual == hw.extract(changed, *query, slice=True)
+    reject("undeclared slice register", pair, "Guarded", {k: w for k, w in cuts.items() if k != "q"},
+           observed, "lostRegister", slice=True, module_closure=True)
+
 
 def tests():
     shared_lowering()

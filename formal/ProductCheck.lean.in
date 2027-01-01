@@ -3,6 +3,10 @@
 module
 prelude
 public import Lean.Elab.Frontend
+import Lean.Compiler.ModPkgExt
+import all Lean.LibrarySuggestions.SymbolFrequency
+import all Lean.LibrarySuggestions.SineQuaNon
+import Init.Data.String
 import Lean.Elab.Tactic.BVDecide.Frontend.BVDecide
 
 open Lean Lean.Elab Lean.Elab.Tactic Lean.Elab.Tactic.BVDecide.Frontend
@@ -74,19 +78,60 @@ private def failed (opts : Options) (msgs : MessageLog)
   let diagnostics ← Language.Snapshot.Diagnostics.ofMessageLog msgs
   (Language.SnapshotTree.mk { diagnostics } tasks).runAndReport opts
 
-/- Each worker checks a single generated module synchronously. Run the
+/- The generated modules have a common prefix of private Init imports.
+   The first public import reaches Std.Tactic.BVDecide either immediately
+   or via the first public dependency of another generated module. Check
+   that path in the actual public objects before sharing SDK import data.
+   Do not silently add an import if the path or the import mode changes. -/
+private def reachesBV (arts : NameMap ImportArtifacts) (i : Import) : Nat → IO Bool
+  | 0 => return false
+  | n + 1 => do
+    if !i.isExported || i.importAll || i.isMeta then return false
+    if i.module == `Std.Tactic.BVDecide then return true
+    if !i.module.isAtomic || (arts.find? i.module).isSome then return false
+    let (data, _) ← readModuleData (← findOLean i.module)
+    if !data.isModule then return false
+    let some next := data.imports.find? (·.isExported) | return false
+    reachesBV arts next n
+
+private abbrev PreludeState := IO.Ref (Option (Array Import × ImportState))
+
+private def importHeader (saved : PreludeState) (header : HeaderSyntax) (opts : Options)
+    (ictx : Parser.InputContext) (setup : ModuleSetup) : IO (Option Environment) := do
+  let imports := header.imports
+  let common := imports.takeWhile fun i => i.module.getRoot == `Init
+  let supported ← if let some first := imports[common.size]? then
+    reachesBV setup.importArts first 64
+  else pure false
+  if !header.isModule || !supported then
+    let (env, msgs) ← processHeaderCore header.startPos imports header.isModule opts {} ictx
+      (mainModule := setup.name) (arts := setup.importArts)
+    if ← failed opts msgs then return none
+    return some env
+  withImporting do
+    let base := common.push { module := `Std.Tactic.BVDecide }
+    let state ← match ← saved.get with
+      | some (used, seed) => pure (if used == base then seed else default)
+      | none => do
+        let (_, seed) ← (importModulesCore base .exported setup.importArts true).run
+        saved.set (some (base, seed))
+        pure seed
+    -- Repeat the complete import traversal. Only the immutable SDK prefix
+    -- survives this command. Never retain generated declarations or proofs.
+    let (_, state) ← (importModulesCore imports .exported setup.importArts true).run state
+    let env ← finalizeImport state imports opts (leakEnv := false) (loadExts := true)
+      (level := .exported)
+    return some (env.setMainModule setup.name |>.setModulePackage none)
+
+/- Each worker checks one module at a time synchronously. Run the
    SDK's top-level elaborator and report all diagnostics (including lint
-   and nested tasks) before releasing this command's info trees. Keeping
-   every command snapshot alive until EOF costs tens of MB per worker. -/
-private def checkModule (input : String) (opts : Options) (file : String) (setup : ModuleSetup) :
-    IO (Option Environment) := do
+   and nested tasks) before releasing this command's info trees. -/
+private def checkModule (saved : PreludeState) (input : String) (opts : Options)
+    (file : String) (setup : ModuleSetup) : IO (Option Environment) := do
   let ictx := Parser.mkInputContext input file
   let (header, parser, msgs) ← Parser.parseHeader ictx
   if ← failed opts msgs then return none
-  let header : HeaderSyntax := header
-  let (env, msgs) ← processHeaderCore header.startPos header.imports header.isModule opts {} ictx
-    (leakEnv := true) (mainModule := setup.name) (arts := setup.importArts)
-  if ← failed opts msgs then return none
+  let some env ← importHeader saved header opts ictx setup | return none
   let mut cmd := Command.mkState env {} opts
   let mut parser := parser
   repeat
@@ -105,7 +150,7 @@ private def checkModule (input : String) (opts : Options) (file : String) (setup
   return some cmd.env
 
 public def main (args : List String) : IO UInt32 := do
-  let [root, paths, file, out] := args | return 1
+  let [root, paths, dir] := args | return 1
   initSearchPath root
   let opts := Options.empty.setBool `warningAsError true
     |>.setBool `genSizeOf false
@@ -115,7 +160,25 @@ public def main (args : List String) : IO UInt32 := do
     |>.setBool `compiler.extract_closed false
     |>.set `sat.solver (root ++ "/bin/cadical")
   let setup ← ModuleSetup.load paths
-  let some env ← checkModule (← IO.FS.readFile file) opts file setup | return 1
-  if !out.isEmpty then
-    saveModuleData out env.mainModule (← mkModuleData env .exported)
+  let saved ← IO.mkRef none
+  let stdin ← IO.getStdin
+  let stdout ← IO.getStdout
+  repeat
+    let job ← stdin.getLine
+    if job.isEmpty then break
+    let [name, mode, ticket] := job.trimAscii.toString.splitOn " " | return 1
+    let setup := { setup with name := name.toName }
+    let path := (dir : System.FilePath) / (name ++ ".lean")
+    -- Lean 4.29 normally exits after each file. Start its accounting and
+    -- premise-selection metadata afresh before elaborating the next file.
+    IO.setNumHeartbeats 0
+    LibrarySuggestions.localSymbolFrequencyMapRef.set none
+    LibrarySuggestions.symbolFrequencyMapRef.set none
+    LibrarySuggestions.SineQuaNon.sineQuaNonTriggersRef.set none
+    let some env ← checkModule saved (← IO.FS.readFile path) opts path.toString setup | return 1
+    if mode == "export" then
+      saveModuleData (path.withExtension "olean") env.mainModule (← mkModuleData env .exported)
+    else unless mode == "terminal" do return 1
+    stdout.putStrLn ticket
+    stdout.flush
   return 0

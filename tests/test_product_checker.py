@@ -1,6 +1,7 @@
 """Regression checks for public Lean exports in the measured reset product."""
 
-from contextlib import chdir
+from contextlib import chdir, redirect_stderr
+from io import StringIO
 import os
 from pathlib import Path
 import subprocess
@@ -92,11 +93,6 @@ theorem arithmetic (a b : BitVec 8) : a + b - a = b := by bv_decide
             incomplete.chmod(0o755)
             # A deletion parses, but cannot certify this false goal.
             uncertified = invalid.replace(str(solver), str(incomplete)).replace("bv_decide", "bv_decide -trimProofs")
-            run = subprocess.run
-
-            def capture(*args, **kwargs):
-                return run(*args, **kwargs, capture_output=True, text=True)
-
             for name, bad, reason in (
                 ("FalseGoal", proof.replace("= x :=", "= 0 :="), "counterexample"),
                 ("Unfinished", "import Model\ntheorem unfinished : True := by sorry\n", "sorry"),
@@ -106,11 +102,51 @@ theorem arithmetic (a b : BitVec 8) : a + b - a = b := by bv_decide
                 ("BadCertificate", invalid, "invalid LRAT"),
                 ("IncompleteCertificate", uncertified, "certificate could not be verified"),
             ):
-                with self.subTest(name=name), patch("build.subprocess.run", capture):
+                with self.subTest(name=name), redirect_stderr(StringIO()):
                     with self.assertRaises(subprocess.CalledProcessError) as rejected:
                         check(product, name + ".lean", bad, module=True, export=name != "BadCertificate")
                     self.assertIn(reason, rejected.exception.stdout + rejected.exception.stderr)
                     self.assertFalse((product / (name + ".olean")).exists())
+
+    @unittest.skipUnless(all(os.access(SDK / name, os.X_OK) for name in ("lean", "leanc", "cadical")),
+                         "requires the Lean 4.29 SDK")
+    def test_worker_isolation_and_release(self):
+        leaf = "import Std.Tactic.BVDecide\ndef marker : Nat := 17\n"
+        other = "import Std.Tactic.BVDecide\ndef marker : Nat := 42\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            check = build.product_checker(folder)
+            driver = check.keywords["_public_driver"]
+            driver.idle_seconds = 2
+            driver.batch_size = 3
+            with patch("build.subprocess.Popen", wraps=subprocess.Popen) as spawn:
+                # Both declarations must succeed in one worker. Importing
+                # only the first module must give that definition alone.
+                check(folder, "First.lean", leaf, module=True)
+                check(folder, "Second.lean", other, module=True)
+                check(folder, "Third.lean", "import First\ntheorem isolated : marker = 17 := rfl\n",
+                      module=True)
+                self.assertEqual(spawn.call_count, 1)
+                self.assertFalse(driver.idle)
+                # A failure in the second check cannot be confused with a
+                # previous success or informational output from the source.
+                check(folder, "Fourth.lean", leaf, module=True)
+                with redirect_stderr(StringIO()), self.assertRaises(subprocess.CalledProcessError) as err:
+                    check(folder, "Bad.lean", 'import Std.Tactic.BVDecide\n#eval "OK"\n#check marker\n',
+                          module=True)
+                self.assertIn("marker", err.exception.stdout)
+                self.assertEqual(spawn.call_count, 2)
+                self.assertFalse(driver.idle)
+                self.assertFalse((folder / "Bad.olean").exists())
+                driver.idle_seconds = 0.1
+                check(folder, "Last.lean", leaf, module=True)
+                self.assertEqual(spawn.call_count, 3)
+                with driver.lock:
+                    timers = [timer for _, _, timer in driver.idle.values()]
+                for timer in timers:
+                    timer.join(3)
+                    self.assertFalse(timer.is_alive())
+                self.assertFalse(driver.idle)
 
     def test_cli_fallbacks(self):
         with (tempfile.TemporaryDirectory() as tmp, patch("build.subprocess.run") as run,

@@ -251,6 +251,38 @@ theorem twice (x : BitVec 8) : invertByte (invertByte x) = x := by
             with self.assertRaisesRegex(ValueError, "private BOOM tile changed"):
                 system._prove_fabric(inputs, self.lean, linked, reset=reset)
 
+    def test_reset_releases_only_normal_source_before_linked_import(self):
+        from types import SimpleNamespace
+
+        self.started.set()
+        system.build(self.out)
+        reset = system.BoomReset()
+        reset.files = {"tile": b"normal"}
+        reset.LINKED = hashlib.sha256(b"tile").hexdigest()
+        with self.assertRaisesRegex(ValueError, "unchecked"):
+            reset.release_normal()
+        pending = SimpleNamespace(reset=reset, cache=system.Future(), checked=system.Future(),
+                                  translated=Event(), linked=system.Future(), inputs=system._linked_fabric(self.out))
+        pending.cache.set_result(system._cache_inputs(self.out))
+        pending.checked.set_result({})
+        pending.translated.set()
+
+        def mutate(out, _):
+            self.assertIsNone(reset.files)
+            self.assertEqual(reset.audit(), reset.expected())
+            self.assertEqual(pending.cache.result()["BoomTile.sv"], b"tile")
+            (out / "BoomTile.sv").write_bytes(b"changed")
+
+        with (patch("boom_reset.transform_split", return_value={"tile": b"tile"}),
+              patch("soc_reset.render", side_effect=lambda x: x),
+              patch.object(system, "check_rtl", mutate),
+              self.assertRaisesRegex(ValueError, "proof inputs")):
+            system.verify(self.out, "mixed", 2, self.lean, _pending=pending)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            reset.apply(self.out)
+        with self.assertRaisesRegex(ValueError, "missing private"):
+            reset.write_normal(self.out / "retired.sv")
+
     def test_changed_while_checking(self):
         for name, data in (
             ("NativeMemory.sv", "modified"),

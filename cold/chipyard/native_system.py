@@ -97,7 +97,7 @@ class BoomReset:
         self.checked = False
 
     def apply(self, work, linked=None):
-        if self.files:
+        if self.files is None or self.files:
             raise ValueError("duplicate deterministic BOOM reset input")
         self.files = boom_reset.read_split(work)
         if boom_reset.digest_split(self.files) != self.SOURCE:
@@ -121,6 +121,8 @@ class BoomReset:
             yield data
 
     def write_normal(self, path):
+        if not self.files:
+            raise ValueError("missing private BOOM proof input")
         with path.open("wb") as stream:
             stream.writelines(self._fragments(self.files))
 
@@ -138,6 +140,12 @@ class BoomReset:
         if offset != len(linked):
             raise ValueError("reset transformation differs from linked BOOM tile")
         self.checked = True
+
+    def release_normal(self):
+        """Retire the normal split after both of its consumers have finished."""
+        if not self.checked:
+            raise ValueError("unchecked BOOM reset transformation")
+        self.files = None
 
     def audit(self):
         if not self.checked:
@@ -1100,19 +1108,25 @@ def verify(out, core, count, lean, *, product=None, _pending=None):
             replay = pool.submit(_pending.reset.validate, _pending.cache.result()["BoomTile.sv"])
         # Adapter certificates already import the complete linked design
         # to read the actual Moore module types before checking Lean.
+        import_linked = not product or not product.adapters
         try:
-            if not product or not product.adapters:
-                if _pending is not None:
-                    # Import the full system while Lean checks the translated
-                    # views. The large tile importers have released their IR.
-                    _pending.translated.wait()
+            if _pending is not None and (import_linked or replay is not None):
+                # Import the full system while Lean checks the translated
+                # views. The large tile importers have released their IR.
+                _pending.translated.wait()
+            if replay is not None:
+                # The private proof snapshot has been checked. Finish the
+                # independent reset replay, then release the normal RTL
+                # before the linked import reaches its memory peak. The
+                # linked snapshot remains live through the final comparison.
+                replay.result()
+                _pending.reset.release_normal()
+            if import_linked:
                 check_rtl(out, "NativeSystem")
         finally:
             if _pending is not None:
                 _pending.linked.set_result(None)
         job.result()
-        if replay:
-            replay.result()
         if _pending is not None:
             proofs = _pending.checked.result()
             fabric, cache = _pending.inputs, _pending.cache.result()

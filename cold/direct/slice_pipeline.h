@@ -1,8 +1,27 @@
+#include "circt/Conversion/MooreToCore.h"
 #include "circt/Dialect/LLHD/LLHDPasses.h"
+#include "circt/Dialect/Moore/MoorePasses.h"
 #include "circt/Dialect/Seq/SeqPasses.h"
 #include "circt/Transforms/Passes.h"
 #include "mlir/Conversion/SCFToControlFlow/SCFToControlFlow.h"
 #include "mlir/Transforms/Passes.h"
+
+// The pinned SDK normally runs CSE and canonicalization three times
+// before LLHD lowering. For loop-free selections, normalize expressions
+// once before promoting references. Preserve the CSE after conversion:
+// enabled registers can contain multiple probes of the same old value.
+// Delay the next canonicalization until LLHD has removed control flow.
+static void lowerSelectedMoore(mlir::PassManager &pm) {
+  using namespace circt;
+  pm.nestAny().addPass(mlir::createCanonicalizerPass());
+  pm.addPass(moore::createVTablesPass());
+  pm.addPass(mlir::createSymbolDCEPass());
+  pm.nestAny().addPass(moore::createSimplifyRefsPass());
+  pm.nest<moore::SVModuleOp>().addPass(mlir::createSROA());
+  pm.nestAny().addPass(mlir::createMem2Reg());
+  pm.addPass(createConvertMooreToCorePass());
+  pm.nestAny().addPass(mlir::createCSEPass());
+}
 
 // CIRCT's LLHD lowering for the pinned SDK, specialized for typed slices.
 // CSE immediately after control-flow removal can dominate a large LSU.

@@ -154,7 +154,7 @@ namespace {scope}"""
     return "\n".join(code) + f"\nend {name}\n"
 
 
-def attach(tile, name, side, sig):
+def immediate_inputs(tile, sig):
     """Propose the mapping into the eight immediate banks. The target is the original update function."""
     layout = (tile / "BoomFullTrace.lean").read_text().split("noncomputable def updatePair")[1]
     layout = layout.split("noncomputable def updateHW")[0]
@@ -169,6 +169,12 @@ def attach(tile, name, side, sig):
             index = sig[t].index([n, w]) + (len(sig["inputs"]) if t == "state" else 0)
             if bindings.setdefault(index, (value, w)) != (value, w):
                 raise ValueError("inconsistent bank mapping")
+
+    return bindings
+
+
+def attach(tile, name, side, sig):
+    bindings = immediate_inputs(tile, sig)
 
     def lookup(ids):
         if len(ids) == 1:

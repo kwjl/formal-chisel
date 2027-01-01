@@ -155,6 +155,85 @@ def release_module_scratch(out, filename):
         path.with_suffix(suffix).unlink(missing_ok=True)
 
 
+class _ProductDriver:
+    """Bound SDK lifetime to a short sequence of checks in one fresh product."""
+
+    # The SDK retains mapped import regions until process exit. Bound the
+    # number of generated import graphs even under a continuously full queue.
+    batch_size = 4
+    idle_seconds = 0.005
+
+    def __init__(self, sdk, binary):
+        self.folder = binary.parent.parent
+        setup = binary.parent / "imports.json"
+        with _sdk_lock:
+            hints = _sdk_imports(sdk / "lib/lean")
+        setup.write_text('{"isModule":true,"options":{},"plugins":[],"dynlibs":[],"name":"Check",'
+                         '"importArts":' + hints + '}')
+        self.argv = [binary, sdk, setup, self.folder]
+        self.lock = threading.Lock()
+        self.idle = {}
+
+    @staticmethod
+    def _stop(worker):
+        # Close stdin to terminate the checker, then reap it and close stdout.
+        with worker:
+            pass
+
+    def _release(self, token):
+        with self.lock:
+            ready = self.idle.pop(token, None)
+        if ready:
+            self._stop(ready[0])
+
+    def check(self, path, env, export):
+        # Reuse a waiting process only for immediately ready work. The proof
+        # scheduler temporarily shrinks its worker budget at peak memory.
+        with self.lock:
+            if self.idle:
+                _, (worker, remaining, timer) = self.idle.popitem()
+                timer.cancel()
+            else:
+                worker = None
+        if worker is None:
+            worker = subprocess.Popen(self.argv, cwd=ROOT, env=env, text=True,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT)
+            remaining = self.batch_size
+        try:
+            # Bind the response to this request even if Lean prints a
+            # diagnostic or a #eval result before reporting completion.
+            ticket = os.urandom(32).hex() + "\n"
+            mode = "export" if export else "terminal"
+            worker.stdin.write(f"{path.stem} {mode} {ticket}")
+            worker.stdin.flush()
+            output = []
+            for line in worker.stdout:
+                if line.endswith(ticket):
+                    output.append(line[:-len(ticket)])
+                    break
+                output.append(line)
+            else:
+                log = "".join(output)
+                sys.stderr.write(log)
+                worker.stdin.close()
+                raise subprocess.CalledProcessError(worker.wait() or 1, self.argv, output=log, stderr="")
+            sys.stdout.write("".join(output))
+        except BaseException:
+            self._stop(worker)
+            raise
+        if remaining == 1:
+            self._stop(worker)
+            if worker.returncode:
+                raise subprocess.CalledProcessError(worker.returncode, self.argv)
+            return
+        token = object()
+        timer = threading.Timer(self.idle_seconds, self._release, (token,))
+        with self.lock:
+            self.idle[token] = worker, remaining - 1, timer
+        timer.start()
+
+
 def product_checker(out):
     """Build a fresh, public-export-only Lean driver inside the measured job."""
     sdk = ROOT / ".tools/sail/lean"
@@ -183,7 +262,7 @@ def product_checker(out):
         direct = ["-lleanshared", "-Xlinker", "-dead_strip_dylibs"]
     subprocess.run([leanc, "-O0", "-leanshared", "-Xlinker", "-rpath", "-Xlinker", sdk / "lib/lean",
                     "-o", binary, "ProductCheck.c", *direct], cwd=folder, env=env, check=True)
-    return functools.partial(lean, _public_driver=binary)
+    return functools.partial(lean, _public_driver=_ProductDriver(sdk, binary))
 
 
 def lean(out, filename, code, *, module=False, export=True, _public_driver=None):
@@ -240,6 +319,9 @@ def lean(out, filename, code, *, module=False, export=True, _public_driver=None)
             command.extend(["-o", path.with_suffix(".olean")])
         if (modern and lean == str(binary) and not os.getenv("LEAN_SYSROOT")
                 and path.name == filename and path.stem.isidentifier()):
+            if _public_driver is not None and _public_driver.folder == path.parent.resolve():
+                _public_driver.check(path, env, export)
+                return
             # --setup also names the module. Use it only for flat modules
             # compiled with our pinned toolchain. Keep custom compilers and
             # their artifact lookup unchanged.
@@ -251,13 +333,7 @@ def lean(out, filename, code, *, module=False, export=True, _public_driver=None)
                 header.write('{"isModule":true,"options":{},"plugins":[],"dynlibs":[],"name":')
                 header.write(json.dumps(path.stem) + ',"importArts":' + artifacts + '}')
                 header.flush()
-                if _public_driver is not None:
-                    # The transient reset DAG never imports private proof data.
-                    # Terminal jobs check every declaration but export nothing.
-                    argv = [_public_driver, binary.parents[1], header.name, path,
-                            path.with_suffix(".olean") if export else ""]
-                else:
-                    argv = [*command, "--setup=" + header.name, path]
+                argv = [*command, "--setup=" + header.name, path]
                 subprocess.run(argv, cwd=ROOT, check=True, env=env)
             return
     subprocess.run([*command, path], cwd=ROOT, check=True, env=env)

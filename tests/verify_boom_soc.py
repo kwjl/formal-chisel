@@ -1,6 +1,7 @@
 """Compose the qualified SRAM tile with the complete 64-hart shared transition."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -18,6 +19,11 @@ import boom_sram_proof
 import boom_wiring
 import private_banks
 import private_certificate
+import private_deep
+import private_rows
+import private_commands
+import private_projected
+import private_physical
 import private_next
 import private_ports
 from circt_ssa import raw
@@ -201,6 +207,11 @@ def compile_module(out, tile, name, source):
     source = re.sub(r"^private def ", "def ", source.replace(meta, ""), flags=re.M)
     source = module_source(source, compact=False)
     source = source.replace("@[expose] public section", meta + "@[expose] public section", 1)
+    if name in ("CIRCTTerms", "CIRCTRoute"):
+        source = source.replace("\nmeta import ", "\npublic meta import ")
+    large = name.startswith(("Bind", "Group")) or name.endswith(
+        ("Ports", "Registers", "CSR", "Buffers", "Attach", "Feedback")
+    )
     (out / (name + ".lean")).write_text(source)
     compiler = os.getenv("LEAN") or ROOT / ".tools/sail/lean/bin/lean"
     subprocess.run(
@@ -208,7 +219,7 @@ def compile_module(out, tile, name, source):
             compiler,
             "-DwarningAsError=true",
             "-DElab.async=false",
-            *(["-s131072"] if name.endswith(("Ports", "Registers", "CSR", "Buffers", "Attach", "Feedback")) else []),
+            *(["-s131072"] if large else []),
             "-o",
             name + ".olean",
             out.resolve() / (name + ".lean"),
@@ -341,6 +352,29 @@ def private_proofs(out, tile, report, abi):
     for module in ("CIRCTImmediate", "CIRCTQueueLink"):
         compile_module(out, tile, module, (ROOT / "formal" / (module + ".lean")).read_text())
     compile_module(out, tile, "CIRCTOutbound", private_banks.outgoing(tile))
+    deep = private_deep.compile_deep(compile_module, out, tile, feedback)
+    rows = private_rows.compile_rows(compile_module, out, tile)
+    packets = private_commands.compile_commands(compile_module, out, tile)
+    projected = private_projected.compile_projected(compile_module, out, tile)
+    if packets["hw"]["projected"] != projected or projected != 10:
+        raise ValueError("missing native SRAM projection proof")
+
+    def attach(side):
+        compile_module(out, tile, f"Attached{side}Ports", private_deep.connections(tile, side))
+
+    # Independent imports permit one kernel process per export.
+    workers = min(2, max(1, int(os.getenv("FC_LEAN_JOBS", "4"))))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(attach, (side for side, _ in private_rows.BACKENDS)))
+    for side, name in private_rows.BACKENDS:
+        records[side].update(
+            successors=deep[side], raw_rows=rows[side], commands=packets[side],
+            command_theorem=name + ".commands", image_theorem=name + ".allImages",
+        )
+    private_physical.compile_physical(compile_module, out, tile)
+    compile_module(out, tile, "StoreProjectedPorts", private_physical.projected(tile))
+    compile_module(out, tile, "CIRCTComplete", (ROOT / "formal/CIRCTComplete.lean").read_text())
+    print("PASS both exports, 180 additional banks and all 96 SRAM images per export", flush=True)
     return records
 
 
@@ -461,7 +495,10 @@ def bind(work, product, out, tile):
         private_output_theorem="PrivatePair.agree",
         private_observation_trace="PrivateBridge.trace64",
         private_lowered_trace="PrivateBridge.lowered64",
-        private_successors="CIRCT immediate update, symbolic deeper banks for cross-export comparison",
+        private_successors="CIRCT observations, all 188 feedback banks and 96 physical SRAM commands",
+        private_graph_trace="CIRCTSSA.Deep.independent64",
+        private_graph_source_trace="CIRCTSSA.Deep.source64",
+        private_graph_qualification="CIRCTSSA.Deep.qualified64",
         private_immediate_trace="CIRCTSSA.Immediate.independent64",
         private_extraction=["CIRCTSSA.Feedback.hw64", "CIRCTSSA.Feedback.firrtl64"],
         private_queues=[f"{name}.physicalQueue{i}" for name in ("PrivateHW", "PrivateFIRRTL") for i in (2, 3, 4)],

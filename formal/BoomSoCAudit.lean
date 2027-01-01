@@ -4,6 +4,7 @@ import PrivateBridge
 import CIRCTFeedback
 import CIRCTStore
 import CIRCTOutbound
+import CIRCTComplete
 
 open BoomSoC BoomFullTrace
 
@@ -136,3 +137,15 @@ example (extra : Nat → Nat) (q : RawState) (i : Stimulus) (noise : Payload) :
       (spec.1.pack (BoomSRAM.image
         ((physicalStep (CIRCTSSA.Immediate.reference values) q i noise).2.2 2))).toNat :=
   PrivateFIRRTL.physicalQueue2 extra q i noise
+
+
+-- Every physical command and projected successor is part of the same
+-- qualification as the paired 64-hart controller graph traces.
+open CIRCTSSA in
+example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
+    (x y : Nat → Noise) (xs : List Input) :
+    PrivateHW.AllImages ∧ PrivateFIRRTL.AllImages ∧
+    PrivateHW.attachedCommands ∧ PrivateFIRRTL.attachedCommands ∧
+    sourceTrace (Deep.native l) (BoomFabric.raw.graph BoomFabric.source) a x (i :: xs) =
+      sourceTrace (Deep.reference r) (BoomFabric.rawRef.graph BoomFabric.reference) b y (i :: xs) :=
+  Deep.qualified64 l r a b i hi x y xs

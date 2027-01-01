@@ -1168,7 +1168,8 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
       pm.enableVerifier(false);
     }
     // Only top-level views with no cut inputs can take the early
-    // projection. Other queries retain the original pass manager.
+    // projection. Keep the full pipeline for unselected files and loops.
+    bool loopFreeClosure = projected && !hasLoops;
     if (projected && opt.slice && opt.inputs && opt.inputs->empty() &&
         opt.outputs && opt.anchors.empty() &&
         llvm::all_of(opt.views, [](auto v) { return v.inputs.empty(); })) {
@@ -1179,13 +1180,17 @@ string translate(const Options &opt, std::unique_ptr<llvm::MemoryBuffer> buffer,
         fail("invalid preprocessed Moore graph");
       if (auto subset = literalViews(*mod, opt))
         mod = std::move(subset);
-    } else
+      populateMooreToCorePipeline(pm);
+    } else if (opt.slice && loopFreeClosure) {
+      lowerSelectedMoore(pm);
+    } else {
       populateVerilogToMoorePipeline(pm);
-    populateMooreToCorePipeline(pm);
+      populateMooreToCorePipeline(pm);
+    }
     LlhdToCorePipelineOptions llhd;
     llhd.detectMemories = !opt.arrayRegisters;
     if (opt.slice)
-      lowerSlices(pm, llhd.detectMemories, projected && !hasLoops);
+      lowerSlices(pm, llhd.detectMemories, loopFreeClosure);
     else
       populateLlhdToCorePipeline(pm, llhd);
     if (failed(pm.run(*mod)))

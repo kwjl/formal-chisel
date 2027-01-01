@@ -1009,29 +1009,54 @@ statements cover arbitrary finite input histories and arbitrary
 shared RAM reset data. No symbolic private update function participates
 in this comparison.
 
-**Connecting the two exports.** The [bank proofs](../../tests/private_banks.py)
-reconstruct 116 scalar successors and three packed queue commands at
-the 646 input and state coordinates used by the eight immediate banks.
-Lean proves functional equality to `updateHW` and `updateRef`, including
-the actual order of fields and arguments. Per-wire lemmas are shared
-within each group. [Immediate.independent64](../../formal/CIRCTImmediate.lean)
-uses these extracted functions and the graph observations in the
-reset-first comparison across exports. It still uses the symbolic
-transitions for the 180 deeper banks.
+**Connecting the two exports.** [Deep.qualified64](../../formal/CIRCTComplete.lean)
+bundles the physical SRAM equalities with the reset-first source-graph
+trace. Both private transitions in [Deep.source64](../../formal/CIRCTDeep.lean)
+sample their own normalized CIRCT graph. Each uses one valuation for
+the 58 observations, eight immediate banks and 180 deeper banks. The
+latter cover 17,171 successor fields, including 93 memory commands.
+Together the banks cover the 17,290 fields in the closed feedback set
+exactly once per export. The two initial states and their noise streams
+are independent. A common first reset and common external stimuli drive
+the compared finite traces.
 
-The [packed row proofs](../../formal/CIRCTMemory.lean) cover address
-reversal at the hardware subtraction width, masked lane replacement,
-same-address priority and arbitrary stale data on reset.
-[Memory.physicalPacket](../../formal/CIRCTStore.lean) starts at the
-packet selected by each of the 96 physical slots. Applying its ordered
-writes gives the packed visible image after `physicalStep`. For the
-three immediate queues, [additional proofs](../../formal/CIRCTQueueLink.lean)
-check the mux paths, enable and reset gates, reversed addresses,
-data wires, old array values and the command slices in the bank.
-`PrivateHW.physicalQueue2` through `physicalQueue4` and their FIRRTL
-counterparts equate the actual extracted array successors to those
-physical images. The other 93 packet sources still need this last
-connection to their individual graph drivers.
+1. [The bank generator](../../tests/private_deep.py) follows each graph
+   cone and proposes a topological table of operands, widths and results.
+   [CIRCTTerms](../../formal/CIRCTTerms.lean) builds shared Lean expressions
+   for [typed gate lemmas](../../formal/CIRCTLogic.lean). Each `linked`
+   theorem checks the actual graph slots against the already verified bank
+   function on arbitrary inputs. The metadata guides proof construction.
+   It cannot supply a successful equality to the kernel.
+2. [CIRCTRoute](../../formal/CIRCTRoute.lean) reads the checked bank calls
+   in the compiled feedback tree, including the original pin numbers,
+   register slices and padding inputs. It constructs a balanced lookup
+   for the 17,310 distinct coordinates of the deeper banks. Additional
+   immediate and observation inputs fill the gaps. Each `bound` theorem
+   checks every use of a coordinate. One congruence proof removes all
+   bit-vector round trips in an application. The product equalities
+   preserve the actual supply, advance and feed tree order. The 180
+   original symbolic equalities remain proof steps for the comparison.
+3. [Row extraction](../../formal/CIRCTRowLink.lean) derives the 339
+   ordered writes to 96 memories on each export, including the three
+   outbound queues. The [command proofs](../../formal/CIRCTCommands.lean)
+   check the sampled enables, write modes, masks, addresses and payloads
+   against the command slices. `connected0` through `connected95` check
+   the selector used by `fire` and the visible image produced by
+   [Memory.physicalPacket](../../formal/CIRCTStore.lean).
+4. [The readback proofs](../../tests/private_physical.py) follow each
+   slot through `materialize` to the previous visible RAM contents.
+   [CIRCTPhysical](../../formal/CIRCTPhysical.lean) relates the graph's
+   actual next array to the packed physical image with arbitrary reset
+   noise. For ten wider native memories, [row projection](../../formal/CIRCTProjected.lean)
+   commutes with reset and the ordered writes, including a three-writer
+   register file. This establishes equality on all retained bits. Padding
+   may vary independently. `PrivateHW.allImages` and
+   `PrivateFIRRTL.allImages` collect the 96 concrete equalities per side.
+
+[Mutation tests](../../tests/test_private_deep.py) replace a same-width
+register destination and a three-write SRAM payload in each graph.
+[Row tests](../../tests/test_private_rows.py) exercise stale rows,
+incorrect lane selection, collisions and out-of-range writes.
 
 **Kernel proofs for the private tile.** The generated paired expressions,
 pin ordering, state widths and equality propositions are unchanged. For
@@ -1180,11 +1205,17 @@ dependency sets for each root. The standard axioms are `propext`,
 | `BoomSoC.independent64` | 396 | 0 | 0 |
 | `BoomSoC.qualified64` | 398 | 0 | 0 |
 | `BoomSoC.sourceIndependent64` | 398 | 0 | 0 |
+| `CIRCTSSA.Deep.independent64` | 822 | 0 | 0 |
+| `CIRCTSSA.Deep.source64` | 823 | 0 | 0 |
+| `PrivateHW.allImages` | 91 | 0 | 0 |
+| `PrivateFIRRTL.allImages` | 88 | 0 | 0 |
+| `CIRCTSSA.Deep.qualified64` | 905 | 0 | 0 |
 
-The strict audit covered 294 roots in 482 objects. It traversed 36,856
-local and 5,241 SDK declarations for `CIRCTSSA.Immediate.independent64`,
-25,106 local and 5,234 SDK declarations for `PrivateBridge.lowered64` and
-12,948 local and 5,563 SDK declarations for `BoomSoC.qualified64`.
+The strict audit covered 2,607 roots in 915 objects. It traversed 77,144
+local and 5,682 SDK declarations for `CIRCTSSA.Deep.qualified64`.
+It checks every graph-to-bank equality, every binding into the feedback
+tree, the direct physical image proofs and all ten projection lemmas
+as separate roots.
 Against `d4eab1f`, all 36 previously reachable
 native certificate axioms disappeared. The three standard Lean axioms
 remain. Each tile import, the composition and the direct source-graph
@@ -1201,14 +1232,13 @@ theorem pass independently. Count shared declarations once for all
 | Total | 36 | 0 |
 
 This qualification was incremental. It reused the pinned logical exports,
-the 180 paired bank proofs and their reset checks, and the existing
-controller and graph objects. It checked the new extraction, bank and
-queue proofs, checked the consumer and repeated the full dependency
-audit. A fresh elaboration reproduced both RTL exports, the shared
-graphs and wiring. All 98 regenerated SoC proof sources matched the
-checked versions, including the 82 private proof sources. The Make
-target rebuilds all banks. A clean qualification time has not been
-measured.
+the 180 paired bank proofs and their reset checks, and previously checked
+controller and graph objects. Lean checked the additional bank,
+routing, SRAM and composition proofs. Fresh elaboration reproduced the
+two RTL exports, shared graphs and wiring. All 531 regenerated SoC proof
+sources matched the checked files. The separate consumer and full
+dependency audit ran against those objects. The Make target rebuilds
+all banks. A clean qualification time has not been measured.
 
 Large proofs can consume substantial memory outside the cold benchmark.
 The scheduler runs at most two of the largest banks concurrently by
@@ -1228,12 +1258,13 @@ The result concerns the two-state rising-edge translation of this
 reset-enabled pair. It trusts Slang and CIRCT elaboration, RTL capture,
 hierarchy expansion, clock and state identification, packing of
 aggregates, normalization of aliases and variadic operations, and
-serialization into Lean data. The kernel checks private primary outputs,
-all next-state drivers within each normalized graph and the eight immediate
-banks against the symbolic interface. A cross-export theorem running
-both whole private graphs from independent power-up still needs to
-connect the 180 deeper symbolic update banks and the remaining 93
-SRAM command sources. The wrapper proof checks the specific serializer
+serialization into Lean data. The kernel checks both private observations and all
+successors in the closed feedback set against their normalized graphs.
+Cross-export equivalence compares the banked visible traces after a
+common first reset. The two exports have different raw state layouts.
+The per-export simulation results cover those complete arrays separately.
+Unused state, discarded padding and invalid physical SRAM data need
+not agree between exports. The wrapper proof checks the specific serializer
 and port equations for this configuration. A general SystemVerilog
 semantics and a proof of CIRCT's optimization passes remain outside
 the theorem. External memory behavior is an input. ISA refinement,

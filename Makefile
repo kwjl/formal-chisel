@@ -130,6 +130,8 @@ verify-boom-soc: verify-native-reset verify-boom-reset-trace
 	python3 tests/test_private_certificate.py
 	python3 tests/test_circt_memory.py
 	python3 tests/test_circt_packets.py
+	python3 tests/test_private_rows.py
+	python3 tests/test_private_deep.py
 
 verify-boom-axioms: verify-boom-soc
 	python3 tests/test_gate_proof.py
