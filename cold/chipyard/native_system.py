@@ -96,13 +96,20 @@ class BoomReset:
         self.files = {}
         self.checked = False
 
-    def apply(self, work):
+    def apply(self, work, linked=None):
         if self.files:
             raise ValueError("duplicate deterministic BOOM reset input")
         self.files = boom_reset.read_split(work)
         if boom_reset.digest_split(self.files) != self.SOURCE:
             raise ValueError("unexpected normal BOOM reset source")
-        boom_reset.apply_reset(work, self.files)
+        if linked is None:
+            boom_reset.apply_reset(work, self.files)
+        else:
+            # Link the checked split from memory. Rewriting the temporary
+            # modules and opening them again copies the entire tile twice.
+            files = boom_reset.transform_split(self.files)
+            with linked.open("wb") as stream:
+                stream.writelines(self._fragments(files))
 
     @staticmethod
     def _fragments(files):
@@ -154,7 +161,7 @@ def lower_tile(kind, work, out, profile, backend=None):
     if backend:
         backend.lower(kind, TILE_NAMES[kind], events, work, *flags)
         if kind == "boom" and backend.reset is not None:
-            backend.reset.apply(work)
+            return backend.reset.apply(work, out / "BoomTile.sv")
     else:
         subprocess.run([TOOLS / "direct", events, profile, *flags], cwd=work, check=True)
     with (out / f"{TILE_NAMES[kind]}.sv").open("wb") as rtl:

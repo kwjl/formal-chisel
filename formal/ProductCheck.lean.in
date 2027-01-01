@@ -68,6 +68,9 @@ def productDecide : Tactic := fun
 
 private def failed (opts : Options) (msgs : MessageLog)
     (tasks : Array (Language.SnapshotTask Language.SnapshotTree) := #[]) : IO Bool := do
+  -- Parsing and most synchronous commands produce no diagnostics. Nested
+  -- tasks can still report errors independently of their parent message log.
+  if tasks.isEmpty && msgs.unreported.isEmpty && msgs.reported.isEmpty then return false
   let diagnostics ← Language.Snapshot.Diagnostics.ofMessageLog msgs
   (Language.SnapshotTree.mk { diagnostics } tasks).runAndReport opts
 

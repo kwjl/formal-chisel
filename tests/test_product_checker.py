@@ -47,6 +47,12 @@ theorem twice (x : BitVec 8) : invertByte (invertByte x) = x := by
             product.mkdir()
             check = build.product_checker(product)
             self.assertIsNot(check, build.lean)
+            if (sys.platform == "darwin" and (SDK.parent / "lib/lean/libleanshared.dylib").is_file()
+                    and os.access("/usr/bin/otool", os.X_OK)):
+                linked = subprocess.check_output(
+                    ["/usr/bin/otool", "-L", product / "checker/check"], text=True)
+                self.assertIn("libleanshared.dylib", linked)
+                self.assertNotIn("libLake_shared.dylib", linked)
             for name, source in (("Model", model), ("Consumer", proof)):
                 filename = name + ".lean"
                 code = system._proof_definitions(filename, source)

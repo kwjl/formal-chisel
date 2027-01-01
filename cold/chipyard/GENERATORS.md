@@ -1121,7 +1121,7 @@ the public CLI reproduced the same digests and proof list.
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
 ```
 
-The [current matched build](../../benchmarks/boom64-hw-private.json)
+The [eight-worker matched build](../../benchmarks/boom64-hw-next.json)
 uses [the deterministic spec](../../examples/products/boom64-reset.yaml)
 with 64 Large BOOM v4 harts at
 `cf8e6d7ac36bd252ccc2a41767588634228da73b`. Both frontends use the same
@@ -1131,6 +1131,16 @@ host, down from 104. It shares equal write decoders after sizing.
 For the native tile this removed 38,826 comparisons and 38,446 ANDs
 before common subexpression elimination. All 100,192 muxes remained.
 The emitted SystemVerilog matched the previous emitter byte for byte.
+
+The reset transformation now streams the checked split modules directly
+from memory into the linked tile, avoiding an extra write and read of
+about 28 MiB each. It still replays the transformation from the original
+proof inputs and compares all bytes. The wiring checker locates module
+declarations in the raw file before decoding the selected ANSI header.
+It checks for duplicate declarations and uses the general scanner for
+unusual formatting. On Darwin the checker links directly to Lean and
+drops the unused Lake dependency. It skips diagnosis only for empty
+logs with no nested tasks.
 
 For the deterministic product the [Lean driver](../../formal/ProductCheck.lean.in)
 builds from source inside the timed run. It occupies one proof worker
@@ -1146,39 +1156,43 @@ retains private proof dependencies for the axiom audit.
 
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 10.331 | 38.332 | 9.979 | 3.71× |
-| CPU seconds | 67.821 | 173.829 | 67.742 | 2.56× |
-| Mean busy cores | 6.565 | 4.535 | 6.763 | — |
-| Peak RSS in GiB | 2.223 | 3.041 | 2.223 | 1.37× |
+| Wall seconds | 10.224 | 37.997 | 9.670 | 3.72× |
+| CPU seconds | 65.835 | 171.096 | 65.948 | 2.60× |
+| Mean busy cores | 6.622 | 4.458 | 6.735 | — |
+| Peak RSS in GiB | 2.287 | 3.735 | 2.199 | 1.63× |
 
 All six cold builds and three archive reuses matched the installed CLI
 product on hardware, backend checks and the 67 verified proof sources.
 Native RTL hashes also match the [SoC report](../../benchmarks/boom64-soc-trace.json).
-Across the three alternating pairs, compared with the
-[previous native medians](../../benchmarks/boom64-hw-resolution.json), wall time
-rose 0.58%, CPU time rose 10.06% and peak RSS fell 1.30%.
-These are whole-build measurements. They cannot isolate the effect of
-any one code change.
+Compared with the [previous eight-worker sample](../../benchmarks/boom64-hw-private.json),
+native wall time fell 1.03%, CPU time fell 2.93% and peak RSS rose
+2.88%. The wall median also came in below the [earlier 10.271 s
+baseline](../../benchmarks/boom64-hw-resolution.json). CPU time and RSS
+remained above that baseline. The three new native times ranged from
+9.917 to 10.672 s. Their spread exceeds the change in medians, so this
+does not establish a sustained speedup.
 
-The new Scala medians put the targets at 0.383 s wall, 17.383 CPU
-seconds and 0.304 GiB peak RSS. All three remain open. The median
-native phases took 0.063 s to prepare sources, 0.188 s to compile
-the generator and 10.008 s to elaborate, lower, verify and publish.
-The last phase dominates even when reusing a generator.
+The eight-worker Scala medians put the targets at 0.380 s wall,
+17.110 CPU seconds and 0.373 GiB peak RSS. All three remain open.
+Median native phases took 0.063 s to prepare sources, 0.190 s to
+compile the generator and 9.919 s to elaborate, lower, verify and
+publish. The last phase dominates even when reusing a generator.
 
-Repeating the same experiment with [six workers](../../benchmarks/boom64-hw-private-compact.json)
-(`FC_LEAN_JOBS=6`) produced the same generator, hardware and proof digests.
-Median native wall time rose 4.00% relative to eight workers, CPU time
-fell 8.25% and peak summed RSS fell 2.00%. Eight workers remain the
-faster choice in this sample. The Scala memory measurement also varied
-between runs, so each ratio uses its own matched Scala median.
+Repeating the experiment with [seven workers](../../benchmarks/boom64-hw-next-7.json)
+(`FC_LEAN_JOBS=7`) produced the same generator, hardware and proof digests.
+Relative to eight workers in this revision, median wall time rose 0.77%,
+CPU time fell 0.86% and peak summed RSS fell 3.25%. The seven-worker
+median RSS also came in 0.47% below the previous eight-worker sample.
+Each ratio uses the corresponding Scala median. The earlier [six-worker
+run](../../benchmarks/boom64-hw-private-compact.json) used the previous
+implementation.
 
-| Six workers | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
+| Seven workers | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 10.744 | 38.516 | 10.558 | 3.59× |
-| CPU seconds | 62.226 | 168.921 | 62.659 | 2.71× |
-| Mean busy cores | 5.801 | 4.416 | 5.923 | — |
-| Peak RSS in GiB | 2.178 | 3.844 | 2.189 | 1.76× |
+| Wall seconds | 10.303 | 37.491 | 9.896 | 3.64× |
+| CPU seconds | 65.268 | 171.714 | 64.045 | 2.63× |
+| Mean busy cores | 6.386 | 4.537 | 6.521 | — |
+| Peak RSS in GiB | 2.212 | 3.761 | 2.260 | 1.70× |
 
 The cold timers include generator compilation from sources, elaboration,
 HW/Comb/Seq lowering, reset transformation and replay, linked import,

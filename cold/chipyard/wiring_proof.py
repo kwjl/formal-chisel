@@ -19,6 +19,31 @@ def single(sv, pattern):
     return matches[0]
 
 
+def module_header(path, name):
+    """Read the ANSI header without decoding and stripping an entire flat tile."""
+    pattern = rf"^module\s+{name}\b[^;]+;"
+    raw = path.read_bytes()
+    if raw.isascii() and b"\r" not in raw and not raw.startswith(b"module"):
+        # Inspect every declaration, including duplicates. Unusual module
+        # declarations and comments within the selected header still go
+        # through the general scan below.
+        standard = re.compile(rb"module (\w+)(?:\(|;| #\()")
+        decls = [standard.match(raw, m.start() + 1) for m in re.finditer(rb"\nmodule\b", raw)]
+        if all(decls):
+            target = name.encode()
+            matches = [m.start() for m in decls if m[1] == target]
+            require(len(matches) == 1, pattern)
+            start = matches[0]
+            end = raw.find(b";", start)
+            if end >= 0 and raw.find(b"//", start, end) < 0:
+                require(raw.find(b"\nmodule ", start, end) < 0, pattern)
+                return single(raw[start:end + 1].decode(), pattern)
+    text = raw.decode().replace("\r\n", "\n").replace("\r", "\n")
+    header = single(re.sub(r"//[^\n]*", "", text), pattern)
+    require(not re.search(r"\nmodule\b", header), pattern)
+    return header
+
+
 # Specification only. Never infer channel fields or their directions from
 # the RTL under test. All names resolve to typed HW operands or results.
 TL = {
@@ -206,8 +231,7 @@ endmodule
     names.extend(TILE_NAMES[k] for k in bus["tiles"] if k not in adapters)
     names.extend(sorted(f[:-3] for f in cpu.bridges(adapters)))
     for name in dict.fromkeys(names):
-        text = re.sub(r"//[^\n]*", "", (out / (name + ".sv")).read_text())
-        sv += "\n" + single(text, rf"^module\s+{name}\b[^;]+;") + "\nendmodule\n"
+        sv += "\n" + module_header(out / (name + ".sv"), name) + "\nendmodule\n"
     device = {"devices.rdata": 128, "devices.error": 1}
     if "peripheral" in bus:
         # The MMIO response may be selected by a wrapper mux. Keep the

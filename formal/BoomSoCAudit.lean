@@ -1,6 +1,9 @@
 module
 import BoomSoC
 import PrivateBridge
+import CIRCTFeedback
+import CIRCTStore
+import CIRCTOutbound
 
 open BoomSoC BoomFullTrace
 
@@ -62,3 +65,74 @@ example (p q : Bool) (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset 
     trace (step (fun s u => evaluate PrivateFIRRTL.tile q (PrivatePair.firrtl (arguments s u) r))
       updateRef supplyRef advanceRef feedRef) BoomFabric.firrtl b y (i :: xs) :=
   PrivateBridge.lowered64 p q l r a b i hi x y xs
+
+-- Both raw transitions update *all* current slots without caller-supplied
+-- wires, commands, next states or symbolic bank equations.
+open CIRCTSSA.Private.Next in
+example (s u : Array Nat) (hs : s.size = 55516) (hu : u.size = 29) :
+    edge PrivateHW.tile PrivateHW.rows s u = CIRCTSSA.run PrivateHW.tile.graph s u :=
+  PrivateHW.nextState s u hs hu
+
+open CIRCTSSA.Private.Next in
+example (s u : Array Nat) (hs : s.size = 35043) (hu : u.size = 29) :
+    edge PrivateFIRRTL.tile PrivateFIRRTL.rows s u = CIRCTSSA.run PrivateFIRRTL.tile.graph s u :=
+  PrivateFIRRTL.nextState s u hs hu
+
+example (f : BoomFullTrace.Circuit) (q : RawState) (i : Stimulus) (noise : Payload) (j : Index) :
+    let spec := slots.get j
+    let old := (spec.1.pack (BoomSRAM.image (q.2 j))).toNat
+    (CIRCTSSA.Memory.packet spec.1 old (decide (resetPin i.1 = 1))
+      (spec.2 (fire f q i).2)).apply old =
+      (spec.1.pack (BoomSRAM.image ((physicalStep f q i noise).2.2 j))).toNat :=
+  CIRCTSSA.Memory.physicalPacket f q i noise j
+
+namespace FeedbackAudit
+open CIRCTSSA.Feedback CIRCTSSA.Private.Next
+
+example : Stable (tile PrivateHW.tile (edge PrivateHW.tile PrivateHW.rows)) := stableHW
+example : Stable (tile PrivateFIRRTL.tile (edge PrivateFIRRTL.tile PrivateFIRRTL.rows)) := stableRef
+
+example (s : System) (noise : Nat → BoomSRAM.Words) (xs : List Input) :
+    simulate (tile PrivateHW.tile (edge PrivateHW.tile PrivateHW.rows))
+        (replay BoomFabric.hw) s noise xs =
+    simulate (tile PrivateHW.tile (CIRCTSSA.run PrivateHW.tile.graph))
+        (source (BoomFabric.raw.graph BoomFabric.source)) s noise xs := by rw [hw64]
+
+example (s : System) (noise : Nat → BoomSRAM.Words) (xs : List Input) :
+    simulate (tile PrivateFIRRTL.tile (edge PrivateFIRRTL.tile PrivateFIRRTL.rows))
+        (replay BoomFabric.firrtl) s noise xs =
+    simulate (tile PrivateFIRRTL.tile (CIRCTSSA.run PrivateFIRRTL.tile.graph))
+        (source (BoomFabric.rawRef.graph BoomFabric.reference)) s noise xs := by rw [firrtl64]
+
+end FeedbackAudit
+
+example (l r : Nat → Nat) : PrivateHW.updated l = PrivateFIRRTL.updated r :=
+  CIRCTSSA.Immediate.agreement l r
+
+example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
+    (x y : Nat → Noise) (xs : List Input) :
+    trace (step (PrivateBridge.graphHW l) (PrivateHW.updated l) supplyHW advanceHW feedHW)
+      BoomFabric.hw a x (i :: xs) =
+    trace (step (PrivateBridge.graphRef r) (PrivateFIRRTL.updated r) supplyRef advanceRef feedRef)
+      BoomFabric.firrtl b y (i :: xs) :=
+  CIRCTSSA.Immediate.independent64 l r a b i hi x y xs
+
+example (extra : Nat → Nat) (q : RawState) (i : Stimulus) (noise : Payload) :
+    let spec := slots.get 2
+    let values := PrivateHW.populate extra q
+    let f := PrivateHW.coordinates values (materialize q.1 (visible q.2)).1 i.1
+    (CIRCTSSA.Private.Next.edge PrivateHW.tile PrivateHW.rows (regs PrivateHW.tile f)
+      (CIRCTSSA.Private.Ports.pins PrivateHW.tile f)).2[11]! =
+      (spec.1.pack (BoomSRAM.image
+        ((physicalStep (CIRCTSSA.Immediate.native values) q i noise).2.2 2))).toNat :=
+  PrivateHW.physicalQueue2 extra q i noise
+
+example (extra : Nat → Nat) (q : RawState) (i : Stimulus) (noise : Payload) :
+    let spec := slots.get 2
+    let values := PrivateFIRRTL.populate extra q
+    let f := PrivateFIRRTL.coordinates values (materialize q.1 (visible q.2)).1 i.1
+    (CIRCTSSA.Private.Next.edge PrivateFIRRTL.tile PrivateFIRRTL.rows (regs PrivateFIRRTL.tile f)
+      (CIRCTSSA.Private.Ports.pins PrivateFIRRTL.tile f)).2[11]! =
+      (spec.1.pack (BoomSRAM.image
+        ((physicalStep (CIRCTSSA.Immediate.reference values) q i noise).2.2 2))).toNat :=
+  PrivateFIRRTL.physicalQueue2 extra q i noise

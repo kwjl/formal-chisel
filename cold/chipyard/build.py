@@ -175,8 +175,14 @@ def product_checker(out):
     binary = folder / "check"
     # The heavy lifting is in the optimized SDK. Minimize the cost of
     # compiling this one-build wrapper while other modules are in flight.
+    # On Darwin leanc normally links through libLake_shared, which reexports
+    # Lean. Bind Lean symbols first and let the linker discard the unused
+    # Lake dependency. Keep leanc's full runtime search for other platforms.
+    direct = []
+    if sys.platform == "darwin" and (sdk / "lib/lean/libleanshared.dylib").is_file():
+        direct = ["-lleanshared", "-Xlinker", "-dead_strip_dylibs"]
     subprocess.run([leanc, "-O0", "-leanshared", "-Xlinker", "-rpath", "-Xlinker", sdk / "lib/lean",
-                    "-o", binary, "ProductCheck.c"], cwd=folder, env=env, check=True)
+                    "-o", binary, "ProductCheck.c", *direct], cwd=folder, env=env, check=True)
     return functools.partial(lean, _public_driver=binary)
 
 

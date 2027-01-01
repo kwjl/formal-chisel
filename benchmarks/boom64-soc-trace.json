@@ -160,7 +160,31 @@
       "live_operations": 177570,
       "live_state": 17290,
       "theorem": "PrivateHW.certified",
-      "observation": "PrivateHW.outputs"
+      "observation": "PrivateHW.outputs",
+      "updates": {
+        "scalar_registers": 55417,
+        "drivers": {
+          "mask": 32350,
+          "mux": 23063,
+          "concat": 3,
+          "input": 1
+        },
+        "memories": 99,
+        "memory_writes": 360,
+        "retained_memories": 96,
+        "retained_writes": 339,
+        "next_state": "PrivateHW.nextState",
+        "next_trace": "PrivateHW.nextTrace"
+      },
+      "immediate": {
+        "theorem": "PrivateHW.attached",
+        "arguments": 646,
+        "wire_proofs": {
+          "Registers": 3119,
+          "CSR": 1191,
+          "Buffers": 342
+        }
+      }
     },
     "firrtl": {
       "inputs": 29,
@@ -170,7 +194,31 @@
       "live_operations": 199927,
       "live_state": 17290,
       "theorem": "PrivateFIRRTL.certified",
-      "observation": "PrivateFIRRTL.outputs"
+      "observation": "PrivateFIRRTL.outputs",
+      "updates": {
+        "scalar_registers": 34947,
+        "drivers": {
+          "mux": 30372,
+          "mask": 4571,
+          "concat": 3,
+          "input": 1
+        },
+        "memories": 96,
+        "memory_writes": 339,
+        "retained_memories": 96,
+        "retained_writes": 339,
+        "next_state": "PrivateFIRRTL.nextState",
+        "next_trace": "PrivateFIRRTL.nextTrace"
+      },
+      "immediate": {
+        "theorem": "PrivateFIRRTL.attached",
+        "arguments": 646,
+        "wire_proofs": {
+          "Registers": 3321,
+          "CSR": 1193,
+          "Buffers": 400
+        }
+      }
     }
   },
   "private_sha256": {
@@ -180,6 +228,23 @@
     "firrtl.ops": "3f54e396735952d0ab1e740af675cfbbe4ea981f5ab242ed05496004ff05a955"
   },
   "private_output_theorem": "PrivatePair.agree",
+  "private_observation_trace": "PrivateBridge.trace64",
+  "private_lowered_trace": "PrivateBridge.lowered64",
+  "private_successors": "CIRCT immediate update, symbolic deeper banks for cross-export comparison",
+  "private_immediate_trace": "CIRCTSSA.Immediate.independent64",
+  "private_extraction": [
+    "CIRCTSSA.Feedback.hw64",
+    "CIRCTSSA.Feedback.firrtl64"
+  ],
+  "private_queues": [
+    "PrivateHW.physicalQueue2",
+    "PrivateHW.physicalQueue3",
+    "PrivateHW.physicalQueue4",
+    "PrivateFIRRTL.physicalQueue2",
+    "PrivateFIRRTL.physicalQueue3",
+    "PrivateFIRRTL.physicalQueue4"
+  ],
+  "private_packet_theorem": "CIRCTSSA.Memory.physicalPacket",
   "wiring": "BoomSoC.Wiring.checked",
   "controller_abi_sha256": "26e95c2c9f5197b1508e2a6a120e76a4768068f913cdcb64f5ef5c33d0688b23",
   "proofs_sha256": {
@@ -195,16 +260,38 @@
     "BoomFabricPart6.lean": "4aadb3703eeb8ad447dc5236c9885cb00a786f19bc0aeaf904fc1790351e94f4",
     "BoomFabricPart7.lean": "dd8682854bc2a73932e15f291d194b7e79afcffd7bb1978d9a2e7de0b869a9c9",
     "BoomSoC.lean": "5c71aa4d2950ce82c127e0543e4439969739582bbc2bd960de9d4b3c8b6d5310",
+    "CIRCTBank.lean": "c0e7e1f72140108f2f09555d8867ff536bb446bd1327c8ffade08ced186da4dd",
     "CIRCTBinding.lean": "1864f204a244cbfe010b1d62bc44dbce2f13e462453eb83cd1f4cc147e86fd82",
+    "CIRCTFeedback.lean": "16bbcc16759ec6f067336446c8ef72f43040e8a9b38008699eadc575f9a70140",
+    "CIRCTImmediate.lean": "1e5ccb72017c820bfcf3d87b56156f479e43fa5614d3ee2b774b05a94d66a777",
+    "CIRCTMemory.lean": "65e088259369bd3c5d3a333b17cb8843547bd7eb515e6d8f36209e50cac29c54",
+    "CIRCTNext.lean": "97f3c7548439c01d4915bb2ab7b9573400d483b55c190caf85adb7309321aba7",
+    "CIRCTOutbound.lean": "4cc7e5ca01e16c32439f1337d0074ec2cad1c0a0d115c4c029c8f1cb5c7458ff",
     "CIRCTPorts.lean": "f725432a9815ed02a2477d27adb7356eceb73da0d30457288f06f11815ef6a75",
     "CIRCTPrivate.lean": "6d16e7384f64e9804c0105f6acf60100642fb073f31d78df8ee4c8a15ec0fed6",
+    "CIRCTQueue.lean": "2703dbf8fd91969b4e51ebc1590ec9a6a04c1eb31c1e84ec81c51e0cec5a7a18",
+    "CIRCTQueueLink.lean": "d8357ddca3e990b552616428926a5209404e67489cc821a9f82ef0a802be56c3",
     "CIRCTSSA.lean": "c27d6fc4dd145f0273193840f1929cf339c0fac2e0f1fbbc357320b1ee1f8420",
     "CIRCTSlice.lean": "dfdc89a1d293983d03860fdb97c2e053cc8cb2aaa06614f615e6af179354f58a",
+    "CIRCTStore.lean": "bd14e368c4d6c551c5d7cc5a4e22709e9a69623af8826bc87022929423d3decf",
     "CIRCTTrace.lean": "3d46cb2c32b7eb91719892c738a1420ed301e53fd4472273dc80dc1f21aa7216",
     "FabricReset.lean": "4e5259564394b7d9048a4308bd3268894e9616fdcc9ca25b65fe9c9d983d32d0",
     "NativeRewrite.lean": "4261a14b7e9d54650eb517b793de32953d1e19cd80cea59f57e22387c02dc81c",
+    "PrivateBridge.lean": "4c7f4bf18cd2a558d634f78e7ef35ed946e686a3f4d85d5d2f0f432194a4f30f",
     "PrivateFIRRTL.lean": "a04ffe1af3884d39806dcf954a5003e08da6861c3d5da102fe778e107b44c375",
+    "PrivateFIRRTLAttach.lean": "4ade51d9963ce13a6e036c9ea8f9dc0d8ca2cd837e362e2dd9ad7a37124772d8",
+    "PrivateFIRRTLBuffers.lean": "035a70d7710c369153d7ffe7e98f2b615b644013e8518aab403040ca2864de39",
+    "PrivateFIRRTLCSR.lean": "b8164e03c14104bfcfcf7a040343357b6c67d43b7bf2fd62bb1c611787a91b4b",
     "PrivateFIRRTLData.lean": "c5462a68340a1f7eec02ca9f97429559c175e52dabbc7b9a8d5cf727327c8ec3",
+    "PrivateFIRRTLNext.lean": "89df773b20ca7fa6a0ac0d5ef5318cc6fb2432a87386b5ef272035b46217b7e3",
+    "PrivateFIRRTLNextPart0.lean": "986063c4916616d858a9e9a6e6dc42de1eb4818899c525004337ece5c5123d64",
+    "PrivateFIRRTLNextPart1.lean": "854a1714b8f599f9a02d2b56607f4e172f65fc043a2721dd5dbc092cfd9a5b61",
+    "PrivateFIRRTLNextPart2.lean": "39601ad80e4ae3d5403797f3ab4815f033307321f9239369648952e7fce922b3",
+    "PrivateFIRRTLNextPart3.lean": "38a55172518d0bb3ef84afe1978bc83ce79efe6334e4e7a5ded4bb615c940566",
+    "PrivateFIRRTLNextPart4.lean": "1ed6234dc2cf74c218842d5eb6c9e3f5d912b7eda63934b90ed8435fe23c383a",
+    "PrivateFIRRTLNextPart5.lean": "ed9fb83da98e5d73f38be8ba39aa7f9f366aa7433a50c37eafec218eb57062f6",
+    "PrivateFIRRTLNextPart6.lean": "ff719ea151da180d37c27243f7ec1378d0970007e326c9cabab7df9ebda4dbfb",
+    "PrivateFIRRTLNextPart7.lean": "242367db03b620fea84c7f851dbcee52077589786c9286f534b6fefe2068b447",
     "PrivateFIRRTLPart0.lean": "0baff90eaafb608a6c73fbae374ded0d6bb0a069e35595607cb35c5f2c95727b",
     "PrivateFIRRTLPart1.lean": "0fece1e6930747c1d9e2b1603b2cf24e7c5b829fdc66673c35aa738ae4db3c13",
     "PrivateFIRRTLPart10.lean": "19529a61b405cb95e6657543531eed3c137e400d569669087b984285bbf85bc0",
@@ -222,8 +309,22 @@
     "PrivateFIRRTLPart8.lean": "bc1c9078b8bdab82a686d7f633abdbd2cec02d2d908ed231265bd25806afa2df",
     "PrivateFIRRTLPart9.lean": "89b79545413af29766b922f2f5d37f7588325e9cacaa37f60719316ac22367ed",
     "PrivateFIRRTLPorts.lean": "d3baaee632d682b90a05b47f6010ea7454b6bb6ab6f243731f137b7d0aade925",
+    "PrivateFIRRTLRegisters.lean": "b4e56dbc1d2bf8f7c10498489ab312d2bdfec8159d100c9130d75fceba0ff3d3",
+    "PrivateFIRRTLRows.lean": "926f53f2bd336a53856cc0278fd321c6a79a56095cafa0507d9aad3a356b91d1",
     "PrivateHW.lean": "0ca34d55580a301cf4d2cf2540d8befbe8b029b6bde313091debc53347ef8f0e",
+    "PrivateHWAttach.lean": "4239c68c06e679637ddbc353e7a234dc8d0c4b0f533529ddcb3db9d691ebb664",
+    "PrivateHWBuffers.lean": "b7ff27712a55df9b209c1f386411fea3fe532a457875fc14ea0b6a74596b15be",
+    "PrivateHWCSR.lean": "57d1372e48091acff57e55c5932005c25c6b0b1a80fa55c72758c7376f7be2e2",
     "PrivateHWData.lean": "9ead1e2cc8a2d9cae4e81703745061f15701e7184b81a75355d2e5f149d3d750",
+    "PrivateHWNext.lean": "31a37685cf3452bdb20243cd5229628cf0b52f19a2b1a76ed867339f0b6d3e57",
+    "PrivateHWNextPart0.lean": "6f8cbea700541f6f1b147b22f7bfb09431965334aeddf91c635d795dc0fe9a40",
+    "PrivateHWNextPart1.lean": "104367c56c36781d5205c0d7fbda5fde3e2e03e26306c4010048f783b10b4d48",
+    "PrivateHWNextPart2.lean": "07a5d82f37215251eeb973e52be0a840375cde49a9028492c25f6d5a5e681514",
+    "PrivateHWNextPart3.lean": "a0610517d2f1b8bb623d657ef178d776f3a321bc583822e35c582dd0d0088086",
+    "PrivateHWNextPart4.lean": "e52d594924a07a8521d93d4115c711d828df600f5c13ea39affd07c6e729fee6",
+    "PrivateHWNextPart5.lean": "afb53a0c8b095eff1d9ab18472bf5bf983cf97c4223603e094a57c330dc3ba78",
+    "PrivateHWNextPart6.lean": "5304375bf31ee9574e44f6d683ab80af6d05a37c1314f732fd72abf39fdb5a22",
+    "PrivateHWNextPart7.lean": "bb44800dbd59161f5902e2710b1639f838338ec564f6030f05940dda2c4121ed",
     "PrivateHWPart0.lean": "932ce448b5ce3e11a8e50623c08c9c56a5c88991d1058c8349495e1acc5c94bd",
     "PrivateHWPart1.lean": "020e9d787e178032f509f9955d0a2d35acd1b0dd4b60249a0e9c359567cc1130",
     "PrivateHWPart10.lean": "3ed51d1e7b58b53c14f948a9434c606cf053ba1eb7599b1c583ef5090c2f13b7",
@@ -241,12 +342,10 @@
     "PrivateHWPart8.lean": "78376107d6301e84904aeef5346d0f982877191e1ad5e48800dd157c9584dadf",
     "PrivateHWPart9.lean": "84c72960f48be978f0c855540913d99829be96b0ce00861801d98be4f16df2d2",
     "PrivateHWPorts.lean": "8807f420727aae40200511b40cb0c340a9ec3d47fdde2e4cfa80e5bfcb2ce863",
+    "PrivateHWRegisters.lean": "f84ac2d60a046e9f19fccfa4db0a55a49a53d8a42b58c81a3237c8a6097a1b66",
+    "PrivateHWRows.lean": "ab02ddf087db7f73e26491492ba5b8f7d614db5b3cdd64a6555ea5249c5f985c",
     "PrivatePair.lean": "64fb1b6bde827169bd2d262ea5e5337004408a38b05b9fe8fde816526359e079",
     "RTLReplay.lean": "c2b3a442f69c026042c7261b20c062a573642d8487aec54ee03553cd35bded57",
-    "RTLReset.lean": "ec5035cffbdb2cea012dbba2b75a2189d54340204aaab1d68ac812b34f337b12",
-    "PrivateBridge.lean": "4c7f4bf18cd2a558d634f78e7ef35ed946e686a3f4d85d5d2f0f432194a4f30f"
-  },
-  "private_observation_trace": "PrivateBridge.trace64",
-  "private_successors": "symbolic register banks and SRAM commands",
-  "private_lowered_trace": "PrivateBridge.lowered64"
+    "RTLReset.lean": "ec5035cffbdb2cea012dbba2b75a2189d54340204aaab1d68ac812b34f337b12"
+  }
 }

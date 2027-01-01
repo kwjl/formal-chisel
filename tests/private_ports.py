@@ -59,57 +59,7 @@ theorem certified : tile.Certified := Design.certify checked
 
 theorem outputs (f : Nat → Nat) : observed tile f = symbolic f := by"""]
     prove = "(by decide +kernel)"
-    boolean = set()
-    for i, w in params:
-        code.append(f"  let x{i} := BitVec.ofNat {w} (f {i})")
-        code.append(f"  have h{i} : Holds tile f {i} x{i} := initial tile f {i} {w} {prove} rfl")
-
-    def word(j):
-        return f"(BitVec.ofBool x{j})" if j in boolean else f"x{j}"
-
-    def flag(j):
-        return f"x{j}" if j in boolean else f"(BitVec.getLsbD x{j} 0)"
-
-    def read(j, scalar=False):
-        term = f"(Ports.read (i := {i}) h{j} {prove} {prove} {prove})"
-        return f"(bit x{j} {term})" if scalar and j not in boolean else term
-
-    for i, (k, w, a, b, c) in enumerate(rows[:max(ids)+1-base], base):
-        if w == 1 and k in (0, 1, 2, 3, 12, 14):
-            boolean.add(i)
-        if k == 0:
-            expr = str(bool(a)).lower() if w == 1 else f"BitVec.ofNat {w} {a}"
-            proof = "rfl"
-            tag = "constant"
-        elif k in (1, 2, 3) and w == 1:
-            tag, op, rule = {1: ("and", "&&", "logicalAnd"), 2: ("or", "||", "logicalOr"),
-                             3: ("xor", "^^", "logicalXor")}[k]
-            expr = f"{flag(a)} {op} {flag(b)}"
-            proof = f"{rule} {flag(a)} {flag(b)} {read(a, True)} {read(b, True)}"
-        elif k in (5, 8, 10, 14):
-            tag, op, rule = {5: ("sub", "-", "subtract"), 8: ("shru", ">>>", "shift"),
-                             10: ("concat", "++", "Ports.append"), 14: ("eq", "==", "Ports.equal")}[k]
-            expr = f"{word(a)} {op} {word(b)}"
-            proof = f"{rule} {word(a)} {word(b)} {read(a)} {read(b)}"
-        elif k == 11:
-            tag = "mux"
-            expr = f"bif {flag(a)} then {word(b)} else {word(c)}"
-            proof = f"Ports.select {flag(a)} {word(b)} {word(c)} {read(a, True)} {read(b)} {read(c)}"
-        elif k == 12:
-            tag = "extract"
-            expr = f"BitVec.getLsbD {word(a)} {b}" if w == 1 else f"BitVec.extractLsb' {b} {w} {word(a)}"
-            proof = f"{'partBit' if w == 1 else 'part'} {word(a)} {read(a)}"
-        elif k == 21:
-            tag = "arrayGet"
-            expr = (f"bif {word(b)} == BitVec.ofNat 1 1 then BitVec.extractLsb' {w} {w} {word(a)} "
-                    f"else BitVec.extractLsb' 0 {w} {word(a)}")
-            proof = (f"rows (w := {w}) {word(a)} {word(b)} {read(a)} {read(b)} {prove} "
-                     f"(Ports.width tile {a} {2*w} {prove} rfl)")
-        else:
-            raise ValueError(f"unexpected operation in private output cone {k}")
-        code.append(f"  let x{i} := {expr}")
-        code.append(f"  have h{i} : Holds tile f {i} {word(i)} :=\n"
-                    f"    gate (o := ⟨.{tag}, {w}, {a}, {b}, {c}⟩) {prove} {prove} rfl ({proof})")
+    gates(code, params, enumerate(rows[:max(ids)+1-base], base), bit_mux=False)
     # The typed local terms are only a witness for definitional equality.
     # The checked statement contains the original symbolic function itself.
     code.append("  have p58 := Ports.last tile f")
@@ -267,3 +217,86 @@ theorem lowered64 (p q : Bool) (l r : Nat → Nat) (a b : Chip) (i : Input) (hi 
 end PrivateBridge
 """)
     return "\n".join(body)
+
+
+def gates(code, params, ops, *, bit_mux, global_terms=False):
+    """Emit reusable wire lemmas for banks or local bindings for the output tuple."""
+    prove = "(of_decide_eq_true rfl)" if global_terms else "(by decide +kernel)"
+    boolean = set()
+
+    def ref(j):
+        return f"(x{j} f)" if global_terms else f"x{j}"
+
+    def word(j):
+        return f"(BitVec.ofBool {ref(j)})" if j in boolean else ref(j)
+
+    def flag(j):
+        return ref(j) if j in boolean else f"(BitVec.getLsbD {ref(j)} 0)"
+
+    def emit(i, expr, proof):
+        if global_terms:
+            var = "f" if " f)" in expr or "(f " in expr else "_f"
+            code.append(f"noncomputable def x{i} ({var} : Nat → Nat) := {expr}")
+            code.append(f"theorem h{i} (f : Nat → Nat) : Holds tile f {i} {word(i)} := {proof}")
+        else:
+            code.append(f"  let x{i} := {expr}")
+            gap = "\n    " if proof.startswith("gate ") else " "
+            code.append(f"  have h{i} : Holds tile f {i} {word(i)} :={gap}{proof}")
+
+    for i, w in params:
+        emit(i, f"BitVec.ofNat {w} (f {i})", f"initial tile f {i} {w} {prove} rfl")
+
+    def read(j, scalar=False):
+        h = f"(h{j} f)" if global_terms else f"h{j}"
+        term = f"(Ports.read (i := {i}) {h} {prove} {prove} {prove})"
+        return f"(bit {ref(j)} {term})" if scalar and j not in boolean else term
+
+    for i, (k, w, a, b, c) in ops:
+        if w == 1 and (k in (0, 1, 2, 3, 12, 14, 15, 16) or (k == 11 and bit_mux)):
+            boolean.add(i)
+        if k == 0:
+            expr = str(bool(a)).lower() if w == 1 else f"BitVec.ofNat {w} {a}"
+            proof = "rfl"
+            tag = "constant"
+        elif k in (1, 2, 3) and w == 1:
+            tag, op, rule = {1: ("and", "&&", "logicalAnd"), 2: ("or", "||", "logicalOr"),
+                             3: ("xor", "^^", "logicalXor")}[k]
+            expr = f"{flag(a)} {op} {flag(b)}"
+            proof = f"{rule} {flag(a)} {flag(b)} {read(a, True)} {read(b, True)}"
+        elif k == 16:
+            tag = "ult"
+            expr = f"BitVec.ult {word(a)} {word(b)}"
+            proof = f"unsignedLt {word(a)} {word(b)} {read(a)} {read(b)}"
+        elif k in (1, 2, 3, 4, 5, 7, 8, 10, 14, 15):
+            tag, op, rule = {1: ("and", "&&&", "wordAnd"), 2: ("or", "|||", "wordOr"),
+                             3: ("xor", "^^^", "wordXor"), 4: ("add", "+", "addWord"),
+                             7: ("shl", "<<<", "shiftLeftWord"), 15: ("ne", "!=", "unequal"),
+                             5: ("sub", "-", "subtract"), 8: ("shru", ">>>", "shift"),
+                             10: ("concat", "++", "Ports.append"), 14: ("eq", "==", "Ports.equal")}[k]
+            expr = f"{word(a)} {op} {word(b)}"
+            proof = f"{rule} {word(a)} {word(b)} {read(a)} {read(b)}"
+        elif k == 11 and bit_mux and w == 1:
+            tag = "mux"
+            expr = f"bif {flag(a)} then {flag(b)} else {flag(c)}"
+            proof = f"selectBit {flag(a)} {flag(b)} {flag(c)} {read(a, True)} {read(b, True)} {read(c, True)}"
+        elif k == 11:
+            tag = "mux"
+            expr = f"bif {flag(a)} then {word(b)} else {word(c)}"
+            proof = f"Ports.select {flag(a)} {word(b)} {word(c)} {read(a, True)} {read(b)} {read(c)}"
+        elif k == 12:
+            tag = "extract"
+            expr = f"BitVec.getLsbD {word(a)} {b}" if w == 1 else f"BitVec.extractLsb' {b} {w} {word(a)}"
+            proof = f"{'partBit' if w == 1 else 'part'} {word(a)} {read(a)}"
+        elif k == 13 and b == 1 and w in (24, 25):
+            tag = "replicate"
+            expr = f"BitVec.replicate {w} (BitVec.ofBool {flag(a)})"
+            proof = f"repeat{w} {flag(a)} {read(a, True)}"
+        elif k == 21:
+            tag = "arrayGet"
+            expr = (f"bif {word(b)} == BitVec.ofNat 1 1 then BitVec.extractLsb' {w} {w} {word(a)} "
+                    f"else BitVec.extractLsb' 0 {w} {word(a)}")
+            proof = (f"{'Ports.rows' if global_terms else 'rows'} (w := {w}) {word(a)} {word(b)} {read(a)} {read(b)} {prove} "
+                     f"(Ports.width tile {a} {2*w} {prove} rfl)")
+        else:
+            raise ValueError(f"unexpected operation in private output cone {k}")
+        emit(i, expr, f"gate (o := ⟨.{tag}, {w}, {a}, {b}, {c}⟩) {prove} {prove} rfl ({proof})")

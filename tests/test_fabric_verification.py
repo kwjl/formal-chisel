@@ -182,6 +182,13 @@ theorem twice (x : BitVec 8) : invertByte (invertByte x) = x := by
             with self.assertRaisesRegex(ValueError, "unexpected normal"):
                 system.BoomReset().apply(self.out)
             files.write_text("./A.sv\n./B.sv\n")
+            linked = self.out / "linked.sv"
+            direct = system.BoomReset()
+            direct.apply(self.out, linked)
+            self.assertEqual((self.out / "B.sv").read_bytes(), b"normal")
+            self.assertEqual(linked.read_bytes(), b"first\nreset")
+            direct.validate(linked.read_bytes())
+            self.assertEqual(direct.audit(), direct.expected())
             reset = system.BoomReset()
             reset.apply(self.out)
             snapshot = self.out / "normal.sv"
@@ -199,6 +206,22 @@ theorem twice (x : BitVec 8) : invertByte (invertByte x) = x := by
                     reset.validate(b"first\nreset")
             with self.assertRaisesRegex(ValueError, "unchecked"):
                 reset.audit()
+
+    def test_bundled_tile_header(self):
+        from wiring_proof import module_header
+
+        file = self.out / "Tile.sv"
+        other = "// CIRCT\nmodule Tile2();\nendmodule\nmodule A #(parameter N=1)();\nendmodule\n"
+        header = "module Tile(\n  input clock\n);"
+        file.write_text(other + header + "\nendmodule\n")
+        self.assertEqual(module_header(file, "Tile"), header)
+        file.write_bytes((other + header.replace("(\n", "(// ;\n")).replace("\n", "\r\n").encode())
+        self.assertEqual(module_header(file, "Tile"), header)
+        for contents in (other, other + header[:-1], other + header[:-1] + "\nmodule Next();",
+                         other + header + "\n" + header, other + header + "\nmodule  Tile();"):
+            file.write_text(contents)
+            with self.subTest(contents=contents), self.assertRaisesRegex(ValueError, "Unsupported RTL wiring"):
+                module_header(file, "Tile")
 
     def test_reset_proof_inputs(self):
         reset = system.BoomReset()

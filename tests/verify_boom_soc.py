@@ -16,7 +16,9 @@ from boom_reset import DIGESTS
 import boom_sram
 import boom_sram_proof
 import boom_wiring
+import private_banks
 import private_certificate
+import private_next
 import private_ports
 from circt_ssa import raw
 from fabric_certificate import blocks, compile_fabric, literal
@@ -206,7 +208,7 @@ def compile_module(out, tile, name, source):
             compiler,
             "-DwarningAsError=true",
             "-DElab.async=false",
-            *(["-s131072"] if name.endswith("Ports") else []),
+            *(["-s131072"] if name.endswith(("Ports", "Registers", "CSR", "Buffers", "Attach", "Feedback")) else []),
             "-o",
             name + ".olean",
             out.resolve() / (name + ".lean"),
@@ -309,7 +311,8 @@ def linked_inputs(product, tile):
 
 def private_proofs(out, tile, report, abi):
     """Check the exact SSA and replay streams from the symbolic tile import."""
-    for module in ("NativeRewrite", "CIRCTSlice", "CIRCTPrivate", "CIRCTTrace", "CIRCTPorts"):
+    for module in ("NativeRewrite", "CIRCTSlice", "CIRCTPrivate", "CIRCTTrace", "CIRCTPorts",
+                   "CIRCTMemory", "CIRCTNext", "CIRCTStore", "CIRCTBank", "CIRCTQueue"):
         compile_module(out, tile, module, (ROOT / "formal" / (module + ".lean")).read_text())
     feedback = set(report["initial_fields"]).union(*report["tail_updates"].values())
     if len(feedback) != 17290 or report["closed_fields"] != len(feedback):
@@ -324,10 +327,20 @@ def private_proofs(out, tile, report, abi):
         private_certificate.compile_private(compile_module, out, tile, name, term, stats)
         code = private_ports.binding(tile, side, name, named)
         compile_module(out, tile, name + "Ports", code)
-        records[side] = dict(**stats, theorem=name + ".certified", observation=name + ".outputs")
-        print(f"PASS {name} lowering, extraction and symbolic outputs", flush=True)
+        updates = private_next.compile_next(compile_module, out, tile, name, named, feedback)
+        if ((updates["retained_memories"], updates["retained_writes"]) != (96, 339)
+                or updates["scalar_registers"] + updates["memories"] != stats["state"]):
+            raise ValueError("incomplete private next-state extraction")
+        records[side] = dict(**stats, theorem=name + ".certified", observation=name + ".outputs",
+                             updates=updates)
+        print(f"PASS {name} lowering, symbolic outputs and all next states", flush=True)
     compile_module(out, tile, "PrivatePair", private_ports.paired(tile))
     compile_module(out, tile, "PrivateBridge", private_ports.bridge(tile))
+    compile_module(out, tile, "CIRCTFeedback", (ROOT / "formal/CIRCTFeedback.lean").read_text())
+    private_banks.compile_banks(compile_module, out, tile, records)
+    for module in ("CIRCTImmediate", "CIRCTQueueLink"):
+        compile_module(out, tile, module, (ROOT / "formal" / (module + ".lean")).read_text())
+    compile_module(out, tile, "CIRCTOutbound", private_banks.outgoing(tile))
     return records
 
 
@@ -448,7 +461,11 @@ def bind(work, product, out, tile):
         private_output_theorem="PrivatePair.agree",
         private_observation_trace="PrivateBridge.trace64",
         private_lowered_trace="PrivateBridge.lowered64",
-        private_successors="symbolic register banks and SRAM commands",
+        private_successors="CIRCT immediate update, symbolic deeper banks for cross-export comparison",
+        private_immediate_trace="CIRCTSSA.Immediate.independent64",
+        private_extraction=["CIRCTSSA.Feedback.hw64", "CIRCTSSA.Feedback.firrtl64"],
+        private_queues=[f"{name}.physicalQueue{i}" for name in ("PrivateHW", "PrivateFIRRTL") for i in (2, 3, 4)],
+        private_packet_theorem="CIRCTSSA.Memory.physicalPacket",
         wiring="BoomSoC.Wiring.checked",
         controller_abi_sha256=sha(out / "hw.json"),
         proofs_sha256={p.name: sha(p) for p in [tile / "BoomFullTrace.lean", *sorted(out.glob("*.lean"))]},

@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "cold/chipyard"))
 from boom_axiom_graph import SDK, SOURCE, Reader, binding, captured, command, digest
 from boom_gate import kernel_roots
 from private_certificate import PARTS
+from private_next import PARTS as NEXT_PARTS
 
 TILE_ROOTS = [
     "BoomFullTrace." + n for n in ("hwImport", "firrtlImport", "independentSRAM", "qualifiedSRAM")
@@ -42,6 +43,24 @@ KERNEL_ROOTS = [
     "PrivateBridge.attachedRef",
     "PrivateBridge.trace64",
     "PrivateBridge.lowered64",
+    "CIRCTSSA.Private.Next.scalar",
+    "CIRCTSSA.Private.Next.decoded",
+    "CIRCTSSA.Private.Next.commits",
+    "CIRCTSSA.Private.Next.exact_trace",
+    *(f"{side}.{theorem}" for side in ("PrivateHW", "PrivateFIRRTL")
+      for theorem in ("drivers", "nextState", "nextTrace")),
+    *("CIRCTSSA.Memory." + rule for rule in (
+        "inject_bit", "inject_row", "reverse", "patch_extract", "ordered", "advance",
+        "checked", "ssaAdvance", "storeAll", "physical", "emitted", "applyPacket", "physicalPacket",
+    )),
+    *("CIRCTSSA.Feedback." + rule for rule in ("stableHW", "stableRef", "hw64", "firrtl64")),
+    *(f"{side}.bank{i}" for side in ("PrivateHW", "PrivateFIRRTL") for i in range(8)),
+    "PrivateHW.attached",
+    "PrivateFIRRTL.attached",
+    *(f"{side}.{lemma}{i}" for side in ("PrivateHW", "PrivateFIRRTL")
+      for lemma in ("outgoing", "physicalQueue") for i in (2, 3, 4)),
+    "CIRCTSSA.Immediate.agreement",
+    "CIRCTSSA.Immediate.independent64",
     *("NativeRewrite." + rule for rule in (
         "nestedExtract", "signPad_eq", "resize_ok", "andFold", "laneMask", "staticLeft",
         "staticRight", "dynamicRight", "dynamicLeft", "doubleRepeat", "select", "index",
@@ -207,6 +226,19 @@ def main():
               for suffix in ("Data", *(f"Part{i}" for i in range(PARTS)), "", "Ports")),
             "PrivatePair",
             "PrivateBridge",
+            "CIRCTMemory",
+            "CIRCTNext",
+            "CIRCTStore",
+            *(name + suffix for name in ("PrivateHW", "PrivateFIRRTL")
+              for suffix in ("Rows", *(f"NextPart{i}" for i in range(NEXT_PARTS)), "Next")),
+            "CIRCTFeedback",
+            "CIRCTBank",
+            "CIRCTQueue",
+            *(name + suffix for name in ("PrivateHW", "PrivateFIRRTL")
+              for suffix in ("Buffers", "CSR", "Registers", "Attach")),
+            "CIRCTImmediate",
+            "CIRCTQueueLink",
+            "CIRCTOutbound",
         ):
             objects.append(args.soc / (name + ".olean"))
     report = args.out or (args.soc or args.tile) / "BoomAxioms.json"
