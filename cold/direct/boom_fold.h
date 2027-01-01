@@ -365,8 +365,10 @@ inline llvm::DenseSet<E> usedSignals(Graph &g) {
   while (!todo.empty()) {
     auto e = todo.pop_back_val();
     if (seen.insert(e).second) {
-      push(e->drive);
-      todo.append(e->args.begin(), e->args.end());
+      if (e->hasArgs())
+        todo.append(e->args.begin(), e->args.end());
+      else if (!e->aggregate())
+        push(e->drive);
     }
   }
   return seen;

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "cold/chipyard"))
 from boom_axiom_graph import SDK, SOURCE, Reader, binding, captured, command, digest
 from boom_gate import kernel_roots
+from private_certificate import PARTS
 
 TILE_ROOTS = [
     "BoomFullTrace." + n for n in ("hwImport", "firrtlImport", "independentSRAM", "qualifiedSRAM")
@@ -30,6 +31,24 @@ KERNEL_ROOTS = [
     "CIRCTSSA.compile",
     "BoomFabric.links",
     "BoomSoC.Wiring.checked",
+    "CIRCTSSA.extractLive",
+    "CIRCTSSA.Private.Design.certify",
+    "PrivateHW.certified",
+    "PrivateFIRRTL.certified",
+    "PrivateHW.outputs",
+    "PrivateFIRRTL.outputs",
+    "PrivatePair.agree",
+    "PrivateBridge.attachedHW",
+    "PrivateBridge.attachedRef",
+    "PrivateBridge.trace64",
+    "PrivateBridge.lowered64",
+    *("NativeRewrite." + rule for rule in (
+        "nestedExtract", "signPad_eq", "resize_ok", "andFold", "laneMask", "staticLeft",
+        "staticRight", "dynamicRight", "dynamicLeft", "doubleRepeat", "select", "index",
+        "ssaIndex", "ssaExtract", "ssaConcat", "ssaSignPad", "ssaResize", "ssaLeft", "ssaUnsignedRight",
+        "ssaSignedRight", "ssaDynamicRight", "ssaDynamicLeft", "ssaBitwise", "resize_value",
+        "arithmetic", "comparison", "signedDivRem", "unsignedDivRem",
+    )),
 ]
 STANDARD = {"propext", "Quot.sound", "Classical.choice"}
 
@@ -117,6 +136,10 @@ def check_inputs(tile, soc):
             file = soc / f"{side}.{ext}"
             if digest(file) != expected:
                 raise ValueError(f"stale controller export {file}")
+    private = {f"{side}.{ext}": digest(tile / f"{side}.{ext}")
+               for side in ("hw", "firrtl") for ext in ("ssa", "ops")}
+    if report["private_sha256"] != private:
+        raise ValueError("stale private export")
     sources = [tile / "BoomFullTrace.lean", *soc.glob("*.lean")]
     if report["proofs_sha256"] != {p.name: digest(p) for p in sources}:
         raise ValueError("stale SoC proof sources")
@@ -175,6 +198,15 @@ def main():
             *(f"BoomFabricPart{i}" for i in range(8)),
             "BoomFabric",
             "BoomSoC",
+            "NativeRewrite",
+            "CIRCTSlice",
+            "CIRCTPrivate",
+            "CIRCTTrace",
+            "CIRCTPorts",
+            *(name + suffix for name in ("PrivateHW", "PrivateFIRRTL")
+              for suffix in ("Data", *(f"Part{i}" for i in range(PARTS)), "", "Ports")),
+            "PrivatePair",
+            "PrivateBridge",
         ):
             objects.append(args.soc / (name + ".olean"))
     report = args.out or (args.soc or args.tile) / "BoomAxioms.json"

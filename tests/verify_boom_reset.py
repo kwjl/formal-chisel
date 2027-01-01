@@ -23,10 +23,10 @@ def prepare(tile):
     return transform_split(src), transform_split(src, logical=True)
 
 
-def translate(tile, kind, logical):
+def translate(tile, kind, logical, out):
     for filename, data in logical.items():
         (tile / filename).write_bytes(data)
-    return hw_equiv._translate(tile, "BoomTile", kind, layout=True, memory_inputs=True)
+    return hw_equiv._translate(tile, "BoomTile", kind, layout=True, memory_inputs=True, certificate=out)
 
 
 def check_tile(out, filename, code, **options):
@@ -52,7 +52,7 @@ def prove(native, reference, out):
     lean(out, "BoomSRAMController.lean", (ROOT / "formal/BoomSRAMController.lean").read_text(), module=True)
     print("PASS physical SRAM replacement in both tile hierarchies", flush=True)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        jobs = [pool.submit(translate, tile, kind, images[kind][1]) for kind, tile in tiles.items()]
+        jobs = [pool.submit(translate, tile, kind, images[kind][1], out) for kind, tile in tiles.items()]
         (a, hw, left), (b, firrtl, right) = [job.result() for job in jobs]
     if {"hw": left, "firrtl": right} != LOGICAL:
         raise ValueError("unexpected logical BOOM pair")
@@ -71,7 +71,10 @@ def record_sram(audit, images):
             or report["sram_import_assumptions"] != {} or report["sram_write_lanes"] != 339
             or len(arrays) != 96 or sorted(arrays) != report["sram_instances"]):
         raise ValueError("missing closed SRAM reset theorem")
-    report.update(physical_digests=DIGESTS, sram_theorem="independentSRAM",
+    from boom_axiom_graph import digest
+    exports = {f"{k}.{ext}": digest(audit.parent / f"{k}.{ext}")
+               for k in images for ext in ("ssa", "ops")}
+    report.update(private_sha256=exports, physical_digests=DIGESTS, sram_theorem="independentSRAM",
                   sram_edge_theorems=["hwImport", "firrtlImport"],
                   sram_modules={k: [name for name in p if p[name] != l[name]]
                                 for k, (p, l) in images.items()})

@@ -36,18 +36,39 @@ struct Expr {
     Vec,
     Invalid
   };
-  Bits type{-1, false};
+  Bits type;
   unsigned nparams = 0;
-  Kind kind = Wire;
+  Kind kind;
   bool busy = false;
+  bool decoder = false;
   E widthVar = nullptr; // Shared by every occurrence of a vector or port type.
-  E drive = nullptr, mask = nullptr;
-  StringRef text;
-  llvm::MutableArrayRef<E> args;
-  int params[2]{};
-  llvm::MutableArrayRef<Field> fields;
   Value result;
+  StringRef text;
+
+  // The kind determines which parts of a node are live. Folding a Reg
+  // to a Wire retains its driver, the only kind change after creation.
+  union {
+    E drive;
+    llvm::MutableArrayRef<E> args;
+    llvm::MutableArrayRef<Field> fields;
+  };
+  union {
+    E mask; // Only memory ports have write masks.
+    int params[2]{};
+  };
+
+  Expr(Kind k, Bits t) : type(t), kind(k) {
+    if (aggregate())
+      std::construct_at(&fields);
+    else if (hasArgs())
+      std::construct_at(&args);
+    else
+      drive = nullptr;
+    if (kind == Port)
+      mask = nullptr;
+  }
   bool aggregate() const { return kind == Bundle || kind == Vec; }
+  bool hasArgs() const { return kind == Prim || kind == Mux || kind == Index; }
   Bits bits() const { return widthVar ? widthVar->type : type; }
 };
 
@@ -135,10 +156,7 @@ struct Graph : ShapeReader {
   }
 
   E make(Expr::Kind kind, Bits t = {-1, false}) {
-    auto &e = pool.emplace_back();
-    e.kind = kind;
-    e.type = t;
-    return &e;
+    return &pool.emplace_back(kind, t);
   }
 
   // Clone a type with independent signals but the same width variables.
@@ -309,6 +327,8 @@ struct Graph : ShapeReader {
       return lookup(str());
     if (k >= 2 && k <= 4) {
       auto base = expr(depth + 1);
+      if (!base->aggregate())
+        fail(id + ": expected aggregate");
       if (k == 2) {
         auto name = str();
         for (auto &a : base->fields)
@@ -391,9 +411,11 @@ struct Graph : ShapeReader {
     }
     if (dest->kind == Expr::Index) {
       int n = dest->args.size() - 1;
+      if (n == 1)
+        return connect(dest->args[1], src, enable);
       unsigned bits = llvm::Log2_32_Ceil(n);
       auto index = dest->args[0];
-      if (bits && index->widthVar) {
+      if (index->widthVar) {
         // A width variable may grow after crossing a module boundary.
         // Pad before taking the low address bits, even for narrow indices.
         auto pad = make(Expr::Prim);
@@ -403,7 +425,7 @@ struct Graph : ShapeReader {
         pad->nparams = 1;
         index = typed(pad);
       }
-      if (bits && (index->widthVar || index->bits().width > int(bits))) {
+      if (index->widthVar || index->bits().width > int(bits)) {
         auto cut = make(Expr::Prim);
         cut->text = "bits";
         cut->args = ArrayRef<E>{index}.copy(arena);
@@ -414,7 +436,9 @@ struct Graph : ShapeReader {
       for (int i = 0; i < n; ++i) {
         auto eq = make(Expr::Literal, {int(bits), false});
         eq->params[0] = i;
-        auto c = bits ? conjunction(enable, prim("eq", {index, eq})) : enable;
+        auto hit = prim("eq", {index, eq});
+        auto c = conjunction(enable, hit);
+        hit->decoder = c->decoder = true;
         connect(dest->args[i + 1], src, c);
       }
       return;
@@ -453,8 +477,9 @@ struct Graph : ShapeReader {
   }
 
   void addRegister(E target, E clk, E reset, E init, std::string name) {
-    if (init && (target->aggregate() != init->aggregate() ||
-                 target->fields.size() != init->fields.size()))
+    if (init &&
+        (target->aggregate() != init->aggregate() ||
+         (target->aggregate() && target->fields.size() != init->fields.size())))
       fail(id + ": incompatible reset type");
     if (!target->aggregate()) {
       regs.push_back({target, clk, reset, init, name});

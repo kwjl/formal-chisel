@@ -339,6 +339,62 @@ class GraphTest(unittest.TestCase):
                           b"\1" + blob("Top") + word(5) + ports + word(len(body)) + body)
                 compare(Path(tmp) / "scope", "Top", events, sequential=True, backend="hw-graph")
 
+    def test_indexed_write_decoder(self):
+        # Both vectors use the same index and enable. A second write to
+        # right has a different enable and must retain its own priority.
+        def ref(name):
+            return b"\1" + blob(name)
+
+        def write(bank, value):
+            return b"\6\4" + ref(bank) + ref("index") + ref(value)
+
+        data = b"\1" + word(4)
+        ports = [blob("clock") + b"\0\3"]
+        ports += [blob(n) + b"\0\1" + word(1) for n in ("enable", "replace", "index")]
+        ports += [blob(n) + b"\0" + data for n in ("a", "b")]
+        banks = ("left", "right")
+        body = b"".join(b"\2" + blob(n) + b"\7" + word(2) + data + ref("clock") for n in banks)
+        body += b"\x08" + ref("enable") + word(2) + write("left", "a") + write("right", "b") + word(0)
+        body += b"\x08" + ref("replace") + word(1) + write("right", "a") + word(0)
+        for bank in banks:
+            for i in range(2):
+                name = f"{bank}_out{i}"
+                ports.append(blob(name) + b"\1" + data)
+                body += b"\6" + ref(name) + b"\3" + ref(bank) + word(i)
+        events = (b"FCB1" + blob("Top") + blob("[]") + word(1) + b"\1" + blob("Top")
+                  + word(len(ports)) + b"".join(ports) + word(len(body)) + body)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "write"
+            compare(root, "Top", events, sequential=True, backend="hw-graph")
+            # Inspect the input to CIRCT's CSE pass, before it can hide
+            # redundant decoder construction in the builder.
+            result = subprocess.run([TOOLS / "direct", root / "input.fcb", "hw-graph", "--dump-hw"],
+                                    cwd=tmp, check=True, text=True, capture_output=True)
+            self.assertEqual(result.stderr.count("comb.icmp"), 2)
+            self.assertEqual(result.stderr.count("comb.and"), 4)
+
+    def test_scalar_has_no_operands_or_fields(self):
+        # A drive is neither a numbered operand nor an aggregate field.
+        bit = b"\1" + word(1)
+        ports = blob("x") + b"\0" + bit + blob("y") + b"\1" + bit
+        header = b"FCB1" + blob("Top") + blob("[]") + word(1) + b"\1" + blob("Top") + word(2) + ports
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            events = root / "input.fcb"
+            taps = root / "taps.json"
+            taps.write_text(json.dumps({"Top": {"fc_invalid": "y/0"}}))
+            for field in (True, False):
+                source = b"\1" + blob("x")
+                if field:
+                    source = b"\3" + source + word(0)
+                body = b"\6\1" + blob("y") + source
+                events.write_bytes(header + word(len(body)) + body)
+                result = subprocess.run([TOOLS / "direct", events, "hw-graph", "--observe-map", taps],
+                                        cwd=root, text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("expected aggregate" if field else "invalid observation operand", result.stderr)
+                self.assertFalse((root / "filelist.f").exists())
+
     def test_module_sharing(self):
         for options, expected in (({}, 1), ({"width": -1}, 0), ({"annotated": True}, 0),
                                   ({"nested": True}, 2), ({"nested": True, "invert": True}, 1),

@@ -114,11 +114,11 @@ def Packed.op (p : Packed) (i : Nat) : Op :=
 -- Validate widths and topology against the same op and width lookups
 -- used to construct the executable Program. Treat every forward
 -- reference as width zero, as in the decimal replay decoder.
-def Packed.valid (p : Packed) (i : Nat) : Bool :=
-  let ⟨k,w,a,b,c⟩ := p.op i
-  let x := bif Nat.ble (Nat.add a 1) i then p.width a else 0
-  let y := bif Nat.ble (Nat.add b 1) i then p.width b else 0
-  let z := bif Nat.ble (Nat.add c 1) i then p.width c else 0
+def validOp (width : Nat → Nat) (i : Nat) (op : Op) : Bool :=
+  let ⟨k,w,a,b,c⟩ := op
+  let x := bif Nat.ble (Nat.add a 1) i then width a else 0
+  let y := bif Nat.ble (Nat.add b 1) i then width b else 0
+  let z := bif Nat.ble (Nat.add c 1) i then width c else 0
   Nat.ble 1 w && match k with
   | 0 => Nat.ble (Nat.add a 1) (Nat.shiftLeft 1 w)
   | 1 | 2 | 3 | 4 | 5 | 6 => Nat.beq x w && Nat.beq y w
@@ -133,6 +133,8 @@ def Packed.valid (p : Packed) (i : Nat) : Bool :=
   | 22 => Nat.beq x w && Nat.ble 1 y && Nat.ble 1 z && Nat.beq (Nat.mod w z) 0
   | 23 => Nat.beq x w
   | _ => false
+
+def Packed.valid (p : Packed) (i : Nat) : Bool := validOp p.width i (p.op i)
 
 def allAux (f : Nat → Bool) (start : Nat) : Nat → Bool
   | 0 => true

@@ -58,6 +58,28 @@ def translate(source, *flags):
 
 
 class ReplayTest(unittest.TestCase):
+    def test_common_import(self):
+        from verify_boom_soc import hw_equiv
+
+        def export(*flags):
+            proc = translate(SOURCE, "--signature", *flags)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            header, body = proc.stdout.encode().split(b"\n", 1)
+            return json.loads(header), body
+
+        sig, both = export("--paired-replay")
+        layout, all_three = export("--state-layout", "--paired-replay")
+        source, replay, terms = hw_equiv.paired(all_three)
+        self.assertEqual((source, replay, b""), hw_equiv.paired(both))
+        self.assertEqual((sig, source), export("--source-ssa"))
+        self.assertEqual((sig, replay), export("--replay"))
+        self.assertEqual((layout, terms), export("--state-layout"))
+        for invalid in (source, both.rstrip(), b""):
+            with self.assertRaises(ValueError):
+                hw_equiv.paired(invalid)
+        self.assertNotEqual(translate(SOURCE, "--paired-replay").returncode, 0)
+        self.assertNotEqual(translate(SOURCE, "--signature", "--replay", "--paired-replay").returncode, 0)
+
     def test_source_lowering(self):
         from circt_ssa import raw
         from fabric_certificate import literal

@@ -8,7 +8,19 @@ from pathlib import Path
 from comb_proof import TRANSLATOR
 
 
-def _translate(folder: Path, top: str, name: str, *, layout=False, memory_inputs=False):
+def paired(body):
+    """Split the source and replay streams. Preserve their final newlines."""
+    streams = []
+    for _ in range(2):
+        code, marker, tail = body.partition(b"outputs\n")
+        results, newline, body = tail.partition(b"\n")
+        if not (marker and results and newline):
+            raise ValueError("incomplete CIRCT export")
+        streams.append(code + marker + results + newline)
+    return streams[0], streams[1], body
+
+
+def _translate(folder: Path, top: str, name: str, *, layout=False, memory_inputs=False, certificate=None):
     filelist = folder / "filelist.f"
     files = filelist.read_text().splitlines() if filelist.exists() else sorted(
         item.name for item in folder.iterdir() if item.suffix in (".sv", ".v")
@@ -22,14 +34,25 @@ def _translate(folder: Path, top: str, name: str, *, layout=False, memory_inputs
     flags = ["--state-layout"] if layout else []
     if memory_inputs:
         flags.append("--memory-inputs")
+    if certificate is not None:
+        if not layout:
+            raise ValueError("symbolic export requires a state layout")
+        flags.append("--paired-replay")
     result = subprocess.run(
         [TRANSLATOR, "--transition", "--signature", *flags, top, name, "-"],
         input=rtl, capture_output=True, timeout=180 if layout else 60, check=False,
     )
     if result.returncode:
         raise ValueError(f"CIRCT cannot translate {top}: {result.stderr.decode(errors='replace')}")
-    header, body = result.stdout.decode().split("\n", 1)
-    return json.loads(header), body, hashlib.sha256(rtl).hexdigest()
+    header, body = result.stdout.split(b"\n", 1)
+    sig = json.loads(header)
+    if certificate is not None:
+        named, replay, body = paired(body)
+        abi = {key: sig[key] for key in ("clock", "inputs", "outputs", "state")}
+        prefix = json.dumps(abi, separators=(",", ":")).encode() + b"\n"
+        (certificate / f"{name}.ssa").write_bytes(prefix + named)
+        (certificate / f"{name}.ops").write_bytes(prefix + replay)
+    return sig, body.decode(), hashlib.sha256(rtl).hexdigest()
 
 
 def _type(ports):

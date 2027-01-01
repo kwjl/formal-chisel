@@ -87,6 +87,7 @@ struct Options {
   bool signature = false;
   bool replay = false;
   bool sourceSSA = false;
+  bool pairedReplay = false;
   bool stateLayout = false;
   bool memoryInputs = false;
   bool live = false;
@@ -145,6 +146,8 @@ struct Options {
         transition = true;
       else if (key == "--signature")
         signature = true;
+      else if (key == "--paired-replay")
+        pairedReplay = true;
       else if (key == "--replay" || key == "--source-ssa") {
         if (replay) fail("choose one of --replay and --source-ssa");
         replay = true;
@@ -169,12 +172,14 @@ struct Options {
     if (n < argc)
       path = next();
     if (n != argc || top.empty() || (state && !transition))
-      fail("usage: circt-lean [--mlir] [--slice] [--root-instance module parent instance] [--observe] [--watch-row] [--transition] [--signature] [--replay | --source-ssa] [--state-layout] [--live] [--inputs a:8,b:8] "
+      fail("usage: circt-lean [--mlir] [--slice] [--root-instance module parent instance] [--observe] [--watch-row] [--transition] [--signature] [--replay | --source-ssa | --paired-replay] [--state-layout] [--live] [--inputs a:8,b:8] "
            "[--array-registers] [--indexed-arrays] [--outputs y:8] [--state q:8] Top leanName [file]");
     if (stateLayout && !signature)
       fail("--state-layout requires --signature");
     if (memoryInputs && (!transition || !stateLayout))
       fail("--memory-inputs requires --transition --signature --state-layout");
+    if (pairedReplay && (!signature || replay))
+      fail("--paired-replay requires --signature and both export modes");
     if (replay && (!signature || stateLayout))
       fail("--replay requires --transition --signature without --state-layout");
     if (moduleClosure && (mlir || linkBytes || !reference.empty() || signature ||
@@ -284,7 +289,7 @@ struct Register {
 class Translation {
   const Options &opt;
   struct Replay;
-  string replay(llvm::json::Object abi);
+  string replay(bool sourceSSA);
   llvm::DenseMap<Value, Term> refs;
   llvm::DenseSet<Value> pending;
   llvm::DenseMap<Value, Register> regs;
@@ -995,7 +1000,7 @@ public:
     order(inputs, opt.inputs);
     order(outputs, opt.outputs);
     order(state, opt.state);
-    string signature;
+    string signature, streams;
     llvm::json::Object abi;
     if (opt.signature) {
       if (clk && clockName.empty())
@@ -1003,8 +1008,22 @@ public:
       abi = llvm::json::Object{
           {"clock", clockName}, {"inputs", signaturePins(inputs)},
           {"outputs", signaturePins(outputs)}, {"state", signaturePins(state)}};
-      if (opt.replay)
-        return replay(std::move(abi));
+      if (opt.replay || opt.pairedReplay) {
+        // One elaboration, clock check and hierarchy expansion. Each walk
+        // starts with an empty numbering map. Keep the symbolic export on
+        // this very same graph when a state layout was requested.
+        if (opt.pairedReplay) {
+          streams = replay(true);
+          streams += replay(false);
+        } else {
+          streams = replay(opt.sourceSSA);
+        }
+        if (!opt.stateLayout) {
+          llvm::raw_string_ostream(signature) << llvm::json::Value(std::move(abi)) << "\n";
+          signature += streams;
+          return signature;
+        }
+      }
     }
 
     string header = inputs.empty() && state.empty() ? " " : "";
@@ -1060,8 +1079,10 @@ public:
       abi["layout"] = layout.finish(state, used);
       abi["let_widths"] = std::move(letWidths);
     }
-    if (opt.signature)
+    if (opt.signature) {
       llvm::raw_string_ostream(signature) << llvm::json::Value(std::move(abi)) << "\n";
+      signature += streams;
+    }
     auto live = std::move(body);
     if (opt.signature || opt.live)
       checkGraph();

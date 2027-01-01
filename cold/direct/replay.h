@@ -15,6 +15,7 @@ struct Translation::Replay {
   Translation &t;
   llvm::raw_ostream &out;
   llvm::DenseMap<Value, unsigned> ids;
+  bool sourceSSA;
   unsigned count = 0;
 
   unsigned instruction(Opcode op, unsigned bits, unsigned a, unsigned b = 0,
@@ -60,7 +61,7 @@ struct Translation::Replay {
           push(source);
         continue;
       }
-      ids.try_emplace(frame.value, t.opt.sourceSSA ? sourceOp(op) : lower(op));
+      ids.try_emplace(frame.value, sourceSSA ? sourceOp(op) : lower(op));
       t.pending.erase(frame.value);
       stack.pop_back();
     }
@@ -248,11 +249,10 @@ struct Translation::Replay {
   }
 };
 
-string Translation::replay(llvm::json::Object abi) {
+string Translation::replay(bool sourceSSA) {
   string code;
   llvm::raw_string_ostream out(code);
-  out << llvm::json::Value(std::move(abi)) << "\n";
-  Replay program{*this, out, {}};
+  Replay program{*this, out, {}, sourceSSA};
   for (auto pins : {ArrayRef<Port>(inputs), ArrayRef<Port>(state)})
     for (auto p : pins)
       if (!program.ids.try_emplace(p.value, program.count++).second)
@@ -260,7 +260,7 @@ string Translation::replay(llvm::json::Object abi) {
   SmallVector<unsigned> results;
   for (auto p : outputs) results.push_back(program.read(p.value));
   for (auto p : state)
-    results.push_back(opt.sourceSSA ? program.sourceNext(p.value) : program.next(p.value));
+    results.push_back(sourceSSA ? program.sourceNext(p.value) : program.next(p.value));
   // Check dead logic too, as in --signature. Only the live code is needed
   // by the interpreter. A failure anywhere aborts the whole translation.
   auto live = code.size();

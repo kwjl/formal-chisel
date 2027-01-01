@@ -109,12 +109,16 @@ run_cmd do
             for side in ("hw", "firrtl"):
                 for ext in ("ssa", "ops", "json"):
                     (soc / f"{side}.{ext}").write_text(ext)
+            private = [side + "." + ext for side in ("hw", "firrtl") for ext in ("ssa", "ops")]
+            for name in private:
+                (tile / name).write_text(name)
             full = tile / "BoomFullTrace.lean"
             full.write_text("import Init")
             (soc / "BoomSoC.json").write_text(json.dumps({
                 "ssa_sha256": {k: digest(soc / (k + ".ssa")) for k in ("hw", "firrtl")},
                 "program_sha256": digest(soc / "hw.ops"),
                 "controller_abi_sha256": digest(soc / "hw.json"),
+                "private_sha256": {name: digest(tile / name) for name in private},
                 "proofs_sha256": {full.name: digest(full)},
             }))
             check_inputs(tile, soc)
@@ -122,6 +126,10 @@ run_cmd do
             with self.assertRaisesRegex(ValueError, "stale controller export"):
                 check_inputs(tile, soc)
             (soc / "firrtl.ssa").write_text("ssa")
+            (tile / "hw.ssa").write_text("mutated")
+            with self.assertRaisesRegex(ValueError, "stale private export"):
+                check_inputs(tile, soc)
+            (tile / "hw.ssa").write_text("hw.ssa")
             full.write_text("import Std")
             with self.assertRaisesRegex(ValueError, "stale SoC proof"):
                 check_inputs(tile, soc)

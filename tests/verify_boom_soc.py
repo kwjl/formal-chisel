@@ -10,12 +10,14 @@ import shutil
 import subprocess
 import tempfile
 
-from native_hw import ROOT, TOOLS, native_system, generator
+from native_hw import ROOT, TOOLS, native_system, generator, hw_equiv
 from boom_power_boot import exports, _source
 from boom_reset import DIGESTS
 import boom_sram
 import boom_sram_proof
 import boom_wiring
+import private_certificate
+import private_ports
 from circt_ssa import raw
 from fabric_certificate import blocks, compile_fabric, literal
 import soc_reset
@@ -131,25 +133,14 @@ def controller(folder, tile, normal):
     (folder / "OpenSystem.sv").write_bytes(system.encode())
     src = "\n".join([*controllers, body, system])
 
-    def export(mode):
-        return subprocess.check_output(
-            [
-                TOOLS / "circt-lean",
-                "--array-registers",
-                "--transition",
-                "--signature",
-                mode,
-                "NativeSystem",
-                "soc",
-                "-",
-            ],
-            input=src.encode(),
-        )
-
-    sig, code = export("--replay").split(b"\n", 1)
-    abi, named = export("--source-ssa").split(b"\n", 1)
-    if json.loads(abi) != json.loads(sig):
-        raise ValueError("CIRCT SSA port or state mismatch")
+    sig, body = subprocess.check_output(
+        [TOOLS / "circt-lean", "--array-registers", "--transition", "--signature",
+         "--paired-replay", "NativeSystem", "soc", "-"],
+        input=src.encode(),
+    ).split(b"\n", 1)
+    named, code, extra = hw_equiv.paired(body)
+    if extra:
+        raise ValueError("unexpected extra controller results")
     return json.loads(sig), code, named, logical, physical
 
 
@@ -215,6 +206,7 @@ def compile_module(out, tile, name, source):
             compiler,
             "-DwarningAsError=true",
             "-DElab.async=false",
+            *(["-s131072"] if name.endswith("Ports") else []),
             "-o",
             name + ".olean",
             out.resolve() / (name + ".lean"),
@@ -315,8 +307,36 @@ def linked_inputs(product, tile):
     return bus, names, report
 
 
+def private_proofs(out, tile, report, abi):
+    """Check the exact SSA and replay streams from the symbolic tile import."""
+    for module in ("NativeRewrite", "CIRCTSlice", "CIRCTPrivate", "CIRCTTrace", "CIRCTPorts"):
+        compile_module(out, tile, module, (ROOT / "formal" / (module + ".lean")).read_text())
+    feedback = set(report["initial_fields"]).union(*report["tail_updates"].values())
+    if len(feedback) != 17290 or report["closed_fields"] != len(feedback):
+        raise ValueError("incomplete BOOM feedback set")
+    records = {}
+    for side, name in (("hw", "PrivateHW"), ("firrtl", "PrivateFIRRTL")):
+        named, replay = ((tile / f"{side}.{ext}").read_bytes() for ext in ("ssa", "ops"))
+        sig = json.loads(named.partition(b"\n")[0])
+        if sig["clock"] != "clock" or any(sig[key] != abi[key] for key in ("inputs", "outputs")):
+            raise ValueError("wrong private graph interface")
+        term, stats = private_certificate.data(named, replay, feedback)
+        private_certificate.compile_private(compile_module, out, tile, name, term, stats)
+        code = private_ports.binding(tile, side, name, named)
+        compile_module(out, tile, name + "Ports", code)
+        records[side] = dict(**stats, theorem=name + ".certified", observation=name + ".outputs")
+        print(f"PASS {name} lowering, extraction and symbolic outputs", flush=True)
+    compile_module(out, tile, "PrivatePair", private_ports.paired(tile))
+    compile_module(out, tile, "PrivateBridge", private_ports.bridge(tile))
+    return records
+
+
 def bind(work, product, out, tile):
     bus, names, report = linked_inputs(product, tile)
+    private = {f"{side}.{ext}": sha(tile / f"{side}.{ext}")
+               for side in ("hw", "firrtl") for ext in ("ssa", "ops")}
+    if private != report["private_sha256"]:
+        raise ValueError("stale private exports")
     designs = exports(work / "tiles")
     graphs = []
     signatures, streams, leaves, abis, digests = [], [], [], [], {}
@@ -389,6 +409,7 @@ def bind(work, product, out, tile):
     compile_fabric(compile_module, out, tile, fabric)
     source = boom_wiring.certify(wiring(sig, abis[0]), sig, abis[0], work, leaves[0][1])
     compile_module(out, tile, "BoomSoC", source)
+    records = private_proofs(out, tile, report, abis[0])
     subprocess.run(
         [
             os.getenv("LEAN") or ROOT / ".tools/sail/lean/bin/lean",
@@ -422,6 +443,12 @@ def bind(work, product, out, tile):
         program_sha256=sha(out / "hw.ops"),
         ssa_sha256={k: sha(out / f"{k}.ssa") for k in ("hw", "firrtl")},
         translation="BoomFabric.links",
+        private_graphs=records,
+        private_sha256=private,
+        private_output_theorem="PrivatePair.agree",
+        private_observation_trace="PrivateBridge.trace64",
+        private_lowered_trace="PrivateBridge.lowered64",
+        private_successors="symbolic register banks and SRAM commands",
         wiring="BoomSoC.Wiring.checked",
         controller_abi_sha256=sha(out / "hw.json"),
         proofs_sha256={p.name: sha(p) for p in [tile / "BoomFullTrace.lean", *sorted(out.glob("*.lean"))]},

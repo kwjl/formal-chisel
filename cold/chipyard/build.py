@@ -173,7 +173,9 @@ def product_checker(out):
     subprocess.run([sdk / "bin/lean", "-DwarningAsError=true", "-c", "ProductCheck.c",
                     "ProductCheck.lean"], cwd=folder, env=env, check=True)
     binary = folder / "check"
-    subprocess.run([leanc, "-O1", "-leanshared", "-Xlinker", "-rpath", "-Xlinker", sdk / "lib/lean",
+    # The heavy lifting is in the optimized SDK. Minimize the cost of
+    # compiling this one-build wrapper while other modules are in flight.
+    subprocess.run([leanc, "-O0", "-leanshared", "-Xlinker", "-rpath", "-Xlinker", sdk / "lib/lean",
                     "-o", binary, "ProductCheck.c"], cwd=folder, env=env, check=True)
     return functools.partial(lean, _public_driver=binary)
 
@@ -243,10 +245,11 @@ def lean(out, filename, code, *, module=False, export=True, _public_driver=None)
                 header.write('{"isModule":true,"options":{},"plugins":[],"dynlibs":[],"name":')
                 header.write(json.dumps(path.stem) + ',"importArts":' + artifacts + '}')
                 header.flush()
-                if _public_driver is not None and export:
+                if _public_driver is not None:
                     # The transient reset DAG never imports private proof data.
-                    # Terminal proofs and all audited modules keep the SDK CLI.
-                    argv = [_public_driver, binary.parents[1], header.name, path, path.with_suffix(".olean")]
+                    # Terminal jobs check every declaration but export nothing.
+                    argv = [_public_driver, binary.parents[1], header.name, path,
+                            path.with_suffix(".olean") if export else ""]
                 else:
                     argv = [*command, "--setup=" + header.name, path]
                 subprocess.run(argv, cwd=ROOT, check=True, env=env)

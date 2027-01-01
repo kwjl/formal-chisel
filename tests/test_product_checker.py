@@ -59,12 +59,33 @@ theorem twice (x : BitVec 8) : invertByte (invertByte x) = x := by
                     self.assertFalse((product / (name + suffix)).exists())
                 build.release_module_scratch(stock, filename)
 
-            # The final consumer of a public object uses the ordinary CLI.
+            # A terminal consumer still undergoes full checking.
             terminal = """import Consumer
 theorem endProof (r : Register) : invertByte (invertByte r.data) = r.data := twice r.data
 """
             check(product, "End.lean", terminal, module=True, export=False)
             self.assertFalse((product / "End.olean").exists())
+            # Exercise a real SAT query, including fallback for a non-default mode.
+            sat = """import Model
+theorem arithmetic (a b : BitVec 8) : a + b - a = b := by bv_decide
+"""
+            build.lean(stock, "Solver.lean", sat, module=True)
+            check(product, "Solver.lean", sat, module=True)
+            self.assertEqual((stock / "Solver.olean").read_bytes(), (product / "Solver.olean").read_bytes())
+            check(product, "TextProof.lean", sat.replace("bv_decide", "bv_decide -binaryProofs"),
+                  module=True, export=False)
+            # A solver that claims UNSAT but supplies garbage must never
+            # authorize an invalid theorem, even in a terminal module.
+            solver = Path(tmp) / "bad solver"
+            solver.write_text('#!/bin/sh\necho "s UNSATISFIABLE"\necho garbage > "$2"\nexit 20\n')
+            solver.chmod(0o755)
+            invalid = sat.replace("import Model", f'import Model\nset_option sat.solver "{solver}"')
+            invalid = invalid.replace("= b :=", "= 0 :=")
+            incomplete = Path(tmp) / "incomplete proof"
+            incomplete.write_text('#!/bin/sh\necho "s UNSATISFIABLE"\necho "1 d 1 0" > "$2"\nexit 20\n')
+            incomplete.chmod(0o755)
+            # A deletion parses, but cannot certify this false goal.
+            uncertified = invalid.replace(str(solver), str(incomplete)).replace("bv_decide", "bv_decide -trimProofs")
             run = subprocess.run
 
             def capture(*args, **kwargs):
@@ -73,10 +94,15 @@ theorem endProof (r : Register) : invertByte (invertByte r.data) = r.data := twi
             for name, bad, reason in (
                 ("FalseGoal", proof.replace("= x :=", "= 0 :="), "counterexample"),
                 ("Unfinished", "import Model\ntheorem unfinished : True := by sorry\n", "sorry"),
+                ("MissingDep", "import Absent\ntheorem valid : True := trivial\n", "Absent"),
+                ("Broken", terminal + "theorem broken : True := (\n", "unexpected"),
+                ("Warning", terminal + "def unused (x : Nat) := 1\n", "unused variable"),
+                ("BadCertificate", invalid, "invalid LRAT"),
+                ("IncompleteCertificate", uncertified, "certificate could not be verified"),
             ):
                 with self.subTest(name=name), patch("build.subprocess.run", capture):
                     with self.assertRaises(subprocess.CalledProcessError) as rejected:
-                        check(product, name + ".lean", bad, module=True)
+                        check(product, name + ".lean", bad, module=True, export=name != "BadCertificate")
                     self.assertIn(reason, rejected.exception.stdout + rejected.exception.stderr)
                     self.assertFalse((product / (name + ".olean")).exists())
 

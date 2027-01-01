@@ -1121,48 +1121,64 @@ the public CLI reproduced the same digests and proof list.
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
 ```
 
-The [current matched build](../../benchmarks/boom64-hw-resolution.json)
+The [current matched build](../../benchmarks/boom64-hw-private.json)
 uses [the deterministic spec](../../examples/products/boom64-reset.yaml)
 with 64 Large BOOM v4 harts at
 `cf8e6d7ac36bd252ccc2a41767588634228da73b`. Both frontends use the same
 [CIRCT passes](../direct/NATIVE_HW.md#native-synthesis-of-the-64-hart-product).
-Each module now allocates operand and field arrays at their actual
-sizes. After cross-module width inference the lowerer freezes widths,
-shares identical constants within each HW block and releases the graph
-as soon as its body is lowered.
+The C++ elaborator now stores each expression in 72 bytes on this
+host, down from 104. It shares equal write decoders after sizing.
+For the native tile this removed 38,826 comparisons and 38,446 ANDs
+before common subexpression elimination. All 100,192 muxes remained.
+The emitted SystemVerilog matched the previous emitter byte for byte.
 
 For the deterministic product the [Lean driver](../../formal/ProductCheck.lean.in)
 builds from source inside the timed run. It occupies one proof worker
 during compilation. Other workers use the SDK command line until the
-driver is ready. The driver runs the SDK frontend and kernel, then
-writes only the public object needed by later jobs. It omits the unused
-private sections and executable IR. Terminal jobs still use the CLI.
+driver is ready. The driver releases diagnostic trees after each command,
+checks terminal jobs without exporting them and writes a public object
+only for later imports. It drains solver output concurrently and polls
+at 2 ms instead of 50 ms. Proof generation and LRAT verification still
+use the Lean SDK. A solver exit status alone cannot validate a theorem.
 Setting `FC_LEAN_ELAB_ASYNC=false` selects the stock CLI for comparison.
 The separate [paired qualification](../direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit)
 retains private proof dependencies for the axiom audit.
 
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 10.271 | 36.632 | 10.074 | 3.57× |
-| CPU seconds | 61.619 | 162.117 | 61.746 | 2.63× |
-| Mean busy cores | 5.947 | 4.426 | 6.275 | — |
-| Peak RSS in GiB | 2.252 | 3.764 | 2.238 | 1.67× |
+| Wall seconds | 10.331 | 38.332 | 9.979 | 3.71× |
+| CPU seconds | 67.821 | 173.829 | 67.742 | 2.56× |
+| Mean busy cores | 6.565 | 4.535 | 6.763 | — |
+| Peak RSS in GiB | 2.223 | 3.041 | 2.223 | 1.37× |
 
 All six cold builds and three archive reuses matched the installed CLI
 product on hardware, backend checks and the 67 verified proof sources.
 Native RTL hashes also match the [SoC report](../../benchmarks/boom64-soc-trace.json).
-The generator, hardware and verified product digests also match the
-[previous run](../../benchmarks/boom64-hw-sweep.json). Compared with that
-run the native medians fell 0.62% for wall time, 2.11% for CPU time
-and 1.28% for peak RSS.
+Across the three alternating pairs, compared with the
+[previous native medians](../../benchmarks/boom64-hw-resolution.json), wall time
+rose 0.58%, CPU time rose 10.06% and peak RSS fell 1.30%.
 These are whole-build measurements. They cannot isolate the effect of
 any one code change.
 
-The new Scala medians put the targets at 0.366 s wall, 16.212 CPU
-seconds and 0.376 GiB peak RSS. All three remain open. The median
-native phases took 0.066 s to prepare sources, 0.194 s to compile
-the generator and 9.832 s to elaborate, lower, verify and publish.
+The new Scala medians put the targets at 0.383 s wall, 17.383 CPU
+seconds and 0.304 GiB peak RSS. All three remain open. The median
+native phases took 0.063 s to prepare sources, 0.188 s to compile
+the generator and 10.008 s to elaborate, lower, verify and publish.
 The last phase dominates even when reusing a generator.
+
+Repeating the same experiment with [six workers](../../benchmarks/boom64-hw-private-compact.json)
+(`FC_LEAN_JOBS=6`) produced the same generator, hardware and proof digests.
+Median native wall time rose 4.00% relative to eight workers, CPU time
+fell 8.25% and peak summed RSS fell 2.00%. Eight workers remain the
+faster choice in this sample. The Scala memory measurement also varied
+between runs, so each ratio uses its own matched Scala median.
+
+| Six workers | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
+| --- | ---: | ---: | ---: | ---: |
+| Wall seconds | 10.744 | 38.516 | 10.558 | 3.59× |
+| CPU seconds | 62.226 | 168.921 | 62.659 | 2.71× |
+| Mean busy cores | 5.801 | 4.416 | 5.923 | — |
+| Peak RSS in GiB | 2.178 | 3.844 | 2.189 | 1.76× |
 
 The cold timers include generator compilation from sources, elaboration,
 HW/Comb/Seq lowering, reset transformation and replay, linked import,

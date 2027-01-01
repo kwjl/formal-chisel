@@ -253,14 +253,19 @@ clamps fault and state-dependent AXI payloads during reset. The native
 hardware adds 55,741 validity bits per tile and 1,024 for the shared RAM
 before synthesis optimization. The ordinary product is unchanged.
 
-Lean now checks the 64-hart wrapper, shared RAM opening and every
-operation in both normalized CIRCT controller graphs. The additional
-`BoomSoC.sourceIndependent64` theorem runs these graphs directly in
-the feedback loop. The [trace report](benchmarks/boom64-soc-trace.json)
-records the RTL, SSA, replay and proof hashes.
+Lean checks the 64-hart wrapper, shared RAM opening and both normalized
+controller graphs. It also [checks lowering and slicing](formal/CIRCTPrivate.lean)
+for 578,477 private instructions across both backends. The new
+`PrivateBridge.trace64` theorem runs all 58 private tile outputs and the
+shared controller from the normalized graphs in the feedback loop.
+`PrivateBridge.lowered64` proves the same observation trace equality
+using replay programs or sliced private graphs. Both theorems still
+use symbolic register and SRAM updates.
+The [trace report](benchmarks/boom64-soc-trace.json) records the RTL,
+graph, replay and proof hashes.
 
 The [strict Lean audit](benchmarks/boom64-soc-axioms.json) found
-**zero native evaluation axioms**, down from 36. It checks all 180
+**zero native evaluation axioms** across 235 theorem roots. It checks all 180
 bank equalities, both tile imports and the 64-hart trace theorems.
 [Resolution replay](formal/GateResolve.lean) and
 [reusable bit proofs](formal/GateReuse.lean) turn solver hints into
@@ -268,8 +273,9 @@ kernel-checked proof terms. `BoomSoC.qualified64` reaches 398 local
 modules and only the standard Lean axioms `propext`, `Classical.choice`
 and `Quot.sound`. The paired qualification was incremental. See
 [reproduction and scope](cold/direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit).
-The proof still trusts Slang, CIRCT lowering, graph normalization and
-private tile extraction.
+The remaining trust includes Slang, the C++ compiler, CIRCT passes,
+graph capture and normalization, and the translation of private state
+updates into the symbolic register and SRAM equations.
 ISA refinement, coherence and liveness are separate questions.
 
 Use `--backend hw` for a fresh paired proof of the ordinary spec inside
@@ -287,8 +293,8 @@ separately. The 100×, 10× and 10× goals remain open.
 
 Run `make bench-hw-reset` with the same environment for the deterministic
 SRAM product. The [matched cold builds](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
-took a median 10.271 s native and 36.632 s Scala. The Scala-to-native
-ratios were 3.57× wall, 2.63× CPU and 1.67× peak RSS. The paired reset
+took a median 10.331 s native and 38.332 s Scala. The Scala-to-native
+ratios were 3.71× wall, 2.56× CPU and 1.37× peak RSS. The paired reset
 proofs, axiom audit, boot replay and inference checks run separately.
 
 ### Cold builds on 64 Large BOOM v4 harts

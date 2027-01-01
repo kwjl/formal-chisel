@@ -810,7 +810,10 @@ the product and both tile proofs. The audit uses Lean 4.29 and its
 `leanc` from `.tools/sail/lean`. Inspect `build/native-hw/soc/BoomSoC.lean`,
 `BoomFabric.lean`, the two instruction streams and their signatures.
 The [trace report](../../benchmarks/boom64-soc-trace.json) records both
-RTL file sets, the controller program and proof hashes.
+RTL file sets, the controller program, both private programs and proof hashes.
+The private exports live in `build/native-hw/command/{hw,firrtl}.{ssa,ops}`.
+They include the ordered inputs, outputs and state. Keep them with the
+objects when repeating the strict audit.
 
 **Product boundary.** The [spec](../../examples/products/boom64-reset.yaml)
 selects 64 Large BOOM v4 harts, identity routes, eight transactions,
@@ -881,6 +884,85 @@ timing or secure erasure guarantee follows from it.
    correctness through the feedback loop. `sourceIndependent64` compares
    traces running the two source graphs directly. An [independent
    consumer](../../formal/BoomSoCAudit.lean) checks these statements.
+
+**Lowering and private tile extraction.** The [word proofs](../../formal/NativeRewrite.lean)
+check 28 equations for the native path. These include width conversion,
+nested extracts, lane masks, indexed reads with padding, shifts with
+wide counts, bitwise operations, arithmetic and comparisons. They state
+their width and signedness conditions explicitly. Division and remainder
+require nonzero divisors and are word lemmas outside the SSA instruction
+set. The lemmas describe individual rewrites after type resolution. No
+proof currently reconstructs a derivation for every call to the C++ builder.
+
+The `--paired-replay` mode of [circt-lean](circt-lean.cpp) performs one
+SystemVerilog import, clock check and hierarchy expansion per graph.
+Two walks number the wires independently. One exports normalized
+HW/Comb/Seq instructions with the original comparison directions. The
+other exports numeric interpreter opcodes. With `--state-layout` the
+symbolic exporter runs on this same graph. [Regression tests](../../tests/test_replay.py)
+compare each stream byte for byte with the single-mode exports.
+A shared frontend error can still affect all three.
+
+| Private logical BoomTile | Direct HW | FIRRTL reference |
+| --- | ---: | ---: |
+| Primary inputs excluding clock | 29 | 29 |
+| Outputs, including inactive payloads | 58 | 58 |
+| Current registers and logical arrays | 55,516 | 35,043 |
+| Selected feedback fields | 17,290 | 17,290 |
+| Instructions before slicing | 299,289 | 279,188 |
+| Instructions retained | 177,570 | 199,927 |
+
+The selected fields are the union of the initial feedback set and
+all successor banks. The reference does not read 48 of those fields.
+Keeping them on both sides checks their successors as well. These are
+the logical reset graphs, before replacing the parallel RAM clear with
+validity bits. The physical memory and ordered writes retain their
+separate byte and controller proofs.
+
+1. [The witness generator](../../tests/private_certificate.py) encodes the
+   two graphs separately in 62-bit rows with 19-bit operand IDs, widths,
+   and yields. A sparse literal table holds wide ROMs. It proposes a mask
+   by visiting the dependencies of every output and selected successor.
+   Lean checks the two tables, including all omitted operations. The
+   [validator](../../formal/CIRCTPrivate.lean) checks every operand,
+   result width, topological reference, output and register successor.
+   It proves that lowering the named graph yields the complete replay
+   program and agrees on every step. Sixteen modules divide the row
+   checks per graph. Each uses kernel reduction over short intervals.
+2. [The extraction proof](../../formal/CIRCTSlice.lean) checks closure
+   of the proposed mask. It distinguishes literals, lengths and offsets
+   from wire indices. A dropped instruction becomes a zero of the same
+   width at its old ID. The fold proof shows that every kept value
+   agrees, then projects all outputs and the kept register results.
+   [Induction](../../formal/CIRCTTrace.lean) gives `PrivateHW.certified`
+   and `PrivateFIRRTL.certified`. For each backend, the complete replay
+   and sliced graph give identical output traces for arbitrary finite
+   input sequences with the right arity. Initial states must agree on
+   the kept slots. The other slots may differ from the first edge.
+   This comparison within each backend requires no reset.
+3. [The output proof](../../formal/CIRCTPorts.lean) follows the graph
+   one instruction at a time. Each proved value persists through every
+   later append. [Generated proof terms](../../tests/private_ports.py)
+   bind every one of the 58 results directly to `BoomOutputs.hw` or
+   `BoomOutputs.firrtl`. `PrivatePair.agree` compares the two complete
+   graph observations with 120 shared arguments and all other slots
+   independent. Those arguments consist of reset and 119 state fields.
+   The proof includes all three two-row RAM reads and packed shifts.
+4. `PrivateBridge.attachedHW` and `attachedRef` reconstruct those arguments
+   from the bank state and primary inputs and prove functional equality
+   with the observation functions of `BoomFullTrace`. `PrivateBridge.trace64`
+   runs the private graph observations and shared controller graphs
+   directly in the reset-starting 64-hart feedback loop. It uses the
+   existing symbolic equations for private register and SRAM updates.
+   `PrivateBridge.lowered64` executes the shared replay program. On
+   each side it independently selects either the complete private replay
+   program or the sliced private graph for the observations. The same
+   proof handles all four combinations. It uses both sets of checked
+   rows and the extraction theorem inside the SoC proof.
+   [A separate consumer](../../formal/BoomSoCAudit.lean) fixes the required
+   theorem signatures. [Negative tests](../../tests/test_private_certificate.py)
+   prove rejection of ten corruptions, including an exchanged comparison,
+   a cut live input, bad ROM data and a forward reference in both exports.
 
 **Kernel proofs for the private tile.** The generated paired expressions,
 pin ordering, state widths and equality propositions are unchanged. For
@@ -989,8 +1071,8 @@ A new native dependency of an existing root fails even when a different
 root lost a dependency. Removing an audited root also fails.
 It rejects missing and duplicate declarations, stale bindings, all
 `native_decide` axioms and any unrecognized native certificate. It also
-rejects any native dependency of the nine roots covering tile outputs,
-SRAM bytes, controller reset, translation and wiring. The audit checks
+requires the rewrite, private output, slicing, SRAM, controller,
+translation and wiring roots to be free of native dependencies. The audit checks
 all 180 read-bank equalities individually, including any bank that the
 composition stops using. The Make target requires zero native checks
 on the full set of roots. To repeat the strict audit against the
@@ -1012,14 +1094,21 @@ dependency sets for each root. The standard axioms are `propext`,
 | `CIRCTSSA.compile` | 2 | 0 | 0 |
 | `BoomFabric.links` | 15 | 0 | 0 |
 | `BoomSoC.Wiring.checked` | 17 | 0 | 0 |
+| `PrivateHW.certified` | 25 | 0 | 0 |
+| `PrivateFIRRTL.certified` | 25 | 0 | 0 |
+| `PrivatePair.agree` | 11 | 0 | 0 |
+| `PrivateBridge.trace64` | 406 | 0 | 0 |
+| `PrivateBridge.lowered64` | 441 | 0 | 0 |
 | `BoomFullTrace.independentSRAM` | 382 | 0 | 0 |
 | `BoomFullTrace.qualifiedSRAM` | 382 | 0 | 0 |
 | `BoomSoC.independent64` | 396 | 0 | 0 |
 | `BoomSoC.qualified64` | 398 | 0 | 0 |
 | `BoomSoC.sourceIndependent64` | 398 | 0 | 0 |
 
-The strict audit traversed 12,947 local and 5,563 SDK declarations
-for `BoomSoC.qualified64`. Against `d4eab1f`, all 36 previously reachable
+The strict audit covered 235 roots in 445 objects. It traversed 25,106
+local and 5,234 SDK declarations for `PrivateBridge.lowered64` and
+12,948 local and 5,563 SDK declarations for `BoomSoC.qualified64`.
+Against `d4eab1f`, all 36 previously reachable
 native certificate axioms disappeared. The three standard Lean axioms
 remain. Each tile import, the composition and the direct source-graph
 theorem pass independently. Count shared declarations once for all
@@ -1036,13 +1125,10 @@ theorem pass independently. Count shared declarations once for all
 
 This was an incremental qualification. Both tile exports were regenerated.
 The run matched the exact generated Lean sources, public objects and
-recorded dependency hashes for the 144 unchanged banks and 36 separately
-checked replacements. The replacement proofs were built during tactic
-development, including before the final wire renumbering and shared LRAT
-parser. Their proof terms use the same checked lemmas. The run rebuilt
-the affected reset checks, tile wiring, full trace and SoC composition.
-The Make target rebuilds all banks. A clean qualification time has not
-been measured.
+recorded dependency hashes for all 180 bank proofs and their reset
+checks. It rebuilt the output proof, full trace, shared controller,
+private graph proofs and SoC composition. The Make target rebuilds all
+banks. A clean qualification time has not been measured.
 
 Large proofs can consume substantial memory outside the cold benchmark.
 The scheduler runs at most two of the largest banks concurrently by
@@ -1062,10 +1148,12 @@ The result concerns the two-state rising-edge translation of this
 reset-enabled pair. It trusts Slang and CIRCT elaboration, RTL capture,
 hierarchy expansion, clock and state identification, packing of
 aggregates, normalization of aliases and variadic operations, and
-serialization into Lean data. The private tile still relies on
-the symbolic CIRCT cone exporter and its correspondence to the
-original RTL. The wrapper proof checks the specific serializer and
-port equations for this configuration. A general SystemVerilog
+serialization into Lean data. The kernel checks private primary outputs
+against the symbolic equations and verifies trace-preserving slicing
+within each normalized graph. The correspondence between the graphs'
+next-state values and the 180 symbolic update banks, including the
+SRAM command substitution, remains open. The wrapper proof checks the
+specific serializer and port equations for this configuration. A general SystemVerilog
 semantics and a proof of CIRCT's optimization passes remain outside
 the theorem. External memory behavior is an input. ISA refinement,
 coherence, RVWMO and liveness require additional arguments.

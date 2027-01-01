@@ -84,7 +84,7 @@ struct LowerGraph {
       for (auto x : e->args)
         a.push_back({get(x), x->bits()});
       return emit(b, e->text, a, ArrayRef<int>(e->params, e->nparams),
-                  e->bits());
+                  e->bits(), e->decoder);
     }
     case Expr::Mux: {
       auto sel = get(e->args[0]);
@@ -379,7 +379,7 @@ inline void annotations(Graphs &lib, const llvm::json::Array &list,
       if (!index.empty()) {
         unsigned i;
         if (!index.consume_back("]") || index.getAsInteger(10, i) ||
-            i >= e->fields.size())
+            !e->aggregate() || i >= e->fields.size())
           unsupported("invalid DontTouch index");
         e = e->fields[i].value;
         flat += "_" + std::to_string(i);
@@ -426,7 +426,7 @@ inline void observe(Graphs &lib, StringRef file) {
         unsigned n;
         if (step == "d" && e->kind == Expr::Wire)
           e = e->drive;
-        else if (!step.getAsInteger(10, n) && n < e->args.size())
+        else if (e->hasArgs() && !step.getAsInteger(10, n) && n < e->args.size())
           e = e->args[n];
         else
           unsupported("invalid observation operand " + text);

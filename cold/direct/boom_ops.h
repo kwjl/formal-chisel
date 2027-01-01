@@ -100,6 +100,10 @@ inline Bits infer(StringRef op, ArrayRef<Bits> a, ArrayRef<int> p) {
 struct ModuleBuilder : ImplicitLocOpBuilder {
   using ImplicitLocOpBuilder::ImplicitLocOpBuilder;
   llvm::DenseMap<APInt, Value> constants;
+  // An indexed write to a vector of records expands the same address
+  // comparisons and guards once per field. Share those pure operations
+  // only after sizing both operands and inserting any observation wires.
+  llvm::DenseMap<std::pair<Value, Value>, Value> guards, comparisons;
 
   Value constant(const APInt &bits) {
     Value &result = constants[bits];
@@ -157,7 +161,7 @@ inline Value resize(ModuleBuilder &b, Arg arg, int width) {
 }
 
 inline Value emit(ModuleBuilder &b, StringRef op, ArrayRef<Arg> a,
-                  ArrayRef<int> p, Bits result) {
+                  ArrayRef<int> p, Bits result, bool decoder) {
   using P = comb::ICmpPredicate;
   auto cmp = [&](P pred, Value x, Value y) -> Value {
     auto attr = comb::ICmpPredicateAttr::get(b.getContext(), pred);
@@ -263,6 +267,14 @@ inline Value emit(ModuleBuilder &b, StringRef op, ArrayRef<Arg> a,
   int n = std::max({w, wx, wy});
   x = resize(b, a[0], n);
   y = resize(b, a[1], n);
+  if (decoder && (op == "eq" || op == "and")) {
+    auto &table = op == "eq" ? b.comparisons : b.guards;
+    Value &cached = table[{x, y}];
+    if (!cached)
+      cached = op == "eq" ? cmp(P::eq, x, y)
+                          : comb::AndOp::create(b, x, y).getResult();
+    return cached;
+  }
   if (op == "and")
     return comb::AndOp::create(b, x, y);
   if (op == "or")

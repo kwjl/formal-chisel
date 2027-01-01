@@ -127,6 +127,7 @@ verify-boom-soc: verify-native-reset verify-boom-reset-trace
 	python3 tests/verify_boom_soc.py
 	python3 tests/test_boom_soc.py
 	python3 tests/test_fabric_certificate.py
+	python3 tests/test_private_certificate.py
 
 verify-boom-axioms: verify-boom-soc
 	python3 tests/test_gate_proof.py

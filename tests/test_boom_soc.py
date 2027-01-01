@@ -42,11 +42,23 @@ class SoCTest(unittest.TestCase):
         wrong = block.replace("auto_buffer_out_a_bits_data[31]", "auto_buffer_out_a_bits_data[30]")
         self.assertNotEqual(block, wrong)
         source = f"""module
-import BoomSoC
+import PrivateBridge
 open BoomSoC.Wiring BoomSRAM
 set_option maxRecDepth 16000
 example : [row false 31] = {packed([block])} ∧
     [row false 31] ≠ {packed([wrong])} := by decide +kernel
+
+-- A disconnected reset is observable on the actual private graphs. Reduce
+-- the graphs via the checked output equations, without running native code.
+open CIRCTSSA.Private.Ports
+def low (_ : Nat) := 0
+def asserted (i : Nat) := if i == 28 then 1 else 0
+example : observed PrivateHW.tile low ≠ observed PrivateHW.tile asserted := by
+  rw [PrivateHW.outputs, PrivateHW.outputs]
+  decide +kernel
+example : observed PrivateFIRRTL.tile low ≠ observed PrivateFIRRTL.tile asserted := by
+  rw [PrivateFIRRTL.outputs, PrivateFIRRTL.outputs]
+  decide +kernel
 """
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "Selectors.lean"
