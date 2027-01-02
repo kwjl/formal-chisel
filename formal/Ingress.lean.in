@@ -23,8 +23,14 @@ noncomputable def pick (s : State) (b : Bids) (reset : BitVec 1 := 0) :=
 theorem pins (s : State) (b : Bids) (reset : BitVec 1) :
     let (a,c,t,_,aw,cw,_,_,_,_) := arbHW b.a b.c reset s.a s.c s.turn
     (reset = 0 → aw = a ∧ cw = c) ∧ (reset = 1 → a = 0 ∧ c = 0 ∧ t = 0) := by
-  dsimp only [arbHW]
-  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+  -- Reset selects an entire grant vector. Reduce the select before
+  -- expanding the 64-way priority network or bit-blasting the masks.
+  first
+  | constructor
+    · intro h; subst reset; exact ⟨rfl, rfl⟩
+    · intro h; subst reset; exact ⟨rfl, rfl, rfl⟩
+  | dsimp only [arbHW]
+    bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 noncomputable def tick (s : State) (b : Bids) (reset : BitVec 1 := 0) : State :=
   let x := pick s b reset
@@ -78,7 +84,7 @@ theorem exact_selection (s : State) (b : Bids) :
 theorem initialized (s : State) (b : Bids) :
     well (tick s b 1).a ∧ well (tick s b 1).c ∧ (tick s b 1).turn = 0 := by
   unfold well tick pick arbHW Mask
-  bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+  @reset_reduction@bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
 
 structure Run (s : Nat → State) (b : Nat → Bids) : Prop where
   initial : well (s 0).a ∧ well (s 0).c

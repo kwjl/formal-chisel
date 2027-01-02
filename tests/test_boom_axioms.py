@@ -173,16 +173,23 @@ run_cmd do
             objects = []
             for name in ("BoomSource", "BoomElision", "BoomChannelsText", "BoomStatusText",
                          "BoomROBText", "BoomFIFOText", "BoomMemorySource", "BoomFabricSource",
-                         "BoomBus", "BoomReadSV", "BoomMore", "BoomInboundText"):
+                         "BoomBus", "BoomReadSV", "BoomMore", "BoomInboundText",
+                         "BoomManager", "BoomDevices", "BoomWriters"):
                 obj = folder / f"{name}.olean"
                 obj.with_suffix(".lean").write_text("proof")
                 obj.write_text("checked")
                 record = binding(obj, edges)
+                expected = {
+                    "BoomFabricSource": ("NativeResponses.sv",),
+                    "BoomBus": ("NativeMemory.sv",),
+                    "BoomManager": ("NativeFabric.sv",),
+                    "BoomDevices": ("NativeDevices.sv", "NativePlatform.sv"),
+                }.get(name, ("BoomTile.sv",))
                 for file in original_boom.FILES:
-                    expected = {"BoomFabricSource": "NativeResponses.sv",
-                                "BoomBus": "NativeMemory.sv"}.get(name, "BoomTile.sv")
                     if file.endswith(expected):
                         self.assertEqual(record[file], digest(folder / file))
+                    else:
+                        self.assertNotIn(file, record)
                 objects.append(obj)
             newer = max(obj.stat().st_mtime_ns for obj in objects) + 2_000_000_000
             for file in original_boom.FILES:

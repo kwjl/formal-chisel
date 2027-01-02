@@ -123,6 +123,23 @@ class VerificationTest(unittest.TestCase):
         self.assertEqual(self.caches[1:], [b"new cache"])
 
     @unittest.skipUnless((system.ROOT / ".tools/sail/lean/bin/lean").is_file(), "requires Lean 4.29")
+    def test_three_hart_ingress_on_both_sdks(self):
+        # Three harts exercise non-power-of-two masks. Lean 4.19 used to
+        # accept simplification here during elaboration and fail in the kernel.
+        import build
+        import fabric_proof
+
+        inputs = system._fabric_inputs(system.HERE, ["rocket", "rocket", "boom"], 8, {})
+        for name, data in inputs.items():
+            (self.out / name).write_bytes(data)
+        for mode in ("0", "1"):
+            with self.subTest(modules=mode), patch.dict(
+                system.os.environ, FC_LEAN_MODULES=mode, LEAN="", LEAN_SYSROOT=""
+            ):
+                source = fabric_proof.ingress_obligation(self.out)
+                self.assertNotIn("@reset_reduction@", source)
+                build.lean(self.out, "Ingress.lean", source, module=True, export=False)
+
     def test_logical_models_preserve_cross_module_proofs(self):
         import build
         model = """import Std.Tactic.BVDecide

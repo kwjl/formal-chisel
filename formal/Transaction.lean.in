@@ -64,6 +64,13 @@ theorem transactions (s : Slot) (p : Pins) (h : Legal s p) (hr : p.reset = 0) :
   unfold Request Fresh Capture Single Advance Delivery Held tick slotHW
   slot_decide
 
+-- Compare the actual control signals once. Their data arms and widths
+-- must match by definitional equality, including all 128 payload bits.
+private theorem sector_select {w : Nat} {c : Bool} {p : Prop} [Decidable p]
+    {x y : BitVec w} (h : c = true ↔ p) :
+    (bif c then x else y) = (if p then x else y) := by
+  cases c <;> simp [← h]
+
 theorem sector_io (s : Slot) (old data : BitVec 128) (valid matched active : BitVec 1) :
     let x := sectorHW old data 0 valid matched s.write_op_q s.payload_q s.mask_q
       s.base_q 0 s.response_q s.denied_q active s.exclusive_q
@@ -73,7 +80,26 @@ theorem sector_io (s : Slot) (old data : BitVec 128) (valid matched active : Bit
     x.2.2.2.2.1 = (if s.response_q.getLsbD 0 = true ∧ s.denied_q = 0 then old else 0) ∧
     (x.2.2.2.2.2 = 1 ↔ active = 1 ∧ s.exclusive_q = 1 ∧ s.denied_q = 0) := by
   unfold sectorHW
-  slot_decide
+  -- Keep a diagnostic SAT counterexample for malformed RTL, including
+  -- swapped arms which fail before the select conditions are checked.
+  first
+  | refine ⟨sector_select ?_, rfl, sector_select ?_, BitVec.add_zero _, sector_select ?_, ?_⟩
+    · generalize s.write_op_q = b
+      revert valid matched b
+      decide
+    · generalize s.write_op_q = b
+      revert b
+      decide
+    · generalize s.response_q.getLsbD 0 = r
+      generalize s.denied_q = d
+      revert r d
+      decide
+    · dsimp only
+      generalize s.exclusive_q = e
+      generalize s.denied_q = d
+      revert active e d
+      decide
+  | slot_decide
 
 def sectorAddress (s : Slot) :=
   (sectorHW 0 0 0 0 0 s.write_op_q s.payload_q s.mask_q s.base_q s.beat_q

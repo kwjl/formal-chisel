@@ -1239,10 +1239,11 @@ and is outside the [cold product benchmark](../chipyard/GENERATORS.md#determinis
 
 The deterministic qualification retains the unflattened
 `hw.BoomTile.sv` and `firrtl.BoomTile.sv` **before** importing them.
-It also stages each export's `NativeResponses.sv` and `NativeMemory.sv`.
-The native files must match the published product. All six file hashes
+It also stages each export's `NativeResponses.sv`, `NativeMemory.sv`,
+`NativeFabric.sv`, `NativeDevices.sv` and `NativePlatform.sv`.
+The native files must match the published product. All twelve file hashes
 are recorded in [the report](../../benchmarks/boom64-soc-trace.json).
-Run `make check-boom-source` on a qualified build to recompile the 30
+Run `make check-boom-source` on a qualified build to recompile the 46
 source proof modules, check the independent consumer, repeat the
 structural checks and run the mutation tests. This replay imports the
 existing bank proofs. `make verify-boom-axioms` builds the whole chain.
@@ -1327,8 +1328,8 @@ a malformed clear. They do not show that every mutation is detected.
 
 #### Register writers, private SRAM ports and shared responses
 
-[Native.qualified64](../../formal/BoomNative.lean) extends the
-[earlier trace](../../formal/BoomSourceStep.lean). It uses the two
+[Verified.qualified64](../../formal/BoomVerified.lean) extends
+[Native.qualified64](../../formal/BoomNative.lean). It uses the two
 source file sets and an independently decoded tile graph on each side.
 For every pair of initial states, first input with reset asserted,
 independent noise streams and finite continuation, both executions must
@@ -1342,10 +1343,53 @@ different scopes.
 | Five outer TileLink FIFOs | 15 pointer and fullness updates and five SRAM write packets | Current inputs, register values and masked memory images in the state ABI |
 | Reorder buffer | Head, tail and all 96 validity assignments | Commit, enqueue, partial stall, rollback, branch and allocation logic |
 | Cycle counter | Both clocked words, carry, inhibit, write and address selection | CSR read mux data |
-| Private SRAMs | 96 paired hookups, all read pipelines and local visible read/write traces | Parent nets. Only five complete write commands are derived from tile pins and state |
+| Deeper private captures | 3,254 native and 1,396 reference clear-or-copy updates | Old register words in the state ABI |
+| Private SRAMs | 96 paired hookups, 339 ordered write sites, all read pipelines and local visible traces | Named parent nets for 91 memories. Five complete FIFO commands use tile pins and state |
 | Registered memory reads | 67 addresses, 67 enables and 21 mode bits in each tile | Combinational drivers before clear |
 | Eight-entry AXI master | 18 outputs and 24 packed register updates, 2,574 bits | Upstream request, tag, payload, response acceptance and external AXI inputs |
 | Shared response merger | Eight continuous outputs and six packed register updates, 598 state bits | Requests, RAM replies and other input signals sampled from the shared graph |
+| Shared manager | 812 clocked fields, including indexed writes, priority and reset | Combinational branch predicates and data words |
+| Interrupts and timers | 388 fields, including write masks, address decode and claim/completion | Bus and interrupt signals |
+| Platform | Both forms of the 1,024-bit `present` update | Shifted presence word, line data, request and memory signals |
+
+**Private register captures.** [Writers](../../formal/BoomWriters.lean)
+walks the emitted hierarchy, sorts declared state paths, resolves each
+local source and destination and retains direct clocked copies between
+equal-width registers. It renders both declarations and the entire
+clear-or-copy statement, including the clock and both identifiers.
+The kernel checks the proposed bytes, widths and destination driver,
+including the source index before clear. A one-bit flag uses an inverted
+reset gate. Wider words use a clear mux. Every capture reads the same
+pre-edge state even when its source is also a destination on that edge.
+The trace redirects both the next-state array and the individual cell
+reader. The counts differ because the two exports retain different
+registers. They do not count arbitrary enabled, arithmetic or muxed
+assignments.
+
+**Write operands from source.** For banks 5 through 95 the
+[Lean elaborator](../../formal/BoomCommandTerms.lean) lifts the existing
+SystemVerilog hookup expressions into [proof-carrying operators](../../formal/BoomCommand.lean).
+The kernel checks that erasing these annotations reproduces the
+ordered physical source inventory. Each instance has one mapping from
+local net names to old-state or combinational positions. Repeated
+occurrences of a name must resolve to the same position in that map.
+Every operator above those leaves must match its concrete operands and
+result. This includes concatenation order, aliases merged into a
+replication, the 145-bit constant in the reference A queue and the
+six-stage reduction XOR over the PTW's 44 live bits.
+
+[Command.correct](../../formal/BoomCommandLane.lean) uses the same sampling
+rule as `MemorySource.issue`. It checks the enable, optional mask bit,
+shared write mode, address and physical data slice even for a disabled
+lane. The [native](../../formal/BoomCommandHW.lean) and
+[reference](../../formal/BoomCommandFIRRTL.lean) proofs identify all
+334 ordered sites with the actual `ports5` through `ports95` lists
+for every graph valuation. The trace installs those values in the raw
+snapshot before clear, frame packing, the ten native width projections
+and feedback. The kernel checks the graph in small groups to bound
+conversion memory. The root checks the complete order and count.
+An input name still needs a correct association with its wire. The proof
+does not recursively derive the entire logic driving that name.
 
 **FIFO state and SRAM commands.** [The source function](../../formal/BoomFIFO.lean)
 uses neither next-state values nor graph wire results. It computes
@@ -1431,9 +1475,8 @@ styles. For each export it resolves the actual D pins and checks the
 address muxes and inverted-clear gates. It derives all 155 new values
 from their operands before the clear gates. The composed step replaces
 the whole set at once for both array and individual register readers.
-The equality between every parent-net expression and the corresponding
-upstream graph wire remains open. The local trace theorem alone cannot
-establish that equality.
+The read proofs stop at the sampled operands. The write operand check
+above does not extend the binding of unrelated read-side parent nets.
 
 **Shared responses.** The [response model](../../formal/BoomFabricSource.lean)
 checks the complete bytes of both `NativeResponses.sv` files. It
@@ -1459,27 +1502,63 @@ are proved equal at their wires. Their consumers are still graph-based.
 Both exports use the same native shared components. This comparison
 does not supply an independent implementation of the manager.
 
-The [negative tests](../../tests/test_boom_source.py) also alter the
-source-ID extension, the final ROB allocation term and an indexed read
-flag. [Memory mutations](../../formal/BoomMemoryMutations.lean) change
-a masked way, data mask, combined read/write mode and address.
-Further tests corrupt the D sink selection, ROB head update, AXI
-response hold, registered read mode and a read register position.
-`make check-boom-source` rechecks all 30 source modules with the tile,
-memory and shared branches built concurrently subject to
-`FC_LEAN_JOBS`. It verifies the six original file digests before replay.
+**Shared state coverage.** The [manager grammar](../../formal/BoomManager.lean)
+renders the complete fabric file with typed assignment rules. The
+[replicated tables](../../formal/BoomManagerTables.lean) and
+[manager link](../../formal/BoomManagerLink.lean) check each rule against
+its driver. The manager preserves prior state on a hold and honors the
+last nonblocking assignment on a conflict. The directory and result
+array have opposite index directions. `BoomManager.covered` proves the
+ordered destination list equals exactly slots 388 through 1199.
 
-**Remaining boundary.** These results cover the generator-specific
-two-state constructs above. Full original SystemVerilog equivalence
-still requires a checked account of file and span selection, hierarchy
-and net resolution, remaining register writers, transitive drivers of the
-other 91 SRAM commands, and the shared manager, devices and platform.
-The shared graph has 1,231 state slots. The source controller updates
-30 slots directly. The remaining 1,201 belong to the manager (812),
-devices (388) and platform (1). Each slot represents one packed field.
-The existing proofs of those normalized graphs
-continue to rely on Slang and CIRCT for their correspondence with the
-product.
+[Device banks](../../formal/BoomDevicesBanks.lean) check the mapping of
+128 interrupt contexts and 64 harts to pairs of fields. The four
+[global updates](../../formal/BoomDevicesControl.lean) cover service,
+priority, time and pending state. [The platform proof](../../formal/BoomDevicesLink.lean)
+compares the two different emitted `present` expressions, including
+coincident invalidation and refill. The two byte checks require the
+same fixed-length ROM initializer. They establish no property of the
+program contained in that ROM.
+
+| Shared state indices | Source writer | Fields |
+| --- | --- | ---: |
+| 0–387 | Interrupt controllers and timers | 388 |
+| 388–1199 | TileLink manager | 812 |
+| 1200–1223 | AXI master | 24 |
+| 1224 | Platform line presence | 1 |
+| 1225–1230 | Response merger | 6 |
+
+[SharedWrites.complete](../../formal/BoomSharedWrites.lean) gives an
+independent coverage check using the four actual installation functions.
+Start with any two candidate destination arrays of length 1,231.
+For identical sampled words, register results and platform selection,
+the two arrays agree after installation. This rules out a hole even
+if the original graph supplied a correct value in the skipped slot.
+The inputs still include old state, so this property holds for clock
+enables and intentional holds as well as for unconditional writes.
+
+The [negative tests](../../tests/test_boom_source.py) alter the
+source-ID extension, final ROB allocation, indexed read, sink selection,
+ROB head, AXI response hold, registered read mode and a read register
+position. They also corrupt a parent net position, a private capture,
+a manager assignment, an interrupt lane, the native platform reset and
+the reference refill mask.
+Redirecting one AXI write to the following slot leaves the write count
+unchanged and fails the coverage proof.
+[Memory mutations](../../formal/BoomMemoryMutations.lean) change a
+masked way, data mask, combined mode and address. The source replay
+runs independent chains under the `FC_LEAN_JOBS` limit and rejects
+stale inputs before compiling.
+
+**Remaining boundary.** The 1,201 additional updates fill all remaining
+shared state slots. A slot is one packed field. Coverage of clocked
+destinations does not imply transitive coverage of their drivers.
+For example, the manager still samples its combinational next words
+and control predicates, and the platform samples the shifted presence
+word and read data. Full original SystemVerilog equivalence requires
+checked span selection, hierarchy and name resolution, other private
+writers and the remaining logic behind these inputs. The correspondence
+of that logic with the normalized graph still depends on Slang and CIRCT.
 
 #### Transitive axiom audit
 
@@ -1562,9 +1641,17 @@ dependency sets for each root. The standard axioms are `propext`,
 | `BoomBus.checked` | 32 | 0 | 0 |
 | `CIRCTSSA.Shell.Native.trace64` | 898 | 0 | 0 |
 | `CIRCTSSA.Shell.Native.qualified64` | 942 | 0 | 0 |
+| `CIRCTSSA.Writers.checked` | 70 | 0 | 0 |
+| `CIRCTSSA.Shell.Verified.nativeCommands` | 49 | 0 | 0 |
+| `CIRCTSSA.Shell.Verified.referenceCommands` | 49 | 0 | 0 |
+| `BoomDevices.checked` | 37 | 0 | 0 |
+| `BoomManager.checked` | 33 | 0 | 0 |
+| `CIRCTSSA.SharedWrites.complete` | 21 | 0 | 0 |
+| `CIRCTSSA.Shell.Verified.trace64` | 913 | 0 | 0 |
+| `CIRCTSSA.Shell.Verified.qualified64` | 957 | 0 | 0 |
 
-The strict audit covered 2,980 roots in 951 objects. It traversed 81,328
-local and 6,071 SDK declarations for `CIRCTSSA.Shell.Native.qualified64`.
+The strict audit covered 3,175 roots in 967 objects. It traversed 82,793
+local and 6,090 SDK declarations for `CIRCTSSA.Shell.Verified.qualified64`.
 It checks every graph-to-bank equality, every binding into the feedback
 tree, the direct physical image proofs and all ten projection lemmas
 as separate roots.
@@ -1584,9 +1671,9 @@ theorem pass independently. Count shared declarations once for all
 | Total | 36 | 0 |
 
 This qualification reused the previously checked logical private
-exports, controller, graph and bank objects. It added eleven Lean modules
-and recompiled all 30 source modules. It re-elaborated the paired RTL
-and shared graphs, compared all 567 regenerated SoC sources with the
+exports, controller, graph and bank objects. It added sixteen Lean modules
+and recompiled all 46 source modules. It re-elaborated the paired RTL
+and shared graphs, compared all 583 regenerated SoC sources with the
 checked files and ran the separate
 consumer and full dependency audit. The Make target rebuilds all banks.
 A clean qualification time has not been measured.

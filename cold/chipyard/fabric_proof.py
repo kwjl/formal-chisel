@@ -473,8 +473,14 @@ def directory_obligation(out):
 
 
 def ingress_obligation(out):
+    from build import module_mode
+
     n = len(json.loads((out / "fabric.json").read_text())["tiles"])
-    params = dict(n=n, h=max(1, (n - 1).bit_length()), width=n + 2)
+    # Lean 4.19 can elaborate a reset simplification that the kernel
+    # rejects on a three-hart arbiter. Use the original bit-vector proof
+    # there. The module SDK can reduce the same reset cone directly.
+    reduction = "first\n  | simp <;> decide\n  | " if module_mode() else ""
+    params = dict(n=n, h=max(1, (n - 1).bit_length()), width=n + 2, reset_reduction=reduction)
     return module_proof(out, "Ingress", json.loads((FORMAL / "modules.json").read_text())["Ingress"],
                         params=params)
 

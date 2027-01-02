@@ -279,7 +279,7 @@ after qualification to compare the files to the proof values and exercise
 corruption tests. The four flat SV renderings are inspection artifacts.
 They leave the inference-preserving production RTL unchanged.
 
-The [64-hart transition](formal/BoomNative.lean) uses the original
+The [64-hart transition](formal/BoomVerified.lean) uses the original
 SystemVerilog for all 58 tile outputs and the eight immediate banks.
 These cover the sampled reset, outer queue controls, [cycle counter and
 ROB pointers](formal/BoomMore.lean) and 96 ROB validity bits.
@@ -288,23 +288,30 @@ packet proofs derive all five outer SRAM writes from tile pins and state.
 The shared controller uses [AXI master](formal/BoomBusLink.lean) and
 [response merger](formal/BoomFabricSourceLink.lean) equations.
 
-Lean checks the 96 paired SRAM hookups, 339 write sites and
-[155 read registers](formal/BoomPipeLink.lean) per export. The
-[local memory traces](formal/BoomReadTrace.lean) start from parent-net
-values. The other 91 commands, deeper register logic, CSR and ROB
-control inputs and the rest of the shared fabric still rely on imported
-graphs. [Full original RTL equivalence remains open](cold/direct/NATIVE_HW.md#register-writers-private-sram-ports-and-shared-responses).
+Lean now checks [direct register captures](formal/BoomWriters.lean)
+for 3,254 native and 1,396 reference destinations. For each export the
+[remaining 91 SRAM commands](formal/BoomCommandLane.lean) cover 334
+ordered write sites. They start at named parent nets. Together with the
+five outer FIFOs this covers 339 sites in 96 paired memories and
+[155 read registers](formal/BoomPipeLink.lean).
 
-Run `make check-boom-source` after qualification to recompile 30 source
-proof modules, compare the original hierarchies with the SSA headers
-and exercise [source mutations](tests/test_boom_source.py).
+All 1,231 shared state slots now have source updates. They include the
+[manager](formal/BoomManagerLink.lean), [devices and platform](formal/BoomDevicesLink.lean)
+and the 30 earlier AXI and response slots. The [overwrite proof](formal/BoomSharedWrites.lean)
+rules out gaps in the installed updates. The proof still uses graph
+values for some predicates, data inputs and other private writers.
+[Full original RTL equivalence remains open](cold/direct/NATIVE_HW.md#register-writers-private-sram-ports-and-shared-responses).
+
+Run `make check-boom-source` after qualification to recompile 46 source
+proof modules, check the twelve staged inputs, compare the original
+hierarchies with the SSA headers and run [mutation tests](tests/test_boom_source.py).
 
 The [strict Lean audit](benchmarks/boom64-soc-axioms.json) found
-**zero local or native evaluation axioms** across 2,980 theorem roots. It checks all 180
+**zero local or native evaluation axioms** across 3,175 theorem roots. It checks all 180
 bank equalities, both tile imports and the 64-hart trace theorems.
 [Resolution replay](formal/GateResolve.lean) and
 [reusable bit proofs](formal/GateReuse.lean) turn solver hints into
-kernel-checked proof terms. `CIRCTSSA.Shell.Native.qualified64` reaches 942 local
+kernel-checked proof terms. `CIRCTSSA.Shell.Verified.qualified64` reaches 957 local
 modules and only the standard Lean axioms `propext`, `Classical.choice`
 and `Quot.sound`. The paired qualification was incremental. See
 [reproduction and scope](cold/direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit).
@@ -331,9 +338,9 @@ separately. The 100×, 10× and 10× goals remain open.
 
 Run `make bench-hw-reset` with the same environment for the deterministic
 SRAM product. The [matched cold builds](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
-took a median 8.660 s native and 34.842 s Scala. The [three pairs](benchmarks/boom64-hw-step.json)
-gave Scala-to-native ratios of 4.02× wall, 2.69× CPU and 1.61× peak RSS.
-Native wall time fell 3.2% from the [previous run](benchmarks/boom64-hw-src.json).
+took a median 8.587 s native and 34.833 s Scala. The [three pairs](benchmarks/boom64-hw-ports.json)
+gave Scala-to-native ratios of 4.06× wall, 2.68× CPU and 1.72× peak RSS.
+Native wall time fell 0.9% from the [previous run](benchmarks/boom64-hw-step.json).
 The paired reset proofs, axiom audit, boot replay and inference checks
 run separately.
 

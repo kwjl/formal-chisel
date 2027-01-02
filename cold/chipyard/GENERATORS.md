@@ -1121,7 +1121,7 @@ the public CLI reproduced the same digests and proof list.
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
 ```
 
-The [eight-worker matched build](../../benchmarks/boom64-hw-step.json)
+The [eight-worker matched build](../../benchmarks/boom64-hw-ports.json)
 uses [the deterministic spec](../../examples/products/boom64-reset.yaml)
 with 64 Large BOOM v4 harts at
 `cf8e6d7ac36bd252ccc2a41767588634228da73b`. Both frontends use the same
@@ -1199,31 +1199,47 @@ the linked import it can admit up to six proofs while Network is queued.
 After Network launches, it admits new work below a four-job limit until
 the import completes. The global worker limit still applies.
 
+Three product proofs now try direct reductions before invoking a
+solver. The [ingress checks](../../formal/Ingress.lean.in) specialize
+the grant pins and initial priorities at reset. The
+[sector check](../../formal/Transaction.lean.in) compares the 128-bit
+data paths by definitional equality and checks the select conditions
+on their single-bit inputs. Each proof retains the bit-vector solver
+for other generated circuit shapes and counterexample diagnostics.
+On the 64-hart Lean 4.29 product the dependencies of `Ingress.pins`,
+`Ingress.initialized` and `FabricRTL.sector_io` were limited to
+`propext` and `Quot.sound`. On the legacy Lean 4.19 path the ingress
+initialization still uses the bit-vector proof. A regression test
+checks the three-hart Rocket/BOOM arbiter with both SDKs. This
+compatibility fix followed the timing run. Rebuilding the measured
+configuration after that fix reproduced the exact proof and product
+bytes.
+
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 8.660 | 34.842 | 8.386 | 4.02× |
-| CPU seconds | 59.721 | 160.683 | 58.168 | 2.69× |
-| Mean busy cores | 6.869 | 4.596 | 7.042 | — |
-| Peak RSS in GiB | 2.360 | 3.808 | 2.338 | 1.61× |
+| Wall seconds | 8.587 | 34.833 | 8.267 | 4.06× |
+| CPU seconds | 59.036 | 158.152 | 57.730 | 2.68× |
+| Mean busy cores | 6.755 | 4.546 | 6.987 | — |
+| Peak RSS in GiB | 2.349 | 4.032 | 2.364 | 1.72× |
 
 All six cold builds and three archive reuses passed the product comparison.
 The fresh native product matched the hardware, backend, generator archive
 and 67 proof sources recorded by the benchmark. Its RTL hashes match the
 [SoC report](../../benchmarks/boom64-soc-trace.json).
 
-Against the [prior three pairs](../../benchmarks/boom64-hw-src.json),
-native median wall time fell 3.2%, CPU time fell 0.9% and
-peak summed RSS rose 1.1%. Against the [pre-regression run](../../benchmarks/boom64-hw-orig.json)
-native wall time fell 0.5%. Native samples in seconds were
-8.300, 8.694, 8.660. The sample size does not establish the
+Against the [prior three pairs](../../benchmarks/boom64-hw-step.json),
+native median wall time fell 0.9%, CPU time fell 1.1% and
+peak summed RSS fell 0.5%. Against the [pre-regression run](../../benchmarks/boom64-hw-orig.json)
+native wall time fell 1.3%. Native samples in seconds were
+8.537, 8.759, 8.587. The sample size does not establish the
 effect of each change individually. Darwin physical footprint medians
-were 1.698 GiB native and 3.768 GiB Scala. Integrated RSS was
-15.17 and 55.36 GiB·s respectively. The target uses peak summed RSS.
+were 1.704 GiB native and 3.991 GiB Scala. Integrated RSS was
+15.06 and 56.17 GiB·s respectively. The target uses peak summed RSS.
 
 At these Scala medians the target budgets are 0.348 s wall,
-16.068 CPU seconds and 0.381 GiB peak RSS. All three remain open.
-Median native phases took 0.054 s for source preparation,
-0.167 s for generator compilation and 8.382 s from elaboration
+15.815 CPU seconds and 0.403 GiB peak RSS. All three remain open.
+Median native phases took 0.055 s for source preparation,
+0.168 s for generator compilation and 8.310 s from elaboration
 through verified publication. The phases are medians taken separately.
 The last phase alone exceeds the wall budget by about 24×.
 

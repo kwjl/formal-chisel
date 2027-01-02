@@ -9,6 +9,7 @@ import SVTrace
 import BoomOriginal
 import BoomSourceStep
 import BoomNative
+import BoomVerified
 
 open BoomSoC BoomFullTrace
 
@@ -202,3 +203,13 @@ example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
       Native.execute false Native.right Native.refTile (Wire.serialize PrivateFIRRTL.tile.graph)
         r b y (i :: xs) = some result :=
   (Native.qualified64 l r a b i hi x y xs).2.2.2.2.2.2.2.2.2.2.2.2.2.2
+
+
+-- Require both composed machines to succeed, including both source
+-- controller layouts and the full-width pre-projection RAM commands.
+open CIRCTSSA Shell in
+example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
+    (x y : Nat → Noise) (xs : List Input) :
+    ∃ result, Verified.native l a x (i :: xs) = some result ∧
+      Verified.reference r b y (i :: xs) = some result :=
+  (Verified.qualified64 l r a b i hi x y xs).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2

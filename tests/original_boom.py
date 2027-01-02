@@ -1,4 +1,4 @@
-"""Check the two original BoomTile, master and response exports against the source proofs."""
+"""Check both original BoomTile and fabric exports against the source proofs."""
 
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -11,7 +11,8 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 READER = ROOT / "formal/CheckBoomSource.lean"
 TILES = ("hw.BoomTile.sv", "firrtl.BoomTile.sv")
-SOURCES = ("BoomTile.sv", "NativeResponses.sv", "NativeMemory.sv")
+SOURCES = ("BoomTile.sv", "NativeResponses.sv", "NativeMemory.sv",
+           "NativeFabric.sv", "NativeDevices.sv", "NativePlatform.sv")
 FILES = tuple(f"{side}.{source}" for source in SOURCES for side in ("hw", "firrtl"))
 # Order within each independent import chain is significant. All three
 # begin with dependencies supplied by the existing graph qualification.
@@ -21,8 +22,13 @@ TILE = ("BoomShell", "BoomSource", "BoomSourceTrace", "BoomElision",
 FABRIC = ("BoomFabricSourceGraph", "BoomFabricSource", "BoomFabricSourceLink",
           "BoomBus", "BoomBusPorts", "BoomBusGates", "BoomBusLink")
 RAM = ("BoomMemorySource", "BoomMemorySourceProof", "BoomReadSV", "BoomReadTrace", "BoomPipeLink")
+PRIVATE = ("BoomWriters", "BoomCommand", "BoomCommandLane", "BoomCommandTerms")
+COMMANDS = ("BoomCommandHW", "BoomCommandFIRRTL")
+DEVICES = ("BoomDevicesGates", "BoomDevices", "BoomDevicesBanks", "BoomDevicesControl", "BoomDevicesLink")
+MANAGER = ("BoomManager", "BoomManagerTables", "BoomManagerLink")
 COMPOSE = ("BoomSourceStep", "BoomInbound", "BoomInboundText", "BoomNative")
-MODULES = (*TILE, *FABRIC, *RAM, *COMPOSE)
+FINAL = ("BoomSharedWrites", "BoomVerified")
+MODULES = (*TILE, *FABRIC, *RAM, *PRIVATE, *COMMANDS, *DEVICES, *MANAGER, *COMPOSE, *FINAL)
 PREFIX = "CIRCTSSA.Shell."
 ROOTS = [
     PREFIX + ns + n
@@ -51,6 +57,39 @@ ROOTS = [
 ] + [
     ns + n
     for ns, names in (
+        ("CIRCTSSA.Writers.",
+         "gateSound sound glue hwSlots refSlots follows updates installed native reference nativeEq "
+         "referenceEq checked"),
+        ("CIRCTSSA.Command.",
+         "bound gate low oneXor parity44 copies repeated spine aliases issued bitTest activeBit "
+         "conjunction maskedEq guardEq singleBit modeBit correct sampled put installed holds stable"),
+        ("CIRCTSSA.Command.HW.",
+         "count original order valid5 valid21 valid31 valid44 valid56 valid68 valid79 valid90 "
+         "valid94 valid95 checked actual"),
+        ("CIRCTSSA.Command.FIRRTL.",
+         "count original order valid5 valid21 valid31 valid44 valid56 valid68 valid79 valid90 "
+         "valid94 valid95 checked actual"),
+        ("BoomDevices.Gate.",
+         "sound"),
+        ("BoomDevices.",
+         "hwBytes refBytes hwWriter refWriter oneBit resetEq writeEq weEq beatEq goEq bothEq "
+         "eitherEq invEq selEq dataEq keepEq updateEq written released laneEq mergeEq ctxEq hartEq "
+         "contexts0 contexts8 contexts16 contexts24 contexts32 contexts40 contexts48 contexts56 "
+         "contexts64 contexts72 contexts80 contexts88 contexts96 contexts104 contexts112 contexts120 "
+         "contexts harts0 harts8 harts16 harts24 harts32 harts40 harts48 harts56 harts claims "
+         "completes timeEq priorityEq pathEq takeEq skipEq doneEq raiseEq serviceEq priorityDEq "
+         "timeDEq pendingEq presentEq referencePresentEq writerEq foldEq installEq coverage "
+         "installed generic patchEq nativeEq referenceEq checked"),
+        ("BoomManager.",
+         "normalize hwBytes refBytes signal group388Valid group444Valid group500Valid group559Valid "
+         "group615Valid group671Valid group727Valid group751Valid group807Valid group863Valid "
+         "group919Valid group975Valid group1031Valid group1087Valid group1143Valid released fullMask "
+         "globalsValid resultValid verified covered membership sampled installEq installed generic "
+         "patchEq nativeEq referenceEq checked"),
+        ("CIRCTSSA.SharedWrites.", "put weaken sweep channels devices manager complete"),
+        ("CIRCTSSA.Shell.Verified.",
+         "align nativeCommands referenceCommands commands updateEq hwTileEq refTileEq "
+         "nativeControl referenceControl nativeEq referenceEq trace64 qualified64"),
         ("BoomBus.",
          "hwBytes refBytes bistable band bor bxor inv mux muxB packed resultBit choice decoder room "
          "input1235 input1236 input1237 input1238 input1239 input1240 input1241 input1242 input1243 "
@@ -101,14 +140,25 @@ def verify(out, tile, compile_one, *, images=None):
 
     workers = min(5, max(1, int(os.getenv("FC_LEAN_JOBS", "4"))))
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        tasks = [pool.submit(chain, group) for group in (RAM, TILE, FABRIC)]
+        ram = pool.submit(chain, RAM)
+        fabric = pool.submit(chain, FABRIC)
+        tile_proofs = pool.submit(chain, TILE)
         structure = pool.submit(check, out, tile)
-        if images is not None:
-            tasks.append(pool.submit(images))
-        for task in tasks:
+        image_check = pool.submit(images) if images is not None else None
+        ram.result()
+        commands = pool.submit(chain, PRIVATE)
+        fabric.result()
+        pending = [pool.submit(chain, group) for group in (DEVICES, MANAGER)]
+        commands.result()
+        pending.extend(pool.submit(chain, (name,)) for name in COMMANDS)
+        tile_proofs.result()
+        pending.append(pool.submit(chain, COMPOSE))
+        for task in pending:
             task.result()
+        if image_check is not None:
+            image_check.result()
         result = structure.result()
-    chain(COMPOSE)
+    chain(FINAL)
     return result
 
 

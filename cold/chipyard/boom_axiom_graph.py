@@ -71,14 +71,25 @@ class Reader:
         return reports
 
 
+# Direct capture dependencies, including both independently emitted
+# platform writers. Downstream consumers depend on the checked modules.
+SOURCE_INPUTS = {
+    **dict.fromkeys((
+        "BoomSource", "BoomElision", "BoomChannelsText", "BoomStatusText",
+        "BoomFIFOText", "BoomROBText", "BoomMemorySource", "BoomInboundText",
+        "BoomReadSV", "BoomMore", "BoomWriters",
+    ), ("BoomTile.sv",)),
+    "BoomFabricSource": ("NativeResponses.sv",),
+    "BoomBus": ("NativeMemory.sv",),
+    "BoomManager": ("NativeFabric.sv",),
+    "BoomDevices": ("NativeDevices.sv", "NativePlatform.sv"),
+}
+
+
 def binding(obj, edges):
     source = obj.with_suffix(".lean")
     record = dict(schema=1, source=digest(source), public=digest(obj), dependencies=digest(edges))
-    if obj.stem in ("BoomSource", "BoomElision", "BoomChannelsText", "BoomStatusText",
-                    "BoomFIFOText", "BoomROBText", "BoomMemorySource", "BoomFabricSource",
-                    "BoomBus", "BoomInboundText", "BoomReadSV", "BoomMore"):
-        name = {"BoomFabricSource": "NativeResponses.sv",
-                "BoomBus": "NativeMemory.sv"}.get(obj.stem, "BoomTile.sv")
+    for name in SOURCE_INPUTS.get(obj.stem, ()):
         for side in ("hw", "firrtl"):
             path = obj.parent / f"{side}.{name}"
             if path.stat().st_mtime_ns > obj.stat().st_mtime_ns:

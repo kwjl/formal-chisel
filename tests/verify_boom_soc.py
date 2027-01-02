@@ -214,6 +214,7 @@ def compile_module(out, tile, name, source, *, dependencies=()):
     large = name.startswith((
         "Bind", "Group", "SVProjection", "BoomSourceStep", "BoomFabricSourceLink",
         "BoomInbound", "BoomNative", "BoomBus", "BoomMore",
+        "BoomManager", "BoomDevices", "BoomWriters", "BoomCommand", "BoomSharedWrites", "BoomVerified",
     )) or name.endswith(("Ports", "Registers", "CSR", "Buffers", "Attach", "Feedback"))
     (out / (name + ".lean")).write_text(source)
     compiler = os.getenv("LEAN") or ROOT / ".tools/sail/lean/bin/lean"
@@ -511,7 +512,13 @@ def bind(work, product, out, tile):
         private_graph_source_trace="CIRCTSSA.Deep.source64",
         private_graph_qualification="CIRCTSSA.Deep.qualified64",
         original_rtl=dict(
-            qualification="CIRCTSSA.Shell.Native.qualified64",
+            qualification="CIRCTSSA.Shell.Verified.qualified64",
+            previous_native="CIRCTSSA.Shell.Native.qualified64",
+            private_captures="CIRCTSSA.Writers.checked",
+            command_ports="CIRCTSSA.Shell.Verified.commands",
+            shared_overwrite="CIRCTSSA.SharedWrites.complete",
+            manager="BoomManager.checked",
+            devices="BoomDevices.checked",
             previous_step="CIRCTSSA.Shell.SourceStep.qualified64",
             read_ports="CIRCTSSA.MemorySource.ReadSV.checked",
             registered_reads="CIRCTSSA.PipeLink.checked",
@@ -525,9 +532,10 @@ def bind(work, product, out, tile):
             reader_sha256=sha(original_boom.READER),
             structure=structure,
             scope=("Source outputs, all eight immediate banks, five outer queue commands, "
-                   "155 SRAM read registers, shared response merger and AXI master. "
-                   "Local SRAM traces start at parent nets. Other writers, upstream drivers, "
-                   "shared manager and platform still depend on imported graphs."),
+                   "155 SRAM read registers, 91 more commands (334 writes) at parent nets, "
+                   "3254/1396 private captures, responses, AXI master, 812 manager and "
+                   "389 device/platform state updates. Uncovered private writers, net resolution, "
+                   "upstream combinational logic and parts of fabric control/data use imported graphs."),
         ),
         packed_rtl=dict(
             qualification="CIRCTSSA.SV.qualified64",
