@@ -211,9 +211,10 @@ def compile_module(out, tile, name, source, *, dependencies=()):
     source = source.replace("@[expose] public section", meta + "@[expose] public section", 1)
     if name in ("CIRCTTerms", "CIRCTRoute"):
         source = source.replace("\nmeta import ", "\npublic meta import ")
-    large = name.startswith(("Bind", "Group", "SVProjection", "BoomSourceStep", "BoomFabricSourceLink")) or name.endswith(
-        ("Ports", "Registers", "CSR", "Buffers", "Attach", "Feedback")
-    )
+    large = name.startswith((
+        "Bind", "Group", "SVProjection", "BoomSourceStep", "BoomFabricSourceLink",
+        "BoomInbound", "BoomNative", "BoomBus", "BoomMore",
+    )) or name.endswith(("Ports", "Registers", "CSR", "Buffers", "Attach", "Feedback"))
     (out / (name + ".lean")).write_text(source)
     compiler = os.getenv("LEAN") or ROOT / ".tools/sail/lean/bin/lean"
     subprocess.run(
@@ -402,7 +403,7 @@ def bind(work, product, out, tile):
                 shutil.copyfile(product / name, folder / name)
         rtl = _source(design, k)
         (folder / "BoomTile.sv").write_text(rtl)
-        for name in ("BoomTile.sv", "NativeResponses.sv"):
+        for name in original_boom.SOURCES:
             shutil.copyfile(folder / name, out / f"{k}.{name}")
         (folder / "filelist.f").write_text("\n".join(names) + "\n")
         digests[k] = {name: sha(folder / name) for name in names}
@@ -510,18 +511,23 @@ def bind(work, product, out, tile):
         private_graph_source_trace="CIRCTSSA.Deep.source64",
         private_graph_qualification="CIRCTSSA.Deep.qualified64",
         original_rtl=dict(
-            qualification="CIRCTSSA.Shell.SourceStep.qualified64",
+            qualification="CIRCTSSA.Shell.Native.qualified64",
+            previous_step="CIRCTSSA.Shell.SourceStep.qualified64",
+            read_ports="CIRCTSSA.MemorySource.ReadSV.checked",
+            registered_reads="CIRCTSSA.PipeLink.checked",
+            shared_memory="BoomBus.checked",
             tile_interface="CIRCTSSA.Shell.Original.qualified64",
-            successor_banks=["CIRCTSSA.Shell.SourceStep.hwNext", "CIRCTSSA.Shell.SourceStep.refNext"],
+            successor_banks=["CIRCTSSA.Shell.Native.hwNext", "CIRCTSSA.Shell.Native.refNext"],
             physical_commands="CIRCTSSA.MemorySource.checked",
             shared_responses="BoomFabricSource.checked",
             outputs=["CIRCTSSA.Shell.Status.outputsHW", "CIRCTSSA.Shell.Status.outputsRef"],
             elision="CIRCTSSA.Shell.Elision.eliminated",
             reader_sha256=sha(original_boom.READER),
             structure=structure,
-            scope=("Source outputs, fcStart, outer FIFO registers and A/C/E commands, ROB valid writers "
-                   "and shared response merger. SRAM hookups checked at parent nets. "
-                   "Remaining logic and internal driver cones depend on imported graphs."),
+            scope=("Source outputs, all eight immediate banks, five outer queue commands, "
+                   "155 SRAM read registers, shared response merger and AXI master. "
+                   "Local SRAM traces start at parent nets. Other writers, upstream drivers, "
+                   "shared manager and platform still depend on imported graphs."),
         ),
         packed_rtl=dict(
             qualification="CIRCTSSA.SV.qualified64",

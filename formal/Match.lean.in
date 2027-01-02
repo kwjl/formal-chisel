@@ -159,11 +159,11 @@ theorem Path.local_step (n : Nat) (inv : valid (x.w n) (x.c n)) :
   · have h := small count
     unfold due
     refine Eq.trans ?_ (Eq.trans h ?_)
-    · congr 1
+    · refine congrArg (Nat.add _) ?_
       dsimp only [bit,outC,pulse]
       split <;> simp_all only [heads, Nat.add_zero, and_true, true_and, false_and, ↓reduceIte] <;>
         first | rfl | split <;> rfl
-    · congr 1
+    · refine congrArg (Nat.add _) ?_
       unfold input pulse bit; split <;> rfl
 def paid (q : Ports.State) (i : Ports.Pins) := Ports.served .b q i q.b_slot_q
 
@@ -193,7 +193,7 @@ private theorem account (z : Network) (h : Client) (n : Nat) :
   rw [clk]
   simp only [show (bit False).toNat = 0 from rfl,Nat.zero_add] at v
   refine v.trans ?_
-  congr 1
+  refine congrArg (Nat.add _) ?_
   unfold send pulse bit
   split <;> rfl
 
@@ -271,9 +271,7 @@ private theorem capacity (n : Nat) :
     split
     next ready =>
       have ok : Snoop.pending (p n) := by
-        unfold waiting at ready
-        unfold Snoop.pending
-        bv_decide -structures -fixedInt -enums -embeddedConstraintSubst -andFlattening
+        exact ⟨ready.1, Nat.le_trans ready.2 (show (3#4).toNat ≤ (7#4).toNat by decide)⟩
       rw [if_pos ok]; exact Nat.le_refl _
     next => exact Nat.zero_le _
   rw [front,List.length_append,debt,due]

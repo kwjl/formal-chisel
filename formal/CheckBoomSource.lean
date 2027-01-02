@@ -428,6 +428,21 @@ def portIndices (native : Bool) : Array (Nat × String × Nat) := Id.run do
   -- buffer slots, and the four arbitration registers.
   for (i,pin) in [(0,"a_ready"),(9,"b_valid"),(10,"c_ready"),(19,"d_valid"),(20,"e_ready")] do
     fixed := fixed.push (i,"auto_buffer_out_" ++ pin,1)
+  -- The inbound packets reference each of these payload bits.
+  for (i,key,w) in [(1,"b_bits_address",32),(2,"b_bits_corrupt",1),(3,"b_bits_data",128),
+      (4,"b_bits_mask",16),(5,"b_bits_opcode",3),(6,"b_bits_param",2),(7,"b_bits_size",4),
+      (8,"b_bits_source",4),(11,"d_bits_corrupt",1),(12,"d_bits_data",128),
+      (13,"d_bits_denied",1),(14,"d_bits_opcode",3),(15,"d_bits_param",2),
+      (16,"d_bits_sink",4),(17,"d_bits_size",4),(18,"d_bits_source",4)] do
+    fixed := fixed.push (i,"auto_buffer_out_" ++ key,w)
+  for (a,b,key,w) in [(6638,5594,"b2_mispredict",1),(6743,5605,"b2_uop_rob_idx",7),
+      (7117,5665,"csr.io_status_cease_r",1),(7145,5689,"csr.reg_mcountinhibit",5),
+      (7239,5778,"csr.reg_wfi",1),(17927,11835,"rob.r_partial_row",1),(18558,12355,"rob.rob_state",2),
+      (29714,13741,"unique_exe_unit_0.c_bits_addr_REG",64),
+      (29715,13742,"unique_exe_unit_0.c_bits_data_REG",64),
+      (29721,13744,"unique_exe_unit_0.c_bits_uop_REG_csr_cmd",3),
+      (29827,13748,"unique_exe_unit_0.c_valid_REG",1)] do
+    fixed := fixed.push (if native then a else b,"core." ++ key,w)
   -- FIRRTL prunes unused payload bits in three incoming buffers.
   for (n,q,width) in [(1,"In_b",if native then 378 else 82),
                       (1,"In_d",if native then 292 else 288), (1,"Out_a",380), (1,"Out_c",348),
@@ -445,6 +460,33 @@ def portIndices (native : Bool) : Array (Nat × String × Nat) := Id.run do
     fixed := fixed.push ((if native then 28929 else 13510) + i,r,1)
   return fixed
 
+-- Compare the exact literal inventory compiled into the pipeline proof
+-- with the source hierarchy and the ABI, including the memory preceding
+-- each set of address, enable and direction registers.
+def pipelineSlots (entries : Array (String × Nat)) (native : Bool) : IO Nat := do
+  let source := include_str "BoomPipeLink.lean"
+  let key := if native then "hw" else "firrtl"
+  let [_,rest] := source.splitOn ("def " ++ key ++ " : List Entry := [\n")
+    | throw (IO.userError "missing read pipeline inventory")
+  let mut count := 0
+  let mut banks := 0
+  for line in ((rest.splitOn "⟩]").head!.splitOn "⟩,\n") do
+    let [_,index,bits,rw,quoted] := line.splitOn ", "
+      | throw (IO.userError s!"invalid read port entry {line}")
+    let j ← number index
+    let w ← number bits
+    let path := pop (drop quoted 1)
+    require (entries[j]?.map Prod.fst == some (path ++ ".Memory")) s!"bad memory slot {j}"
+    let names := if rw == "true" then [("_RW0_raddr_d0",w),("_RW0_ren_d0",1),("_RW0_rmode_d0",1)]
+      else [("_R0_addr_d0",w),("_R0_en_d0",1)]
+    for (name,width) in names, i in [:names.length] do
+      require (entries[j+i+1]? == some (path ++ "." ++ name,width))
+        s!"bad registered read port {path}.{name}"
+      count := count+1
+    banks := banks+1
+  require (banks == 67 && count == 155) "incomplete read port inventory"
+  return count
+
 def signature (file : String) (paths : Widths) (top : Definition) (native : Bool) : IO Json := do
   let h ← IO.FS.Handle.mk file .read
   let header ← IO.ofExcept (Json.parse (← h.getLine))
@@ -461,7 +503,8 @@ def signature (file : String) (paths : Widths) (top : Definition) (native : Bool
   let entries : Array (String × Nat) ← IO.ofExcept (header.getObjValAs? _ "state")
   let inputs : Array (String × Nat) ← IO.ofExcept (header.getObjValAs? _ "inputs")
   let fixed := portIndices native
-  require (inputs.size == 29 && fixed.size == 159) "unexpected tile ABI"
+  require (inputs.size == 29 && fixed.size == 186) "unexpected tile ABI"
+  let pipelines ← pipelineSlots entries native
   for (i,key,bits) in fixed do
     let actual := if i < inputs.size then inputs[i]? else entries[i-inputs.size]?
     require (actual == some (key,bits)) s!"SSA wire {i}: expected {key}, got {actual}"
@@ -476,7 +519,8 @@ def signature (file : String) (paths : Widths) (top : Definition) (native : Bool
       extra := extra.push key
   require (extra.size == (if native then omitted.size else 0)) "changed source-only state set"
   return Json.mkObj [("matched", toJson seen.size), ("sourceOnly", toJson extra.size),
-    ("omissions", toJson extra), ("portIndicesChecked", toJson fixed.size)]
+    ("omissions", toJson extra), ("portIndicesChecked", toJson fixed.size),
+    ("pipelineRegistersChecked", toJson pipelines)]
 
 def check (file : String) (ssa : Option String) (native : Bool) : IO Json := do
   let defs ← source file

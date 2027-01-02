@@ -8,6 +8,7 @@ import CIRCTComplete
 import SVTrace
 import BoomOriginal
 import BoomSourceStep
+import BoomNative
 
 open BoomSoC BoomFullTrace
 
@@ -189,3 +190,15 @@ example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
       SourceStep.execute false SourceStep.right SourceStep.refTile
         (Wire.serialize PrivateFIRRTL.tile.graph) r b y (i :: xs) = some result :=
   (SourceStep.qualified64 l r a b i hi x y xs).2.2.2.2.2.2.2.2.2.2.2
+
+-- A successful trace is required from both source-aware machines.
+-- A syntax or byte check failure must not yield a vacuous equality.
+open CIRCTSSA Shell in
+example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
+    (x y : Nat → Noise) (xs : List Input) :
+    ∃ result,
+      Native.execute true Native.left Native.hwTile (Wire.serialize PrivateHW.tile.graph)
+        l a x (i :: xs) = some result ∧
+      Native.execute false Native.right Native.refTile (Wire.serialize PrivateFIRRTL.tile.graph)
+        r b y (i :: xs) = some result :=
+  (Native.qualified64 l r a b i hi x y xs).2.2.2.2.2.2.2.2.2.2.2.2.2.2

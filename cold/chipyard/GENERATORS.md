@@ -1121,7 +1121,7 @@ the public CLI reproduced the same digests and proof list.
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
 ```
 
-The [eight-worker matched build](../../benchmarks/boom64-hw-src.json)
+The [eight-worker matched build](../../benchmarks/boom64-hw-step.json)
 uses [the deterministic spec](../../examples/products/boom64-reset.yaml)
 with 64 Large BOOM v4 harts at
 `cf8e6d7ac36bd252ccc2a41767588634228da73b`. Both frontends use the same
@@ -1191,34 +1191,41 @@ before LLHD lowering. It delays a canonicalization pass on loop-free
 slices. The reset verifier releases the normal split RTL once the
 private translation and independent replay have both finished.
 
+The [AXI ring proof](../../formal/AXI.lean.in) now checks the occupancy
+bound and the selected slot in one solver query. The [probe proof](../../formal/Match.lean.in)
+uses explicit congruence and arithmetic for the capacity bound. The
+[scheduler](native_system.py) starts LoadMiss and LoadLSU earlier. During
+the linked import it can admit up to six proofs while Network is queued.
+After Network launches, it admits new work below a four-job limit until
+the import completes. The global worker limit still applies.
+
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 8.943 | 36.047 | 8.621 | 4.03× |
-| CPU seconds | 60.244 | 164.358 | 59.993 | 2.73× |
-| Mean busy cores | 6.754 | 4.561 | 6.959 | — |
-| Peak RSS in GiB | 2.333 | 3.772 | 2.340 | 1.62× |
+| Wall seconds | 8.660 | 34.842 | 8.386 | 4.02× |
+| CPU seconds | 59.721 | 160.683 | 58.168 | 2.69× |
+| Mean busy cores | 6.869 | 4.596 | 7.042 | — |
+| Peak RSS in GiB | 2.360 | 3.808 | 2.338 | 1.61× |
 
 All six cold builds and three archive reuses passed the product comparison.
 The fresh native product matched the hardware, backend, generator archive
 and 67 proof sources recorded by the benchmark. Its RTL hashes match the
 [SoC report](../../benchmarks/boom64-soc-trace.json).
 
-Against the [prior eight-worker run](../../benchmarks/boom64-hw-orig.json),
-native median wall time rose 2.8%, CPU time rose 3.1% and peak summed
-RSS fell 0.2%. Scala slowed more, improving the speed ratio despite
-the native regression. Native wall samples were 10.009, 8.710 and
-8.943 s. These three pairs cannot isolate the cost of the formatter
-change. Darwin physical footprint medians were 1.741 GiB native and
-3.731 GiB Scala. Integrated RSS was 15.48 and 58.28 GiB·s respectively.
-The memory target uses peak summed RSS.
+Against the [prior three pairs](../../benchmarks/boom64-hw-src.json),
+native median wall time fell 3.2%, CPU time fell 0.9% and
+peak summed RSS rose 1.1%. Against the [pre-regression run](../../benchmarks/boom64-hw-orig.json)
+native wall time fell 0.5%. Native samples in seconds were
+8.300, 8.694, 8.660. The sample size does not establish the
+effect of each change individually. Darwin physical footprint medians
+were 1.698 GiB native and 3.768 GiB Scala. Integrated RSS was
+15.17 and 55.36 GiB·s respectively. The target uses peak summed RSS.
 
-At these Scala medians, reaching the requested factors requires at most
-0.360 s wall, 16.436 CPU seconds and 0.377 GiB peak RSS. All three targets
-remain open. Median native phases took 0.057 s for source preparation,
-0.171 s for generator compilation and 8.657 s from elaboration through
-verified publication. The phases are medians taken separately. The final
-phase alone exceeds the total wall budget by about 24×. Generator reuse
-leaves that work in place.
+At these Scala medians the target budgets are 0.348 s wall,
+16.068 CPU seconds and 0.381 GiB peak RSS. All three remain open.
+Median native phases took 0.054 s for source preparation,
+0.167 s for generator compilation and 8.382 s from elaboration
+through verified publication. The phases are medians taken separately.
+The last phase alone exceeds the wall budget by about 24×.
 
 The cold timers include generator compilation from sources, elaboration,
 HW/Comb/Seq lowering, reset transformation and replay, linked import,

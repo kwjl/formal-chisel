@@ -937,8 +937,8 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
                    Network Replay ProbeBase Monitor HazardBits Composition Refill
                    ProbeUnit Buffers GrantOrder Cache Snoop Private RVFI Load
                    Transit CacheLink Writeback ReplyBits Grants ReplyRoute Collector
-                   Probe Hazard Flights ReplyA CacheLive ReplyManager TagBits LoadMiss
-                   Isolation ReplyOrder Live Wiring ProbeClock LoadLSU Match
+                   Probe Hazard Flights LoadMiss ReplyA CacheLive ReplyManager TagBits
+                   Isolation LoadLSU ReplyOrder Live Wiring ProbeClock Match
                    Coherence Reply Eviction TagLoad MemoryRTL BufferGraph Visibility
                    Latest Tag BoomALU Global Xbar CoreLoad LoadGrant""".split()
         priority = {name + ".lean": i for i, name in enumerate(order)}
@@ -961,12 +961,18 @@ def _prove_fabric(inputs, lean, platform=None, translated=None, *, linked=None, 
             if overlap and not linked.done():
                 # Reset modules skip executable IR. Fit eight of these
                 # workers alongside lowering, then reserve a slot for the
-                # platform checker during extraction. Retain the four-job
-                # limit alongside the 1.2 GB whole-system import.
+                # platform checker during extraction. During linked import,
+                # the large Network dependency chain used to wait as seven
+                # workers drained to four. Admit up to six while Network is
+                # still queued, then fall back to four for the import peak.
+                # This is only an admission heuristic. Never wait for any
+                # particular module or exceed the overall job limit.
                 if platform is not None and logical:
                     limit = min(limit, 8)
                 elif platform is not None or cache_job is not None:
                     limit = min(limit, 7 if logical else 6)
+                elif logical and "Network.lean" in todo:
+                    limit = min(limit, 6)
                 else:
                     limit = min(limit, 4)
             for name in sorted(todo, key=lambda k: (priority.get(k, len(order)), k)):

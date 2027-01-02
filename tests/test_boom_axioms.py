@@ -116,6 +116,10 @@ run_cmd do
                 (tile / name).write_text(name)
             full = tile / "BoomFullTrace.lean"
             full.write_text("import Init")
+            inventory = original_boom.READER.with_name("BoomPipeLink.lean")
+            slots = soc / inventory.name
+            checked = build.module_source(inventory.read_text(), compact=False)
+            slots.write_text(checked)
             for name in (*flat_graphs.FILES, *original_boom.FILES):
                 (soc / name).write_text(name)
             (soc / "BoomSoC.json").write_text(json.dumps({
@@ -123,9 +127,9 @@ run_cmd do
                 "program_sha256": digest(soc / "hw.ops"),
                 "controller_abi_sha256": digest(soc / "hw.json"),
                 "private_sha256": {name: digest(tile / name) for name in private},
-                "proofs_sha256": {full.name: digest(full)},
+                "proofs_sha256": {full.name: digest(full), slots.name: digest(slots)},
                 "original_rtl": {"reader_sha256": digest(original_boom.READER)},
-                "rtl_sha256": {k: {n: digest(soc / f"{k}.{n}") for n in ("BoomTile.sv", "NativeResponses.sv")}
+                "rtl_sha256": {k: {n: digest(soc / f"{k}.{n}") for n in original_boom.SOURCES}
                                for k in ("hw", "firrtl")},
                 "packed_rtl": {
                     "reader_sha256": digest(flat_graphs.READER),
@@ -133,6 +137,10 @@ run_cmd do
                 },
             }))
             check_inputs(tile, soc)
+            slots.write_text(checked.replace("18135", "18136"))
+            with self.assertRaisesRegex(ValueError, "stale registered read inventory"):
+                check_inputs(tile, soc)
+            slots.write_text(checked)
             for name in original_boom.FILES:
                 (soc / name).write_text("changed")
                 with self.assertRaisesRegex(ValueError, "stale original RTL"):
@@ -164,13 +172,16 @@ run_cmd do
             edges.write_text("edges")
             objects = []
             for name in ("BoomSource", "BoomElision", "BoomChannelsText", "BoomStatusText",
-                         "BoomROBText", "BoomFIFOText", "BoomMemorySource", "BoomFabricSource"):
+                         "BoomROBText", "BoomFIFOText", "BoomMemorySource", "BoomFabricSource",
+                         "BoomBus", "BoomReadSV", "BoomMore", "BoomInboundText"):
                 obj = folder / f"{name}.olean"
                 obj.with_suffix(".lean").write_text("proof")
                 obj.write_text("checked")
                 record = binding(obj, edges)
                 for file in original_boom.FILES:
-                    if ("NativeResponses" in file) == (name == "BoomFabricSource"):
+                    expected = {"BoomFabricSource": "NativeResponses.sv",
+                                "BoomBus": "NativeMemory.sv"}.get(name, "BoomTile.sv")
+                    if file.endswith(expected):
                         self.assertEqual(record[file], digest(folder / file))
                 objects.append(obj)
             newer = max(obj.stat().st_mtime_ns for obj in objects) + 2_000_000_000

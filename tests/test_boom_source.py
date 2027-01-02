@@ -18,7 +18,7 @@ LEAN = os.getenv("LEAN") or ROOT / ".tools/sail/lean/bin/lean"
 class SourceTest(unittest.TestCase):
     def run_lean(self, work, *args):
         return subprocess.run(
-            [LEAN, "-s131072", "-DElab.async=false", *args],
+            [LEAN, "-s131072", "-DElab.async=false", "-DmaxRecDepth=64000", *args],
             cwd=work,
             env=dict(
                 os.environ,
@@ -35,6 +35,20 @@ class SourceTest(unittest.TestCase):
     def test_memory_mutations(self):
         result = self.run_lean(SOC, ROOT / "formal/BoomMemoryMutations.lean")
         self.assertEqual(result.returncode, 0, result.stdout[:1000])
+
+    def test_registered_address_slot(self):
+        # Put the first synchronous read address one position after its
+        # actual slot. The graph certificate must reject the change.
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            proof = "BoomPipeLink.lean"
+            source = (SOC / proof).read_text()
+            pos = "⟨19, 18135, 5, false,"
+            self.assertEqual(source.count(pos), 1)
+            (work / proof).write_text(source.replace(pos, "⟨19, 18136, 5, false,"))
+            result = self.run_lean(work, proof)
+            self.assertEqual(result.returncode, 1, result.stdout[:1000])
+            self.assertRegex(result.stdout, r"hw\.all \(check PrivateHW\.tile\) = true\nis false")
 
     def test_selected_bytes(self):
         # Preserve all selectors, indentation and module boundaries. Each
@@ -70,17 +84,36 @@ class SourceTest(unittest.TestCase):
                 "BoomFabricSource", "hw", "native",
                 b"reading[tag] <= !(|wmask);", b"reading[tag] <= (|wmask);",
             ),
+            (
+                "BoomInboundText", "hw", "rawHW",
+                b"assign auto_in_d_bits_sink = auto_out_d_bits_sink;",
+                b"assign auto_in_d_bits_sink = auto_out_d_bits_source;",
+            ),
+            (
+                "BoomMore", "hw", "rawHW",
+                b"rob_head <= _GEN_2059;", b"rob_head <= rob_tail;",
+            ),
+            (
+                "BoomBus", "hw", "native",
+                b"held <= winner;", b"held <= '0;",
+            ),
+            (
+                "BoomReadSV", "hw", "rawNative",
+                b"~_RW0_rmode_d0 ? (Memory[_RW0_raddr_d0] & {{22{fcValid_7",
+                b"~RW0_wmode ? (Memory[_RW0_raddr_d0] & {{22{fcValid_7",
+            ),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             for side in ("hw", "firrtl"):
-                for name in ("BoomTile.sv", "NativeResponses.sv"):
+                for name in ("BoomTile.sv", "NativeResponses.sv", "NativeMemory.sv"):
                     shutil.copyfile(SOC / f"{side}.{name}", work / f"{side}.{name}")
             for module, side, obligation, before, after in cases:
                 with self.subTest(module=module):
                     proof = f"{module}.lean"
                     shutil.copyfile(SOC / proof, work / proof)
-                    name = "NativeResponses.sv" if module == "BoomFabricSource" else "BoomTile.sv"
+                    name = {"BoomFabricSource": "NativeResponses.sv",
+                            "BoomBus": "NativeMemory.sv"}.get(module, "BoomTile.sv")
                     tile = work / f"{side}.{name}"
                     data = tile.read_bytes()
                     self.assertEqual(data.count(before), 1)

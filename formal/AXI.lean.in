@@ -709,12 +709,15 @@ theorem ring_arithmetic (q : Ring) (add pop : Bool) (j : ID)
     ∀ k, queued r k →
       (add ∧ k = q.tail ∧ key r k = j) ∨
       (queued q k ∧ (pop → k ≠ q.head) ∧ key r k = key q k) := by
+  -- Keep the occupancy and arbitrary-slot checks in one circuit.
+  -- Both use the same head/tail arithmetic, including wraparound.
+  have joint {p : Prop} {q : Cursor → Prop} (h : ∀ k, p ∧ q k) :
+      p ∧ ∀ k, q k := ⟨(h 0).1, fun k => (h k).2⟩
+  apply joint
+  intro k
   simp only [advance,queued,key,putMem,pos]
   unfold Cursor ID at *
-  constructor
-  · axi_decide
-  · intro k hk
-    axi_decide
+  axi_decide
 
 theorem advance_ordered {s t : State} {wr d : Bool} {q : Ring} (ok : Ordered s wr d q)
     (i : Inputs) (add pop : Bool) (nonempty : pop → q.head ≠ q.tail)

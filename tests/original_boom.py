@@ -1,4 +1,4 @@
-"""Check the two original BoomTile exports independently of the normalized graph reader."""
+"""Check the two original BoomTile, master and response exports against the source proofs."""
 
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -11,16 +11,18 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 READER = ROOT / "formal/CheckBoomSource.lean"
 TILES = ("hw.BoomTile.sv", "firrtl.BoomTile.sv")
-FILES = (*TILES, "hw.NativeResponses.sv", "firrtl.NativeResponses.sv")
+SOURCES = ("BoomTile.sv", "NativeResponses.sv", "NativeMemory.sv")
+FILES = tuple(f"{side}.{source}" for source in SOURCES for side in ("hw", "firrtl"))
 # Order within each independent import chain is significant. All three
 # begin with dependencies supplied by the existing graph qualification.
 TILE = ("BoomShell", "BoomSource", "BoomSourceTrace", "BoomElision",
         "BoomChannelsText", "BoomChannels", "BoomStatusText", "BoomStatus", "BoomOriginal",
-        "BoomFIFO", "BoomFIFOText", "BoomROB", "BoomROBText")
-FABRIC = ("BoomFabricSourceGraph", "BoomFabricSource", "BoomFabricSourceLink")
-RAM = ("BoomMemorySource", "BoomMemorySourceProof")
-COMPOSE = "BoomSourceStep"
-MODULES = (*TILE, *FABRIC, *RAM, COMPOSE)
+        "BoomFIFO", "BoomFIFOText", "BoomROB", "BoomROBText", "BoomMore")
+FABRIC = ("BoomFabricSourceGraph", "BoomFabricSource", "BoomFabricSourceLink",
+          "BoomBus", "BoomBusPorts", "BoomBusGates", "BoomBusLink")
+RAM = ("BoomMemorySource", "BoomMemorySourceProof", "BoomReadSV", "BoomReadTrace", "BoomPipeLink")
+COMPOSE = ("BoomSourceStep", "BoomInbound", "BoomInboundText", "BoomNative")
+MODULES = (*TILE, *FABRIC, *RAM, *COMPOSE)
 PREFIX = "CIRCTSSA.Shell."
 ROOTS = [
     PREFIX + ns + n
@@ -34,6 +36,14 @@ ROOTS = [
         ("Original.", "snapshotEq hwTileEq refTileEq supported acceptsHW acceptsRef nativeEq referenceEq trace64 qualified64"),
         ("FIFO.", "toggle packPush native reference capturedHW capturedRef"),
         ("ROB.", "priority capturedHW capturedRef"),
+        ("More.",
+         "static highPriority lowPriority headPriority tailPriority swap HW.bank1 HW.bank2 HW.bank3 "
+         "FIRRTL.bank1 FIRRTL.bank2 FIRRTL.bank3 capturedHW capturedRef checked"),
+        ("Inbound.",
+         "recover HW.bHolds HW.bCommand HW.dHolds HW.dCommand HW.installed FIRRTL.bHolds "
+         "FIRRTL.bCommand FIRRTL.dHolds FIRRTL.dCommand FIRRTL.installed capturedHW capturedRef"),
+        ("Native.",
+         "patchEq fields hwGeneric refGeneric hwNext refNext hwTileEq refTileEq nativeEq referenceEq trace64 qualified64"),
         ("SourceStep.", "assemble hwGeneric refGeneric hwNext refNext hwTileEq refTileEq nativeEq referenceEq trace64 qualified64"),
     ) for n in names.split()
 ] + [
@@ -41,6 +51,30 @@ ROOTS = [
 ] + [
     ns + n
     for ns, names in (
+        ("BoomBus.",
+         "hwBytes refBytes bistable band bor bxor inv mux muxB packed resultBit choice decoder room "
+         "input1235 input1236 input1237 input1238 input1239 input1240 input1241 input1242 input1243 "
+         "input1244 input1245 input1246 input1247 input1248 input1249 input1250 input1251 input1252 "
+         "input1253 input1254 input1255 input1256 input1257 input1258 input34 input31411 input31367 "
+         "input32219 input31392 input86602 input31277 input23 input24 input25 input26 input27 input28 "
+         "input29 input30 input31 input32 input33 wire31217 wire31218 wire31414 wire31273 wire31231 "
+         "wire31251 wire86402 wire31684 wire31703 wire31715 wire31700 wire31711 wire31729 wire31253 "
+         "wire31270 wire31264 wire31689 wire31694 wire31707 wire31709 wire31721 wire31722 wire31727 "
+         "wire86266 wire86287 wire86285 wire86304 wire86306 wire86307 wire86308 wire86310 wire86311 "
+         "wire86339 wire86340 wire86341 reunion swapped inputLast inputResp wire86318 wire86322 "
+         "wire86326 wire86334 wire86358 wire86365 wire86367 wire86369 wire86370 wire86373 wire86376 "
+         "wire86377 wire86382 wire86438 wire86442 wire86455 wire86456 wire86457 wire86460 wire86463 "
+         "wire86464 wire86466 wire86467 wire86471 wire86494 wire86497 wire86498 wire86519 wire86527 "
+         "wire86545 wire86548 wire86554 wire86557 bcond wire86423 wire86429 wire86434 wire86453 "
+         "wire86490 wire86513 wire86522 wire86526 wire86534 wire86544 wire86552 wire86563 wire86568 "
+         "wire86575 wire86580 wire86587 wire86593 wire86600 wire86607 wire86618 wire86623 wire86627 "
+         "wire86633 wire86640 sampled outputsEq registers yieldAt portsEq installEq overlayEq "
+         "installed generic patchEq nativeEq referenceEq coupled checked"),
+        ("CIRCTSSA.MemorySource.ReadSV.",
+         "nativeBytes referenceBytes nativePipes referencePipes pins read simulate allPorts checked"),
+        ("CIRCTSSA.PipeLink.",
+         "hwSlots refSlots hwOrder refOrder value address flag clearEq registers keep installed "
+         "native reference nativeEq referenceEq checked"),
         ("BoomFabric.SourceGraph.", "wire_eq successor initial width good startBound current eval bounded"),
         ("BoomFabricSource.", "hwBytes refBytes sampled live bit controls registers outputs keep patch_eq "
                               "overlay installed generic edgeEq selected nativeEq referenceEq coupled checked"),
@@ -74,7 +108,7 @@ def verify(out, tile, compile_one, *, images=None):
         for task in tasks:
             task.result()
         result = structure.result()
-    chain((COMPOSE,))
+    chain(COMPOSE)
     return result
 
 

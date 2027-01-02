@@ -271,11 +271,15 @@
   "private_graph_source_trace": "CIRCTSSA.Deep.source64",
   "private_graph_qualification": "CIRCTSSA.Deep.qualified64",
   "original_rtl": {
-    "qualification": "CIRCTSSA.Shell.SourceStep.qualified64",
+    "qualification": "CIRCTSSA.Shell.Native.qualified64",
+    "previous_step": "CIRCTSSA.Shell.SourceStep.qualified64",
+    "read_ports": "CIRCTSSA.MemorySource.ReadSV.checked",
+    "registered_reads": "CIRCTSSA.PipeLink.checked",
+    "shared_memory": "BoomBus.checked",
     "tile_interface": "CIRCTSSA.Shell.Original.qualified64",
     "successor_banks": [
-      "CIRCTSSA.Shell.SourceStep.hwNext",
-      "CIRCTSSA.Shell.SourceStep.refNext"
+      "CIRCTSSA.Shell.Native.hwNext",
+      "CIRCTSSA.Shell.Native.refNext"
     ],
     "physical_commands": "CIRCTSSA.MemorySource.checked",
     "shared_responses": "BoomFabricSource.checked",
@@ -284,7 +288,7 @@
       "CIRCTSSA.Shell.Status.outputsRef"
     ],
     "elision": "CIRCTSSA.Shell.Elision.eliminated",
-    "reader_sha256": "ff91df65b720e832f2383a732e8d3eb0e9d5b5157b02011e5ba96f0fc011dab7",
+    "reader_sha256": "13d1ea5fc039b887be273b8b208d28d02f45c05c2e2cc42ac272c5df49ebf8fd",
     "structure": {
       "firrtl": {
         "bitmapBits": 55645,
@@ -306,7 +310,8 @@
         "signature": {
           "matched": 35043,
           "omissions": [],
-          "portIndicesChecked": 159,
+          "pipelineRegistersChecked": 155,
+          "portIndicesChecked": 186,
           "sourceOnly": 0
         },
         "signatureChecked": true,
@@ -338,7 +343,8 @@
             "ptw.aux_pte_reserved_for_future",
             "ptw.aux_count"
           ],
-          "portIndicesChecked": 159,
+          "pipelineRegistersChecked": 155,
+          "portIndicesChecked": 186,
           "sourceOnly": 4
         },
         "signatureChecked": true,
@@ -346,7 +352,7 @@
         "statePaths": 55520
       }
     },
-    "scope": "Source outputs, fcStart, outer FIFO registers and A/C/E commands, ROB valid writers and shared response merger. SRAM hookups checked at parent nets. Remaining logic and internal driver cones depend on imported graphs."
+    "scope": "Source outputs, all eight immediate banks, five outer queue commands, 155 SRAM read registers, shared response merger and AXI master. Local SRAM traces start at parent nets. Other writers, upstream drivers, shared manager and platform still depend on imported graphs."
   },
   "packed_rtl": {
     "qualification": "CIRCTSSA.SV.qualified64",
@@ -403,6 +409,10 @@
     "Bindhw5.lean": "4570e6935cf9bdd64db7e2686b3f412679ca61a0ebb188b67ffdecceb8dee912",
     "Bindhw6.lean": "3d9906564b2568f3021ee799a0cc934a4560d0c1f57cd8ce87a443588d3ff2a8",
     "Bindhw7.lean": "bcfb5033698daec8218709f6b79a0c72c8462e0b362489c612d5775c04f1efc5",
+    "BoomBus.lean": "8d8a78dd1c67aec891d9edd0eabdd650b131fa44a90cd13f9a238402975d41c7",
+    "BoomBusGates.lean": "7fc70b5f8de49bac8d34ac04205fc76e15d94b550c46ee98f9edbcd5e09c0d80",
+    "BoomBusLink.lean": "e1eedbb770296dc78b98b770b276db8ea186de15bcd49bd9b5bbcf418c29b316",
+    "BoomBusPorts.lean": "754766fa0e6afccc771384d65d37f00f3a15bffb95b3ec2ed1dcb288d0632890",
     "BoomChannels.lean": "acc3395a2795cafa56fc2627690b2eff021d933a7f57658da857e33c58891849",
     "BoomChannelsText.lean": "a22b1364053e65abc6f1a43bda26c1bd2b5696e776a3f473a8e602dcbd7039a2",
     "BoomElision.lean": "e6f9bde4407539f6f6d41d0fd1a5a28d99a731f1bd77446bbbe8cd841c5a00bb",
@@ -421,11 +431,18 @@
     "BoomFabricSource.lean": "379d6656d726131c500655def1e15006fb129fcf0c25111dacf747568ef97c69",
     "BoomFabricSourceGraph.lean": "367667e0e2f792172c884832f4e2cd9d1c31741042294605667a911102dbba8e",
     "BoomFabricSourceLink.lean": "a6fa4016729889851aec859c433938621d18b1f91c81e67328c0fcc7edc792de",
+    "BoomInbound.lean": "398fd355004e378d59c76e4bfbd445c39a3979d6b20947f6f53669bdc241cfb3",
+    "BoomInboundText.lean": "51035d5ab4040f5094ea685980455dff068a1164d8640d29a5e52da9f7fa6dbd",
     "BoomMemorySource.lean": "9d2e1797091ebe1e92061778beabf45e8fa76cf5dd61d1957674d692a18e66cf",
     "BoomMemorySourceProof.lean": "ae84daf38a2ff3ba357b49970187387d85f770f8fb201cfa4d60c461a1d781de",
+    "BoomMore.lean": "7ea18fe1954224f98d679969c1c3bf0a1729ccc4e7538ae185e0442e2b28fbaf",
+    "BoomNative.lean": "44923260c7d010c25c2adcc053260ab455ca75f4a14a81918850f26386873d71",
     "BoomOriginal.lean": "a2d29c3a0ba75dff2ad825fba5e8bc42360ed7c29024867eef55dfb701f1b6fc",
+    "BoomPipeLink.lean": "59cdf09b906dabfddd64fb6bbdf6aa2678c1c286d4db5725046398378bc3ecd6",
     "BoomROB.lean": "6f5d00cb81ed2e148edf5ddb56e53e079f82bba09136b7bc28ae4e77062183dd",
     "BoomROBText.lean": "8c0fdd28f17a2a033115f2e632eb301a83b47108a509d7cea9f11efcb91156c0",
+    "BoomReadSV.lean": "f57bb15a7ca88727c08e1b0c473cd748abcc75ec422db6e57e44a7af45216c21",
+    "BoomReadTrace.lean": "397a1f40cfc56638df1c49becf91d350961e511719e9706cf6214a57f8062295",
     "BoomShell.lean": "a914ff5f8e2d33afdc7928f861b4a2002f74f88ca247b62949e032851ce144b2",
     "BoomSoC.lean": "5c71aa4d2950ce82c127e0543e4439969739582bbc2bd960de9d4b3c8b6d5310",
     "BoomSource.lean": "f0b3f26e011819a5c03be98c39237daa76a313d9038ef520ffc1a0f88f02d744",

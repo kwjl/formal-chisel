@@ -177,6 +177,12 @@ def check_inputs(tile, soc):
             or any(digest(soc / file) != report["rtl_sha256"][side][name]
                    for file in original_boom.FILES for side, name in [file.split(".", 1)])):
         raise ValueError("stale original RTL evidence")
+    # CheckBoomSource uses include_str on this inventory. Bind its input
+    # to the exact declarations in the module that proved the slot map.
+    from build import module_source
+    inventory = original_boom.READER.with_name("BoomPipeLink.lean")
+    if (soc / inventory.name).read_text() != module_source(inventory.read_text(), compact=False):
+        raise ValueError("stale registered read inventory")
     packed = report.get("packed_rtl", {})
     if (packed.get("reader_sha256") != digest(flat_graphs.READER)
             or packed.get("sha256") != {n: digest(soc / n) for n in flat_graphs.FILES}):
