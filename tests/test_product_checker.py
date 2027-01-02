@@ -45,6 +45,35 @@ class ProductCheckerTest(unittest.TestCase):
             self.assertEqual(json.loads(setup.read_text())["importArts"], {
                 "Lean.Public": [str(lib / "Public.olean"), str(lib / "Public.ir")]})
 
+    @unittest.skipUnless(all(os.access(SDK / name, os.X_OK) for name in ("lean", "leanc")),
+                         "requires the Lean 4.29 SDK")
+    def test_native_lrat_encoding(self):
+        # Compare the exact text expected by Lean's reflection verifier and
+        # exercise both fallback cases independently of solver heuristics.
+        source = """import Std.Tactic.BVDecide.LRAT.Parser
+open Std.Tactic.BVDecide.LRAT
+@[extern "fc_lrat"]
+opaque encode (proof : @& Array IntAction) : Option String
+def main : IO UInt32 := do
+  let actions : Array IntAction := #[
+    .addRup 42 #[1,-20,300,-4000] #[9,10], .del #[1,2,3], .addEmpty 43 #[12,42]]
+  unless encode actions == some (lratProofToString actions) do return 1
+  unless encode #[] == some "" do return 2
+  unless (encode #[.addRat 6 #[1] (1,true) #[] #[]]).isNone do return 3
+  unless (encode #[.del #[1, 2^100]]).isNone do return 4
+  unless (encode #[.addRup 3 #[-(2^100)] #[]]).isNone do return 5
+  return 0
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = dict(os.environ, LEAN_SYSROOT=str(SDK.parent), LEAN_PATH=tmp)
+            (root / "Test.lean").write_text(source)
+            subprocess.run([SDK / "lean", "-c", "Test.c", "Test.lean"], cwd=root, env=env, check=True)
+            subprocess.run([SDK / "leanc", "-O2", "-leanshared", "-Xlinker", "-rpath",
+                            "-Xlinker", SDK.parent / "lib/lean", "-o", "test", "Test.c",
+                            build.ROOT / "formal/ProductLRAT.c"], cwd=root, env=env, check=True)
+            subprocess.run([root / "test"], cwd=root, env=env, check=True)
+
     @unittest.skipUnless(all(os.access(SDK / name, os.X_OK) for name in ("lean", "leanc", "cadical")),
                          "requires the Lean 4.29 SDK")
     def test_public_exports_and_rejection(self):

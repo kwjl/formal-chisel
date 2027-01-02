@@ -1,10 +1,10 @@
 {
   "auditor_sha256": "6588c79ba7ec13755926534b99185281cda0bfda5060b901d55e2828854fd8b9",
-  "bindings_sha256": "323c7f4362fcdc8a62b8ce1a02c471b1f136083969fdd9407e074cb254358001",
+  "bindings_sha256": "736bfa6be511f76605f5e51c0f3b84f492a47490fb1e18da950cb6d03e13a3c9",
   "lean": "Lean (version 4.29.0, arm64-apple-darwin24.6.0, commit 98dc76e3c0a9b856c9b98726b713fb04fab16740, Release)",
   "local_axioms": [],
   "native_free": true,
-  "objects": 930,
+  "objects": 940,
   "theorems": [
     {
       "declarations": 9954,
@@ -3357,6 +3357,748 @@
       ],
       "sdk_declarations": 5818,
       "theorem": "CIRCTSSA.Shell.Original.qualified64"
+    },
+    {
+      "declarations": 2,
+      "local_axiom_indices": [],
+      "modules": 1,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1880,
+      "theorem": "CIRCTSSA.Shell.FIFO.toggle"
+    },
+    {
+      "declarations": 1,
+      "local_axiom_indices": [],
+      "modules": 1,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext"
+      ],
+      "sdk_declarations": 416,
+      "theorem": "CIRCTSSA.Shell.FIFO.packPush"
+    },
+    {
+      "declarations": 2013,
+      "local_axiom_indices": [],
+      "modules": 24,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2552,
+      "theorem": "CIRCTSSA.Shell.FIFO.native"
+    },
+    {
+      "declarations": 2197,
+      "local_axiom_indices": [],
+      "modules": 25,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2755,
+      "theorem": "CIRCTSSA.Shell.FIFO.reference"
+    },
+    {
+      "declarations": 68,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext"
+      ],
+      "sdk_declarations": 419,
+      "theorem": "CIRCTSSA.Shell.FIFO.capturedHW"
+    },
+    {
+      "declarations": 68,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext"
+      ],
+      "sdk_declarations": 419,
+      "theorem": "CIRCTSSA.Shell.FIFO.capturedRef"
+    },
+    {
+      "declarations": 3,
+      "local_axiom_indices": [],
+      "modules": 1,
+      "native_checks": {},
+      "sdk_axioms": [],
+      "sdk_declarations": 51,
+      "theorem": "CIRCTSSA.Shell.ROB.priority"
+    },
+    {
+      "declarations": 39,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext"
+      ],
+      "sdk_declarations": 535,
+      "theorem": "CIRCTSSA.Shell.ROB.capturedHW"
+    },
+    {
+      "declarations": 39,
+      "local_axiom_indices": [],
+      "modules": 3,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext"
+      ],
+      "sdk_declarations": 535,
+      "theorem": "CIRCTSSA.Shell.ROB.capturedRef"
+    },
+    {
+      "declarations": 1,
+      "local_axiom_indices": [],
+      "modules": 1,
+      "native_checks": {},
+      "sdk_axioms": [],
+      "sdk_declarations": 64,
+      "theorem": "CIRCTSSA.Shell.SourceStep.assemble"
+    },
+    {
+      "declarations": 8443,
+      "local_axiom_indices": [],
+      "modules": 33,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2590,
+      "theorem": "CIRCTSSA.Shell.SourceStep.hwGeneric"
+    },
+    {
+      "declarations": 8997,
+      "local_axiom_indices": [],
+      "modules": 34,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2781,
+      "theorem": "CIRCTSSA.Shell.SourceStep.refGeneric"
+    },
+    {
+      "declarations": 8446,
+      "local_axiom_indices": [],
+      "modules": 33,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2590,
+      "theorem": "CIRCTSSA.Shell.SourceStep.hwNext"
+    },
+    {
+      "declarations": 9000,
+      "local_axiom_indices": [],
+      "modules": 34,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2781,
+      "theorem": "CIRCTSSA.Shell.SourceStep.refNext"
+    },
+    {
+      "declarations": 10207,
+      "local_axiom_indices": [],
+      "modules": 49,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2912,
+      "theorem": "CIRCTSSA.Shell.SourceStep.hwTileEq"
+    },
+    {
+      "declarations": 10651,
+      "local_axiom_indices": [],
+      "modules": 50,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 3024,
+      "theorem": "CIRCTSSA.Shell.SourceStep.refTileEq"
+    },
+    {
+      "declarations": 13147,
+      "local_axiom_indices": [],
+      "modules": 75,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 4741,
+      "theorem": "CIRCTSSA.Shell.SourceStep.nativeEq"
+    },
+    {
+      "declarations": 13597,
+      "local_axiom_indices": [],
+      "modules": 76,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 4790,
+      "theorem": "CIRCTSSA.Shell.SourceStep.referenceEq"
+    },
+    {
+      "declarations": 40955,
+      "local_axiom_indices": [],
+      "modules": 847,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 5453,
+      "theorem": "CIRCTSSA.Shell.SourceStep.trace64"
+    },
+    {
+      "declarations": 80134,
+      "local_axiom_indices": [],
+      "modules": 931,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 6057,
+      "theorem": "CIRCTSSA.Shell.SourceStep.qualified64"
+    },
+    {
+      "declarations": 5024,
+      "local_axiom_indices": [],
+      "modules": 26,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2446,
+      "theorem": "CIRCTSSA.Shell.ROB.HW.bank4"
+    },
+    {
+      "declarations": 5422,
+      "local_axiom_indices": [],
+      "modules": 26,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2446,
+      "theorem": "CIRCTSSA.Shell.ROB.HW.bank5"
+    },
+    {
+      "declarations": 5822,
+      "local_axiom_indices": [],
+      "modules": 26,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2446,
+      "theorem": "CIRCTSSA.Shell.ROB.HW.bank6"
+    },
+    {
+      "declarations": 5103,
+      "local_axiom_indices": [],
+      "modules": 26,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2446,
+      "theorem": "CIRCTSSA.Shell.ROB.FIRRTL.bank4"
+    },
+    {
+      "declarations": 5519,
+      "local_axiom_indices": [],
+      "modules": 26,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2446,
+      "theorem": "CIRCTSSA.Shell.ROB.FIRRTL.bank5"
+    },
+    {
+      "declarations": 5937,
+      "local_axiom_indices": [],
+      "modules": 26,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2446,
+      "theorem": "CIRCTSSA.Shell.ROB.FIRRTL.bank6"
+    },
+    {
+      "declarations": 81,
+      "local_axiom_indices": [],
+      "modules": 4,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1908,
+      "theorem": "BoomFabric.SourceGraph.wire_eq"
+    },
+    {
+      "declarations": 81,
+      "local_axiom_indices": [],
+      "modules": 4,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1833,
+      "theorem": "BoomFabric.SourceGraph.successor"
+    },
+    {
+      "declarations": 78,
+      "local_axiom_indices": [],
+      "modules": 4,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1733,
+      "theorem": "BoomFabric.SourceGraph.initial"
+    },
+    {
+      "declarations": 63,
+      "local_axiom_indices": [],
+      "modules": 4,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1559,
+      "theorem": "BoomFabric.SourceGraph.width"
+    },
+    {
+      "declarations": 2252,
+      "local_axiom_indices": [],
+      "modules": 16,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1404,
+      "theorem": "BoomFabric.SourceGraph.good"
+    },
+    {
+      "declarations": 185,
+      "local_axiom_indices": [],
+      "modules": 6,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1725,
+      "theorem": "BoomFabric.SourceGraph.startBound"
+    },
+    {
+      "declarations": 83,
+      "local_axiom_indices": [],
+      "modules": 4,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1796,
+      "theorem": "BoomFabric.SourceGraph.current"
+    },
+    {
+      "declarations": 86,
+      "local_axiom_indices": [],
+      "modules": 4,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1942,
+      "theorem": "BoomFabric.SourceGraph.eval"
+    },
+    {
+      "declarations": 227,
+      "local_axiom_indices": [],
+      "modules": 9,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2262,
+      "theorem": "BoomFabric.SourceGraph.bounded"
+    },
+    {
+      "declarations": 91,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [],
+      "sdk_declarations": 333,
+      "theorem": "BoomFabricSource.hwBytes"
+    },
+    {
+      "declarations": 91,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [],
+      "sdk_declarations": 333,
+      "theorem": "BoomFabricSource.refBytes"
+    },
+    {
+      "declarations": 126,
+      "local_axiom_indices": [],
+      "modules": 7,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1796,
+      "theorem": "BoomFabricSource.sampled"
+    },
+    {
+      "declarations": 2311,
+      "local_axiom_indices": [],
+      "modules": 20,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2262,
+      "theorem": "BoomFabricSource.live"
+    },
+    {
+      "declarations": 84,
+      "local_axiom_indices": [],
+      "modules": 5,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1553,
+      "theorem": "BoomFabricSource.bit"
+    },
+    {
+      "declarations": 169,
+      "local_axiom_indices": [],
+      "modules": 6,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1797,
+      "theorem": "BoomFabricSource.controls"
+    },
+    {
+      "declarations": 281,
+      "local_axiom_indices": [],
+      "modules": 9,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1907,
+      "theorem": "BoomFabricSource.registers"
+    },
+    {
+      "declarations": 241,
+      "local_axiom_indices": [],
+      "modules": 8,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2104,
+      "theorem": "BoomFabricSource.outputs"
+    },
+    {
+      "declarations": 1,
+      "local_axiom_indices": [],
+      "modules": 1,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1455,
+      "theorem": "BoomFabricSource.keep"
+    },
+    {
+      "declarations": 73,
+      "local_axiom_indices": [],
+      "modules": 6,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 541,
+      "theorem": "BoomFabricSource.patch_eq"
+    },
+    {
+      "declarations": 297,
+      "local_axiom_indices": [],
+      "modules": 9,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1938,
+      "theorem": "BoomFabricSource.overlay"
+    },
+    {
+      "declarations": 2527,
+      "local_axiom_indices": [],
+      "modules": 21,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2332,
+      "theorem": "BoomFabricSource.installed"
+    },
+    {
+      "declarations": 160,
+      "local_axiom_indices": [],
+      "modules": 10,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 1574,
+      "theorem": "BoomFabricSource.generic"
+    },
+    {
+      "declarations": 2537,
+      "local_axiom_indices": [],
+      "modules": 24,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2332,
+      "theorem": "BoomFabricSource.edgeEq"
+    },
+    {
+      "declarations": 2645,
+      "local_axiom_indices": [],
+      "modules": 28,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2628,
+      "theorem": "BoomFabricSource.selected"
+    },
+    {
+      "declarations": 2649,
+      "local_axiom_indices": [],
+      "modules": 28,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2628,
+      "theorem": "BoomFabricSource.nativeEq"
+    },
+    {
+      "declarations": 2652,
+      "local_axiom_indices": [],
+      "modules": 28,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2628,
+      "theorem": "BoomFabricSource.referenceEq"
+    },
+    {
+      "declarations": 356,
+      "local_axiom_indices": [],
+      "modules": 10,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2146,
+      "theorem": "BoomFabricSource.coupled"
+    },
+    {
+      "declarations": 2705,
+      "local_axiom_indices": [],
+      "modules": 28,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2641,
+      "theorem": "BoomFabricSource.checked"
+    },
+    {
+      "declarations": 822,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext"
+      ],
+      "sdk_declarations": 545,
+      "theorem": "CIRCTSSA.MemorySource.sourceHW"
+    },
+    {
+      "declarations": 783,
+      "local_axiom_indices": [],
+      "modules": 2,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext"
+      ],
+      "sdk_declarations": 545,
+      "theorem": "CIRCTSSA.MemorySource.sourceRef"
+    },
+    {
+      "declarations": 1667,
+      "local_axiom_indices": [],
+      "modules": 5,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext"
+      ],
+      "sdk_declarations": 657,
+      "theorem": "CIRCTSSA.MemorySource.alignedOK"
+    },
+    {
+      "declarations": 130,
+      "local_axiom_indices": [],
+      "modules": 6,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2055,
+      "theorem": "CIRCTSSA.MemorySource.applyCommands"
+    },
+    {
+      "declarations": 159,
+      "local_axiom_indices": [],
+      "modules": 6,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2383,
+      "theorem": "CIRCTSSA.MemorySource.covered"
+    },
+    {
+      "declarations": 1783,
+      "local_axiom_indices": [],
+      "modules": 7,
+      "native_checks": {},
+      "sdk_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sdk_declarations": 2386,
+      "theorem": "CIRCTSSA.MemorySource.checked"
     },
     {
       "declarations": 191,

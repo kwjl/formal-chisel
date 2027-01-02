@@ -12,6 +12,12 @@ import Lean.Elab.Tactic.BVDecide.Frontend.BVDecide
 
 open Lean Lean.Elab Lean.Elab.Tactic Lean.Elab.Tactic.BVDecide.Frontend
 
+/- The native helper only formats the already decoded proof. If it cannot
+   encode a proof shape, use the SDK formatter. Both paths must still pass
+   the same verifier on the original reflected goal. -/
+@[extern "fc_lrat"]
+private opaque encodeLRAT? (proof : @& Array Std.Tactic.BVDecide.LRAT.IntAction) : Option String
+
 /- Lean 4.29's External.runInterruptible sleeps 50 ms per poll, longer than
    many entire SAT queries. Keep the same CaDiCaL inputs, but check sooner.
    Use elapsed time for the timeout and drain stdout during large models. -/
@@ -65,7 +71,10 @@ def productDecide : Tactic := fun
             let equations := reconstructCounterExample map model aig.aig.decls.size atoms
             return .error { goal, equations, unusedHypotheses := r.unusedHypotheses }
           | .unsat =>
-            let cert ← LratCert.ofFile file cfg.trimProofs
+            let parsed ← LratCert.load file cfg.trimProofs
+            let cert : LratCert := match encodeLRAT? parsed with
+              | some text => text
+              | none => Std.Tactic.BVDecide.LRAT.lratProofToString parsed
             return .ok ⟨← cert.toReflectionProof ctx r, cert⟩
         if let .error ce := res then
           ce.goal.withContext do throwError (← addMessageContextFull (← explainCounterExampleQuality ce))

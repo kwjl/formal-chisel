@@ -7,6 +7,7 @@ import CIRCTOutbound
 import CIRCTComplete
 import SVTrace
 import BoomOriginal
+import BoomSourceStep
 
 open BoomSoC BoomFullTrace
 
@@ -174,3 +175,17 @@ example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
       Original.execute false Channels.rawRef Status.rawRef Source.rawRef Original.refTile PrivateFIRRTL.tile.graph
         (BoomFabric.rawRef.graph BoomFabric.reference) r b y (i :: xs) = some result :=
   (Original.qualified64 l r a b i hi x y xs).2.2.2.2.2.2.2.2.2
+
+
+-- Run the new projection and the source-driven response merger together.
+-- The current FIFO packet and all ROB valid words must be used by the
+-- next call to the tile, not merely verified as detached expressions.
+open CIRCTSSA Shell in
+example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
+    (x y : Nat → Noise) (xs : List Input) :
+    ∃ result,
+      SourceStep.execute true SourceStep.left SourceStep.hwTile
+        (Wire.serialize PrivateHW.tile.graph) l a x (i :: xs) = some result ∧
+      SourceStep.execute false SourceStep.right SourceStep.refTile
+        (Wire.serialize PrivateFIRRTL.tile.graph) r b y (i :: xs) = some result :=
+  (SourceStep.qualified64 l r a b i hi x y xs).2.2.2.2.2.2.2.2.2.2.2

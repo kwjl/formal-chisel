@@ -293,6 +293,10 @@ def product_checker(out):
     subprocess.run([sdk / "bin/lean", "-DwarningAsError=true", "-Dcompiler.extract_closed=false",
                     "-Dcompiler.reuse=false", *_checker_setup(sdk, source, folder),
                     "-c", "ProductCheck.c", "ProductCheck.lean"], cwd=folder, env=env, check=True)
+    # The decimal formatter is hot for large LRAT traces. Compile it in
+    # this same fresh product, with the pinned SDK and its runtime headers.
+    subprocess.run([leanc, "-O2", "-c", ROOT / "formal/ProductLRAT.c", "-o", "ProductLRAT.o"],
+                   cwd=folder, env=env, check=True)
     binary = folder / "check"
     # The heavy lifting is in the optimized SDK. Minimize the cost of
     # compiling this one-build wrapper while other modules are in flight.
@@ -303,7 +307,7 @@ def product_checker(out):
     if sys.platform == "darwin" and (sdk / "lib/lean/libleanshared.dylib").is_file():
         direct = ["-lleanshared", "-Xlinker", "-dead_strip_dylibs"]
     subprocess.run([leanc, "-O0", "-leanshared", "-Xlinker", "-rpath", "-Xlinker", sdk / "lib/lean",
-                    "-o", binary, "ProductCheck.c", *direct], cwd=folder, env=env, check=True)
+                    "-o", binary, "ProductCheck.c", "ProductLRAT.o", *direct], cwd=folder, env=env, check=True)
     return functools.partial(lean, _public_driver=_ProductDriver(sdk, binary))
 
 

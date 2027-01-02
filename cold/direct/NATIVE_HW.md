@@ -1239,9 +1239,10 @@ and is outside the [cold product benchmark](../chipyard/GENERATORS.md#determinis
 
 The deterministic qualification retains the unflattened
 `hw.BoomTile.sv` and `firrtl.BoomTile.sv` **before** importing them.
-The native file must match the published product. Both hashes are
-recorded in [the report](../../benchmarks/boom64-soc-trace.json).
-Run `make check-boom-source` on a qualified build to recompile the nine
+It also stages two copies of the common `NativeResponses.sv` module.
+The native files must match the published product. All four file hashes
+are recorded in [the report](../../benchmarks/boom64-soc-trace.json).
+Run `make check-boom-source` on a qualified build to recompile the 19
 source proof modules, check the independent consumer, repeat the
 structural checks and run the mutation tests. This replay imports the
 existing bank proofs. `make verify-boom-axioms` builds the whole chain.
@@ -1281,8 +1282,12 @@ The [Lean structural reader](../../formal/CheckBoomSource.lean) also
 walks the original hierarchy independently of Slang. It checks clocks,
 clear propagation and assignment structure, memory masks and write
 order, driver conflicts, and the correspondence of state names and
-widths to the SSA header. It checks the 122 specific ABI positions used
-to locate the output state and inputs on each side.
+widths to the SSA header. It checks 159 ABI positions per side for the
+output state, handshake inputs, upstream queues and master arbiter.
+The upstream B and D buffers have different physical widths after
+payload pruning. Slots 52, 56 and 72 hold 378, 292 and 288 bits on the
+native side and 82, 288 and 270 on the reference side. The FIFO step
+uses their control bits. A, C and E payload reads use outgoing buffers.
 
 | Source check | Native HW | FIRRTL reference |
 | --- | ---: | ---: |
@@ -1309,12 +1314,101 @@ checks selected byte strings and the equations of this generator-specific
 grammar. File reads, span selection, hierarchy and name resolution,
 association of state slots with those names and completeness of the
 selected statements remain outside those proofs. In particular, the
-remaining register successors, internal SRAM command nets and shared
-controller still use normalized graphs. Full equivalence from the
-original source requires connecting those computations to the source
-semantics too. The [mutation tests](../../tests/test_boom_source.py)
+original interface theorem uses graph successors for the remaining
+registers, internal SRAM commands and shared controller. The next section
+details which of these computations the composed step replaces.
+The [mutation tests](../../tests/test_boom_source.py)
 check failures for changed reset, PTW, mask and ROB statements and
 a malformed clear. They do not show that every mutation is detected.
+
+#### Register writers, private SRAM ports and shared responses
+
+[SourceStep.qualified64](../../formal/BoomSourceStep.lean) uses the two
+source file sets and an independently decoded tile graph on each side.
+For every pair of initial states, first input with reset asserted,
+independent noise streams and finite continuation, both executions must
+succeed with the same trace. Observations include 27 SoC pins and all 58
+pins on each of 64 tiles. The proof preserves the earlier bank, SRAM,
+wrapper and graph obligations. The additional source checks have
+different scopes.
+
+| Component | Derived from the original SV | Inputs still supplied by the model |
+| --- | --- | --- |
+| Five outer TileLink FIFOs | 15 pointer and fullness updates, A/C/E write packets | Current inputs, register values and masked memory images in the state ABI |
+| Reorder buffer | All 96 valid-bit assignments in both styles | Commit, rollback, branch and allocation signals from the internal combinational cones |
+| Private SRAMs | Port expressions and lane wiring for 96 paired instances per side | Parent nets. Equality to all imported command drivers is open |
+| Shared response merger | Eight continuous outputs and six packed register updates, 598 state bits | Requests, RAM replies and other input signals sampled from the shared graph |
+
+**FIFO state and SRAM commands.** [The source function](../../formal/BoomFIFO.lean)
+uses neither next-state values nor graph wire results. It computes
+valid and ready from queue occupancy, routes B and D by source ID,
+arbitrates both A requesters and packs the A, C and E words at widths
+191, 175 and 4. Even simultaneous grants at power-up use the original
+bitwise OR. A write uses the old enqueue pointer. The holdoff cycle
+resets pointers but leaves the physical write port enabled when a push
+occurs. Only the direct clear invalidates the image.
+[The writer grammar](../../formal/BoomFIFOText.lean) checks 11 sets of
+clocked blocks in each export, the five outer write ports, buffer
+connections and selected crossbar logic. The 755-bit result replaces
+the first bank in every tile step. The reference proof also uses the
+existing kernel-checked equality of the two bank expressions.
+
+**ROB validity.** [The writer grammar](../../formal/BoomROBText.lean)
+constructs the native and reference statements for each of the 32 rows
+and three lanes. [ROB.priority](../../formal/BoomROB.lean) proves that
+the commit-priority mux and the conjunction of kill masks implement the
+same rule for arbitrary controls. Allocation or an old valid entry can
+survive only in the absence of clearing, commit of this row, branch
+cancellation and rollback. The six bank equalities check the control
+bindings and packing against the two concrete next-state tables.
+The source step installs these results in banks 4, 5 and 6. The other
+three banks for the counter and ROB head and tail use graph successors.
+
+**Private memory boundary.** [The memory expression tables](../../formal/BoomMemorySource.lean)
+describe each physical parent hookup with sized operands, selects,
+concatenation, replication, reductions and multiplexers. The reader
+walks from BoomTile and retains complete instance blocks and declaration
+width tokens. The kernel compares the rendered expressions with the
+captured text. [The command proof](../../formal/BoomMemorySourceProof.lean)
+checks the two 96-entry tables in attachment order against the physical
+leaf declarations, including lane slices, masks, read/write mode and
+clock. It covers 339 ordered write sites on each side. For any parent
+net valuation and prior physical contents, applying the writes in
+order to the packed visible image agrees with projecting the physical
+SRAM transition. The proof uses full physical widths before narrowing.
+It excludes three additional native debug arrays. This is a separate
+command theorem for the parent-net boundary. It checks read port
+bindings, while read data and its downstream uses in the trace still
+come from the graph. Only the three outer queue packets above also have
+a new state-to-command derivation in the trace.
+
+**Shared responses.** The [response model](../../formal/BoomFabricSource.lean)
+checks the complete bytes of both `NativeResponses.sv` files. It
+distinguishes ascending sector storage from descending read flags,
+samples the previous state and models priority between local and RAM
+responses. [Pointwise graph lemmas](../../formal/BoomFabricSourceGraph.lean)
+and [the controller proof](../../formal/BoomFabricSourceLink.lean) show
+that each of the eight results and six register inputs agrees with the
+corresponding shared wire. The controller installs the source-computed
+updates in slots 1225 through 1230. All other shared state and the
+combinational consumers of those wires still come from the shared graph.
+
+The [negative tests](../../tests/test_boom_source.py) also alter the
+source-ID extension, the final ROB allocation term and an indexed read
+flag. [Memory mutations](../../formal/BoomMemoryMutations.lean) change
+a masked way, data mask, combined read/write mode and address.
+`make check-boom-source` now rechecks all 19 source modules, with the
+tile, memory and response branches built concurrently subject to
+`FC_LEAN_JOBS`. It also verifies both original tile and response file
+digests before recompiling.
+
+**Remaining boundary.** These results cover the generator-specific
+two-state constructs above. Full original SystemVerilog equivalence
+still requires a checked account of file and span selection, hierarchy
+and net resolution, remaining register writers, all transitive SRAM
+command drivers, and the rest of the shared manager, memory path and
+platform. The existing proofs of those normalized graphs continue to
+rely on Slang and CIRCT for their correspondence with the product.
 
 #### Transitive axiom audit
 
@@ -1384,9 +1478,15 @@ dependency sets for each root. The standard axioms are `propext`,
 | `CIRCTSSA.Shell.Status.outputsHW`, `outputsRef` | 11 each | 0 | 0 |
 | `CIRCTSSA.Shell.Original.trace64` | 838 | 0 | 0 |
 | `CIRCTSSA.Shell.Original.qualified64` | 921 | 0 | 0 |
+| `CIRCTSSA.Shell.FIFO.native` | 24 | 0 | 0 |
+| `CIRCTSSA.Shell.FIFO.reference` | 25 | 0 | 0 |
+| `CIRCTSSA.MemorySource.checked` | 7 | 0 | 0 |
+| `BoomFabricSource.checked` | 28 | 0 | 0 |
+| `CIRCTSSA.Shell.SourceStep.trace64` | 847 | 0 | 0 |
+| `CIRCTSSA.Shell.SourceStep.qualified64` | 931 | 0 | 0 |
 
-The strict audit covered 2,688 roots in 930 objects. It traversed 78,134
-local and 5,818 SDK declarations for `CIRCTSSA.Shell.Original.qualified64`.
+The strict audit covered 2,748 roots in 940 objects. It traversed 80,134
+local and 6,057 SDK declarations for `CIRCTSSA.Shell.SourceStep.qualified64`.
 It checks every graph-to-bank equality, every binding into the feedback
 tree, the direct physical image proofs and all ten projection lemmas
 as separate roots.
@@ -1406,8 +1506,9 @@ theorem pass independently. Count shared declarations once for all
 | Total | 36 | 0 |
 
 This qualification reused the previously checked logical private
-exports, controller, graph and bank objects. It checked nine new Lean modules,
-re-elaborated the paired RTL and shared graphs, compared all 546
+exports, controller, graph and bank objects. It added ten Lean modules
+and recompiled all 19 source modules. It re-elaborated the paired RTL
+and shared graphs, compared all 556
 regenerated SoC sources with the checked files and ran the separate
 consumer and full dependency audit. The Make target rebuilds all banks.
 A clean qualification time has not been measured.

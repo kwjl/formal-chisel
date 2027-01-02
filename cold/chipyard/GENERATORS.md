@@ -1121,7 +1121,7 @@ the public CLI reproduced the same digests and proof list.
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
 ```
 
-The [eight-worker matched build](../../benchmarks/boom64-hw-orig.json)
+The [eight-worker matched build](../../benchmarks/boom64-hw-src.json)
 uses [the deterministic spec](../../examples/products/boom64-reset.yaml)
 with 64 Large BOOM v4 harts at
 `cf8e6d7ac36bd252ccc2a41767588634228da73b`. Both frontends use the same
@@ -1154,6 +1154,14 @@ Setting `FC_LEAN_ELAB_ASYNC=false` selects the stock CLI for comparison.
 The separate [paired qualification](../direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit)
 retains private proof dependencies for the axiom audit.
 
+The [LRAT formatter](../../formal/ProductLRAT.c) writes trimmed RUP and
+deletion steps into a Lean string without allocating a string for each
+literal. RAT and large-integer cases use the SDK formatter. The helper
+is compiled with the driver inside each cold run. Lean still parses
+and trims the original solver certificate and checks the resulting proof.
+[Tests](../../tests/test_product_checker.py) compare the encoding and
+public objects with the SDK and reject bad solver output.
+
 On Darwin a freshly compiled checker worker processes up to four proof
 modules in one product. Each worker now saves one immutable SDK environment
 before setting a module name or running user commands. Reuse requires
@@ -1185,29 +1193,29 @@ private translation and independent replay have both finished.
 
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 8.700 | 34.645 | 8.294 | 3.98× |
-| CPU seconds | 58.451 | 157.985 | 56.600 | 2.70× |
-| Mean busy cores | 6.682 | 4.587 | 6.824 | — |
-| Peak RSS in GiB | 2.338 | 3.994 | 2.342 | 1.71× |
+| Wall seconds | 8.943 | 36.047 | 8.621 | 4.03× |
+| CPU seconds | 60.244 | 164.358 | 59.993 | 2.73× |
+| Mean busy cores | 6.754 | 4.561 | 6.959 | — |
+| Peak RSS in GiB | 2.333 | 3.772 | 2.340 | 1.62× |
 
 All six cold builds and three archive reuses passed the product comparison.
 The fresh native product matched the hardware, backend, generator archive
 and 67 proof sources recorded by the benchmark. Its RTL hashes match the
 [SoC report](../../benchmarks/boom64-soc-trace.json).
 
-Against the [prior eight-worker run](../../benchmarks/boom64-hw-wire.json),
-native median wall time fell 2.8%, CPU time fell 0.8% and peak summed
-RSS fell 0.2%. The CPU ratio slipped from 2.71× as Scala CPU time
-fell further. Native wall samples were 8.479, 8.748 and 8.700 s.
-The Darwin physical footprint medians were 1.734 GiB native and 3.953 GiB
-Scala. Integrated RSS was 14.96 and 55.13 GiB·s respectively. The memory
-target uses peak summed RSS. Changes this small in CPU and memory can be
-measurement noise.
+Against the [prior eight-worker run](../../benchmarks/boom64-hw-orig.json),
+native median wall time rose 2.8%, CPU time rose 3.1% and peak summed
+RSS fell 0.2%. Scala slowed more, improving the speed ratio despite
+the native regression. Native wall samples were 10.009, 8.710 and
+8.943 s. These three pairs cannot isolate the cost of the formatter
+change. Darwin physical footprint medians were 1.741 GiB native and
+3.731 GiB Scala. Integrated RSS was 15.48 and 58.28 GiB·s respectively.
+The memory target uses peak summed RSS.
 
 At these Scala medians, reaching the requested factors requires at most
-0.346 s wall, 15.798 CPU seconds and 0.399 GiB peak RSS. All three targets
-remain open. Median native phases took 0.056 s for source preparation,
-0.176 s for generator compilation and 8.420 s from elaboration through
+0.360 s wall, 16.436 CPU seconds and 0.377 GiB peak RSS. All three targets
+remain open. Median native phases took 0.057 s for source preparation,
+0.171 s for generator compilation and 8.657 s from elaboration through
 verified publication. The phases are medians taken separately. The final
 phase alone exceeds the total wall budget by about 24×. Generator reuse
 leaves that work in place.

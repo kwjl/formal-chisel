@@ -174,8 +174,8 @@ def check_inputs(tile, soc):
         raise ValueError("stale private export")
     original = report.get("original_rtl", {})
     if (original.get("reader_sha256") != digest(original_boom.READER)
-            or any(digest(soc / f"{side}.BoomTile.sv") != report["rtl_sha256"][side]["BoomTile.sv"]
-                   for side in ("hw", "firrtl"))):
+            or any(digest(soc / file) != report["rtl_sha256"][side][name]
+                   for file in original_boom.FILES for side, name in [file.split(".", 1)])):
         raise ValueError("stale original RTL evidence")
     packed = report.get("packed_rtl", {})
     if (packed.get("reader_sha256") != digest(flat_graphs.READER)

@@ -211,7 +211,7 @@ def compile_module(out, tile, name, source, *, dependencies=()):
     source = source.replace("@[expose] public section", meta + "@[expose] public section", 1)
     if name in ("CIRCTTerms", "CIRCTRoute"):
         source = source.replace("\nmeta import ", "\npublic meta import ")
-    large = name.startswith(("Bind", "Group", "SVProjection")) or name.endswith(
+    large = name.startswith(("Bind", "Group", "SVProjection", "BoomSourceStep", "BoomFabricSourceLink")) or name.endswith(
         ("Ports", "Registers", "CSR", "Buffers", "Attach", "Feedback")
     )
     (out / (name + ".lean")).write_text(source)
@@ -402,7 +402,8 @@ def bind(work, product, out, tile):
                 shutil.copyfile(product / name, folder / name)
         rtl = _source(design, k)
         (folder / "BoomTile.sv").write_text(rtl)
-        shutil.copyfile(folder / "BoomTile.sv", out / f"{k}.BoomTile.sv")
+        for name in ("BoomTile.sv", "NativeResponses.sv"):
+            shutil.copyfile(folder / name, out / f"{k}.{name}")
         (folder / "filelist.f").write_text("\n".join(names) + "\n")
         digests[k] = {name: sha(folder / name) for name in names}
         if k == "hw" and any(digests[k][f] != sha(product / f) for f in names):
@@ -462,13 +463,10 @@ def bind(work, product, out, tile):
     records = private_proofs(out, tile, report, abis[0])
     for name in flat_graphs.MODULES:
         compile_module(out, tile, name, (ROOT / "formal" / (name + ".lean")).read_text())
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        structural = pool.submit(original_boom.check, out, tile)
-        packed = pool.submit(flat_graphs.check, out, tile, emit=True)
-        for name in original_boom.MODULES:
-            compile_module(out, tile, name, (ROOT / "formal" / (name + ".lean")).read_text())
-        packed.result()
-        structure = structural.result()
+    structure = original_boom.verify(
+        out, tile, lambda name, src: compile_module(out, tile, name, src),
+        images=lambda: flat_graphs.check(out, tile, emit=True),
+    )
     subprocess.run(
         [
             os.getenv("LEAN") or ROOT / ".tools/sail/lean/bin/lean",
@@ -512,12 +510,18 @@ def bind(work, product, out, tile):
         private_graph_source_trace="CIRCTSSA.Deep.source64",
         private_graph_qualification="CIRCTSSA.Deep.qualified64",
         original_rtl=dict(
-            qualification="CIRCTSSA.Shell.Original.qualified64",
+            qualification="CIRCTSSA.Shell.SourceStep.qualified64",
+            tile_interface="CIRCTSSA.Shell.Original.qualified64",
+            successor_banks=["CIRCTSSA.Shell.SourceStep.hwNext", "CIRCTSSA.Shell.SourceStep.refNext"],
+            physical_commands="CIRCTSSA.MemorySource.checked",
+            shared_responses="BoomFabricSource.checked",
             outputs=["CIRCTSSA.Shell.Status.outputsHW", "CIRCTSSA.Shell.Status.outputsRef"],
             elision="CIRCTSSA.Shell.Elision.eliminated",
             reader_sha256=sha(original_boom.READER),
             structure=structure,
-            scope="Tile outputs and fcStart from source, other successors and shared logic from graphs",
+            scope=("Source outputs, fcStart, outer FIFO registers and A/C/E commands, ROB valid writers "
+                   "and shared response merger. SRAM hookups checked at parent nets. "
+                   "Remaining logic and internal driver cones depend on imported graphs."),
         ),
         packed_rtl=dict(
             qualification="CIRCTSSA.SV.qualified64",

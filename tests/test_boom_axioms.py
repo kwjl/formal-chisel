@@ -125,7 +125,8 @@ run_cmd do
                 "private_sha256": {name: digest(tile / name) for name in private},
                 "proofs_sha256": {full.name: digest(full)},
                 "original_rtl": {"reader_sha256": digest(original_boom.READER)},
-                "rtl_sha256": {k: {"BoomTile.sv": digest(soc / f"{k}.BoomTile.sv")} for k in ("hw", "firrtl")},
+                "rtl_sha256": {k: {n: digest(soc / f"{k}.{n}") for n in ("BoomTile.sv", "NativeResponses.sv")}
+                               for k in ("hw", "firrtl")},
                 "packed_rtl": {
                     "reader_sha256": digest(flat_graphs.READER),
                     "sha256": {n: digest(soc / n) for n in flat_graphs.FILES},
@@ -162,17 +163,19 @@ run_cmd do
             edges = folder / "edges"
             edges.write_text("edges")
             objects = []
-            for name in ("BoomSource", "BoomElision", "BoomChannelsText", "BoomStatusText"):
+            for name in ("BoomSource", "BoomElision", "BoomChannelsText", "BoomStatusText",
+                         "BoomROBText", "BoomFIFOText", "BoomMemorySource", "BoomFabricSource"):
                 obj = folder / f"{name}.olean"
                 obj.with_suffix(".lean").write_text("proof")
                 obj.write_text("checked")
                 record = binding(obj, edges)
                 for file in original_boom.FILES:
-                    self.assertEqual(record[file], digest(folder / file))
+                    if ("NativeResponses" in file) == (name == "BoomFabricSource"):
+                        self.assertEqual(record[file], digest(folder / file))
                 objects.append(obj)
-            raw = folder / original_boom.FILES[0]
             newer = max(obj.stat().st_mtime_ns for obj in objects) + 2_000_000_000
-            os.utime(raw, ns=(newer, newer))
+            for file in original_boom.FILES:
+                os.utime(folder / file, ns=(newer, newer))
             for obj in objects:
                 with self.assertRaisesRegex(ValueError, "stale Lean input"):
                     binding(obj, edges)

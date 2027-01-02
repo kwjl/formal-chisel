@@ -424,6 +424,21 @@ def portIndices (native : Bool) : Array (Nat × String × Nat) := Id.run do
     for (field,bits) in [("deq_ptr_value",1), ("enq_ptr_value",1), ("maybe_full",1), ("ram_ext.Memory",width)] do
       fixed := fixed.push (k,"buffer.node" ++ q ++ "_q." ++ field,bits)
       k := k+1
+  -- The write side also reads five handshake inputs, the upstream
+  -- buffer slots, and the four arbitration registers.
+  for (i,pin) in [(0,"a_ready"),(9,"b_valid"),(10,"c_ready"),(19,"d_valid"),(20,"e_ready")] do
+    fixed := fixed.push (i,"auto_buffer_out_" ++ pin,1)
+  -- FIRRTL prunes unused payload bits in three incoming buffers.
+  for (n,q,width) in [(1,"In_b",if native then 378 else 82),
+                      (1,"In_d",if native then 292 else 288), (1,"Out_a",380), (1,"Out_c",348),
+                      (1,"Out_e",8), (2,"In_d",if native then 288 else 270), (2,"Out_a",376)] do
+    for (field,bits) in [("deq_ptr_value",1), ("enq_ptr_value",1), ("maybe_full",1), ("ram_ext.Memory",width)] do
+      fixed := fixed.push (k,"buffer_" ++ toString n ++ ".node" ++ q ++ "_q." ++ field,bits)
+      k := k+1
+  k := if native then 55541 else 35068
+  for (field,bits) in [("beatsLeft",8),("readys_mask",2),("state_0",1),("state_1",1)] do
+    fixed := fixed.push (k,"tlMasterXbar." ++ field,bits)
+    k := k+1
   let names := (["", "1_", "2_"].flatMap (fun bank =>
     (List.range 32).map (fun i => "core.rob.rob_val_" ++ bank ++ toString i))).mergeSort
   for r in names, i in [:96] do
@@ -446,7 +461,7 @@ def signature (file : String) (paths : Widths) (top : Definition) (native : Bool
   let entries : Array (String × Nat) ← IO.ofExcept (header.getObjValAs? _ "state")
   let inputs : Array (String × Nat) ← IO.ofExcept (header.getObjValAs? _ "inputs")
   let fixed := portIndices native
-  require (inputs.size == 29 && fixed.size == 122) "unexpected tile ABI"
+  require (inputs.size == 29 && fixed.size == 159) "unexpected tile ABI"
   for (i,key,bits) in fixed do
     let actual := if i < inputs.size then inputs[i]? else entries[i-inputs.size]?
     require (actual == some (key,bits)) s!"SSA wire {i}: expected {key}, got {actual}"

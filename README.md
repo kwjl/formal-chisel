@@ -279,24 +279,30 @@ after qualification to compare the files to the proof values and exercise
 corruption tests. The four flat SV renderings are inspection artifacts.
 They leave the inference-preserving production RTL unchanged.
 
-[Original tile outputs](formal/BoomOriginal.lean) now enter the
-64-hart trace through equations for all 58 pins. These include the
-five TileLink queues, the ROB empty flag, CSR time and the reset guard.
-The kernel checks selected source bytes on both exports and proves
-the equations agree with the graph for arbitrary state values.
-Run `make check-boom-source` after qualification to recompile the source
-proofs, compare the original hierarchies with the SSA headers and
-exercise [source mutations](tests/test_boom_source.py). The proof
-still uses imported graphs for internal updates other than `fcStart`
-and for the shared controller. [Full source-level equivalence remains
-open](cold/direct/NATIVE_HW.md#what-lean-reads-from-the-original-systemverilog).
+The [source-level transition](formal/BoomSourceStep.lean) extends the
+[58 tile output equations](formal/BoomOriginal.lean) and sampled reset
+with updates for five TileLink queues, three outgoing SRAM write
+packets and all 96 ROB validity bits. It also installs the six packed
+register updates of the [shared response module](formal/BoomFabricSourceLink.lean).
+The [memory proof](formal/BoomMemorySourceProof.lean) checks the parent
+port expressions for 96 paired SRAMs and 339 ordered write sites per
+export. It starts from the values on the parent nets. Only the three
+outgoing queue commands above are derived from current state and input
+pins in this source step.
+
+Run `make check-boom-source` after qualification to recompile 19 source
+proof modules, compare the original hierarchies with the SSA headers
+and exercise [source mutations](tests/test_boom_source.py). The trace
+still needs imported graph values for ROB controls, most internal
+writers, upstream memory drivers and the rest of the shared fabric.
+[Full source-level equivalence remains open](cold/direct/NATIVE_HW.md#register-writers-private-sram-ports-and-shared-responses).
 
 The [strict Lean audit](benchmarks/boom64-soc-axioms.json) found
-**zero local or native evaluation axioms** across 2,688 theorem roots. It checks all 180
+**zero local or native evaluation axioms** across 2,748 theorem roots. It checks all 180
 bank equalities, both tile imports and the 64-hart trace theorems.
 [Resolution replay](formal/GateResolve.lean) and
 [reusable bit proofs](formal/GateReuse.lean) turn solver hints into
-kernel-checked proof terms. `CIRCTSSA.Shell.Original.qualified64` reaches 921 local
+kernel-checked proof terms. `CIRCTSSA.Shell.SourceStep.qualified64` reaches 931 local
 modules and only the standard Lean axioms `propext`, `Classical.choice`
 and `Quot.sound`. The paired qualification was incremental. See
 [reproduction and scope](cold/direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit).
@@ -323,8 +329,9 @@ separately. The 100×, 10× and 10× goals remain open.
 
 Run `make bench-hw-reset` with the same environment for the deterministic
 SRAM product. The [matched cold builds](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
-took a median 8.700 s native and 34.645 s Scala. The [three pairs](benchmarks/boom64-hw-orig.json)
-gave Scala-to-native ratios of 3.98× wall, 2.70× CPU and 1.71× peak RSS.
+took a median 8.943 s native and 36.047 s Scala. The [three pairs](benchmarks/boom64-hw-src.json)
+gave Scala-to-native ratios of 4.03× wall, 2.73× CPU and 1.62× peak RSS.
+Native wall time rose 2.8% from the [previous run](benchmarks/boom64-hw-orig.json).
 The paired reset proofs, axiom audit, boot replay and inference checks
 run separately.
 

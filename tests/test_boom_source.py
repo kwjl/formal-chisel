@@ -32,6 +32,10 @@ class SourceTest(unittest.TestCase):
             timeout=90,
         )
 
+    def test_memory_mutations(self):
+        result = self.run_lean(SOC, ROOT / "formal/BoomMemoryMutations.lean")
+        self.assertEqual(result.returncode, 0, result.stdout[:1000])
+
     def test_selected_bytes(self):
         # Preserve all selectors, indentation and module boundaries. Each
         # mutation must reach the stated equality in the original proof.
@@ -52,16 +56,32 @@ class SourceTest(unittest.TestCase):
                 "BoomStatusText", "firrtl", "rawRef.rob",
                 b"assign io_empty = empty;", b"assign io_empty = ~empty;",
             ),
+            (
+                "BoomFIFOText", "hw", "rawHW.outputs",
+                b"auto_anon_out_c_bits_source = {1'h0, auto_anon_in_0_c_bits_source};",
+                b"auto_anon_out_c_bits_source = {1'h1, auto_anon_in_0_c_bits_source};",
+            ),
+            (
+                "BoomROBText", "firrtl", "rawRef2",
+                b"automatic logic _GEN_2977 = _GEN_1554 | rob_val_2_31;",
+                b"automatic logic _GEN_2977 = _GEN_1554 & rob_val_2_31;",
+            ),
+            (
+                "BoomFabricSource", "hw", "native",
+                b"reading[tag] <= !(|wmask);", b"reading[tag] <= (|wmask);",
+            ),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             for side in ("hw", "firrtl"):
-                shutil.copyfile(SOC / f"{side}.BoomTile.sv", work / f"{side}.BoomTile.sv")
+                for name in ("BoomTile.sv", "NativeResponses.sv"):
+                    shutil.copyfile(SOC / f"{side}.{name}", work / f"{side}.{name}")
             for module, side, obligation, before, after in cases:
                 with self.subTest(module=module):
                     proof = f"{module}.lean"
                     shutil.copyfile(SOC / proof, work / proof)
-                    tile = work / f"{side}.BoomTile.sv"
+                    name = "NativeResponses.sv" if module == "BoomFabricSource" else "BoomTile.sv"
+                    tile = work / f"{side}.{name}"
                     data = tile.read_bytes()
                     self.assertEqual(data.count(before), 1)
                     tile.write_bytes(data.replace(before, after))
