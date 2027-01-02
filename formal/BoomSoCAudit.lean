@@ -6,6 +6,7 @@ import CIRCTStore
 import CIRCTOutbound
 import CIRCTComplete
 import SVTrace
+import BoomOriginal
 
 open BoomSoC BoomFullTrace
 
@@ -162,3 +163,14 @@ example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
       SV.execute PrivateFIRRTL.Pins.machine (Wire.serialize PrivateFIRRTL.tile.graph)
         (Wire.serialize (BoomFabric.rawRef.graph BoomFabric.reference)) r b y (i :: xs) = some result :=
   (SV.qualified64 l r a b i hi x y xs).2.2.2.2.2.2
+
+-- Exercise both original source records and different physical ABIs.
+open CIRCTSSA Shell Original in
+example (l r : Nat → Nat) (a b : Chip) (i : Input) (hi : i.reset = 1)
+    (x y : Nat → Noise) (xs : List Input) :
+    ∃ result,
+      Original.execute true Channels.rawHW Status.rawHW Source.rawHW Original.hwTile PrivateHW.tile.graph
+        (BoomFabric.raw.graph BoomFabric.source) l a x (i :: xs) = some result ∧
+      Original.execute false Channels.rawRef Status.rawRef Source.rawRef Original.refTile PrivateFIRRTL.tile.graph
+        (BoomFabric.rawRef.graph BoomFabric.reference) r b y (i :: xs) = some result :=
+  (Original.qualified64 l r a b i hi x y xs).2.2.2.2.2.2.2.2.2

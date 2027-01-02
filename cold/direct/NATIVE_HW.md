@@ -1235,7 +1235,90 @@ file generation and readback took 23.24 s and about 1 GiB maximum RSS
 in one development run. This time excludes checking the proof modules
 and is outside the [cold product benchmark](../chipyard/GENERATORS.md#deterministic-reset-cold-builds).
 
-**Transitive axiom audit.** With `FC_BOOM_AXIOMS=1`, the bank compiler
+#### What Lean reads from the original SystemVerilog
+
+The deterministic qualification retains the unflattened
+`hw.BoomTile.sv` and `firrtl.BoomTile.sv` **before** importing them.
+The native file must match the published product. Both hashes are
+recorded in [the report](../../benchmarks/boom64-soc-trace.json).
+Run `make check-boom-source` on a qualified build to recompile the nine
+source proof modules, check the independent consumer, repeat the
+structural checks and run the mutation tests. This replay imports the
+existing bank proofs. `make verify-boom-axioms` builds the whole chain.
+
+[Original.qualified64](../../formal/BoomOriginal.lean) proves a common
+successful trace with **mixed source and graph semantics**. It quantifies
+over independent initial states and noise streams, a shared first
+reset edge and every finite continuation. It instantiates the following
+checks for both sets of bytes.
+
+* [BoomSource](../../formal/BoomSource.lean) recognizes the tile port
+  declarations, sampled reset, holdoff test and all 58 guard assignments.
+  [BoomShell](../../formal/BoomShell.lean) proves the sampled D input
+  and masks agree with the concrete graph nodes. The execution rejects
+  a changed test, sample or output polarity.
+* [Channel text](../../formal/BoomChannelsText.lean) covers physical
+  memory reads, the five two-entry queues, TileLink buffer wiring and
+  the additional native passthrough. [Channel semantics](../../formal/BoomChannels.lean)
+  evaluate all 21 fabric-facing pins from pointers, fullness and masked
+  RAM images. The packed word order reverses the physical address order.
+* [Status text](../../formal/BoomStatusText.lean) includes the two
+  spellings of the constant drivers, CSR and ROB connections, counter
+  concatenation, and the three 32-entry valid banks.
+  [Status.outputsHW and outputsRef](../../formal/BoomStatus.lean)
+  prove that the combined 58 outputs equal the corresponding graph
+  outputs **for every valuation** of the input and state slots.
+  The source function computes time from the 58 high and six low bits.
+  ROB empty requires equal head and tail and no valid bit at the head.
+* [The composed machine](../../formal/BoomOriginal.lean) checks the
+  selected byte strings against those grammars before executing. It
+  supplies the source output vector to each tile projection and takes
+  the `fcStart` update from the source clocked assignment.
+  [The independent consumer](../../formal/BoomSoCAudit.lean) names
+  both distinct inputs and requires two successful results.
+
+The [Lean structural reader](../../formal/CheckBoomSource.lean) also
+walks the original hierarchy independently of Slang. It checks clocks,
+clear propagation and assignment structure, memory masks and write
+order, driver conflicts, and the correspondence of state names and
+widths to the SSA header. It checks the 122 specific ABI positions used
+to locate the output state and inputs on each side.
+
+| Source check | Native HW | FIRRTL reference |
+| --- | ---: | ---: |
+| Reachable module definitions | 251 | 218 |
+| Instances including the root | 518 | 492 |
+| State paths matched to SSA | 55,516 | 35,043 |
+| Extra state paths in the source | 4 | 0 |
+| Synchronous clear blocks | 55,431 | 34,954 |
+| Normal writes counted | 57,160 | 56,060 |
+| Masked memory instances | 99 | 96 |
+| Validity vectors | 329 | 326 |
+
+The four additional native registers are `core.csr.reg_mstatus_vs`,
+`ptw.aux_count`, `ptw.aux_pte_reserved_for_future` and `ptw.gpa_pgoff`.
+[Elision.eliminated](../../formal/BoomElision.lean) checks their original
+declarations and writer bytes and proves that all 26 bits are zero after
+the first clear and remain zero for arbitrary subsequent inputs. This
+local invariant alone cannot establish that no other state can sample
+their arbitrary pre-reset values.
+
+**Open source-to-graph obligations.** The structural reader runs as a
+program. It treats ordinary assignment expressions as opaque. The kernel
+checks selected byte strings and the equations of this generator-specific
+grammar. File reads, span selection, hierarchy and name resolution,
+association of state slots with those names and completeness of the
+selected statements remain outside those proofs. In particular, the
+remaining register successors, internal SRAM command nets and shared
+controller still use normalized graphs. Full equivalence from the
+original source requires connecting those computations to the source
+semantics too. The [mutation tests](../../tests/test_boom_source.py)
+check failures for changed reset, PTW, mask and ROB statements and
+a malformed clear. They do not show that every mutation is detected.
+
+#### Transitive axiom audit
+
+With `FC_BOOM_AXIOMS=1`, the bank compiler
 [records dependency edges](../chipyard/boom_axiom_graph.py) before
 discarding each large private proof section. The [Lean reader](../../formal/BoomAxioms.lean)
 examines types and values including opaque bodies, follows local edges
@@ -1297,9 +1380,13 @@ dependency sets for each root. The standard axioms are `propext`,
 | `CIRCTSSA.SV.hw64`, `ref64` | 42 each | 0 | 0 |
 | `CIRCTSSA.SV.trace64` | 830 | 0 | 0 |
 | `CIRCTSSA.SV.qualified64` | 912 | 0 | 0 |
+| `CIRCTSSA.Shell.Elision.eliminated` | 2 | 0 | 0 |
+| `CIRCTSSA.Shell.Status.outputsHW`, `outputsRef` | 11 each | 0 | 0 |
+| `CIRCTSSA.Shell.Original.trace64` | 838 | 0 | 0 |
+| `CIRCTSSA.Shell.Original.qualified64` | 921 | 0 | 0 |
 
-The strict audit covered 2,636 roots in 921 objects. It traversed 77,780
-local and 5,790 SDK declarations for `CIRCTSSA.SV.qualified64`.
+The strict audit covered 2,688 roots in 930 objects. It traversed 78,134
+local and 5,818 SDK declarations for `CIRCTSSA.Shell.Original.qualified64`.
 It checks every graph-to-bank equality, every binding into the feedback
 tree, the direct physical image proofs and all ten projection lemmas
 as separate roots.
@@ -1319,8 +1406,8 @@ theorem pass independently. Count shared declarations once for all
 | Total | 36 | 0 |
 
 This qualification reused the previously checked logical private
-exports, controller and bank objects. It checked six new Lean modules,
-re-elaborated the paired RTL and shared graphs, compared all 537
+exports, controller, graph and bank objects. It checked nine new Lean modules,
+re-elaborated the paired RTL and shared graphs, compared all 546
 regenerated SoC sources with the checked files and ran the separate
 consumer and full dependency audit. The Make target rebuilds all banks.
 A clean qualification time has not been measured.
@@ -1340,7 +1427,8 @@ their dependencies. The timed product checks and standalone simulation
 tests are separate.
 
 The result concerns the two-state rising-edge translation of this
-reset-enabled pair. It trusts Slang and CIRCT elaboration, RTL capture,
+reset-enabled pair. For the graph-supplied computations it trusts Slang
+and CIRCT elaboration, RTL capture,
 hierarchy expansion, clock and state identification, packing of
 aggregates, normalization of aliases and variadic operations, and
 the association of these normalized operations with the original RTL.

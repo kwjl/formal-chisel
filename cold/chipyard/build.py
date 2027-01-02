@@ -234,6 +234,44 @@ class _ProductDriver:
         timer.start()
 
 
+def _checker_setup(sdk, source, folder):
+    """Limit the checker's compiler imports to the parts Lean needs."""
+    # This is a separate import graph from the proofs. The checker uses
+    # private SDK state for import validation and worker isolation. Leave
+    # the entire 'import all' closure to Lean's default resolver, including
+    # the private and server sections. No generated module goes in this map.
+    private = set()
+    todo = [source]
+    imports = re.compile(r"^[ \t]*(?:public\s+)?(?:meta\s+)?import\s+all\s+([.\w]+)", re.M)
+    try:
+        while todo:
+            for name in imports.findall(todo.pop()):
+                if name not in private:
+                    private.add(name)
+                    path = sdk / "src/lean" / (name.replace(".", "/") + ".lean")
+                    todo.append(path.read_text())
+    except (OSError, UnicodeError):
+        # A binary-only distribution can still run the stock compiler.
+        return []
+    lib = str(sdk / "lib/lean")
+    paths = {}
+    for namespace in ("Lean", "Init", "Std"):
+        for directory, _, files in os.walk(os.path.join(lib, namespace)):
+            prefix = os.path.relpath(directory, lib).replace(os.sep, ".") + "."
+            for filename in files:
+                if not filename.endswith(".olean"):
+                    continue
+                stem = filename.removesuffix(".olean")
+                name = prefix + stem
+                if name not in private:
+                    path = os.path.join(directory, stem)
+                    paths[name] = [path + ".olean", path + ".ir"]
+    setup = folder / "compiler.json"
+    setup.write_text(json.dumps(dict(isModule=True, options={}, plugins=[], dynlibs=[],
+                                     name="ProductCheck", importArts=paths), separators=(",", ":")))
+    return ["--setup=" + str(setup)]
+
+
 def product_checker(out):
     """Build a fresh, public-export-only Lean driver inside the measured job."""
     sdk = ROOT / ".tools/sail/lean"
@@ -246,11 +284,15 @@ def product_checker(out):
     # ROOT. Both must refer to the same executable for relative output paths.
     folder = out.resolve() / "checker"
     folder.mkdir()
-    (folder / "ProductCheck.lean").write_bytes((ROOT / "formal/ProductCheck.lean.in").read_bytes())
+    source = (ROOT / "formal/ProductCheck.lean.in").read_text()
+    (folder / "ProductCheck.lean").write_text(source)
     # leanc treats an empty LEAN_SYSROOT as "/" when locating clang.
     env = dict(os.environ, LEAN_SYSROOT=str(sdk), LEAN_PATH=str(folder), LEAN_ABORT_ON_PANIC="1")
-    subprocess.run([sdk / "bin/lean", "-DwarningAsError=true", "-c", "ProductCheck.c",
-                    "ProductCheck.lean"], cwd=folder, env=env, check=True)
+    # Keep the SDK's optimized code. The single-use wrapper can skip
+    # generating closed-term helpers and reset/reuse instructions.
+    subprocess.run([sdk / "bin/lean", "-DwarningAsError=true", "-Dcompiler.extract_closed=false",
+                    "-Dcompiler.reuse=false", *_checker_setup(sdk, source, folder),
+                    "-c", "ProductCheck.c", "ProductCheck.lean"], cwd=folder, env=env, check=True)
     binary = folder / "check"
     # The heavy lifting is in the optimized SDK. Minimize the cost of
     # compiling this one-build wrapper while other modules are in flight.

@@ -8,9 +8,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from boom_axioms import Reader, SDK, audit, captured, check_inputs, compare_native, digest, reviewed
+from boom_axioms import Reader, SDK, audit, binding, captured, check_inputs, compare_native, digest, reviewed
 import build
 import flat_graphs
+import original_boom
 
 
 class AuditTest(unittest.TestCase):
@@ -115,7 +116,7 @@ run_cmd do
                 (tile / name).write_text(name)
             full = tile / "BoomFullTrace.lean"
             full.write_text("import Init")
-            for name in flat_graphs.FILES:
+            for name in (*flat_graphs.FILES, *original_boom.FILES):
                 (soc / name).write_text(name)
             (soc / "BoomSoC.json").write_text(json.dumps({
                 "ssa_sha256": {k: digest(soc / (k + ".ssa")) for k in ("hw", "firrtl")},
@@ -123,12 +124,19 @@ run_cmd do
                 "controller_abi_sha256": digest(soc / "hw.json"),
                 "private_sha256": {name: digest(tile / name) for name in private},
                 "proofs_sha256": {full.name: digest(full)},
+                "original_rtl": {"reader_sha256": digest(original_boom.READER)},
+                "rtl_sha256": {k: {"BoomTile.sv": digest(soc / f"{k}.BoomTile.sv")} for k in ("hw", "firrtl")},
                 "packed_rtl": {
                     "reader_sha256": digest(flat_graphs.READER),
                     "sha256": {n: digest(soc / n) for n in flat_graphs.FILES},
                 },
             }))
             check_inputs(tile, soc)
+            for name in original_boom.FILES:
+                (soc / name).write_text("changed")
+                with self.assertRaisesRegex(ValueError, "stale original RTL"):
+                    check_inputs(tile, soc)
+                (soc / name).write_text(name)
             for name in flat_graphs.FILES:
                 (soc / name).write_text("changed")
                 with self.assertRaisesRegex(ValueError, "stale packed RTL"):
@@ -145,6 +153,29 @@ run_cmd do
             full.write_text("import Std")
             with self.assertRaisesRegex(ValueError, "stale SoC proof"):
                 check_inputs(tile, soc)
+
+    def test_original_file_dependencies(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for name in original_boom.FILES:
+                (folder / name).write_text(name)
+            edges = folder / "edges"
+            edges.write_text("edges")
+            objects = []
+            for name in ("BoomSource", "BoomElision", "BoomChannelsText", "BoomStatusText"):
+                obj = folder / f"{name}.olean"
+                obj.with_suffix(".lean").write_text("proof")
+                obj.write_text("checked")
+                record = binding(obj, edges)
+                for file in original_boom.FILES:
+                    self.assertEqual(record[file], digest(folder / file))
+                objects.append(obj)
+            raw = folder / original_boom.FILES[0]
+            newer = max(obj.stat().st_mtime_ns for obj in objects) + 2_000_000_000
+            os.utime(raw, ns=(newer, newer))
+            for obj in objects:
+                with self.assertRaisesRegex(ValueError, "stale Lean input"):
+                    binding(obj, edges)
 
     def test_hidden_axiom_rejected(self):
         with self.assertRaisesRegex(ValueError, "unexpected axiom .*assumed"):

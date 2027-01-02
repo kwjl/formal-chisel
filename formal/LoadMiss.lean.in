@@ -113,8 +113,10 @@ theorem payload_step (x : Queue) (rd wa : BitVec 2) (push : BitVec 1) (data : Bi
     let next := fun k => payload x k wa push data
     payloadHW rd wa push data (memory x) =
       ((get x rd).data, next 0 ++ next 1 ++ next 2 ++ next 3) := by
-  simp only [payloadHW, memory, payload, get, Prod.mk.injEq, K, Bit]
-  bv_decide -fixedInt -enums -andFlattening -embeddedConstraintSubst
+  -- Project data through the row mux before bit-blasting, keeping the
+  -- valid and LDQ fields out of this payload-only obligation.
+  simp only [payloadHW, memory, payload, get, Prod.mk.injEq, apply_ite Cell.data]
+  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
 
 structure Inputs where
   enq : K

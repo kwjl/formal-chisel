@@ -80,7 +80,10 @@ def sectorAddress (s : Slot) :=
     s.response_q s.denied_q 0 s.exclusive_q).2.2.2.1
 
 theorem beat_address (s : Slot) : sectorAddress s = s.base_q + (s.beat_q.setWidth 32 <<< 4) := by
-  unfold sectorAddress sectorHW
-  slot_decide
+  -- The translated adder has the same base. Only its two-bit offset
+  -- remains, so all four offsets can be checked by kernel reduction.
+  apply congrArg (s.base_q + ·)
+  generalize s.beat_q = b
+  decide +revert
 
 end FabricRTL

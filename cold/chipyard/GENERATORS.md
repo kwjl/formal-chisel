@@ -1121,7 +1121,7 @@ the public CLI reproduced the same digests and proof list.
 FC_LEAN_MODULES=1 FC_LEAN_JOBS=8 LEAN_NUM_THREADS=1 make bench-hw-reset
 ```
 
-The [eight-worker matched build](../../benchmarks/boom64-hw-wire.json)
+The [eight-worker matched build](../../benchmarks/boom64-hw-orig.json)
 uses [the deterministic spec](../../examples/products/boom64-reset.yaml)
 with 64 Large BOOM v4 harts at
 `cf8e6d7ac36bd252ccc2a41767588634228da73b`. Both frontends use the same
@@ -1163,6 +1163,16 @@ those actual loaded objects, discarding the seed when that path fails.
 Each module has fresh command state. Workers exit after 5 ms without work
 and never carry generated declarations across builds.
 
+The cold build generates an SDK import map for the checker itself.
+It loads public declarations and IR for ordinary imports and retains
+the default resolver for the transitive `import all` dependencies.
+With no SDK sources, the compiler falls back to its default resolver.
+The single-use checker skips closed-term extraction and compiler reuse
+analysis. Proof modules keep their normal compiler settings. Two more
+proofs avoid SAT calls by decomposing the enable bit directly and checking
+the four beat offsets by reduction. The miss payload proof projects the
+data before bit-blasting.
+
 Six scalar proofs reduce repeated bit-vector normalization. The AXI queue
 head proof uses bit-vector cancellation directly, avoiding a solver call.
 The [isolation tests](../../tests/test_product_checker.py) exercise missing
@@ -1175,32 +1185,31 @@ private translation and independent replay have both finished.
 
 | Median | JVM-free cold | Scala cold | JVM-free reuse | Scala / native cold |
 | --- | ---: | ---: | ---: | ---: |
-| Wall seconds | 8.947 | 34.760 | 8.424 | 3.89× |
-| CPU seconds | 58.944 | 159.678 | 58.184 | 2.71× |
-| Mean busy cores | 6.630 | 4.554 | 6.898 | — |
-| Peak RSS in GiB | 2.342 | 3.874 | 2.326 | 1.65× |
+| Wall seconds | 8.700 | 34.645 | 8.294 | 3.98× |
+| CPU seconds | 58.451 | 157.985 | 56.600 | 2.70× |
+| Mean busy cores | 6.682 | 4.587 | 6.824 | — |
+| Peak RSS in GiB | 2.338 | 3.994 | 2.342 | 1.71× |
 
 All six cold builds and three archive reuses passed the product comparison.
 The fresh native product matched the hardware, backend, generator archive
 and 67 proof sources recorded by the benchmark. Its RTL hashes match the
 [SoC report](../../benchmarks/boom64-soc-trace.json).
 
-Against the [prior eight-worker run](../../benchmarks/boom64-hw-banks.json),
-native median wall time fell 3.4% and CPU time fell 5.6%. Peak summed RSS
-**rose 0.5%**. The Scala wall median fell more, reducing the observed
-speed ratio from 3.96×. Native wall samples were 8.947, 8.766 and 8.947 s.
-The Darwin physical footprint medians were 1.707 GiB native and 3.833 GiB
-Scala. Integrated RSS was 15.21 and 55.74 GiB·s respectively. The memory
-target uses peak summed RSS. The previous
-[seven-worker comparison](../../benchmarks/boom64-hw-banks-7.json) uses
-the older proof templates and driver.
+Against the [prior eight-worker run](../../benchmarks/boom64-hw-wire.json),
+native median wall time fell 2.8%, CPU time fell 0.8% and peak summed
+RSS fell 0.2%. The CPU ratio slipped from 2.71× as Scala CPU time
+fell further. Native wall samples were 8.479, 8.748 and 8.700 s.
+The Darwin physical footprint medians were 1.734 GiB native and 3.953 GiB
+Scala. Integrated RSS was 14.96 and 55.13 GiB·s respectively. The memory
+target uses peak summed RSS. Changes this small in CPU and memory can be
+measurement noise.
 
 At these Scala medians, reaching the requested factors requires at most
-0.348 s wall, 15.968 CPU seconds and 0.387 GiB peak RSS. All three targets
+0.346 s wall, 15.798 CPU seconds and 0.399 GiB peak RSS. All three targets
 remain open. Median native phases took 0.056 s for source preparation,
-0.171 s for generator compilation and 8.596 s from elaboration through
+0.176 s for generator compilation and 8.420 s from elaboration through
 verified publication. The phases are medians taken separately. The final
-phase alone exceeds the total wall budget by about 25×. Generator reuse
+phase alone exceeds the total wall budget by about 24×. Generator reuse
 leaves that work in place.
 
 The cold timers include generator compilation from sources, elaboration,

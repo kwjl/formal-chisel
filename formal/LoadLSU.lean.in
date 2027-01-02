@@ -71,8 +71,14 @@ theorem priority (m : Mask) (tail j : Index) :
 
 theorem enabled (a b u v : Bit) (x y : Index) :
     enableHW a x b y u v = 1 → a = 1 ∧ b = 1 ∧ x = y ∧ u = 1 ∧ v = 0 := by
-  unfold enableHW
-  bv_decide -structures -fixedInt -enums -andFlattening -embeddedConstraintSubst
+  -- Read the enable bit and decompose the actual gate conjunction.
+  intro h
+  have on := congrArg (fun z : BitVec 1 => z[0]) h
+  simp [enableHW] at on
+  obtain ⟨⟨⟨⟨e,ha⟩,hb⟩,hu⟩,hv⟩ := on
+  have bit : ∀ z : BitVec 1, z = BitVec.ofBool z[0] := by decide
+  exact ⟨(bit a).trans (congrArg BitVec.ofBool ha), (bit b).trans (congrArg BitVec.ofBool hb),
+    e, (bit u).trans (congrArg BitVec.ofBool hu), (bit v).trans (congrArg BitVec.ofBool hv)⟩
 
 structure Store where
   data : BitVec 64
@@ -257,7 +263,8 @@ private theorem select_store {w : Nat} (f : Store → BitVec w) (stores : Index 
 
 theorem store_selection (stores : Index → Store) (k : Index) :
     storeWord stores k = expand (pickStore stores k) := by
-  dsimp only [storeWord, storeWordHW]
+  -- Keep the wide mux intact for the two row rewrites.
+  unfold storeWord storeWordHW
   -- A change in the generated mux shape falls back to the full SAT goal
   -- so a wiring error still reaches the counterexample reporter.
   first

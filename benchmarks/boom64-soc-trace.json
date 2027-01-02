@@ -270,6 +270,77 @@
   "private_graph_trace": "CIRCTSSA.Deep.independent64",
   "private_graph_source_trace": "CIRCTSSA.Deep.source64",
   "private_graph_qualification": "CIRCTSSA.Deep.qualified64",
+  "original_rtl": {
+    "qualification": "CIRCTSSA.Shell.Original.qualified64",
+    "outputs": [
+      "CIRCTSSA.Shell.Status.outputsHW",
+      "CIRCTSSA.Shell.Status.outputsRef"
+    ],
+    "elision": "CIRCTSSA.Shell.Elision.eliminated",
+    "reader_sha256": "2463d9463fe7ecdb7f1319ba6405281a0ae7ab21a6d645e20107fe0f245ad62f",
+    "structure": {
+      "firrtl": {
+        "bitmapBits": 55645,
+        "hierarchy": {
+          "assertions": 155,
+          "banks": 96,
+          "cleared": 34954,
+          "clocks": 482,
+          "instances": 492,
+          "lanes": 326,
+          "maskedOutputs": 58,
+          "normalWrites": 56060,
+          "plusargs": 1,
+          "ports": 55521,
+          "starts": 1
+        },
+        "modules": 218,
+        "reachable": 218,
+        "signature": {
+          "matched": 35043,
+          "omissions": [],
+          "portIndicesChecked": 122,
+          "sourceOnly": 0
+        },
+        "signatureChecked": true,
+        "stateBits": 1041664,
+        "statePaths": 35043
+      },
+      "hw": {
+        "bitmapBits": 55741,
+        "hierarchy": {
+          "assertions": 0,
+          "banks": 99,
+          "cleared": 55431,
+          "clocks": 622,
+          "instances": 518,
+          "lanes": 329,
+          "maskedOutputs": 58,
+          "normalWrites": 57160,
+          "plusargs": 1,
+          "ports": 168874,
+          "starts": 1
+        },
+        "modules": 251,
+        "reachable": 251,
+        "signature": {
+          "matched": 55516,
+          "omissions": [
+            "ptw.gpa_pgoff",
+            "core.csr.reg_mstatus_vs",
+            "ptw.aux_pte_reserved_for_future",
+            "ptw.aux_count"
+          ],
+          "portIndicesChecked": 122,
+          "sourceOnly": 4
+        },
+        "signatureChecked": true,
+        "stateBits": 1137905,
+        "statePaths": 55520
+      }
+    },
+    "scope": "Tile outputs and fcStart from source, other successors and shared logic from graphs"
+  },
   "packed_rtl": {
     "qualification": "CIRCTSSA.SV.qualified64",
     "simulation": [
@@ -325,6 +396,9 @@
     "Bindhw5.lean": "4570e6935cf9bdd64db7e2686b3f412679ca61a0ebb188b67ffdecceb8dee912",
     "Bindhw6.lean": "3d9906564b2568f3021ee799a0cc934a4560d0c1f57cd8ce87a443588d3ff2a8",
     "Bindhw7.lean": "bcfb5033698daec8218709f6b79a0c72c8462e0b362489c612d5775c04f1efc5",
+    "BoomChannels.lean": "acc3395a2795cafa56fc2627690b2eff021d933a7f57658da857e33c58891849",
+    "BoomChannelsText.lean": "a22b1364053e65abc6f1a43bda26c1bd2b5696e776a3f473a8e602dcbd7039a2",
+    "BoomElision.lean": "e6f9bde4407539f6f6d41d0fd1a5a28d99a731f1bd77446bbbe8cd841c5a00bb",
     "BoomFabric.lean": "1695e68d8ae1ef72f241689b6cd7873d3af2e313d003c91a48035a1abc818c6d",
     "BoomFabricData.lean": "cc595bad5a30fcc64b96b1e17991a6acb8113005ba09747b25624a49e3bc4993",
     "BoomFabricPart0.lean": "0ba948e1fbb202b05e6a4c1bf6a17ee957fee3b41dc9d96d1a648b604d347e84",
@@ -335,7 +409,13 @@
     "BoomFabricPart5.lean": "3468d09c75c5f72aa27a676ea9bd0a8909b3e6817de116b1d5b4bb60ce429b50",
     "BoomFabricPart6.lean": "4aadb3703eeb8ad447dc5236c9885cb00a786f19bc0aeaf904fc1790351e94f4",
     "BoomFabricPart7.lean": "dd8682854bc2a73932e15f291d194b7e79afcffd7bb1978d9a2e7de0b869a9c9",
+    "BoomOriginal.lean": "a2d29c3a0ba75dff2ad825fba5e8bc42360ed7c29024867eef55dfb701f1b6fc",
+    "BoomShell.lean": "a914ff5f8e2d33afdc7928f861b4a2002f74f88ca247b62949e032851ce144b2",
     "BoomSoC.lean": "5c71aa4d2950ce82c127e0543e4439969739582bbc2bd960de9d4b3c8b6d5310",
+    "BoomSource.lean": "f0b3f26e011819a5c03be98c39237daa76a313d9038ef520ffc1a0f88f02d744",
+    "BoomSourceTrace.lean": "1e6213ffbdb21a6d34d1679b0cd6480cf9f05b393dfb2a09ac476c2326912232",
+    "BoomStatus.lean": "dd51be21589e4bda0630f629d7eee9a1ad80060d4e2fe3231a4661851a19e9e8",
+    "BoomStatusText.lean": "45e0cfd80b9d26ea78d3fe1aa328006ab44191a2a09fd6561e4a066aaa081497",
     "CIRCTBank.lean": "c0e7e1f72140108f2f09555d8867ff536bb446bd1327c8ffade08ced186da4dd",
     "CIRCTBinding.lean": "1864f204a244cbfe010b1d62bc44dbce2f13e462453eb83cd1f4cc147e86fd82",
     "CIRCTCommands.lean": "b93d00d4ce5c334ba0d34ebb52c68c082e5f3cd7ad53519e948480647ff0ccde",

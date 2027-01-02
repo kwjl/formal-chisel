@@ -2,6 +2,7 @@
 
 from contextlib import chdir, redirect_stderr, redirect_stdout
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -24,6 +25,25 @@ class ProductCheckerTest(unittest.TestCase):
                          FC_LEAN_ELAB_ASYNC="auto", LEAN_NUM_THREADS="1", LEAN="", LEAN_SYSROOT="")
         env.start()
         self.addCleanup(env.stop)
+
+    def test_checker_import_parts_preserve_private_dependencies(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sdk = Path(tmp) / "sdk"
+            src, lib = sdk / "src/lean/Lean", sdk / "lib/lean/Lean"
+            src.mkdir(parents=True)
+            lib.mkdir(parents=True)
+            for name in ("Private", "Transitive", "Public"):
+                (lib / (name + ".olean")).touch()
+                (lib / (name + ".olean.private")).touch()
+            (src / "Private.lean").write_text("public import all Lean.Transitive\n")
+            source = "import all Lean.Private\nimport Lean.Public\n"
+            # An incomplete or binary-only SDK must use Lean's own resolver.
+            self.assertEqual(build._checker_setup(sdk, source, Path(tmp)), [])
+            (src / "Transitive.lean").write_text("import all Lean.Private\n")
+            setup = Path(tmp) / "compiler.json"
+            self.assertEqual(build._checker_setup(sdk, source, Path(tmp)), ["--setup=" + str(setup)])
+            self.assertEqual(json.loads(setup.read_text())["importArts"], {
+                "Lean.Public": [str(lib / "Public.olean"), str(lib / "Public.ir")]})
 
     @unittest.skipUnless(all(os.access(SDK / name, os.X_OK) for name in ("lean", "leanc", "cadical")),
                          "requires the Lean 4.29 SDK")

@@ -18,6 +18,7 @@ import boom_sram
 import boom_sram_proof
 import boom_wiring
 import flat_graphs
+import original_boom
 import private_banks
 import private_certificate
 import private_deep
@@ -199,7 +200,7 @@ def fabric_proof(sig, operations, logical, physical, digests, streams, graphs):
     )
 
 
-def compile_module(out, tile, name, source):
+def compile_module(out, tile, name, source, *, dependencies=()):
     from build import module_source
 
     meta = "".join(re.findall(r"^(?:meta import|import all) .+\n", source, flags=re.M))
@@ -229,7 +230,7 @@ def compile_module(out, tile, name, source):
         check=True,
         env=dict(
             os.environ,
-            LEAN_PATH=os.pathsep.join(map(str, [out.resolve(), tile.resolve()])),
+            LEAN_PATH=os.pathsep.join(map(str, [out.resolve(), tile.resolve(), *dependencies])),
             LEAN_NUM_THREADS="1",
             LEAN_ABORT_ON_PANIC="1",
         ),
@@ -401,6 +402,7 @@ def bind(work, product, out, tile):
                 shutil.copyfile(product / name, folder / name)
         rtl = _source(design, k)
         (folder / "BoomTile.sv").write_text(rtl)
+        shutil.copyfile(folder / "BoomTile.sv", out / f"{k}.BoomTile.sv")
         (folder / "filelist.f").write_text("\n".join(names) + "\n")
         digests[k] = {name: sha(folder / name) for name in names}
         if k == "hw" and any(digests[k][f] != sha(product / f) for f in names):
@@ -460,7 +462,13 @@ def bind(work, product, out, tile):
     records = private_proofs(out, tile, report, abis[0])
     for name in flat_graphs.MODULES:
         compile_module(out, tile, name, (ROOT / "formal" / (name + ".lean")).read_text())
-    flat_graphs.check(out, tile, emit=True)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        structural = pool.submit(original_boom.check, out, tile)
+        packed = pool.submit(flat_graphs.check, out, tile, emit=True)
+        for name in original_boom.MODULES:
+            compile_module(out, tile, name, (ROOT / "formal" / (name + ".lean")).read_text())
+        packed.result()
+        structure = structural.result()
     subprocess.run(
         [
             os.getenv("LEAN") or ROOT / ".tools/sail/lean/bin/lean",
@@ -503,6 +511,14 @@ def bind(work, product, out, tile):
         private_graph_trace="CIRCTSSA.Deep.independent64",
         private_graph_source_trace="CIRCTSSA.Deep.source64",
         private_graph_qualification="CIRCTSSA.Deep.qualified64",
+        original_rtl=dict(
+            qualification="CIRCTSSA.Shell.Original.qualified64",
+            outputs=["CIRCTSSA.Shell.Status.outputsHW", "CIRCTSSA.Shell.Status.outputsRef"],
+            elision="CIRCTSSA.Shell.Elision.eliminated",
+            reader_sha256=sha(original_boom.READER),
+            structure=structure,
+            scope="Tile outputs and fcStart from source, other successors and shared logic from graphs",
+        ),
         packed_rtl=dict(
             qualification="CIRCTSSA.SV.qualified64",
             simulation=["CIRCTSSA.SV.hw64", "CIRCTSSA.SV.ref64"],

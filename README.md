@@ -279,18 +279,30 @@ after qualification to compare the files to the proof values and exercise
 corruption tests. The four flat SV renderings are inspection artifacts.
 They leave the inference-preserving production RTL unchanged.
 
+[Original tile outputs](formal/BoomOriginal.lean) now enter the
+64-hart trace through equations for all 58 pins. These include the
+five TileLink queues, the ROB empty flag, CSR time and the reset guard.
+The kernel checks selected source bytes on both exports and proves
+the equations agree with the graph for arbitrary state values.
+Run `make check-boom-source` after qualification to recompile the source
+proofs, compare the original hierarchies with the SSA headers and
+exercise [source mutations](tests/test_boom_source.py). The proof
+still uses imported graphs for internal updates other than `fcStart`
+and for the shared controller. [Full source-level equivalence remains
+open](cold/direct/NATIVE_HW.md#what-lean-reads-from-the-original-systemverilog).
+
 The [strict Lean audit](benchmarks/boom64-soc-axioms.json) found
-**zero local or native evaluation axioms** across 2,636 theorem roots. It checks all 180
+**zero local or native evaluation axioms** across 2,688 theorem roots. It checks all 180
 bank equalities, both tile imports and the 64-hart trace theorems.
 [Resolution replay](formal/GateResolve.lean) and
 [reusable bit proofs](formal/GateReuse.lean) turn solver hints into
-kernel-checked proof terms. `CIRCTSSA.SV.qualified64` reaches 912 local
+kernel-checked proof terms. `CIRCTSSA.Shell.Original.qualified64` reaches 921 local
 modules and only the standard Lean axioms `propext`, `Classical.choice`
 and `Quot.sound`. The paired qualification was incremental. See
 [reproduction and scope](cold/direct/NATIVE_HW.md#64-hart-soc-trace-and-axiom-audit).
-The remaining trust includes Slang, the C++ compiler, CIRCT passes,
-graph capture, normalization and the correspondence of the original
-SV files with the normalized input. The codec theorem covers the new
+The remaining trust includes selecting source spans, associating names
+with state slots, and the Slang and CIRCT transformations used to capture
+and normalize the rest of the design. The codec theorem covers the new
 binary format. Rendering and file I/O have executable checks. The result compares visible
 traces under a shared first reset. Discarded padding, unused internal
 state and invalid RAM data can differ between the exports.
@@ -311,9 +323,10 @@ separately. The 100×, 10× and 10× goals remain open.
 
 Run `make bench-hw-reset` with the same environment for the deterministic
 SRAM product. The [matched cold builds](cold/chipyard/GENERATORS.md#deterministic-reset-cold-builds)
-took a median 8.947 s native and 34.760 s Scala. The Scala-to-native
-ratios were 3.89× wall, 2.71× CPU and 1.65× peak RSS. The paired reset
-proofs, axiom audit, boot replay and inference checks run separately.
+took a median 8.700 s native and 34.645 s Scala. The [three pairs](benchmarks/boom64-hw-orig.json)
+gave Scala-to-native ratios of 3.98× wall, 2.70× CPU and 1.71× peak RSS.
+The paired reset proofs, axiom audit, boot replay and inference checks
+run separately.
 
 ### Cold builds on 64 Large BOOM v4 harts
 
